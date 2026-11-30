@@ -1,4 +1,4 @@
-FROM docker.io/pgduckdb/pgduckdb:18-main@sha256:2571e91fc307fc2e15b7dec44f25e05dd6c9f62bd78da19825a12dc544c1f84e
+FROM docker.io/pgduckdb/pgduckdb:18-main@sha256:f8c908f5d1722fbe7349df2f64b4531629e65da1ba49797e1a55df29dc24a4b3
 
 USER root
 
