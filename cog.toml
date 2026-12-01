@@ -12,7 +12,7 @@ path = "."
 include = ["**"]
 ignore = ["provider/**", "docs/**"]
 changelog_path = "CHANGELOG.md"
-pre_bump_hooks = ["nu scripts/ci.nu prepare chart {{version}}"]
+pre_bump_hooks = ["nu --no-config-file -c '$env.CHART_VERSION = \"{{version}}\"; source .github/workflows/scripts/prepare-chart-release.nu'"]
 
 [changelog]
 path = "CHANGELOG.md"

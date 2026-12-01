@@ -1,4 +1,3 @@
-# Suggestions remain available to editors without defining code structure.
 [groups]
 adopt-nu-syntax = "hint"
 pipe-instead-of-loop = "hint"
@@ -13,23 +12,18 @@ annotate-types = "hint"
 remove-dead-code = "hint"
 
 [rules]
-# Native nu --ide-check validates syntax with the installed interpreter.
-nu_parse_error = "off"
-# These findings describe lost failures or destructive operations, not style.
-check_complete_exit_code = "error"
-fragile_last_exit_code = "error"
-dangerous_file_operations = "error"
+nu_parse_error = "off"              # Native Nu checks syntax.
+check_complete_exit_code = "error"  # Preserve command failures.
+fragile_last_exit_code = "error"    # Preserve exit status.
+dangerous_file_operations = "error" # Protect stored data.
 
-# Preserve established command interfaces and intentional output/side-effect boundaries.
-max_positional_params = "off"
-positional_to_pipeline = "off"
-redundant_ignore = "off"
-print_and_return_data = "off"
-dont_mix_different_effects = "off"
-# complete is intentional where callers must inspect the final exit status.
-streaming_hidden_by_complete = "off"
-# Literal substring checks must not become regular-expression matches.
-contains_to_regex_op = "off"
-# Generic failure helpers cannot provide a useful help text or URL for every caller.
-add_help_to_error = "off"
-add_url_to_error = "off"
+single_call_command = "off"          # Misreads multiline try blocks.
+max_positional_params = "off"        # Preserve command interfaces.
+positional_to_pipeline = "off"       # Preserve command interfaces.
+redundant_ignore = "off"             # Explicit output suppression.
+print_and_return_data = "off"        # Preserve output contracts.
+dont_mix_different_effects = "off"   # Permit orchestration commands.
+streaming_hidden_by_complete = "off" # Inspect command exit status.
+contains_to_regex_op = "off"         # Preserve literal matching.
+add_help_to_error = "off"            # Generic failure helper.
+add_url_to_error = "off"             # Generic failure helper.

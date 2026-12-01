@@ -303,7 +303,7 @@ Select and approve the actual version before removing `--dry-run`. Preserve ever
 3. The workflow runs the provider tests against the exact tagged commit.
 4. Cocogitto supplies the notes, and GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64.
 5. GoReleaser signs the checksums with the existing GPG secrets and publishes the GitHub Release.
-6. `ci publish terraform` generates static registry documents from actual published assets and uploads them to the bucket.
+6. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
 
 The GoReleaser project name is `data-proxy`. Binaries retain Terraform's required `terraform-provider-data-proxy` prefix. ZIP and checksum names follow GoReleaser defaults. Historical releases retain their original names and URLs.
 
@@ -336,12 +336,10 @@ The route needs a chart version with `ingress.registry`. Staging receives the ch
 A bad release needs a new version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
 
 ```bash
-devenv --profile provider shell -- nu scripts/ci.nu publish terraform
+devenv --profile ci shell -- .github/workflows/scripts/publish-provider-registry.nu
 ```
 
 Keep the existing signing key while historical versions depend on it. Key rotation needs a separate migration for those signatures.
-
-[CI and releases](dev/ci.md) describes chart publication and component isolation.
 
 
 ## Range grants

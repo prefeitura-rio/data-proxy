@@ -13,9 +13,10 @@ inputs:
 runs:
   using: composite
   steps:
-    - shell: devenv --profile base shell -- nu {0}
+    - name: Wait for test images
+      shell: devenv --profile base shell -- nu --no-config-file {0}
       env:
         POSTGRES_IMAGE: ${{ inputs.postgres-image }}
         KEYCLOAK_IMAGE: ${{ inputs.keycloak-image }}
         PREWARM_TIMEOUT: ${{ inputs.timeout-seconds }}
-      run: nu ($env.DEVENV_ROOT | path join scripts prewarm-images.nu)
+      run: .github/workflows/scripts/wait-images.nu

@@ -9,7 +9,7 @@ BigQuery is the only source adapter today. The source owns the original applicat
 The documentation is a book of linked Markdown files in `docs/`. Read the [latest publication](https://prefeitura-rio.github.io/data-proxy/latest/) or download its [LLM bundle](https://prefeitura-rio.github.io/data-proxy/latest/llms.txt). Each chart release also publishes a version folder, such as `v2.0.0/`. The latest publication can be an older release when you publish that release again.
 
 - [Architecture](docs/architecture/index.md) — components, DuckLake pieces and the serving, sync and console layers.
-- [Sync](docs/sync.md) — `sync.json`, table strategies, partition batches and DuckLake sort keys.
+- [Sync](docs/sync.md) — sync options, table strategies, partition batches and DuckLake sort keys.
 - [Using the API](docs/using.md) — PostgREST profiles, queries and response headers.
 - [Proxy](docs/proxy/index.md) — routing headers and identity-aware caching.
 - [Database Schema](docs/database.md) — PostgreSQL roles, tables, policies and S3 access.

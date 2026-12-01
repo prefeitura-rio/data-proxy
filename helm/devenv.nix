@@ -21,6 +21,8 @@
 
         packages = with pkgs; [
           cocogitto
+          git
+          go-containerregistry
           kubeconform
         ];
 
@@ -44,17 +46,6 @@
         };
 
         enterTest = "nu scripts/helm.nu";
-
-        scripts.ci = {
-          description = "Compute the CI change flags and publish the chart and the images.";
-          package = pkgs.nushell;
-          binary = "nu";
-          exec = ../scripts/ci.nu;
-          packages = with pkgs; [
-            git
-            go-containerregistry
-          ];
-        };
 
         tasks = {
           "chart:lint:helm" = utils.nuTask {

@@ -441,13 +441,6 @@
               }}";
             };
 
-            scripts.migrate = {
-              description = "Run one goose command on the application database.";
-              package = pkgs.nushell;
-              binary = "nu";
-              exec = ../scripts/migrate.nu;
-            };
-
             enterTest = ''
                 set -e
               pnpm --dir console/ui test

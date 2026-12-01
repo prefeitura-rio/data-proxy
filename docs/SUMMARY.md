@@ -41,7 +41,6 @@
   - [Query tab](console/query.md)
 - [Development](dev/index.md)
   - [Tests](dev/tests.md)
-  - [CI and releases](dev/ci.md)
   - [Production deploys](dev/promote.md)
 - [Operations](operations/index.md)
   - [Helm Chart](operations/helm.md)

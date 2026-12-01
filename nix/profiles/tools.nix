@@ -12,6 +12,7 @@ in
       {
         packages = with pkgs; [
           cocogitto
+          nu-lint
           vale
         ];
 
@@ -46,14 +47,20 @@ in
             ];
             exec = "actionlint .github/workflows/*.yaml";
             execIfModified = utils.mkInputs (
-              utils.mkGlobs ".github/workflows" [ "yaml" ] ++ utils.mkGlobs ".github/actions" [ "yaml" ]
+              utils.mkGlobs ".github/workflows" [
+                "yaml"
+                "nu"
+              ]
+              ++ utils.mkGlobs ".github/actions" [ "yaml" ]
             );
           };
           "tools:lint:nu" = utils.nuTask {
             description = "Lint the Nushell scripts.";
-            packages = with pkgs; [ nu-lint ];
             exec = builtins.readFile ../../scripts/nu-lint.nu;
             execIfModified = utils.mkInputs [
+              ".github/workflows/scripts/**/*.nu"
+              ".github/workflows/*.yaml"
+              ".github/actions/**/action.yaml"
               "helm/files/**/*.nu"
               "k3d/manifests/files/**/*.nu"
               "console/notebooks/**/*.nu"
@@ -69,12 +76,6 @@ in
           };
         };
 
-        enterTest = ''
-          nu "$DEVENV_ROOT/scripts/tests/setup.nu"
-          nu "$DEVENV_ROOT/scripts/tests/provider.nu"
-          nu "$DEVENV_ROOT/scripts/tests/integrity.nu"
-          nu "$DEVENV_ROOT/scripts/tests/checks.nu"
-        '';
       };
   };
 }

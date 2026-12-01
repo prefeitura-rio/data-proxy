@@ -16,60 +16,21 @@ outputs:
     value: ${{ steps.cache.outputs.cache-hit }}
   keycloak-cache-key:
     description: The architecture and recipe key for the Keycloak archive.
-    value: keycloak-image-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Containerfile.kc') }}
+    value: ${{ steps.cache.outputs.cache-primary-key }}
 runs:
   using: composite
   steps:
-    - id: cache
+    - name: Restore Cache
+      id: cache
       if: ${{ inputs.keycloak == 'true' }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.cache/data-proxy/keycloak-image.tar
         key: keycloak-image-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Containerfile.kc') }}
-    - id: start
-      shell: bash
+    - name: Start test-image preparation
+      id: start
+      shell: devenv --profile base shell -- nu --no-config-file {0}
       env:
         KEYCLOAK: ${{ inputs.keycloak }}
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-      run: |
-        set -euo pipefail
-        state="$RUNNER_TEMP/data-proxy-prewarm"
-        mkdir -p "$state"
-        rm -f "$state"/*.status "$state"/*.status.tmp "$state"/*.pid
-        cat > "$state/prepare" <<'PREPARE'
-        set -euo pipefail
-        status=$1
-        image=$2
-        context=$(mktemp -d)
-        finish() {
-          local result=$?
-          rm -rf "$context"
-          printf "%s\n" "$result" > "$status.tmp"
-          mv "$status.tmp" "$status"
-          exit "$result"
-        }
-        trap finish EXIT
-        case "$3" in
-          build) podman build --file "$4" --tag "$image" "$context" ;;
-          load) podman load --input "$4" ;;
-          *) exit 2 ;;
-        esac
-        podman image exists "$image"
-        PREPARE
-        tag=$(sha256sum Containerfile.postgres)
-        postgres="localhost/data-proxy-test-pg:${tag:0:12}"
-        echo "postgres-image=$postgres" >> "$GITHUB_OUTPUT"
-        setsid --fork --wait nohup bash "$state/prepare" "$state/postgres.status" "$postgres" build Containerfile.postgres > "$state/postgres.log" 2>&1 &
-        echo "$!" > "$state/postgres.pid"
-        keycloak_image=""
-        if [ "$KEYCLOAK" = "true" ]; then
-          tag=$(sha256sum Containerfile.kc)
-          keycloak_image="localhost/data-proxy-test-kc:${tag:0:12}"
-          if [ "$CACHE_HIT" = "true" ]; then
-            setsid --fork --wait nohup bash "$state/prepare" "$state/keycloak.status" "$keycloak_image" load "$HOME/.cache/data-proxy/keycloak-image.tar" > "$state/keycloak.log" 2>&1 &
-          else
-            setsid --fork --wait nohup bash "$state/prepare" "$state/keycloak.status" "$keycloak_image" build Containerfile.kc > "$state/keycloak.log" 2>&1 &
-          fi
-          echo "$!" > "$state/keycloak.pid"
-        fi
-        echo "keycloak-image=$keycloak_image" >> "$GITHUB_OUTPUT"
+      run: .github/workflows/scripts/prewarm-images.nu

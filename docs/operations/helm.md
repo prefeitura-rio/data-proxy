@@ -92,10 +92,10 @@ These values tune the serving layer. The defaults are in [`helm/values.yaml`](ht
 
 ## Versioning
 
-Images and the chart have separate versions. Each push to `main` that changes an image publishes it with the short commit hash as the tag, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
+Images and the chart have separate versions. Successful image publication on `main` tags all five images with the short commit hash, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
 
 A chart release pins the newest tag of each image in `helm/values.yaml`. A released chart doesn't use `latest` for a repository image.
 
-The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Don't change `helm/Chart.yaml` by hand. See [Chart releases](../dev/ci.md#chart-releases).
+The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Don't change `helm/Chart.yaml` by hand.
 
 ---

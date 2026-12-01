@@ -16,30 +16,13 @@ runs:
     - name: Snapshot successful main state
       id: snapshot
       if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-      shell: python
+      shell: devenv --profile base shell -- nu --no-config-file {0}
       env:
         STATE_DIR: ${{ inputs.state-dir }}
         SNAPSHOT_DIR: .devenv/task-cache/${{ inputs.profile }}
-      run: |
-        import os
-        from pathlib import Path
-        import sqlite3
-
-        state = Path(os.environ['STATE_DIR']).resolve() / 'tasks.db'
-        target = Path(os.environ['SNAPSHOT_DIR']) / 'tasks.db'
-        saved = False
-        if state.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.unlink(missing_ok=True)
-            with sqlite3.connect(state.as_uri() + '?mode=ro', uri=True) as source:
-                if source.execute('PRAGMA quick_check').fetchone() != ('ok',):
-                    raise sqlite3.DatabaseError('Task database failed integrity validation')
-                with sqlite3.connect(target) as destination:
-                    source.backup(destination)
-            saved = True
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            output.write(f'saved={str(saved).lower()}\n')
-    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      run: .github/workflows/scripts/save-task-state.nu
+    - name: Save a cache
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       if: steps.snapshot.outputs.saved == 'true'
       with:
         path: .devenv/task-cache/${{ inputs.profile }}

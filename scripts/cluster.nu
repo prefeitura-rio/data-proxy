@@ -16,7 +16,6 @@ use lib.nu [
     wrap-kubectl
 ]
 use k6.nu *
-use upgrade.nu *
 
 const NETWORK = 'data-proxy'
 const REGISTRY = 'registry'

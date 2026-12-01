@@ -1,6 +1,6 @@
 # Development
 
-This section helps you set up the repository, run the checks and find your way in the code. [Tests](tests.md) says how to run each suite. [CI](ci.md) describes the pipeline and the release. [Production deploys](promote.md) says how a release reaches production. [Terraform provider](../terraform.md#develop) covers the build, the tests and the releases of the provider. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md) explains engineering principles and tradeoffs.
+This section helps you set up the repository, run the checks and find your way in the code. [Tests](tests.md) says how to run each suite. [Production deploys](promote.md) says how a release reaches production. [Terraform provider](../terraform.md#develop) covers the build, the tests and the releases of the provider. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md) explains engineering principles and tradeoffs.
 
 ## Code map
 
@@ -101,7 +101,7 @@ Vale wording findings remain advisory. Invalid configuration and failed tools st
 
 Repository integrity checks preserve migration checksums, template inputs, reserved-name consistency, pinned Nix inputs and SQL quoting/parser safeguards. They no longer impose comment placement, function-size or header-length rules.
 
-Before a release, run the checks that CI can't run, with a valid Google login. `cluster k6 e2e` tests the whole system. `cluster k6 load` tests the latency gates and KEDA. `cluster upgrade --from <previous chart version>` tests the upgrade path.
+Before a release, run the checks that CI can't run, with a valid Google login. `cluster k6 e2e` tests the whole system. `cluster k6 load` tests the latency gates and KEDA.
 
 ## Lua dependencies and types
 

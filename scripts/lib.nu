@@ -347,7 +347,7 @@ export def apply-gcp-secret [
 export def --wrapped wrap-kubectl [kubecfg: path, ...rest: string]: string -> string, nothing -> string {
     let input = $in
     with-env {KUBECONFIG: $kubecfg} {
-        $input | checked 'kubectl' kubectl --context $PROFILE ...$rest
+        $input | checked kubectl kubectl --context $PROFILE ...$rest
     }
 }
 
@@ -358,7 +358,7 @@ export def --wrapped wrap-helmfile [kubecfg: path, --image-tag: string, ...rest:
     | if $image_tag == null { } else { upsert LOCAL_IMAGE_TAG $image_tag }
 
     with-env $helm_env {
-        checked 'helmfile' helmfile --file (git-root | path join k3d helmfile.yaml) ...$rest
+        checked helmfile helmfile --file (git-root | path join k3d helmfile.yaml) ...$rest
     }
 }
 

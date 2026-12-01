@@ -13,6 +13,7 @@ concurrency:
 permissions: {}
 jobs:
   sast:
+    name: Static analysis
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,7 +22,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
-      - name: Run SAST (local action)
+      - name: Run static analysis
         uses: prefeitura-rio/actions/sast@18661908a35562307eae31acc8352d033bc816e4 # master
         with:
           sonar_url: ${{ vars.SONARQUBE_URL }}

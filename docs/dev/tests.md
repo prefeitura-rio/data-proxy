@@ -8,7 +8,7 @@
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
 | `console` | Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
 | `chart` | The Helm chart tests | None |
-| `tools` | Nushell setup regression tests in `scripts/tests/setup.nu` | None |
+| `tools` | Lint, format and repository integrity checks only | None |
 
 ## Run the suites
 
@@ -36,10 +36,6 @@ Every process asks devenv for its port with `ports.<name>.allocate`. A port keep
 `scripts/db.nu` prepares migrations, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 
 Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first PostgreSQL build is slow, and the engine keeps the layers. Test images use content-derived tags, and their tasks check image presence each time. Removing an image therefore triggers a rebuild even when task state remains cached. The image installs the `ducklake` extension while it builds, and an old layer fails the DuckLake tests. Refresh it with `podman build --no-cache`. To add a test container, declare a process with `utils.mkProcess { command = utils.podmanRun { ... }; }`, as `nix/services/postgres.nix` does.
-
-## Setup script tests
-
-`devenv --profile tools test` runs the tools checks and the setup regression tests. The tests cover image selection, independent component versions, registry compatibility, publication gates, CI output files and template cleanup. Temporary Git repositories and command stubs isolate release tests from publication services. The tests make no deployment or publication requests. Integrity fixtures verify that ordinary code passes while migration, template, reserved-name and pinned-input violations fail. Process-contract tests distinguish advisory findings from syntax, configuration and tool failures.
 
 ## Sync tests
 
@@ -72,16 +68,6 @@ The proxy unit specs run with `nu scripts/lux.nu test`. The Hurl files in `proxy
 ## End-to-end and load tests
 
 The k6 suites need the k3d cluster, so CI doesn't run them. Run `cluster k6 e2e` before you merge a change to a permission, a role, an access policy or a view. The headers of `k6/e2e.js` and `k6/load.js` describe the scenarios, the log events, the traffic and the gates.
-
-### Disposable upgrade verification
-
-`nu scripts/cluster.nu upgrade --from 2.20.0` removes the existing local release and PostgreSQL PVCs. Use a disposable cluster only. Never use this command as a live migration procedure.
-
-The runner removes local image overrides from the baseline values and verifies the published image settings and migration state. It discovers the CNPG primary rather than assuming a pod name.
-
-Before applying the new chart, it drains baseline workflows, pauses KEDA and stops sync and recovery pods. It applies the new chart with workers held at zero, compares preservation, then resumes workers and runs the selected E2E scenarios.
-
-Preservation checks compare logical configuration, representative grants, configuration history, legacy access history and sentinels in both PostgreSQL databases. These sentinels verify stored database rows, not complete Parquet preservation. Use a restored-data rehearsal and the complete E2E suite for catalog and Parquet validation.
 
 | Command | Work |
 | --- | --- |

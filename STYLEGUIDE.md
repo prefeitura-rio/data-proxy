@@ -196,4 +196,4 @@ Keep commits cohesive and explain intent, consequences and migration needs. Revi
 
 Use the configured Conventional Commit conventions because release automation consumes that metadata. Let the release tools own generated versions and changelogs.
 
-Follow the [repository workflow](https://github.com/prefeitura-rio/data-proxy/blob/main/AGENTS.md#workflow) for review and authorization. The [release guide](docs/dev/ci.md) owns tag formats, component scope and publication procedures.
+Follow the [repository workflow](https://github.com/prefeitura-rio/data-proxy/blob/main/AGENTS.md#workflow) for review and authorization.

@@ -28,9 +28,11 @@ Start `promote.yaml` by hand with the input `version`, such as `2.11.0`. The job
 
 | Command | Work |
 | --- | --- |
-| `ci plan promotion` | Writes the version to promote, the version of production and whether they differ. |
-| `ci promote chart <version>` | Moves the tag `prod` to a released version. `--if-latest` skips an old version. |
+| `plan-promotion.nu` | Writes the version to promote, the version of production and whether they differ. |
+| `promote-chart.nu` | Moves the tag `prod` to a released version. `VERSION` selects the chart. `LATEST_ONLY=true` skips an old version. |
+
+Run these scripts from `.github/workflows/scripts/` through `devenv --profile ci shell -- <script>`.
 
 ## Settings
 
-The reviewers are in the GitHub settings of the repository, under Environments and `production`. The infra repository has the production HelmRelease. It reads the tag with an `OCIRepository` whose `ref.tag` is `prod`. [CI and releases](./ci.md) describes the chart release that comes before a promotion.
+The reviewers are in the GitHub settings of the repository, under Environments and `production`. The infra repository has the production HelmRelease. It reads the tag with an `OCIRepository` whose `ref.tag` is `prod`.

@@ -6,6 +6,7 @@
 {
   imports = [
     ./profiles/default.nix
+    ./profiles/ci.nix
     ./profiles/python.nix
     ./profiles/tools.nix
   ];
@@ -38,8 +39,13 @@
         (lib.getBin curl)
         (lib.getBin goose)
         (lib.getBin minijinja)
+        coreutils
+        git
         nushell
+        podman
+        (lib.getBin util-linux)
         postgresql_18.out
+        sqlite
       ];
     };
 }

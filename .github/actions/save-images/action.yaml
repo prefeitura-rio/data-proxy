@@ -13,16 +13,26 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: ${{ inputs.keycloak-cache-hit != 'true' }}
-      shell: bash
+    - name: Export Keycloak image
+      if: ${{ inputs.keycloak-cache-hit != 'true' }}
+      shell: devenv --profile base shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
       env:
         KEYCLOAK_IMAGE: ${{ inputs.keycloak-image }}
       run: |
-        set -euo pipefail
-        podman image exists "$KEYCLOAK_IMAGE"
-        mkdir -p ~/.cache/data-proxy
-        podman save --format oci-archive --output ~/.cache/data-proxy/keycloak-image.tar "$KEYCLOAK_IMAGE"
-    - if: ${{ inputs.keycloak-cache-hit != 'true' }}
+        use lib.nu [checked fail]
+
+        try {
+            let image = $env.KEYCLOAK_IMAGE
+
+            checked 'Verify Keycloak image' podman image exists $image | ignore
+
+            mkdir ($env.HOME | path join .cache data-proxy)
+            (
+                checked 'Export Keycloak image' podman save --format oci-archive --output ($env.HOME | path join .cache data-proxy keycloak-image.tar) $image
+            ) | ignore
+        } catch {|err| fail $'Export the verified Keycloak image for caching: ($err.msg)' }
+    - name: Save a cache
+      if: ${{ inputs.keycloak-cache-hit != 'true' }}
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.cache/data-proxy/keycloak-image.tar
