@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v2.20.2 - 2026-12-01
+
+### Fixes
+
+- **sync**: run the DuckLake maintenance also when the commit publishes nothing or fails [DEV-811] (#63) (10e9d3b)
+
+
+- - -
+
 ## helm-v2.20.1 - 2026-11-26
 
 ### Fixes
