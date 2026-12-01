@@ -1,8 +1,8 @@
 # Terraform provider
 
-The `data_proxy` Terraform provider manages the configuration of Data Proxy as code. It manages the projects, the schemas, the tables, the row policies and the access policies through the PostgREST API. The provider is a Go module in `terraform/`, and it uses the Terraform Plugin Framework.
+The `data_proxy` Terraform provider manages the configuration of Data Proxy as code. It manages the projects, the schemas, the tables, the row policies and the access policies through the PostgREST API. The provider is a Go module in `provider/`, and it uses the Terraform Plugin Framework.
 
-The provider has four resources and nine data sources. [Resources](#resources) and [Data sources](#data-sources) describe them, and [Develop](#develop) says how to build and test it, and [Releases](#releases) says how it ships. The provider gets an access token from the identity provider with the OAuth 2.0 client credentials grant. It fetches a new token 30 seconds before the old one expires, so a long run keeps working with tokens that last 5 minutes.
+The provider has four resources and eight data sources. [Resources](#resources) and [Data sources](#data-sources) describe them, and [Develop](#develop) says how to build and test it, and [Releases](#releases) says how it ships. The provider gets an access token from the identity provider with the OAuth 2.0 client credentials grant. It fetches a new token 30 seconds before the old one expires, so a long run keeps working with tokens that last 5 minutes.
 
 ## Configuration
 
@@ -87,9 +87,9 @@ Import with the physical name. An imported schema has deletion protection.
 
 ### Names
 
-The console and the provider check a new name before they send a request. The database doesn't check these rules, so an old name stays valid.
+The console and provider validate new names before sending requests. The database also constrains project names and reserves `config`. Do not assume every client restriction has a matching database constraint.
 
-- A project name can't be `access`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` or `v1`. A web address or a PostgreSQL schema of the system uses these names.
+- A project name cannot be `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` or `v1`. A web address or a PostgreSQL schema of the system uses these names.
 - A schema short name has no two underscores in a row.
 - `<project>__<short_name>` has at most 56 bytes. The project `default` counts with its name, so a short name in `default` has at most 47 bytes.
 
@@ -201,7 +201,7 @@ Wait for a schema in a later step of a pipeline:
 ```hcl
 data "data_proxy_schema_health" "orders" {
   provider = data-proxy
-  name     = "orders"
+  name     = "default__orders"
 }
 
 output "ready" {
@@ -270,7 +270,7 @@ export DATA_PROXY_TOKEN_URL=http://localhost:18180/realms/dev/protocol/openid-co
 devenv --profile provider shell -- go -C provider test -count=1 -run TestAccPermissionsDataSource ./...
 ```
 
-A new acceptance test uses the helpers in `acceptance_test.go`. Give `testAccPreCheck` to `PreCheck` and `testAccProviderFactories` to `ProtoV6ProviderFactories`. Name each object with `testAccName`, which returns `tfacc` and 10 random letters and digits. Register `testAccCleanup` for each object, so a failed step leaves no row behind. Register a parent before its children, because the cleanups run in reverse order.
+A new acceptance test uses the helpers in `provider_test.go`. Give `testAccPreCheck` to `PreCheck` and `testAccProviderFactories` to `ProtoV6ProviderFactories`. Name each object with `testAccName`, which returns `tfacc` and 10 random letters and digits. Register `testAccCleanup` for each object, so a failed step leaves no row behind. Register a parent before its children, because the cleanups run in reverse order.
 
 The client `terraform` has the `schemas` claim `*`, so a test can add projects and schemas. The stack runs no sync worker, so a schema never gets provisioned. Set `timeouts { create = "0s" }` on a schema to skip the wait. The schema `test` is provisioned at start, so use it for an access policy.
 

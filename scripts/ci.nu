@@ -8,7 +8,7 @@ use lib/release.nu [chart-files images-changed]
 
 # Return the comparison revision for a main-branch release or another CI run.
 def comparison-base []: nothing -> string {
-    let release = if ($env.GITHUB_REF? == refs/heads/main) { previous-helm-tag } else { null }
+    let release = if $env.GITHUB_REF? == refs/heads/main { previous-helm-tag } else { null }
 
     if $release != null {
         git rev-list -n 1 $release | str trim

@@ -5,7 +5,7 @@ Data Proxy exposes synced tables through [PostgREST](https://docs.postgrest.org/
 ```bash
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
-  "${BASE_URL}/my_project/my_schema/participants?select=region_id,name&limit=20"
+  "${BASE_URL}/myproject/my_schema/participants?select=region_id,name&limit=20"
 ```
 
 ## Request routing
@@ -49,7 +49,7 @@ Each schema has a read-only RPC named `hll`. It estimates the number of distinct
 ```bash
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
-  --get "${BASE_URL}/my_project/my_schema/rpc/hll" \
+  --get "${BASE_URL}/myproject/my_schema/rpc/hll" \
   --data-urlencode "table=participants" \
   --data-urlencode "column=cpf" \
   --data-urlencode "group_by=city"
@@ -66,7 +66,7 @@ Each schema has a read-only RPC named `changes`. It takes the table in the argum
 ```bash
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
-  --get "${BASE_URL}/my_project/my_schema/rpc/changes" \
+  --get "${BASE_URL}/myproject/my_schema/rpc/changes" \
   --data-urlencode "table=participants" \
   --data-urlencode "start=12" \
   --data-urlencode "end=15" \
@@ -81,7 +81,7 @@ Use the schema RPC `snapshot` to get the current cursor before or after reading 
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
   --request POST \
-  "${BASE_URL}/my_project/my_schema/rpc/snapshot"
+  "${BASE_URL}/myproject/my_schema/rpc/snapshot"
 ```
 
 Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with `snapshot`.
@@ -181,7 +181,7 @@ Send `X-DuckLake-Snapshot` to read DuckLake as of one snapshot. A pinned request
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
   --header "X-DuckLake-Snapshot: 42" \
-  "${BASE_URL}/my_project/my_schema/my_table?limit=20"
+  "${BASE_URL}/myproject/my_schema/my_table?limit=20"
 ```
 
 An unknown or expired snapshot returns `404`, and a value that's not a whole number returns `400`. The default retention keeps at most five snapshots per schema catalog, with a seven-day age limit. A table that has no published data and no fallback also returns `404`.

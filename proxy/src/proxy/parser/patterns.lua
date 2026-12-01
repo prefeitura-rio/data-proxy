@@ -7,7 +7,7 @@
 
 local constants = require("proxy.constants")
 local lpeg = require("lpeg")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 local P, R, S, V = lpeg.P, lpeg.R, lpeg.S, lpeg.V
 local C, Cc, Cs, Ct = lpeg.C, lpeg.Cc, lpeg.Cs, lpeg.Ct
@@ -25,7 +25,14 @@ local patterns = {}
 ---@param words string[]
 ---@return lpeg.Pattern
 local function match_words(words)
-	return tablex.reduce(function(acc, word) return acc + P(word) end, words, P(false))
+	return tablex.reduce(
+		---@param acc lpeg.Pattern
+		---@param word string
+		---@return lpeg.Pattern
+		function(acc, word) return acc + P(word) end,
+		words,
+		P(false)
+	)
 end
 
 --- Make a comparison node. LPeg calls this function with the captures of a comparison.
@@ -220,7 +227,7 @@ patterns.whole_column_name = patterns.column_name * -1
 --- ```
 ---@type lpeg.Pattern
 patterns.filter_grammar = P({
-	"root",
+	[1] = "root",
 	root = (V("group") + make_comparison_rule(patterns.top_scalar)) * -1,
 	group = (patterns.negation * C(P("and") + "or") * "(" * Ct(V("item") * (P(",") * V("item")) ^ 0) * ")")
 		/ make_group_node,

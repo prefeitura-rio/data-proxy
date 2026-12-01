@@ -19,3 +19,17 @@ nu_parse_error = "off"
 check_complete_exit_code = "error"
 fragile_last_exit_code = "error"
 dangerous_file_operations = "error"
+
+# Preserve established command interfaces and intentional output/side-effect boundaries.
+max_positional_params = "off"
+positional_to_pipeline = "off"
+redundant_ignore = "off"
+print_and_return_data = "off"
+dont_mix_different_effects = "off"
+# complete is intentional where callers must inspect the final exit status.
+streaming_hidden_by_complete = "off"
+# Literal substring checks must not become regular-expression matches.
+contains_to_regex_op = "off"
+# Generic failure helpers cannot provide a useful help text or URL for every caller.
+add_help_to_error = "off"
+add_url_to_error = "off"

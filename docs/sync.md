@@ -79,9 +79,9 @@ Changing a table transform triggers a full table rewrite before the writer publi
 
 ## Schema evolution
 
-Before publication, the writer compares each incoming Parquet schema with the existing DuckLake table. It adds new nullable columns and applies only lossless type promotions.
+Before publication, the writer compares the incoming Parquet schema with the existing DuckLake table. The source schema is authoritative. The writer adds new columns, drops removed columns and sends type changes directly to DuckDB. DuckDB rejects a change when its cast is invalid.
 
-It rejects removed columns, renames and incompatible type changes before changing the table. Inserts use column names, not column positions. Existing Parquet files aren't rewritten for these schema changes.
+A rename appears as removal of the old column and addition of a new column. The writer does not enforce a lossless-promotion policy. Review source schema changes before a sync, especially removals and type changes. Inserts use column names rather than column positions.
 
 ## Catalog lifecycle
 

@@ -25,7 +25,7 @@ In Keycloak, do these steps:
 | Several values | Off |
 | Add to access token | On |
 
-Add a second mapper for the `schemas` claim (a user attribute with several values) and a third for `preferred_username`. Another identity provider needs the same three claims.
+Add a second mapper for the `schemas` claim (a user attribute with several values) and a third for `preferred_username`. With another provider, use role and scope claims plus the identity claim that the schema configures.
 
 A user who needs two roles takes a role that inherits both in `rbac.toml`, because a token has one.
 
@@ -77,7 +77,7 @@ The check validates the issuer, audience, role, access claims and username again
 
 ## Use another identity provider
 
-The gateway, PostgREST and the proxy need the same three claims from any provider that issues JWTs and publishes a JWKS. Set these values, and then give each client the claims:
+Use a provider that issues JWTs and publishes a JWKS. Configure role and scope claims, plus the identity claim that the schema selects. Set these values, and then give each client the claims:
 
 | Value | What it sets |
 | --- | --- |
@@ -90,9 +90,11 @@ The gateway, PostgREST and the proxy need the same three claims from any provide
 | `role` | One role of `rbac.toml`, as text. | Keycloak: a mapper that sets a fixed claim on a service client, or a *User Client Role* mapper for users. Auth0: an Action that sets a custom claim. `Entra ID`: an app role, with a claims mapping policy that renames it. |
 | `schemas` | A list of schemas as `project.schema`, or one as text. | A user attribute with several values, or a fixed list on a service client. An empty list reads nothing. The entry `*` stands for every schema and every row. Give it only to a debugging account. The element `project.schema:*` names one schema and reads every row of it. A name without a dot reaches no schema. |
 | `projects` | Optional. A list of project names, or one name as text. | The same ways as `schemas`. The name `sales` gives every schema of the project, and `sales:*` also every row of them. The name `*` stands for every project and every row, so give it only to a debugging account. |
-| `preferred_username` | The subject of the access policy. | The default claim of most providers. If yours doesn't set it, the access policy subject must be the `sub` value. |
+| `preferred_username` | The subject of the access policy. | The usual identity claim. To use `sub` instead, set the schema configuration `claim` to `sub` and match policy subjects to that value. |
 
-The token must also carry the audience that the gateway expects. Get a token with `nu scripts/token.nu --issuer <issuer> --client-id <client> --client-secret <secret>`, and decode its payload. Check that `role`, `schemas` and `preferred_username` are there, and that `aud` and `iss` match your values. Then call `/<project>/<schema>/<table>?limit=1`. A token with an unknown role gets 400 or 403, and a token without a role reads nothing.
+The schema configuration selects the identity claim. No automatic fallback changes a schema from `preferred_username` to `sub`. See [Required JWT claims](claims.md).
+
+The token must also carry the audience that the gateway expects. Get a token with `nu scripts/token.nu --issuer <issuer> --client-id <client> --client-secret <secret>`, and decode its payload. Check `role`, the scope claims and the identity claim that the schema configures. Check that `aud` and `iss` match your values. Then call `/<project>/<schema>/<table>?limit=1`. A token with an unknown role gets 400 or 403, and a token without a role reads nothing.
 
 A claim that names a role that isn't in `rbac.toml` never gains rights. PostgREST can switch only to the roles that the serving login is a member of. `verify-rbac` makes sure that this list is the list of the file.
 

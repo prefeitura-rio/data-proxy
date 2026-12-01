@@ -1,7 +1,7 @@
 -- A schema: a name, the fields of the data, and the checker that validates and converts a value.
 
 local class = require("pl.class") --[[@as pl.ClassModule]]
-local types = require("tableshape").types
+local types = (require("tableshape") --[[@as tableshape]]).types
 
 --- A schema: a name, the fields of the data, and the checker for it.
 ---@class Schema<T>

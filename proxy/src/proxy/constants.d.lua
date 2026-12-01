@@ -39,6 +39,7 @@
 ---@field unavailable_body string Body of the 502 answer. The proxy sends it if no PostgREST service answers.
 ---@field reload_failed_body string JSON body of the answer if the reload fails.
 ---@field unavailable_status integer
+---@field invalid_headers_body string The response for ambiguous repeated headers.
 ---@field overloaded_body string Body of the 503 answer. The proxy sends it if too many requests wait for PostgREST.
 ---@field forbidden_body string Body of the 403 answer, for a request that asks for an internal profile.
 ---@field unknown_schema_body string Body of the 404 answer, for a path that names no known project and schema.
@@ -117,7 +118,7 @@
 ---@field max_limit_digits integer Most digits of a limit or an offset that the parser pushes.
 ---@field order_modifiers table<string, table> The fields that each word after a column in an order item sets.
 ---@field scalar_operators string[] Operators that take one scalar value, longest name first.
----@field aggregate_functions string[] The aggregate functions that the parser pushes to DuckDB.
+---@field aggregate_functions AggregateFunction[] The aggregate functions that the parser pushes to DuckDB.
 ---@field is_keywords string[]
 ---@field query_parameter_separator string
 ---@field list_separator string Separates the items of a list in a value, for example in select and order.

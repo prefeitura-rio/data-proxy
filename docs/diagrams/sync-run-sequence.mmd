@@ -14,13 +14,13 @@ sequenceDiagram
   run->>pg: read configuration
   run->>src: plan changed tables
   run->>wk: enqueue dump tasks
+  run->>pg: record scope
   par dump tasks
     wk->>src: extract rows
   and
     wk->>s3: write scratch Parquet
   end
-  wk-->>run: results
-  run->>pg: record scope
+  wk-->>run: wait for dump results
   run->>pg: seed views, functions
   run->>wk: enqueue publish tasks
   rect rgba(128, 128, 128, 0.15)

@@ -11,7 +11,8 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 | Schema | Kind | Contains |
 | --- | --- | --- |
 | `rbac` | Shared rule | The functions `load()`, `can()` and `mine()` and the table `roles`, which the migrations create and the `configure-db` job fills from `rbac.toml`. Every other schema calls it. PostgREST doesn't serve it. |
-| `console` | API, served | The views, the functions, and the three configuration tables that the web app uses. |
+| `config` | API, served | The configuration tables `projects`, `schemas`, `tables` and private `rls`, the append-only `audit`, `catalog`, and the `config` and `rules` RPCs. |
+| `console` | API, served | Sync views and the `sync`, `schedule`, `permissions` and `files` RPCs. |
 | `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, `sees()` (which workflows a token sees), and the maintenance procedures. |
 | `dbos` | Private, owned by DBOS | The workflow tables. |
 | `access` | API, served | The table `policy`, which stores the grants of every project, and the table `log`, which records each change. A scope of one `ltree` column says what a grant covers. |

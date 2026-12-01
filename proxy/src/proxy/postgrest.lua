@@ -2,10 +2,10 @@
 
 local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
-local http = require("resty.http")
+local http = require("resty.http") --[[@as HttpModule]]
 local log = require("proxy.log")
 local stringx = require("pl.stringx") --[[@as pl.stringx]]
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 local utils = require("proxy.utils")
 
 --- Functions that send requests to PostgREST.
@@ -45,10 +45,12 @@ local function send(context, target)
 
 	if not http_response then return nil, request_error end
 
+	local headers = postgrest.forwarded_headers(http_response.headers)
+	if not headers then return nil, "PostgREST returned repeated singleton headers" end
 	return {
 		status = http_response.status,
 		body = http_response.body or "",
-		headers = postgrest.forwarded_headers(http_response.headers),
+		headers = headers,
 	}
 end
 
@@ -59,9 +61,28 @@ end
 --- postgrest.forwarded_headers({ ["X-Source"] = "ducklake", ["Set-Cookie"] = "a=1" })
 --- --> { ["X-Source"] = "ducklake" }
 --- ```
----@param headers HeaderMap Headers of the PostgREST response.
----@return HeaderMap headers
-function postgrest.forwarded_headers(headers) return utils.pick(headers, constants.headers.response) end
+---@param headers RawHeaderMap Headers of the PostgREST response.
+---@return HeaderMap|nil headers nil if a singleton header is ambiguous.
+function postgrest.forwarded_headers(headers)
+	---@type HeaderMap
+	local forwarded = {}
+	for _, name in ipairs(constants.headers.response) do
+		local value = headers[name]
+
+		if type(value) == "string" then
+			forwarded[name] = value
+		elseif value then
+			if #value == 1 then
+				forwarded[name] = value[1]
+			elseif name == "WWW-Authenticate" and #value > 1 then
+				forwarded[name] = table.concat(value, ", ")
+			else
+				return nil
+			end
+		end
+	end
+	return forwarded
+end
 
 --- Decide if the last attempt must be tried again.
 --- The answer is yes only for a read that failed, or that returned a status in constants.http.retry_statuses
@@ -72,8 +93,8 @@ function postgrest.forwarded_headers(headers) return utils.pick(headers, constan
 --- postgrest.should_retry({ method = "GET" }, { status = 200 })   --> false
 --- postgrest.should_retry({ method = "POST" }, { status = 503 })  --> false
 --- ```
----@param context RequestContext
----@param response Response|nil The result of the last attempt. nil if the attempt failed.
+---@param context {method: string}
+---@param response {status: integer}|nil The result of the last attempt. nil if the attempt failed.
 ---@return boolean retry
 function postgrest.should_retry(context, response)
 	if not constants.http.read_methods[context.method] then return false end
@@ -94,6 +115,7 @@ local function ask_aggregate(context, sender)
 	aggregate.uri, aggregate.args = context.aggregate_path, context.aggregate_args
 
 	local response = sender(aggregate, context.postgrest)
+
 	if response and constants.http.answer_statuses[response.status] then
 		if stringx.strip(response.body) ~= constants.aggregate.empty_body then return response end
 		log.write(ngx.INFO, "aggregate-declined", context)

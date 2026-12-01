@@ -9,7 +9,7 @@ def main []: nothing -> nothing {
         | complete
         | check-result $'Nu parser for ($file)'
         | lines
-        | each { from json }
+        | each {|line| try { $line | from json --strict } catch {|err| fail $'Cannot parse Nu diagnostics for ($file): ($err.msg)' } }
         | where type == diagnostic and severity == Error
 
         if ($diagnostics | is-not-empty) {
@@ -20,7 +20,7 @@ def main []: nothing -> nothing {
 
     let findings = nu-lint --format compact --config .nu-lint.toml ...$roots
     | complete
-    | check-result 'nu-lint'
+    | check-result nu-lint
     | lines
     | where $it =~ '^\S+:\d+:\d+: '
 

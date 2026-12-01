@@ -1,5 +1,12 @@
-use ../lib.nu [checked fail]
-use ../lib/release.nu [parse-sha256sums provider-checksum provider-releases provider-version registry-documents release-notes]
+use ../lib.nu [make-dirs read-text write-text checked fail]
+use ../lib/release.nu [
+    parse-sha256sums
+    provider-checksum
+    provider-releases
+    provider-version
+    registry-documents
+    release-notes
+]
 use common.nu [required-env]
 
 # Run GitHub CLI and return its output or stop with its error.
@@ -9,8 +16,17 @@ def --wrapped gh-output [...arguments: string]: nothing -> string {
 
 # Read every published provider release without a page or release-count limit.
 def published-providers []: nothing -> table {
-    gh-output api --paginate --slurp $'repos/(required-env GITHUB_REPOSITORY)/releases'
-    | from json
+    let releases = (gh-output
+        api
+        --paginate
+        --slurp
+        $'repos/(required-env GITHUB_REPOSITORY)/releases'
+    )
+    try {
+        $releases | from json
+    } catch {|err|
+        fail $'Cannot parse GitHub release metadata: ($err.msg)'
+    }
     | flatten
     | provider-releases
 }
@@ -26,7 +42,11 @@ export def 'main validate terraform' [tag: string]: nothing -> nothing {
     let tagged = git rev-parse $'($tag)^{commit}' | str trim
     if $ancestor.exit_code != 0 or $head != $tagged { fail 'The provider tag must select the checked commit on main history' }
 
-    for name in [TERRAFORM_REGISTRY_HOST TERRAFORM_REGISTRY_NAMESPACE TERRAFORM_REGISTRY_BUCKET] {
+    for name in [
+        TERRAFORM_REGISTRY_HOST
+        TERRAFORM_REGISTRY_NAMESPACE
+        TERRAFORM_REGISTRY_BUCKET
+    ] {
         required-env $name | ignore
     }
     let versions = published-providers | get version
@@ -39,8 +59,8 @@ export def 'main validate terraform' [tag: string]: nothing -> nothing {
 @example "Prepare provider signing and notes" { nu --no-config-file scripts/ci.nu prepare terraform v0.3.0 }
 export def 'main prepare terraform' [tag: string]: nothing -> nothing {
     let home = $env.RUNNER_TEMP | path join data-proxy-provider-gnupg
-    mkdir $home
-    chmod 700 $home
+    make-dirs $home
+    checked 'Signing keyring permissions' chmod 700 $home | ignore
     $env.GNUPGHOME = $home
     required-env GPG_PRIVATE_KEY | checked 'Import provider signing key' gpg --batch --quiet --import | ignore
     let fingerprint = checked 'Read signing key fingerprint' gpg --batch --with-colons --list-secret-keys
@@ -49,12 +69,12 @@ export def 'main prepare terraform' [tag: string]: nothing -> nothing {
     | first
     | get fingerprint
 
-    mkdir packaged
-    open --raw provider/CHANGELOG.md | release-notes $tag | save --force packaged/provider-notes.md
+    make-dirs packaged
+    read-text provider/CHANGELOG.md | release-notes $tag | write-text packaged/provider-notes.md --force
     [$'GNUPGHOME=($home)' $'GPG_FINGERPRINT=($fingerprint)']
     | str join (char nl)
     | $in + (char nl)
-    | save --append $env.GITHUB_ENV
+    | write-text $env.GITHUB_ENV --append
 }
 
 # Generate the provider registry from all published releases and upload its public documents.
@@ -78,9 +98,9 @@ export def 'main publish terraform' []: nothing -> nothing {
     let output = $env.PWD | path join packaged registry
     for document in $documents {
         let file = $output | path join $document.path
-        mkdir ($file | path dirname)
-        $document.body | to json | save --force $file
+        make-dirs ($file | path dirname)
+        $document.body | to json | write-text $file --force
     }
-    let sources = ['.well-known' v1] | each {|name| $output | path join $name }
+    let sources = [.well-known v1] | each {|name| $output | path join $name }
     checked 'Publish static provider registry' gcloud storage cp --recursive --content-type=application/json --cache-control=public,max-age=60 ...$sources $'gs://(required-env TERRAFORM_REGISTRY_BUCKET)/' | print
 }

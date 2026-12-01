@@ -6,17 +6,13 @@ sequenceDiagram
   participant cat as ducklake database
   participant app as Application database
   participant sb as Standby
-  rect rgba(128, 128, 128, 0.15)
-    Note over wk,sb: Commit the snapshot
-    wk->>dd: attach the catalog
-    dd->>cat: read the metadata
-    wk->>dd: create tables, set partitions and sort
+  wk->>dd: attach the catalog
+  dd->>cat: read the metadata
+  loop each changed table
+    wk->>dd: create or evolve the table, set partitions and sort
     dd->>s3: read scratch Parquet
     dd->>s3: write DuckLake data files
-    dd->>cat: commit one snapshot
-  end
-  rect rgba(128, 128, 128, 0.15)
-    Note over wk,sb: Record the state
+    dd->>cat: commit table changes
     wk->>app: write data_proxy.state
   end
   rect rgba(128, 128, 128, 0.15)
@@ -26,6 +22,7 @@ sequenceDiagram
   end
   opt a snapshot was committed
     wk->>dd: run maintenance
-    dd->>cat: expire snapshots
-    dd->>s3: merge files, remove old files
+    dd->>s3: merge and rewrite files
+    dd->>cat: commit maintenance changes, expire snapshots
+    dd->>s3: remove eligible old files
   end

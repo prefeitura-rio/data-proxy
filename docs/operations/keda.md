@@ -13,7 +13,10 @@ triggers:
   - type: postgresql
     metadata:
       connectionFromEnv: DBOS_SYSTEM_DATABASE_URL
-      query: "SELECT ceil(COUNT(*)::decimal / 16) FROM dbos.workflow_status WHERE application_name = 'data-proxy-sync' AND status IN ('PENDING', 'ENQUEUED', 'DELAYED', 'RUNNING');
+      query: >-
+        SELECT ceil(COUNT(*)::decimal / 16) FROM dbos.workflow_status
+        WHERE application_name = 'data-proxy-sync'
+        AND status IN ('PENDING', 'ENQUEUED', 'DELAYED', 'RUNNING');
       targetQueryValue: "1.1"
       activationTargetQueryValue: "5"
 ```
@@ -59,7 +62,7 @@ An out-of-memory error in the commit step points first to the partitioning of th
 
 The DBOS sync workers write the catalogs in the `ducklake` database, through the primary. PostgreSQL replication copies them to every standby.
 
-Publishing remains parallel across schemas because each schema has a separate metadata schema in the catalog database. Publishing remains sequential within one schema because its DBOS queue has global concurrency one.
+Publishing remains parallel across schemas because each schema has a separate metadata schema in the catalog database. The publish queue has partition concurrency one, with the schema name as its partition key. Publication and scheduled maintenance share that partition. Different schema partitions can execute concurrently on the same worker.
 
 ## Disruption budgets
 

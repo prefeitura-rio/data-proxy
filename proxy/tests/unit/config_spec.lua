@@ -7,9 +7,10 @@ local REQUIRED = { PROXY_REDIS_HOST = "cache", PROXY_POSTGREST = "http://127.0.0
 
 --- Give the environment of a case: the two required variables, then the variables of the case.
 --- A variable of the case with the value false is removed.
----@param case table
+---@param case {env?: table<string, string|false>}
 ---@return fun(name: string): string|nil
 local function make_getenv(case)
+	---@type table<string, string>
 	local variables = {}
 	for name, value in pairs(REQUIRED) do
 		variables[name] = value

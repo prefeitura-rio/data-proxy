@@ -1,6 +1,14 @@
 local assert = require("luassert")
 local cjson = require("cjson.safe")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
+
+---@class SpecCase<T>
+---@field name string
+---@field expected T|nil
+---@field not_expected T|nil
+---@field value T|nil
+---@field valid boolean|nil
+---@field reason string|nil
 
 --- The helpers that the specs share.
 ---@class SpecHelpers
@@ -22,7 +30,7 @@ function helpers.encode_url(text) return (text:gsub("_", "%%5F"):gsub("-", "%%2D
 --- utils.decode_base64url calls ngx.decode_base64. The decode keeps the text, so a payload round
 --- trips, and gives nil for a "!", so a spec can test that path.
 local function install_ngx_stubs()
-	_G.ngx = _G.ngx or {}
+	ngx = ngx or {}
 	---@type table<string, any>
 	local stubs = {
 		null = {},
@@ -43,24 +51,36 @@ local function install_ngx_stubs()
 
 	tablex.foreach(LOG_LEVELS, function(level, name) stubs[name] = level end)
 
-	tablex.foreach(stubs, function(stub, name)
-		if ngx[name] == nil then ngx[name] = stub end
-	end)
+	for name, stub in pairs(stubs) do
+		if rawget(ngx, name) == nil then rawset(ngx, name, stub) end
+	end
 end
 
 --- The comparison of one case, by the field that the case uses to select it.
 local comparisons = {
 	--- The value equals expected. The value NULL means that the call gives nil.
+	---@generic T
+	---@param case SpecCase<T>
+	---@param call fun(case: SpecCase<T>): T, string?
 	expected = function(case, call)
 		local expected = case.expected
 		if expected == helpers.NULL or expected == cjson.null or expected == ngx.null then expected = nil end
 		assert.same(expected, call(case))
 	end,
 	--- The value does not equal not_expected.
+	---@generic T
+	---@param case SpecCase<T>
+	---@param call fun(case: SpecCase<T>): T, string?
 	not_expected = function(case, call) assert.is_not.same(case.not_expected, call(case)) end,
 	--- The value equals case.value, the input of the call.
+	---@generic T
+	---@param case SpecCase<T>
+	---@param call fun(case: SpecCase<T>): T, string?
 	valid = function(case, call) assert.same(case.value, call(case)) end,
 	--- The call gives nil and a reason that matches the pattern.
+	---@generic T
+	---@param case {reason: string}
+	---@param call fun(case: {reason: string}): nil, string
 	reason = function(case, call)
 		local value, reason = call(case)
 		assert.is_nil(value)
@@ -75,7 +95,7 @@ local shapes = { "reason", "valid", "not_expected" }
 ---@param case table
 ---@return function
 local function select_comparison(case)
-	assert.is_true(
+	assert(
 		case.expected ~= nil or case.reason ~= nil or case.valid == true or case.not_expected ~= nil,
 		"case needs expected, valid, not_expected, or reason: " .. case.name
 	)
@@ -109,12 +129,74 @@ end
 ---@param path string
 ---@return table[]
 function helpers.load_filter_cases(path)
-	local file = assert(io.open(path, "r"))
-	local content = assert(file:read("*a"))
+	local file, failure = io.open(path, "r")
+	if not file then error(failure) end
+	local content = file:read("*a")
+	if type(content) ~= "string" then
+		file:close()
+		error("Cannot read " .. path)
+	end
 	file:close()
 	---@type table[]
 	local cases = assert(cjson.decode(content))
 	return cases
+end
+
+--- A complete context for the request-path specs.
+---@param changes table|nil
+---@return RequestContext
+function helpers.context(changes)
+	---@type RequestContext
+	local context = {
+		method = "GET",
+		uri = "/people",
+		args = "",
+		sub = "anon",
+		schemas = "",
+		projects = "",
+		role = "",
+		profile = "",
+		generation = 0,
+		data_generation = 0,
+		headers = {},
+		postgrest = "http://postgrest",
+		cache_ttl = "60",
+		max_body = 0,
+		body = "",
+		disabled_endpoints = {},
+		started = 0,
+	}
+	tablex.update(context, changes or {})
+	return context
+end
+
+--- A complete HTTP answer for sender fixtures.
+---@param changes table|nil
+---@return Response
+function helpers.response(changes)
+	---@type Response
+	local response = { status = 200, body = "", headers = {} }
+	tablex.update(response, changes or {})
+	return response
+end
+
+--- A complete nginx boundary for request and response specs.
+---@param changes table|nil
+---@return NgxRequest
+function helpers.request(changes)
+	---@type NgxRequest
+	local request = {
+		method = "GET",
+		uri = "/people",
+		headers_in = {},
+		headers_out = {},
+		generation = 0,
+		data_generation = 0,
+		postgrest = "http://postgrest",
+		respond = function() end,
+	}
+	tablex.update(request, changes or {})
+	return request
 end
 
 install_ngx_stubs()
@@ -132,6 +214,8 @@ end
 
 package.preload["resty.string"] = function()
 	return {
+		---@param value string
+		---@return string
 		to_hex = function(value)
 			local hex = value:gsub(".", function(char) return string.format("%02x", string.byte(char)) end)
 			return hex

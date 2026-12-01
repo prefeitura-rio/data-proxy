@@ -1,11 +1,9 @@
----@diagnostic disable: missing-fields
 local helpers = require("tests.unit.helpers")
 local log = require("proxy.log")
 
 local check = helpers.check(describe, it)
 
----@type RequestContext
-local context = { method = "GET", uri = "/people", started = 100 }
+local context = helpers.context({ method = "GET", uri = "/people", started = 100 })
 
 check("log.render_fields", function(case) return log.render_fields(case.fields, case.names):join(" ") end, {
 	{

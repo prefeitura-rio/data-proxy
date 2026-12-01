@@ -16,7 +16,7 @@ The proxy sends `columns` and `limit` only when it reads every parameter of the 
 - A request for a single object or another media type of PostgREST.
 - A `HEAD` request.
 
-The table view pushes `order` with the limit only when every order column is a whole number, a date or a true or false value. DuckDB sorts text by bytes, and PostgreSQL sorts it by the collation, so a limit on a text order could return other rows. A timestamp reaches PostgreSQL as text, because PostgreSQL keeps microseconds and DuckDB keeps nanoseconds. The same rule applies to it and to the other columns that reach PostgreSQL as text.
+The table view pushes `order` with the limit only when every order column is a whole number, a date or a true or false value. DuckDB sorts text by bytes, and PostgreSQL sorts it by the collation, so a limit on a text order could return other rows. Timestamp columns also retain PostgreSQL ordering for this optimization, even when their output type is a native timestamp. `TIMESTAMP_NS` remains text to preserve nanoseconds. PostgreSQL keeps only microseconds.
 
 A request that selects all columns of a wide table still reads all of them.
 
@@ -31,7 +31,9 @@ The table view gives each column the type that a native PostgreSQL table gives i
 | `FLOAT`, `DOUBLE`                                   | `double precision` | A number. It was a quoted text before.                    |
 | `DATE`, `BOOLEAN`                                   | `date`, `boolean`  | The same value.                                           |
 | `JSON`, `STRUCT`, `MAP`, `UNION`, list and array    | `jsonb`            | An object or an array. A JSON column is not a quoted text. |
-| `TIMESTAMP` and every other type                    | `text`             | A text.                                                   |
+| `TIMESTAMP`, `TIMESTAMP_MS`, `TIMESTAMP_S` | `timestamp` | A timestamp without a time zone, at microsecond precision or coarser. |
+| `TIMESTAMPTZ`, `TIMESTAMP WITH TIME ZONE` | `timestamptz` | A timestamp with a time zone. |
+| `TIMESTAMP_NS` and every other type | `text` | Text, preserving nanoseconds where present. |
 
 A client that read a decimal or a double as a quoted text now reads a number. A client that parsed a JSON column from a string now reads the object, and it can use a JSON path in the query, such as `select=payload->>k` or `select=n:payload->n::int.sum()`.
 

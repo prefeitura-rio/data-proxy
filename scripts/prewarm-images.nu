@@ -1,11 +1,11 @@
-use lib.nu [fail poll ]
+use lib.nu [read-text fail poll]
 
 # Print image preparation logs and stop with a failure.
 def fail-image [folder: path, kind: string, message: string]: nothing -> error {
     let log = $folder | path join $'($kind).log'
 
     if ($log | path exists) {
-        print ((open --raw $log | decode utf-8))
+        print ((read-text $log))
     }
 
     fail $message
@@ -31,7 +31,7 @@ def verify-image [
             )
         }
 
-        let pid = (open --raw $pid_file | decode utf-8) | str trim | into int
+        let pid = (read-text $pid_file) | str trim | into int
         let attempts = [
             1
             (($timeout | into int) / (100ms | into int) | math ceil | into int)
@@ -59,7 +59,7 @@ def verify-image [
         }
     }
 
-    if ((open --raw $status | decode utf-8) | str trim) != '0' {
+    if ((read-text $status) | str trim) != '0' {
         (fail-image
             $folder
             $kind

@@ -1,5 +1,6 @@
 use std/log
 use lib.nu [
+    read-data
     apply-gcp-secret
     build-k6-image
     build-local-images
@@ -35,8 +36,8 @@ def wait-for-topology [kubecfg: path]: nothing -> nothing {
     }
 
     [
-        'data-proxy/data-proxy-pgdog'
-        'data-proxy/data-proxy-postgrest'
+        data-proxy/data-proxy-pgdog
+        data-proxy/data-proxy-postgrest
     ] | wait-for deployment $kubecfg
 }
 
@@ -53,11 +54,11 @@ def test-phase [kubecfg: path, label: string]: nothing -> record<complete: bool,
     {
         complete: (
             $conditions
-            | any {|condition| $condition.type == 'Complete' and $condition.status == 'True' }
+            | any {|condition| $condition.type == Complete and $condition.status == True }
         )
         failed: (
             $conditions
-            | any {|condition| $condition.type == 'Failed' and $condition.status == 'True' }
+            | any {|condition| $condition.type == Failed and $condition.status == True }
         )
     }
 }
@@ -77,7 +78,7 @@ def await-test [kubecfg: path, label: string, attempts: int]: nothing -> record<
 
 # Run one Job from a Helm-managed suspended CronJob and wait for completion.
 def run-cronjob [kubecfg: path, cronjob: string, description: string]: nothing -> nothing {
-    let job = $'($cronjob)-(date now | format date '%Y%m%d%H%M%S')'
+    let job = $'($cronjob)-(date now | format date %Y%m%d%H%M%S)'
 
     log info $'Starting ($description) ($job)...'
     wrap-kubectl $kubecfg -n $NAMESPACE create job $job $'--from=cronjob/($cronjob)'
@@ -120,14 +121,19 @@ def stream-log [kubecfg: path, pod: string]: nothing -> bool {
 }
 
 # Return the TestRun manifest from its file, with a new name, the image of this run, and the settings in its environment.
-def testrun-manifest [yaml_path: path, testrun: string, image_tag: string, settings: record]: nothing -> string {
-    let env_names = open $yaml_path | get spec.runner.env | get name
+def testrun-manifest [
+    yaml_path: path
+    testrun: string
+    image_tag: string
+    settings: record
+]: nothing -> string {
+    let env_names = read-data $yaml_path | get spec.runner.env.name
     let added = $settings
     | columns
     | where $it not-in $env_names
     | each {|name| {name: $name, value: ($settings | get --optional $name | into string)} }
 
-    open $yaml_path
+    read-data $yaml_path
     | update metadata.name $testrun
     | update spec.runner.image $'($IMAGE_REGISTRY)/k6:($image_tag)'
     | update spec.runner.env {|run|
@@ -230,7 +236,11 @@ def parse-share [share: string]: nothing -> record<setting: string, value: float
         fail $'Unknown share: ($parts | first). Use bottleneck or fallback.'
     }
 
-    let value = try { $parts | last | into float } catch { fail $'Invalid share value: ($share)' }
+    let value = try {
+        $parts | last | into float
+    } catch {
+        fail $'Invalid share value: ($share)'
+    }
 
     {setting: $setting, value: $value}
 }
@@ -256,17 +266,15 @@ def run-profile [
         log info $'Applying proxy cache TTL ($cache_ttl)s...'
         wrap-helmfile $kubecfg --image-tag $image_tag sync --selector name=data-proxy --state-values-set $'proxy.cacheTtl=($cache_ttl)'
         [
-            'data-proxy/data-proxy-proxy'
-            'data-proxy/data-proxy-postgrest'
-            'data-proxy/data-proxy-sync'
+            data-proxy/data-proxy-proxy
+            data-proxy/data-proxy-postgrest
+            data-proxy/data-proxy-sync
         ] | wait-for deployment $kubecfg
     }
     run-cronjob $kubecfg manifests-cleanup 'test cleanup Job'
     run-cronjob $kubecfg manifests-sync-trigger 'normal sync Job'
 
-    let run_settings = {
-        K6_PROFILE: $profile
-    } | merge $settings
+    let run_settings = {K6_PROFILE: $profile} | merge $settings
 
     k6-run $kubecfg data-proxy-load k6/load.yaml --set $run_settings
 }
@@ -288,7 +296,7 @@ export def "main k6 load" [
     ...share_values: string
 ]: nothing -> nothing {
     let share_args = [$shares ...$share_values]
-    | where $it != ''
+    | compact --empty
     let share_settings = parse-shares ...$share_args
     let threshold_mode = if $capacity { 'capacity' } else { 'strict' }
     let max_vus_multiplier = if $capacity { 6 } else { 3 }
@@ -317,9 +325,9 @@ export def "main k6 e2e" [
 
     log info 'Waiting for the existing Data Proxy release...'
     [
-        'data-proxy/data-proxy-proxy'
-        'data-proxy/data-proxy-postgrest'
-        'data-proxy/data-proxy-sync'
+        data-proxy/data-proxy-proxy
+        data-proxy/data-proxy-postgrest
+        data-proxy/data-proxy-sync
     ] | wait-for deployment $kubecfg
 
     log info 'Clearing test resources...'

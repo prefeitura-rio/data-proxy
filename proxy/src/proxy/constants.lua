@@ -31,6 +31,7 @@ return {
 		retry_statuses = { [502] = true, [503] = true, [504] = true },
 		default_media_type = "application/json",
 		json_type = "application/json; charset=utf-8",
+		invalid_headers_body = '{"error":"Repeated singleton header"}',
 		unavailable_body = '{"error":"PostgREST unavailable"}',
 		reload_failed_body = '{"error":"Could not reload sync.json"}',
 		unavailable_status = 502,

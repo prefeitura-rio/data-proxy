@@ -9,3 +9,73 @@ X-Source: ducklake
 jsonpath "$.upstream" == "postgrest"
 jsonpath "$.n" == 1
 jsonpath "$.auth" == "Bearer t"
+
+# Repeated list headers remain valid, including the filter and cache path.
+GET http://{{host}}/default/test/people?case=repeated-accept&limit=2
+Accept: application/json
+Accept: text/csv
+
+HTTP 200
+[Asserts]
+jsonpath "$.upstream" == "postgrest"
+
+# Multiple preferences must still prevent unsafe limit pushdown for counts.
+GET http://{{host}}/default/test/echo?limit=2&id=eq.1
+Prefer: count=exact
+Prefer: tx=commit
+
+HTTP 200
+[Asserts]
+jsonpath "$.where.column" == "id"
+jsonpath "$.limit" not exists
+
+# Repeated singleton headers never reach upstream routing or the cache.
+GET http://{{host}}/default/test/people?case=repeated-profile
+Accept-Profile: default__test
+Accept-Profile: console
+
+HTTP 400
+[Asserts]
+jsonpath "$.error" == "Repeated singleton header"
+
+GET http://{{host}}/default/test/people?case=repeated-snapshot
+X-DuckLake-Snapshot: 1
+X-DuckLake-Snapshot: 2
+
+HTTP 400
+[Asserts]
+jsonpath "$.error" == "Repeated singleton header"
+
+# A refused authorization array must not change either user's cached answer.
+GET http://{{host}}/default/test/people?case=repeated-auth-isolation
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s
+
+HTTP 200
+X-Cache: MISS
+[Asserts]
+jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s"
+jsonpath "$.n" == 1
+
+GET http://{{host}}/default/test/people?case=repeated-auth-isolation
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIn0.s
+
+HTTP 400
+
+GET http://{{host}}/default/test/people?case=repeated-auth-isolation
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIn0.s
+
+HTTP 200
+X-Cache: MISS
+[Asserts]
+jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIn0.s"
+jsonpath "$.n" == 2
+
+GET http://{{host}}/default/test/people?case=repeated-auth-isolation
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s
+
+HTTP 200
+X-Cache: HIT
+[Asserts]
+jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s"
+jsonpath "$.n" == 1

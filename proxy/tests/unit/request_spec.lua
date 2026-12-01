@@ -1,11 +1,9 @@
----@diagnostic disable: missing-fields
-
 local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
 local helpers = require("tests.unit.helpers")
 local parser = require("proxy.parser.main")
 local request = require("proxy.request")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 local check = helpers.check(describe, it)
 
@@ -16,6 +14,47 @@ local function bearer(claims)
 	local payload = helpers.encode_url(assert(cjson.encode(claims)))
 	return "Bearer header." .. payload .. ".signature"
 end
+
+check("request.normalize_headers", function(case) return request.normalize_headers(case.value) end, {
+	{
+		name = "keeps one Accept value",
+		value = { Accept = "application/json" },
+		expected = { Accept = "application/json" },
+	},
+	{
+		name = "joins repeated Accept values",
+		value = { Accept = { "application/json", "text/csv" } },
+		expected = { Accept = "application/json, text/csv" },
+	},
+	{
+		name = "joins repeated preferences",
+		value = { Prefer = { "count=exact", "tx=commit" } },
+		expected = { Prefer = "count=exact, tx=commit" },
+	},
+	{
+		name = "accepts a singleton array",
+		value = { Authorization = { "Bearer token" } },
+		expected = { Authorization = "Bearer token" },
+	},
+	{
+		name = "refuses repeated authorization",
+		value = { Authorization = { "Bearer one", "Bearer two" } },
+		expected = helpers.NULL,
+	},
+	{
+		name = "refuses repeated profiles",
+		value = { ["Accept-Profile"] = { "default__test", "console" } },
+		expected = helpers.NULL,
+	},
+	{
+		name = "refuses repeated snapshots",
+		value = { ["X-DuckLake-Snapshot"] = { "1", "2" } },
+		expected = helpers.NULL,
+	},
+	{ name = "refuses repeated ranges", value = { Range = { "0-1", "2-3" } }, expected = helpers.NULL },
+	{ name = "ignores unforwarded headers", value = { Other = { "one", "two" } }, expected = {} },
+	{ name = "reads lowercase header names", value = { accept = "text/csv" }, expected = { Accept = "text/csv" } },
+})
 
 check("request.normalize_accept", function(case) return request.normalize_accept(case.value) end, {
 	{ name = "keeps a plain media type", value = "text/csv", expected = "text/csv" },
@@ -223,10 +262,16 @@ end, {
 ---@param args string
 ---@param headers table<string, string>|nil
 ---@param overrides table|nil
----@return table
+---@return NgxRequest
 local function count_input(args, headers, overrides)
-	local input = { method = "GET", uri = "/people", args = args, headers_in = headers or { Prefer = "count=exact" } }
-	return tablex.update(input, overrides or {})
+	local input = helpers.request({
+		method = "GET",
+		uri = "/people",
+		args = args,
+		headers_in = headers or { Prefer = "count=exact" },
+	})
+	tablex.update(input, overrides or {})
+	return input
 end
 
 check(
@@ -345,7 +390,10 @@ describe("request.count_plan", function()
 	end)
 
 	it("leaves the headers of the original request as they are", function()
-		local context = request.make_context(count_input("limit=20"), { config = { tables = {} }, now = 0 })
+		local context = request.make_context(
+			count_input("limit=20"),
+			{ config = { tables = {}, schemas = {}, disabled_endpoints = {} }, now = 0 }
+		)
 
 		assert.same("count=exact", context.headers.Prefer)
 		assert.same(plan.path, context.count.path)
@@ -361,6 +409,7 @@ describe("request.make_headers", function()
 	end)
 
 	describe("when a read with a filter is the first call", function()
+		---@type string[]
 		local forwarded
 
 		before_each(function()
@@ -464,6 +513,7 @@ check("request.jwt_identity", function(case) return request.jwt_identity(case.he
 })
 
 local cfg = {
+	schemas = {},
 	tables = { people = { cache_ttl = 42 } },
 	disabled_endpoints = { "/private" },
 	revision = 9,
@@ -472,7 +522,7 @@ local cfg = {
 --- Make the context of one request with the config and the fixed clock of the cases.
 ---@param input table
 ---@return RequestContext
-local function make_context(input) return request.make_context(input, { config = cfg, now = 1234.5 }) end
+local function make_context(input) return request.make_context(helpers.request(input), { config = cfg, now = 1234.5 }) end
 
 check("request.make_context", function(case) return make_context(case.input)[case.field] end, {
 	{
@@ -683,13 +733,13 @@ describe("request.cache_identity", function()
 	it("keeps a subject without a scope apart from every other subject", function()
 		local alice = identity_with(function(parts) parts.sub = "alice" end)
 		local bob = identity_with(function(parts) parts.sub = "bob" end)
-		assert.not_same(alice, bob)
+		assert.is_not.same(alice, bob)
 	end)
 
 	it("does not let a subject that is named like a scope read the entries of that scope", function()
 		local scoped = identity_with(function(parts) parts.scope = "9e1c" end)
 		local named = identity_with(function(parts) parts.sub = "9e1c" end)
-		assert.not_same(scoped, named)
+		assert.is_not.same(scoped, named)
 	end)
 
 	check("request.cache_identity changes", function(case)

@@ -37,6 +37,7 @@ function main.init(path, getenv)
 	if store == nil then error("Declare lua_shared_dict proxy_settings") end
 
 	local text, read_error = file.read(path)
+
 	if text ~= nil then
 		local parsed, reason = sync.parse(text)
 		if parsed == nil then error(reason) end
@@ -79,22 +80,26 @@ function main.reload()
 	if config == nil or store == nil then error("main.init was not called") end
 
 	ngx.header["Content-Type"] = "application/json"
+
 	if ngx.req.get_method() ~= "POST" then
 		ngx.header["Allow"] = "POST"
 		ngx.status = ngx.HTTP_NOT_ALLOWED
 		return ngx.print(cjson.encode({ error = "Use POST" }))
 	end
+
 	if config.config_url == nil then
 		ngx.status = ngx.HTTP_CONFLICT
 		return ngx.print(cjson.encode({ error = "PROXY_CONFIG_URL is not set" }))
 	end
 
 	local result, reason = settings.reload(store, config.config_url, settings.fetch)
+
 	if result == nil then
 		log.note(ngx.ERR, "sync-reload-failed", { error = reason })
 		ngx.status = ngx.HTTP_BAD_GATEWAY
 		return ngx.print(constants.http.reload_failed_body)
 	end
+
 	ngx.print(cjson.encode(result))
 end
 

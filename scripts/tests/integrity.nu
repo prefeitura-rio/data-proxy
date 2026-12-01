@@ -14,18 +14,38 @@ def main []: nothing -> nothing {
         {id: parser_suppressed, mutation: parsing, success: false}
         {id: unconfigured_commit, mutation: commit, success: false}
     ] {
-        let folder = mktemp --directory --tmpdir 'data-proxy-integrity.XXXXXXXX'
+        let folder = mktemp --directory --tmpdir data-proxy-integrity.XXXXXXXX
         try {
-            for directory in [migrations/console migrations/ducklake sync/src/sync/templates/postgres sync/src/sync/templates/duckdb sync/tests/templates console/ui/src/lib provider/internal/provider proxy/src/proxy scripts console/notebooks helm/templates helm/files/scripts helm/files/templates/postgres] {
+            for directory in [
+                migrations/console
+                migrations/ducklake
+                sync/src/sync/templates/postgres
+                sync/src/sync/templates/duckdb
+                sync/tests/templates
+                console/ui/src/lib
+                provider/internal/provider
+                proxy/src/proxy
+                scripts
+                console/notebooks
+                helm/templates
+                helm/files/scripts
+                helm/files/templates/postgres
+            ] {
                 mkdir ($folder | path join $directory)
             }
-            for file in [console/ui/src/lib/projects.ts provider/internal/provider/names.go proxy/src/proxy/constants.lua] {
+            for file in [
+                console/ui/src/lib/projects.ts
+                provider/internal/provider/names.go
+                proxy/src/proxy/constants.lua
+            ] {
                 cp ($root | path join $file) ($folder | path join $file)
             }
             cp ($root | path join cog.toml) ($folder | path join cog.toml)
             '{{- define "fixture" -}}value{{- end -}}' | save ($folder | path join helm templates _fixture.tpl)
             let long_body = 1..70 | each { '    PERFORM 1;' } | str join (char nl)
-            ("CREATE FUNCTION fixture() RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n" + $long_body + "\nEND;\n$$;") | save ($folder | path join sync src sync templates postgres cohesive.sql)
+            (
+                "CREATE FUNCTION fixture() RETURNS void LANGUAGE plpgsql AS $$\nBEGIN\n" + $long_body + "\nEND;\n$$;"
+            ) | save ($folder | path join sync src sync templates postgres cohesive.sql)
             let migration = $folder | path join migrations console 00001_fixture.sql
             'SELECT 1;' | save $migration
             let hash = open --raw $migration | hash sha256
@@ -47,24 +67,38 @@ def example [value: int]: nothing -> int {
 SELECT {{ value }};' | save $template
 
             match $case.mutation {
-                migration => { 'SELECT 2;' | save --force $migration }
-                reserved => { 'export const RESERVED_PROJECTS = [];' | save --force ($folder | path join console ui src lib projects.ts) }
-                metadata => { '{#
+                migration => {
+                    'SELECT 2;' | save --force $migration
+                }
+                reserved => {
+                    'export const RESERVED_PROJECTS = [];' | save --force ($folder | path join console ui src lib projects.ts)
+                }
+                metadata => {
+                    '{#
 {broken}
 #}
-SELECT 1;' | save --force $template }
-                input => { '{#
+SELECT 1;' | save --force $template
+                }
+                input => {
+                    '{#
 {"kind":"template","inputs":{}}
 #}
-SELECT {{ missing }};' | save --force $template }
-                nix => { 'import <nixpkgs> {}' | save --force ($folder | path join example.nix) }
-                quoting => { r#'SELECT '"' || replace(name, '"', '""');'# | save --force $template }
-                parsing => { "-- noqa: disable=PRS\nSELECT 1;" | save --force $template }
+SELECT {{ missing }};' | save --force $template
+                }
+                nix => {
+                    'import <nixpkgs> {}' | save --force ($folder | path join example.nix)
+                }
+                quoting => {
+                    r#'SELECT '"' || replace(name, '"', '""');'# | save --force $template
+                }
+                parsing => {
+                    "-- noqa: disable=PRS\nSELECT 1;" | save --force $template
+                }
                 _ => { }
             }
             git -C $folder init --quiet
             git -C $folder config user.name 'Integrity test'
-            git -C $folder config user.email 'integrity@example.org'
+            git -C $folder config user.email integrity@example.org
             git -C $folder config commit.gpgsign false
             git -C $folder config core.hooksPath /dev/null
             git -C $folder add .

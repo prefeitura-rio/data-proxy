@@ -33,7 +33,11 @@ def find-promotion []: nothing -> nothing {
 
     let tags = chart-tags (chart-repository)
     let requested = $env.VERSION?
-    let version = if ($requested | is-empty) { $tags | get tag | newest-version } else { $requested }
+    let version = if ($requested | is-empty) {
+        $tags | get tag | newest-version
+    } else {
+        $requested
+    }
 
     if $version == null or not (valid-chart-version $version) {
         fail $'No chart version to promote: ($version)'
@@ -65,7 +69,7 @@ def move-prod-tag [
         fail $'The chart ($version) is not in ($repository)'
     }
 
-    let newest = ($tags | get tag | newest-version)
+    let newest = $tags | get tag | newest-version
 
     if $if_latest and $newest != $version {
         write-summary $'Skipped: ($version) is not the newest chart. The newest is ($newest).'
@@ -87,7 +91,7 @@ export def 'main plan promotion' []: nothing -> nothing {
 }
 
 # Move the tag prod to a released chart version.
-@example "Promote an approved release" { nu --no-config-file scripts/ci.nu promote chart '2.21.0' --if-latest }
+@example "Promote an approved release" { nu --no-config-file scripts/ci.nu promote chart 2.21.0 --if-latest }
 export def 'main promote chart' [
     version: string # The chart version, such as 2.13.0.
     --if-latest # Do nothing when a newer version exists, so an old approval does not undo a newer one.

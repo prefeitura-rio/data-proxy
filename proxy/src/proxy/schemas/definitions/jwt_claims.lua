@@ -1,6 +1,6 @@
 -- The fields of the jwt_claims schema: the claims that the proxy reads. Other claims are allowed.
 
-local types = require("tableshape").types
+local types = (require("tableshape") --[[@as tableshape]]).types
 
 return {
 	sub = types.string:is_optional(),

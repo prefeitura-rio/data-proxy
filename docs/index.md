@@ -1,6 +1,10 @@
 # Data Proxy
 
-Data Proxy copies tables from a source, such as BigQuery, into PostgreSQL and serves them as a REST API. Each caller reads only the rows that its token and the access policy allow. This wiki explains how it works, how to use it and how to run it. The [Glossary](glossary.md) defines the terms.
+Data Proxy copies source tables into DuckLake Parquet files and serves them through PostgreSQL as a REST API. Each caller reads only the rows that its token and the access policy allow.
+
+PostgreSQL also stores authoritative configuration, access grants, audit history, catalogs and workflow state. A source sync cannot rebuild all this state. See [Backups](operations/backups.md).
+
+This book explains the system, its API and its operation. The [Glossary](glossary.md) defines the terms.
 
 ```mermaid
 {{#include diagrams/system-context.mmd}}

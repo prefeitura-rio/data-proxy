@@ -1,5 +1,6 @@
 use std/log
 use ../lib.nu [
+    write-text
     checked
     fail
     IMAGES
@@ -7,7 +8,7 @@ use ../lib.nu [
 use ../lib/release.nu [latest-tag]
 
 # Read CI configuration from the current environment with GitHub Actions defaults.
-@example "Read a registry override" { with-env {CI_REGISTRY: 'registry.example.org'} { ci-config | get registry } } --result 'registry.example.org'
+@example "Read a registry override" { with-env {CI_REGISTRY: registry.example.org} { ci-config | get registry } } --result registry.example.org
 export def ci-config []: nothing -> record {
     {
         output_file: ($env.CI_OUTPUT_FILE? | default ($env.GITHUB_OUTPUT?))
@@ -16,24 +17,27 @@ export def ci-config []: nothing -> record {
         registry_token: ($env.CI_REGISTRY_TOKEN? | default ($env.GITHUB_TOKEN?))
         registry_user: ($env.CI_REGISTRY_USER? | default ($env.GITHUB_ACTOR?))
         bot_name: ($env.CI_BOT_NAME? | default 'github-actions[bot]')
-        bot_email: ($env.CI_BOT_EMAIL? | default 'github-actions[bot]@users.noreply.github.com')
+        bot_email: (
+            $env.CI_BOT_EMAIL?
+            | default 'github-actions[bot]@users.noreply.github.com'
+        )
     }
 }
 
 # Return the image name from the environment, such as SYNC_IMAGE, or the default name of the image.
-@example "Read a default image name" { with-env {EXAMPLE_IMAGE: null} { image-name {id: example, name: 'example/image'} } } --result 'example/image'
+@example "Read a default image name" { with-env {EXAMPLE_IMAGE: null} { image-name {id: example, name: example/image} } } --result example/image
 export def image-name [image: record]: nothing -> string {
     $env | get --optional $'($image.id | str uppercase)_IMAGE' | default $image.name
 }
 
 # Return the repository owner derived from the repository path.
-@example "Read the repository owner" { with-env {CI_REPOSITORY: 'example/data-proxy'} { ci-repository-owner } } --result 'example'
+@example "Read the repository owner" { with-env {CI_REPOSITORY: example/data-proxy} { ci-repository-owner } } --result example
 export def ci-repository-owner []: nothing -> string {
     (ci-config).repository | parse '{owner}/{repo}' | first | get owner
 }
 
 # Return the value of an environment variable, or fail when it is not set or empty.
-@example "Read a required setting" { with-env {EXAMPLE_SETTING: enabled} { required-env EXAMPLE_SETTING } } --result 'enabled'
+@example "Read a required setting" { with-env {EXAMPLE_SETTING: enabled} { required-env EXAMPLE_SETTING } } --result enabled
 export def required-env [name: string]: nothing -> string {
     let value = $env | get --optional $name
 
@@ -45,14 +49,14 @@ export def required-env [name: string]: nothing -> string {
 }
 
 # Write one CI output to the output file or print it locally.
-@example "Print an output outside CI" { with-env {CI_OUTPUT_FILE: null, GITHUB_OUTPUT: null} { write-output version '2.21.0' } }
+@example "Print an output outside CI" { with-env {CI_OUTPUT_FILE: null, GITHUB_OUTPUT: null} { write-output version 2.21.0 } }
 export def write-output [name: string, value: string]: nothing -> nothing {
     let line = $'($name)=($value)'
 
     if ((ci-config).output_file | is-empty) {
         print $line
     } else {
-        $line + (char nl) | save --append (ci-config).output_file
+        $line + (char nl) | write-text (ci-config).output_file --append
     }
 }
 
@@ -63,7 +67,7 @@ export def previous-helm-tag []: nothing -> oneof<string, nothing> {
 }
 
 # Return the commits since a revision, without the merge commits that cog ignores, with their subjects and files.
-@example "Read recent commit changes" { commits-since 'HEAD~1' }
+@example "Read recent commit changes" { commits-since HEAD~1 }
 export def commits-since [base: string]: nothing -> table<subject: string, files: list<string>> {
     git log --no-merges --format=%H $'($base)..HEAD'
     | lines
@@ -88,7 +92,7 @@ export def crane-login []: nothing -> nothing {
 }
 
 # Return the repository of the chart in the registry, such as ghcr.io/prefeitura-rio/charts/data-proxy.
-@example "Build a chart repository address" { with-env {CI_REPOSITORY: 'example/data-proxy', CI_REGISTRY: 'ghcr.io'} { chart-repository } } --result 'ghcr.io/example/charts/data-proxy'
+@example "Build a chart repository address" { with-env {CI_REPOSITORY: example/data-proxy, CI_REGISTRY: ghcr.io} { chart-repository } } --result ghcr.io/example/charts/data-proxy
 export def chart-repository []: nothing -> string {
     $'((ci-config).registry)/(ci-repository-owner)/charts/data-proxy'
 }
@@ -99,6 +103,6 @@ export def write-summary [line: string]: nothing -> nothing {
     if ($env.GITHUB_STEP_SUMMARY? | is-empty) {
         print $line
     } else {
-        $line + (char nl) | save --append $env.GITHUB_STEP_SUMMARY
+        $line + (char nl) | write-text $env.GITHUB_STEP_SUMMARY --append
     }
 }

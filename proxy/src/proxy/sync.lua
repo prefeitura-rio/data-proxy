@@ -6,7 +6,7 @@ local constants = require("proxy.constants")
 local file = require("pl.file") --[[@as pl.file]]
 local regex = require("proxy.regex")
 local schemas = require("proxy.schemas.main")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 --- Functions that read proxy configuration.
 ---@class SyncModule

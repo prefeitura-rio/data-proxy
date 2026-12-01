@@ -8,16 +8,17 @@
 # Add a test library with `lx add --test`. OpenResty bundles resty.redis, resty.string, resty.lock and cjson, so only
 # lua-resty-http is a runtime rock. Containerfile.proxy runs `lx build --only-deps`, so the image has no test rocks.
 #
-# Types: LuaLS bundles the OpenResty types. The Penlight and LPeg types come from the devenv inputs `penlight-types`
-# and `lpeg-types` (the variables PENLIGHT_TYPES and LPEG_TYPES in .luarc.json). Penlight definitions have no module
-# name, so cast each Penlight `require` to its module class, such as `pl.ClassModule` or `pl.tablex`.
+# Types: Nix supplies pinned Penlight and LPeg inputs, plus the LuaLS package definitions for OpenResty, Busted
+# and Luassert. devenv exports PENLIGHT_TYPES, LPEG_TYPES, OPENRESTY_TYPES, BUSTED_TYPES and LUASSERT_TYPES.
+# .luarc.json reads these variables. Penlight definitions have no module name, so each require names its class.
+# Necessary local dependency contracts live beside their owners in .d.lua files.
 #
 # C rocks: lpeg and luafilesystem (which Penlight needs) build in one stage of the image, and the stage copies the
 # libraries to /opt/data-proxy/lib.
 #
-# Lint: `proxy:lint:lua` runs luacheck (ngx_lua globals, 120 columns, 10 branches for each function) and LuaLS with
-# every diagnostic group on. Four checks are off: codestyle-check (stylua formats), spell-check, name-style-check and
-# no-unknown. The task runs after `proxy:test:unit`, because two Lux runs that download at the same time can fail.
+# Checks run independently from proxy/: selene src tests, stylua --check src tests, and
+# lua-language-server --check=. Lux manages packages and test execution only. Managed Lux commands use
+# --no-luarc so dependency installation cannot replace the environment-backed type configuration.
 
 package = "data-proxy"
 version = "1.0.0"

@@ -17,14 +17,16 @@ Each row of the table names one workflow or step, its work and its result.
 | `seed_schemas` | Reconciles the PostgreSQL functions and views of every table in a planned schema, and rebuilds the tables whose stored signature changed. | Returns whether the view set changed. |
 | `reconcile_idle_schemas` | Reconciles the PostgreSQL functions and views of the scope when the plan has no change. | Returns whether the view set changed. |
 | `publish_schema` | Inserts scratch Parquet into the schema catalog. | The commit creates a snapshot that every instance sees after replication. |
-| `apply_ducklake_maintenance` | Runs after publication and through scheduled maintenance. | Expires old snapshots, merges files, and removes old and orphaned Parquet files. |
+| `apply_ducklake_maintenance` | Runs after publication and through scheduled maintenance. | Merges and rewrites files, expires snapshots, then removes eligible old and orphaned files. |
 | `run_maintenance` | Runs every 30 minutes through the internal `ducklake-maintenance` schedule. | Queues maintenance for each configured schema, including idle catalogs. |
 | `maintain_schema` | Shares the schema partition of the publish queue. | Checks current configuration and catalog existence before maintenance. |
 | `finalize_run` | Clears the scratch objects and the cache. | Keeps the DuckLake data prefix intact. |
 
 A run without a data change still reconciles the views of its scope. Each view stores the signature of its generated definition, so the step rebuilds only a table whose definition changed. This is how a new release reaches a table that didn't change. A run that dumps some tables does the same for every table of its planned schemas, so one run applies a release. The step reads the column types of each table from the source, so each run costs one lookup for each table of the schema. It doesn't dump, publish or clear the cache.
 
-Seed and publish run concurrently. When a view is added or removed, the workflow tells PostgREST to reload its schema after every publisher finishes. The database first waits until every standby replayed the change. A new snapshot alone reloads nothing.
+The workflow records scope before waiting for dump results. It then seeds views and functions before it enqueues publishers. Publishers run in parallel across schemas.
+
+When a view is added or removed, the workflow tells PostgREST to reload its schema after every publisher finishes. The database first waits until every standby replayed the change. A new snapshot alone reloads nothing.
 
 ## Run log
 
@@ -63,7 +65,7 @@ The diagram shows one sync run, from the start to the cleanup. It covers provisi
 
 ## DuckLake write path
 
-A publish worker commits one schema at a time. It uses DuckDB with the DuckLake extension.
+Each publish task commits one schema. The queue serializes tasks within a schema, but one worker can execute tasks for several schemas concurrently. It uses DuckDB with the DuckLake extension.
 
 ```mermaid
 {{#include ../diagrams/ducklake-publication-sequence.mmd}}

@@ -1,16 +1,19 @@
 local cjson = require("cjson.safe")
 local helpers = require("tests.unit.helpers")
 local schemas = require("proxy.schemas.main")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 local check = helpers.check(describe, it)
 
 --- The names of a table, in order, so the names of two tables can be compared.
----@param source table
+---@param source table<string, tableshape.Type<unknown>>
 ---@return string[]
 local function sorted_names(source)
+	---@type string[]
 	local names = {}
-	tablex.foreach(source, function(_, name) names[#names + 1] = name end)
+	for name in pairs(source) do
+		names[#names + 1] = name
+	end
 	table.sort(names)
 	return names
 end
@@ -29,8 +32,11 @@ local required = {
 ---@param changes table<string, string|false>|nil A false removes the variable.
 ---@return table<string, string>
 local function configure_variables(changes)
-	local text = tablex.update({}, required)
-	tablex.foreach(changes or {}, function(value, name) text[name] = value or nil end)
+	---@type table<string, string>
+	local text = tablex.copy(required)
+	for name, value in pairs(changes or {}) do
+		text[name] = value or nil
+	end
 	return text
 end
 

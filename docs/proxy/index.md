@@ -18,7 +18,7 @@ The table view calls one function that applies these rules in order:
 
 Row-level security runs first. A request that RLS stops reads no source and gets an empty list without `X-Source`.
 
-An empty DuckLake result never triggers fallback. With `fallback: true`, every request also reads the configured source for partitions that DuckLake doesn't store, because PostgREST applies filters after the function returns. Keep fallback disabled when that cost isn't acceptable.
+An empty DuckLake result never triggers fallback. With `fallback: true`, the planner includes uncovered partitions from the configured source. Supported request filters can reduce the scan, but a request can still query the source. Keep fallback disabled when that cost is unacceptable. See [Query pushdown](pushdown.md).
 
 ## Settings
 

@@ -36,7 +36,7 @@ The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `helm/`, `docs/` a
 | Profile | Use |
 | --- | --- |
 | `default` | Everything that a developer needs: the three stacks, the docs and the cluster scripts. |
-| `sync`, `proxy`, `console`, `provider` | One component: its lint tasks, its unit task and its services, in the `devenv.nix` of its folder. `devenv --profile <component> test` runs every hook in parallel, then the unit tests, then the integration tests with the services, and stops them. `devenv up` starts the services. |
+| `sync`, `proxy`, `console`, `provider` | One component: its lint tasks, its unit task and its services, in the `devenv.nix` of its folder. `devenv --profile <component> test` runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. `devenv up` starts the services. |
 | `chart` | Helm, `cog` and the `ci` script. |
 | `tools` | Repository checks and setup regression tests. `tools:lint` runs workflow, Nushell, container and source checks. `devenv --profile tools test` also runs the setup tests. |
 | `base`, `python` | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`. |
@@ -48,13 +48,13 @@ Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` 
 A profile fetches every package that its tasks and processes name, because devenv puts every task and process in the shell. Keep each profile small:
 
 - Run the lint tasks by prefix, such as `devenv --profile sync tasks run sync:lint`. devenv runs only those tasks and what they need, and starts no service.
-- The editor tools (language servers, `delve`) are off in every profile. The profile `default` turns them on for developers.
+- The proxy profile enables LuaLS. The default profile also enables the other editor tools, including language servers and `delve`.
 - Use `stdenvNoCC`. Only `proxy` keeps the compiler, because Lux builds C rocks.
 - Select the output that the shell needs, such as `lib.getBin`, and not the whole package.
 
 The CI pushes the paths that a public cache doesn't have to the cache `data-proxy` on Cachix. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/utils/` and the ports, addresses and test logins in `nix/data.nix`.
 
-Every check is a task, and every task has a git hook made with `utils.mkHook`. The hook runs the task. At commit time, prek runs the hooks of the files that you changed. In `devenv test`, devenv runs `prek run -a` before `enterTest`, so every hook runs at the same time and `enterTest` starts only when all of them pass. `enterTest` runs the unit tests and then the integration tests as plain commands. A check never changes a file, so a failed hook tells you what to fix, and you run the formatter by hand. A task that follows the service setup would make devenv start the service twice, so no test is a task.
+Every check is a task, and every task has a git hook made with `utils.mkHook`. The hook runs the task. At commit time, prek runs the hooks of the files that you changed. In `devenv test`, devenv runs `prek run -a` before `enterTest`, so every hook runs at the same time and `enterTest` starts only when all of them pass. `enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. A check never changes a file, so a failed hook tells you what to fix, and you run the formatter by hand. A task that follows the service setup would make devenv start the service twice, so no test is a task.
 
 A source check skips its work when its inputs match the last green run. Artifact builds run each time, because task-state caches omit generated files. The code check also runs each time because it reads Git history. Cocogitto validates recent commit syntax, and repository checks validate types against `cog.toml`. To force cached checks, use `devenv --profile <profile> tasks run --refresh-task-cache <task>`.
 
@@ -73,7 +73,7 @@ devenv --profile tools test
 | Task | Checks |
 | --- | --- |
 | `sync:lint:py`, `sync:lint:sql`, `sync:lint:fmt` | Python and SQL: `ruff`, `pyrefly`, `vulture`, `sqlfluff`, `goose validate` and `ruff format --check`. |
-| `proxy:lint:lua`, `proxy:lint:fmt` | Lua: luacheck, the LuaLS type check and `stylua --check`. |
+| `proxy:lint:lua`, `proxy:lint:types`, `proxy:lint:fmt` | Lua: Selene, LuaLS typechecking and `stylua --check`. |
 | `console:lint:ui`, `console:lint:fmt`, `nb:lint:ts`, `nb:lint:fmt` | The app and the notebooks: `svelte-check --tsgo`, Oxlint, ESLint for `.svelte` files and `oxfmt --check`. |
 | `chart:lint:helm`, `chart:lint:toml` | The chart and `rbac.toml`. |
 | `tools:lint:wf`, `tools:lint:ctr`, `tools:lint:nu` | Workflows, container files and Nushell scripts. |
@@ -89,6 +89,14 @@ Compiler, type, security, resource-handling and repository-integrity failures bl
 
 The Nu check runs the installed interpreter against script syntax. NuLint runtime errors and process failures block the check. Naming, layout and simplification suggestions remain advisory.
 
+Pass the project configuration explicitly when running NuLint directly. NuLint does not discover it automatically:
+
+```bash
+nu-lint --config .nu-lint.toml scripts/
+```
+
+The configuration keeps runtime checks active. It disables advice that would change literal matching, discard exit-status checks or redesign established command interfaces.
+
 Vale wording findings remain advisory. Invalid configuration and failed tools still fail the task. Book builds and link validation remain blocking.
 
 Repository integrity checks preserve migration checksums, template inputs, reserved-name consistency, pinned Nix inputs and SQL quoting/parser safeguards. They no longer impose comment placement, function-size or header-length rules.
@@ -101,7 +109,20 @@ The proxy declares dependencies in `proxy/lux.toml` and pins them in `proxy/lux.
 
 `nu scripts/lux.nu` installs locked dependencies and rejects meaningful lock changes. It restores the original lock text when Lux changes only binary ordering. Avoid restoring a lock through Git commands that can discard unrelated staged changes.
 
-The editor environment supplies `LPEG_TYPES` and `PENLIGHT_TYPES`. Local dependency stubs live in `proxy/.types/`, and module interfaces have adjacent `.d.lua` files. The schema registry loads definitions from `proxy/src/proxy/schemas/definitions/`. Keep matching registry declarations with those definitions.
+The environment supplies Nix-backed types through `LPEG_TYPES`, `PENLIGHT_TYPES`, `OPENRESTY_TYPES`, `BUSTED_TYPES` and `LUASSERT_TYPES`. Necessary local dependency contracts and module interfaces have adjacent `.d.lua` files. The schema registry loads definitions from `proxy/src/proxy/schemas/definitions/`. Keep matching registry declarations with those definitions.
+
+Run each check directly from `proxy/` inside the proxy or default devenv shell:
+
+```bash
+selene src tests
+stylua --check src tests
+lua-language-server --check=.
+```
+
+Use `stylua src tests` to format files. Selene owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS owns typechecking. Its strict settings follow the environment-backed configuration in `.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
+
+Lux owns package management and test execution, not formatting or linting. Managed Lux commands use `--no-luarc` to prevent generated dependency paths from replacing the type configuration. Use that flag with manual `lx add` and `lx update` commands too.
+
 
 ## Script deployment boundaries
 

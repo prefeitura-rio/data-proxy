@@ -16,7 +16,7 @@ devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 ```
 
-- Each `test` command runs the lint and format checks first, then the unit tests, then the integration tests. The integration tests start services, so run only the components that you changed.
+- Each `test` command runs lint and format checks before the component suites. Sync runs unit, database and integration suites in that order. Service-backed suites need local services, so run only the changed components.
 - Run one task with `devenv --profile <profile> tasks run <task>`. The [development page](docs/dev/index.md#run-the-checks) lists the checks.
 
 ### Without devenv
@@ -32,8 +32,8 @@ cd provider && test -z "$(golangci-lint fmt --diff ./...)" && go build ./... && 
 
 - `pytest` reads its settings from the environment. `devenv` sets them in the `env` block of `sync/devenv.nix`. Without `devenv`, export the keys of that block with placeholder values. The unit tests connect to no service. Database tests live in `sync/tests/database/`.
 - `sync:lint:py` in `sync/devenv.nix` has more Python checks. They also run with `uv run --frozen`.
-- The Lua checks, the SQL lint and the `:int` suites need `devenv`.
-- CI runs every check and the `:int` suites on a pull request that changes a path of the filter in `.github/workflows/ci.yaml`. That run is the proof for the checks that you can't run.
+- The Lua checks, SQL lint and service-backed suites need `devenv`.
+- CI runs component checks and suites for pull requests that match the path filters in `.github/workflows/ci.yaml`. Use those results for checks that you cannot run locally.
 
 ## Where the code is
 

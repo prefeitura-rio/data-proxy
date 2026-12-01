@@ -6,10 +6,24 @@ def package-versions []: nothing -> nothing {
     let root = $env.FILE_PWD | path dirname --num-levels 2
 
     for case in [
-        {id: provider_fix, package: v, file: provider/main.go, expected: v0.2.1, changelog: provider/CHANGELOG.md, chart_hook: false}
-        {id: chart_fix, package: helm-v, file: sync/src/main.py, expected: helm-v2.20.1, changelog: CHANGELOG.md, chart_hook: true}
+        {
+            id: provider_fix
+            package: v
+            file: provider/main.go
+            expected: v0.2.1
+            changelog: provider/CHANGELOG.md
+            chart_hook: false
+        }
+        {
+            id: chart_fix
+            package: helm-v
+            file: sync/src/main.py
+            expected: helm-v2.20.1
+            changelog: CHANGELOG.md
+            chart_hook: true
+        }
     ] {
-        let folder = mktemp --directory --tmpdir 'data-proxy-cog.XXXXXXXX'
+        let folder = mktemp --directory --tmpdir data-proxy-cog.XXXXXXXX
 
         try {
             mkdir ($folder | path join scripts)
@@ -25,7 +39,7 @@ def main []: nothing -> nothing { }
 ' | save ($folder | path join scripts ci.nu)
             git -C $folder init --quiet
             git -C $folder config user.name 'Release test'
-            git -C $folder config user.email 'release@example.org'
+            git -C $folder config user.email release@example.org
             git -C $folder config commit.gpgsign false
             git -C $folder config core.hooksPath /dev/null
             git -C $folder add .
@@ -51,7 +65,12 @@ def main []: nothing -> nothing { }
             let header = $notes | lines | parse '## {tag} - {date}' | get tag | first
             assert equal $header $case.expected $case.id
             let entries = $notes | lines | parse --regex '^- (?<summary>.*) \((?<commit>[0-9a-f]{7})\)$'
-            assert equal $entries [{summary: $case.id, commit: ($before | str substring 0..6)}] $case.id
+            assert equal $entries [
+                {
+                    summary: $case.id
+                    commit: ($before | str substring 0..6)
+                }
+            ] $case.id
             assert equal (($folder | path join chart-hook.txt) | path exists) $case.chart_hook $case.id
             assert equal (git -C $folder status --porcelain | str trim) '' $case.id
 
@@ -82,8 +101,24 @@ def registry-files []: nothing -> nothing {
         base_url: 'https://example.org/releases/download'
         key: {id: fixture, armor: fixture}
         versions: [
-            {version: '0.2.0', tag_name: terraform-v0.2.0, checksum_file: old_SHA256SUMS, assets: [$legacy old_SHA256SUMS old_SHA256SUMS.sig], sums: {($legacy): ('a' | fill --width 64 --character a)}}
-            {version: '0.3.0', tag_name: v0.3.0, checksum_file: checksums.txt, assets: [$current checksums.txt checksums.txt.sig], sums: {($current): ('b' | fill --width 64 --character b)}}
+            {
+                version: 0.2.0
+                tag_name: terraform-v0.2.0
+                checksum_file: old_SHA256SUMS
+                assets: [$legacy old_SHA256SUMS old_SHA256SUMS.sig]
+                sums: {
+                    ($legacy): ('a' | fill --width 64 --character a)
+                }
+            }
+            {
+                version: 0.3.0
+                tag_name: v0.3.0
+                checksum_file: checksums.txt
+                assets: [$current checksums.txt checksums.txt.sig]
+                sums: {
+                    ($current): ('b' | fill --width 64 --character b)
+                }
+            }
         ]
     }
     let documents = registry-documents $input
@@ -91,14 +126,22 @@ def registry-files []: nothing -> nothing {
     let new = $documents | where path == v1/providers/example/data-proxy/0.3.0/download/linux/amd64 | first | get body
     assert equal $old.download_url $'https://example.org/releases/download/terraform-v0.2.0/($legacy)'
     assert equal $new.download_url $'https://example.org/releases/download/v0.3.0/($current)'
-    assert equal $new.shasums_url 'https://example.org/releases/download/v0.3.0/checksums.txt'
-    assert equal $new.shasums_signature_url 'https://example.org/releases/download/v0.3.0/checksums.txt.sig'
+    assert equal $new.shasums_url https://example.org/releases/download/v0.3.0/checksums.txt
+    assert equal $new.shasums_signature_url https://example.org/releases/download/v0.3.0/checksums.txt.sig
 
     for case in [
-        {id: missing_signature, assets: [$current checksums.txt]}
-        {id: missing_archive, assets: [checksums.txt checksums.txt.sig]}
+        {
+            id: missing_signature
+            assets: [$current checksums.txt]
+        }
+        {
+            id: missing_archive
+            assets: [checksums.txt checksums.txt.sig]
+        }
     ] {
-        let invalid = $input | update versions [($input.versions.1? | update assets $case.assets)]
+        let invalid = $input | update versions [
+            ($input.versions.1? | update assets $case.assets)
+        ]
         assert error { registry-documents $invalid } $case.id
     }
 }
@@ -110,8 +153,8 @@ def release-selection []: nothing -> nothing {
     assert error { $changelog | release-notes v0.5.0 }
 
     for case in [
-        {id: current, tag: v0.3.0, expected: '0.3.0'}
-        {id: historical, tag: terraform-v0.2.0, expected: '0.2.0'}
+        {id: current, tag: v0.3.0, expected: 0.3.0}
+        {id: historical, tag: terraform-v0.2.0, expected: 0.2.0}
         {id: chart, tag: helm-v2.20.0, expected: null}
         {id: prerelease, tag: v0.3.0-rc.1, expected: null}
         {id: leading_zero, tag: v01.2.3, expected: null}
@@ -123,7 +166,7 @@ def release-selection []: nothing -> nothing {
     let current = {tag_name: v0.3.0, draft: false, prerelease: false}
     let charts = 1..220 | each {|n| {tag_name: $'helm-v2.($n).0', draft: false, prerelease: false} }
     let releases = $charts | append [$historical $current] | provider-releases
-    assert equal ($releases | get version) ['0.2.0' '0.3.0']
+    assert equal ($releases | get version) [0.2.0 0.3.0]
     assert equal ([$current] | update 0.draft true | provider-releases) []
     assert error { [$current ($current | update tag_name terraform-v0.3.0)] | provider-releases }
 }
@@ -132,22 +175,70 @@ def release-selection []: nothing -> nothing {
 def publication-gates []: nothing -> nothing {
     let root = $env.FILE_PWD | path dirname --num-levels 2
     for case in [
-        {id: reviewed_tag, tag: v0.3.0, main: true, checkout: true, success: true}
-        {id: missing_namespace, tag: v0.3.0, main: true, checkout: true, success: false}
-        {id: historical_tag, tag: terraform-v0.3.0, main: true, checkout: true, success: false}
-        {id: prerelease_tag, tag: v0.3.0-rc.1, main: true, checkout: true, success: false}
-        {id: outside_main, tag: v0.3.0, main: false, checkout: true, success: false}
-        {id: wrong_checkout, tag: v0.3.0, main: true, checkout: false, success: false}
-        {id: reused_version, tag: v0.2.0, main: true, checkout: true, success: false}
-        {id: old_version, tag: v0.1.9, main: true, checkout: true, success: false}
+        {
+            id: reviewed_tag
+            tag: v0.3.0
+            main: true
+            checkout: true
+            success: true
+        }
+        {
+            id: missing_namespace
+            tag: v0.3.0
+            main: true
+            checkout: true
+            success: false
+        }
+        {
+            id: historical_tag
+            tag: terraform-v0.3.0
+            main: true
+            checkout: true
+            success: false
+        }
+        {
+            id: prerelease_tag
+            tag: v0.3.0-rc.1
+            main: true
+            checkout: true
+            success: false
+        }
+        {
+            id: outside_main
+            tag: v0.3.0
+            main: false
+            checkout: true
+            success: false
+        }
+        {
+            id: wrong_checkout
+            tag: v0.3.0
+            main: true
+            checkout: false
+            success: false
+        }
+        {
+            id: reused_version
+            tag: v0.2.0
+            main: true
+            checkout: true
+            success: false
+        }
+        {
+            id: old_version
+            tag: v0.1.9
+            main: true
+            checkout: true
+            success: false
+        }
     ] {
-        let folder = mktemp --directory --tmpdir 'data-proxy-gate.XXXXXXXX'
+        let folder = mktemp --directory --tmpdir data-proxy-gate.XXXXXXXX
         try {
             let bin = $folder | path join bin
             mkdir $bin
             git -C $folder init --quiet
             git -C $folder config user.name 'Release test'
-            git -C $folder config user.email 'release@example.org'
+            git -C $folder config user.email release@example.org
             git -C $folder config commit.gpgsign false
             git -C $folder config core.hooksPath /dev/null
             git -C $folder -c core.hooksPath=/dev/null commit --quiet --allow-empty --message 'chore: baseline'
@@ -174,7 +265,15 @@ def --wrapped main [...arguments: string]: nothing -> nothing {
 ' | save $stub
             $'#!/bin/sh(char nl)exec ($nu.current-exe | to json --raw) --no-config-file ($stub | to json --raw) "$@"(char nl)' | save ($bin | path join gh)
             chmod +x ($bin | path join gh)
-            let result = with-env {PATH: ($env.PATH | prepend $bin), TEST_RELEASES: $pages, GITHUB_REPOSITORY: 'example/fixture', GH_TOKEN: fixture, TERRAFORM_REGISTRY_HOST: registry.example.org, TERRAFORM_REGISTRY_BUCKET: fixture, TERRAFORM_REGISTRY_NAMESPACE: (if $case.id == missing_namespace { '' } else { 'example' })} {
+            let result = with-env {
+    PATH: ($env.PATH | prepend $bin)
+    TEST_RELEASES: $pages
+    GITHUB_REPOSITORY: example/fixture
+    GH_TOKEN: fixture
+    TERRAFORM_REGISTRY_HOST: registry.example.org
+    TERRAFORM_REGISTRY_BUCKET: fixture
+    TERRAFORM_REGISTRY_NAMESPACE: (if $case.id == missing_namespace { '' } else { 'example' })
+} {
                 cd $folder
                 nu --no-config-file ($root | path join scripts ci.nu) validate terraform $case.tag | complete
             }

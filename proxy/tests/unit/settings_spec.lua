@@ -7,9 +7,13 @@ local URL = "http://console/config/sync.json"
 local PEOPLE_JSON = '{"schemas":{"test":{"tables":[{"name":"project.test.people","cache_ttl":42}]}}}'
 
 --- A shared dictionary that works like ngx.shared: get, set and incr, with the values kept in a table.
----@param values table|nil The values at the start.
----@return table dict
+---@class SettingsFixture: SettingsStore
+---@field data table<string, string|number>
+
+---@param values table<string, string|number>|nil The values at the start.
+---@return SettingsFixture dict
 local function dict_with(values)
+	---@type table<string, string|number>
 	local data = values or {}
 	return {
 		data = data,
@@ -26,8 +30,8 @@ local function dict_with(values)
 end
 
 --- Reload the settings with a console that gives one answer, and report what happened.
----@param case table
----@return table outcome
+---@param case {stored?: table<string, string|number>, response?: SettingsResponse, failure?: string}
+---@return {result?: SettingsReload, reason?: string, stored: table<string, string|number>} outcome
 local function reload_with(case)
 	local dict = dict_with(case.stored)
 	local result, reason = settings.reload(dict, URL, function(url)
@@ -91,7 +95,7 @@ check("settings.reload", reload_with, {
 })
 
 --- Read the settings that a worker would use, after the given shared state.
----@param case table
+---@param case {stored?: table<string, string|number>, cache?: SettingsCache}
 ---@return SyncConfig
 local function current_with(case)
 	local dict = dict_with(case.stored)
@@ -117,13 +121,13 @@ check("settings.current", current_with, {
 	{
 		name = "parses again when the version moved",
 		stored = { document = PEOPLE_JSON, version = 2 },
-		cache = { version = 1, value = { tables = {}, disabled_endpoints = {} } },
+		cache = { version = 1, value = { tables = {}, schemas = {}, disabled_endpoints = {} } },
 		expected = { tables = { people = { cache_ttl = 42 } }, schemas = { test = true }, disabled_endpoints = {} },
 	},
 	{
 		name = "keeps the parsed settings while the version stays",
 		stored = { document = PEOPLE_JSON, version = 2 },
-		cache = { version = 2, value = { tables = {}, disabled_endpoints = { "/kept" } } },
-		expected = { tables = {}, disabled_endpoints = { "/kept" } },
+		cache = { version = 2, value = { tables = {}, schemas = {}, disabled_endpoints = { "/kept" } } },
+		expected = { tables = {}, schemas = {}, disabled_endpoints = { "/kept" } },
 	},
 })

@@ -19,7 +19,7 @@
 ---@field generation integer Policy generation. A change of the access policy gives every cached answer a new key.
 ---@field data_generation integer Data generation of the schema. A sync run of the schema gives its answers a new key.
 ---@field revision integer|nil Revision of the access policy and the rules. A change gives every answer a new key.
----@field headers table<string,string|nil> Request headers that are forwarded to PostgREST.
+---@field headers HeaderMap Request headers that are forwarded to PostgREST.
 
 --- A request with all the values that the proxy needs. It does not depend on nginx.
 ---@class RequestContext: CacheKeyParts

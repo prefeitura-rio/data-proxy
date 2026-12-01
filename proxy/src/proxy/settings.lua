@@ -1,6 +1,7 @@
 -- The table settings of the proxy: shared by every worker, and replaced when the console changes them.
 
 local constants = require("proxy.constants")
+local http = require("resty.http") --[[@as HttpModule]]
 local sync = require("proxy.sync")
 
 --- The functions that keep the settings in a shared dictionary and read them again after a change.
@@ -48,10 +49,12 @@ end
 ---@return SyncConfig
 function settings.current(store, cache)
 	local version = store:get("version") or 0
+
 	if cache.version ~= version then
 		cache.value = sync.parse(store:get("document") or "{}") or sync.empty()
 		cache.version = version
 	end
+
 	return cache.value --[[@as SyncConfig]]
 end
 
@@ -60,7 +63,7 @@ end
 ---@return SettingsResponse|nil response nil if the console cannot be reached.
 ---@return string|nil reason Why the console cannot be reached.
 function settings.fetch(url)
-	local client, client_error = require("resty.http").new()
+	local client, client_error = http.new()
 	if client == nil then return nil, client_error end
 	local limits = constants.settings
 	client:set_timeouts(limits.connect_ms, limits.send_ms, limits.read_ms)
@@ -69,7 +72,9 @@ function settings.fetch(url)
 		headers = { Accept = "application/json", ["Accept-Profile"] = constants.internal_profile },
 	})
 	if response == nil then return nil, reason end
-	return { status = response.status, body = response.body, etag = response.headers["ETag"] }
+	---@type string|string[]|nil
+	local etag = response.headers["ETag"]
+	return { status = response.status, body = response.body, etag = type(etag) == "string" and etag or nil }
 end
 
 return settings

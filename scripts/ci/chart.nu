@@ -1,5 +1,9 @@
 use std/log
 use ../lib.nu [
+    make-dirs
+    read-text
+    read-data
+    write-text
     checked
     fail
     IMAGES
@@ -68,7 +72,7 @@ def resolve-images []: nothing -> nothing {
 def read-next-version []: nothing -> bool {
     log info 'Calculating the next Helm chart version...'
 
-    write-output current (open helm/Chart.yaml | get version)
+    write-output current (read-data helm/Chart.yaml | get version)
 
     let tag = checked 'cog bump --dry-run' cog bump --package helm-v --auto --dry-run | release-tag
 
@@ -101,7 +105,7 @@ def pin-images []: nothing -> nothing {
         }
     }
 
-    let values = open --raw helm/values.yaml | decode utf-8
+    let values = read-text helm/values.yaml
     | lines
     | each {|line|
         $replacements | reduce --fold $line {|replacement value|
@@ -118,7 +122,7 @@ def pin-images []: nothing -> nothing {
         fail $'Expected ($IMAGES | length) pinned image lines, found ($pinned)'
     }
 
-    $values | save --force helm/values.yaml
+    $values | write-text helm/values.yaml --force
     log info $'Pinned ($pinned) image references in helm/values.yaml.'
 }
 
@@ -128,9 +132,9 @@ def bump-chart-version [
 ]: nothing -> nothing {
     log info $'Bumping Helm chart version to ($version)...'
 
-    (open --raw helm/Chart.yaml | decode utf-8)
+    (read-text helm/Chart.yaml)
     | str replace --regex '(?m)^version: .*$' $'version: ($version)'
-    | save --force helm/Chart.yaml
+    | write-text helm/Chart.yaml --force
 
     log info 'Helm chart version updated.'
 }
@@ -149,7 +153,7 @@ def bump-dbos-version []: nothing -> nothing {
         fail $'git diff failed: ($diff.stderr | str trim)'
     }
 
-    let versions = open --raw sync/src/sync/settings.py | decode utf-8
+    let versions = read-text sync/src/sync/settings.py
     | parse --regex 'DBOS_APPLICATION_VERSION: str = "(?<version>[^"]+)"'
 
     if ($versions | is-empty) {
@@ -185,7 +189,7 @@ def login-chart-registry []: nothing -> nothing {
 # Package the Helm chart into the packaged directory.
 def package-chart []: nothing -> nothing {
     log info 'Packaging Helm chart...'
-    mkdir packaged
+    make-dirs packaged
     helm package helm/ --destination packaged
     log info 'Helm chart packaged.'
 }
@@ -207,8 +211,8 @@ def write-release-notes [
 ]: nothing -> nothing {
     log info $'Writing the notes of ($tag)...'
 
-    mkdir packaged
-    open --raw CHANGELOG.md | release-notes $tag | save --force packaged/notes.md
+    make-dirs packaged
+    read-text CHANGELOG.md | release-notes $tag | write-text packaged/notes.md --force
 }
 
 # Publish the packaged chart to the OCI registry.
@@ -244,7 +248,7 @@ export def 'main plan chart' []: nothing -> nothing {
 }
 
 # Prepare chart versions and pinned images for the cog release hook.
-@example "Prepare chart release files" { nu --no-config-file scripts/ci.nu prepare chart '2.21.0' }
+@example "Prepare chart release files" { nu --no-config-file scripts/ci.nu prepare chart 2.21.0 }
 export def 'main prepare chart' [
     version: string # The next chart version, without the helm-v prefix.
 ]: nothing -> nothing {
@@ -267,7 +271,7 @@ export def 'main package chart' []: nothing -> nothing {
 }
 
 # Authenticate, publish the packaged chart and write its release notes.
-@example "Publish a packaged chart release" { nu --no-config-file scripts/ci.nu publish chart 'helm-v2.21.0' }
+@example "Publish a packaged chart release" { nu --no-config-file scripts/ci.nu publish chart helm-v2.21.0 }
 export def 'main publish chart' [
     tag: string # The release tag, such as helm-v1.128.0.
 ]: nothing -> nothing {

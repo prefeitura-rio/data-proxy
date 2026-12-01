@@ -5,11 +5,11 @@ The console is the admin web app of Data Proxy. People use it to watch sync runs
 | Tab | Use |
 | --- | --- |
 | Sync | Watch sync runs and tasks, start, cancel or resume a run, and edit a schedule. |
-| Config | Edit the schemas, the tables and the rules of the sync configuration. |
+| Config | Edit projects, schemas, tables and rules of the sync configuration. |
 | Access | Read and change the access policy, and read its access log. |
 | Query | Query the synced data in a notebook in the browser. |
 
-The code is in `console/`. `ui/` is the SvelteKit app, `notebooks/` builds the notebook site of the Query tab, and `migrations/` has the SQL of the `console` schema.
+The application code is in `console/`: `ui/` is the SvelteKit app and `notebooks/` builds the notebook site of the Query tab. Repository-root `migrations/console/` contains application database migrations, including the `config`, `console` and `access` schemas.
 
 ## Pages
 

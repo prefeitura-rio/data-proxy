@@ -60,7 +60,7 @@ def wait-for-old-workers [kubecfg: path]: nothing -> nothing {
 def check-upgraded-release [kubecfg: path]: nothing -> nothing {
     let migrations = try {
         ls (git-root | path join migrations console)
-        | where name =~ '\.sql$'
+        | where name =~ \.sql$
         | get name
         | each {|file| $file | path basename | parse '{version}_{name}.sql' | first | get version | into int }
         | math max
@@ -73,9 +73,13 @@ def check-upgraded-release [kubecfg: path]: nothing -> nothing {
     let serving = query-primary $kubecfg "SELECT count(*) FROM pg_roles WHERE rolname = 'serving' AND rolcanlogin"
 
     let problems = [
-        (if ($applied | into int) != $migrations { $'goose is at ($applied), and the last migration of the repository is ($migrations)' })
+        (
+            if ($applied | into int) != $migrations { $'goose is at ($applied), and the last migration of the repository is ($migrations)' }
+        )
         (if ($roles | into int) == 0 { 'rbac.roles is empty' })
-        (if ($serving | into int) != 1 { 'the serving login is missing or can not log in' })
+        (
+            if ($serving | into int) != 1 { 'the serving login is missing or can not log in' }
+        )
     ]
     | compact
 
@@ -92,14 +96,16 @@ def check-upgraded-release [kubecfg: path]: nothing -> nothing {
 }
 
 # Install a released chart, upgrade it to the local chart and verify the result.
-@example "Verify a chart upgrade locally" { nu --no-config-file scripts/cluster.nu upgrade --from '2.21.0' }
+@example "Verify a chart upgrade locally" { nu --no-config-file scripts/cluster.nu upgrade --from 2.21.0 }
 export def "main upgrade" [
     --from: string # Version of the published chart to start from, such as 1.127.0.
     --chart: string = 'oci://ghcr.io/prefeitura-rio/charts/data-proxy' # OCI address of the published chart.
 ]: nothing -> nothing {
-    if ($from | is-empty) {
-        fail 'Give the published chart version with --from'
+    let from = match $from {
+        null => ''
+        $version => $version
     }
+    if ($from | is-empty) { fail 'Give the published chart version with --from' }
 
     let kubecfg = local-kubeconfig
     let repo = git-root
@@ -113,12 +119,35 @@ export def "main upgrade" [
     apply-gcp-secret $kubecfg --required
 
     log info $'Removing the current release ($RELEASE)...'
-    wrap-helm $kubecfg uninstall $RELEASE --namespace $NAMESPACE --wait --ignore-not-found | ignore
+    (wrap-helm
+        $kubecfg
+        uninstall
+        $RELEASE
+        --namespace
+        $NAMESPACE
+        --wait
+        --ignore-not-found
+    ) | ignore
     wrap-kubectl $kubecfg -n $NAMESPACE delete pvc -l $'cnpg.io/cluster=($RELEASE)' --ignore-not-found | ignore
     wrap-kubectl $kubecfg patch pv data-proxy-duckdb --type merge --patch '{"spec":{"claimRef":null}}' | ignore
 
     log info $'Installing the published chart ($from)...'
-    wrap-helm $kubecfg install $RELEASE $chart --version $from --namespace $NAMESPACE --values k3d/values/data-proxy.yaml --wait --wait-for-jobs --timeout 30m | ignore
+    (wrap-helm
+        $kubecfg
+        install
+        $RELEASE
+        $chart
+        --version
+        $from
+        --namespace
+        $NAMESPACE
+        --values
+        k3d/values/data-proxy.yaml
+        --wait
+        --wait-for-jobs
+        --timeout
+        30m
+    ) | ignore
 
     log info 'Upgrading to the local chart...'
     wrap-helmfile $kubecfg --image-tag (local-image-tag) sync

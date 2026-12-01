@@ -19,7 +19,7 @@ Each tab needs one permission to open, and it shows an action only if the user h
 | Tab | Route | Needs | Actions need | Data |
 | --- | --- | --- | --- | --- |
 | Sync | `/sync` | `read_sync` | `start_sync`, `control_sync` | The views `runs`, `tasks`, `steps`, `logs`, `errors`, `overview`, `queues` and `schedules` (one schedule for each schema, with an Edit dialog for its cron). |
-| Config | `/config` | `read_config` | `create_config`, `edit_config`, `delete_config`, `import_config` | The tables `schemas`, `tables` and `rls`, the history, and the import preview. |
+| Config | `/config` | `read_config` | `create_config`, `edit_config`, `delete_config`, `import_config` | Projects, schemas, tables and rules from the `config` profile, with audit history and import preview. |
 | Access | `/access` | `read_policy` | `create_policy`, `edit_policy`, `delete_policy` | `access.policy` and `access.log` of one scope. |
 | Query | `/query` | `read_files` | None | The file lists of a table and the signed links. |
 
@@ -42,13 +42,16 @@ The code of the app is in `console/ui/src`:
 
 The Config page edits a row in a dialog:
 
+- A project groups schemas and has a unique name.
 - A schema has a `claim` and `encrypted`.
 - A table has a strategy, `n`, `fallback`, a cache TTL (time to live) and sort columns.
 - The row rules of a table open in one dialog. A condition has a column and a unit type. A card needs all of its conditions. A panel explains the rules for one subject.
 
 The page doesn't edit `partitioning`. Change it with an import of the document.
 
-The Access page adds grants in one form:
+The Access page supports exact grants and typed range grants. See [Range grants](../security/ranges.md) for types, bounds and compatibility.
+
+For exact grants:
 
 - Write one unit id, or a list of ids separated by a comma or a new line. A space after the comma is optional, so `north,south` and `north, south` mean the same.
 - The page writes one row for each id. A row that exists is skipped, and the message says how many.

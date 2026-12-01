@@ -1,6 +1,6 @@
 -- The fields of the sync_document schema: the parts of proxy configuration that the proxy reads.
 
-local types = require("tableshape").types
+local types = (require("tableshape") --[[@as tableshape]]).types
 
 --- A text that has at least one character.
 local filled_text = types.string:length(1, math.huge)

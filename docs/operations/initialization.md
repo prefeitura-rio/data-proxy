@@ -38,7 +38,7 @@ Goose records each migration in `public.goose_db_version` of its database. Betwe
 
 - It fills an empty configuration once from `sync.config`. Afterward the console controls the configuration.
 - For each configured schema, it creates the catalog reader role before the application schema. The application schema marks completed creation, so another run can detect unfinished work.
-- It sets `pgrst.db_schemas` on the `serving` login to the data schemas, then `console` and `access`. The first schema is the default PostgREST profile.
+- It sets `pgrst.db_schemas` on the `serving` login to the data schemas, then `config`, `console` and `access`. The first schema is the default PostgREST profile.
 - It reloads PostgREST only when the list changes and restores the previous list if the reload fails.
 
 The database waits until every standby replays the change, then sends a `NOTIFY` on the `pgrst` channel.
@@ -49,7 +49,13 @@ PostgREST serves a schema that an editor adds within seconds. The job removes ob
 
 ### Roll back
 
-The Job never runs a Down part, and the baseline has none. To go back, deploy the previous chart version. To undo a later file with a Down part, run `goose down` by hand.
+The migration Job runs Up parts only. Deploying an older chart does not reverse database migrations or restore the previous API contract.
+
+Before an upgrade, verify database backups and review compatibility between migrations, workers, the console, the proxy and external clients. See [Backups](backups.md).
+
+Before a rollback, stop incompatible writers and select a version-specific recovery plan. Test the plan against a restored copy before changing the live database. Use Down migrations only when their data and compatibility requirements allow them.
+
+Migration 31 refuses a downgrade while range grants or range audit history exist. Do not delete grants or audit history to force it. Use a compatible release or a reviewed database restore that preserves the required history.
 
 ## Run a Job on demand
 

@@ -40,7 +40,7 @@ export const IMAGES = [
         containerfile: Containerfile.jobs
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^Containerfile\.jobs$'
+        change_pattern: ^Containerfile\.jobs$
         values_pattern: '^\s+image: .*data-proxy-jobs:'
         sha_env: NU_SHA
         fallback: latest
@@ -50,9 +50,9 @@ export const IMAGES = [
         label: PostgreSQL
         name: data-proxy-postgres
         containerfile: Containerfile.postgres
-        tag_prefix: '18-'
-        local_tag_prefix: '18.0.0-'
-        change_pattern: '^Containerfile\.postgres$'
+        tag_prefix: 18-
+        local_tag_prefix: 18.0.0-
+        change_pattern: ^Containerfile\.postgres$
         values_pattern: '^  image: .*data-proxy-postgres:'
         sha_env: PG_SHA
         fallback: ''
@@ -79,13 +79,52 @@ export def fail [message: string]: nothing -> error {
     error make {
         msg: $message
         labels: [
-            {text: 'raised here', span: (metadata $message).span}
+            {
+                text: 'raised here'
+                span: (metadata $message).span
+            }
         ]
     }
 }
 
+# Read UTF-8 text and identify the file when it fails.
+export def read-text [file: path]: nothing -> string {
+    try {
+        open --raw $file | decode utf-8
+    } catch {|err|
+        fail $'Cannot read ($file): ($err.msg)'
+    }
+}
+
+# Read a configuration record using the format of the file extension.
+export def read-data [file: path]: nothing -> record {
+    try {
+        let data: record = open $file
+        return $data
+    } catch {|err| fail $'Cannot read ($file): ($err.msg)' }
+}
+
+# Write text without hiding filesystem failures.
+export def write-text [file: path, --append, --force]: string -> nothing {
+    let text = $in
+    try {
+        if $append {
+            $text | save --append $file
+        } else if $force {
+            $text | save --force $file
+        } else {
+            $text | save $file
+        }
+    } catch {|err| fail $'Cannot write ($file): ($err.msg)' }
+}
+
+# Create directories and identify failures before dependent operations run.
+export def make-dirs [...paths: path]: nothing -> nothing {
+    try { mkdir ...$paths } catch {|err| fail $'Cannot create directories ($paths | str join ", "): ($err.msg)' }
+}
+
 # Return the output of a finished command, or fail with its error text.
-@example "Read successful command output" { {stdout: 'ready', stderr: '', exit_code: 0} | check-result 'probe' } --result 'ready'
+@example "Read successful command output" { {stdout: ready, stderr: '', exit_code: 0} | check-result probe } --result ready
 export def check-result [what: string]: record<stdout: string, stderr: string, exit_code: int> -> string {
     let result = $in
 
@@ -120,7 +159,12 @@ export def poll [check: closure, config: record<interval: duration, max_attempts
 }
 
 # Build and publish configured images using existing files from the working tree.
-@example "Build and publish an image" { [{image: 'localhost:5000/data-proxy-sync:example', containerfile: 'Containerfile.sync'}] | build-images }
+@example "Build and publish an image" { [
+    {
+    image: 'localhost:5000/data-proxy-sync:example'
+    containerfile: Containerfile.sync
+}
+] | build-images }
 export def build-images []: list<record<image: string, containerfile: string>> -> nothing {
     let images = $in
     let context = $"/tmp/data-proxy-build-(random uuid)"
@@ -128,7 +172,11 @@ export def build-images []: list<record<image: string, containerfile: string>> -
     try {
         mkdir $context
 
-        for file in (git ls-files --cached --others --exclude-standard | lines | where ($it | path exists)) {
+        for file in (
+            git ls-files --cached --others --exclude-standard
+            | lines
+            | where ($it | path exists)
+        ) {
             let destination = $context | path join $file
             mkdir ($destination | path dirname)
             cp $file $destination
@@ -165,7 +213,7 @@ export def local-kubeconfig []: nothing -> string {
 export def local-image-tag []: nothing -> string {
     let tag_file = git-root | path join $IMAGE_TAG_FILE
 
-    (open --raw $tag_file | decode utf-8) | str trim
+    read-text $tag_file | str trim
 }
 
 # Return local registry images for one immutable tag.
@@ -181,7 +229,7 @@ def local-images [tag: string]: nothing -> list<record<image: string, containerf
 # Build and publish the k6 image with its own tag and return the tag.
 @example "Build and publish a k6 image" { build-k6-image }
 export def build-k6-image []: nothing -> string {
-    let tag = $"k6-(date now | format date '%Y%m%d%H%M%S')"
+    let tag = $"k6-(date now | format date %Y%m%d%H%M%S)"
 
     [
         {
@@ -197,13 +245,13 @@ export def build-k6-image []: nothing -> string {
 # Build and push local images with one immutable tag.
 @example "Build and publish local images" { build-local-images }
 export def build-local-images []: nothing -> string {
-    let tag = $"local-(date now | format date '%Y%m%d%H%M%S')"
+    let tag = $"local-(date now | format date %Y%m%d%H%M%S)"
     let tag_file = git-root | path join $IMAGE_TAG_FILE
 
     log info $"Building local images with tag ($tag)..."
     local-images $tag | build-images
 
-    $tag | save --force $tag_file
+    $tag | write-text $tag_file --force
 
     $tag
 }
@@ -211,7 +259,7 @@ export def build-local-images []: nothing -> string {
 # Return a credential validation error or nothing when credentials work or cannot be checked.
 @example "Skip a service-account credential check" { gcp-credentials-problem {type: service_account} {|| {} } } --result null
 export def gcp-credentials-problem [credentials: record, exchange: closure]: nothing -> oneof<string, nothing> {
-    if $credentials.type? != 'authorized_user' {
+    if $credentials.type? != authorized_user {
         return null
     }
 
@@ -223,7 +271,7 @@ export def gcp-credentials-problem [credentials: record, exchange: closure]: not
     }
     let answer = do $exchange $form
 
-    if ($answer.error? in [invalid_grant invalid_rapt]) {
+    if $answer.error? in [invalid_grant invalid_rapt] {
         'GCP application-default credentials expired. Run: gcloud auth application-default login'
     }
 }
@@ -245,7 +293,7 @@ export def apply-gcp-secret [
         return
     }
 
-    let problem = gcp-credentials-problem ((open --raw $credentials | decode utf-8) | from json) {|form|
+    let problem = gcp-credentials-problem (read-data $credentials) {|form|
         try { http post --allow-errors --content-type application/x-www-form-urlencoded https://oauth2.googleapis.com/token $form } catch { {} }
     }
 
@@ -254,16 +302,38 @@ export def apply-gcp-secret [
     }
 
     log info 'Ensuring Kubernetes namespace for the GCP secret...'
-    wrap-kubectl $kubecfg create namespace $NAMESPACE --dry-run=client -o yaml
+    (wrap-kubectl
+        $kubecfg
+        create
+        namespace
+        $NAMESPACE
+        --dry-run=client
+        -o
+        yaml
+    )
     | wrap-kubectl $kubecfg apply -f -
     | ignore
 
     log info 'Applying GCP secret...'
-    wrap-kubectl $kubecfg -n $NAMESPACE create secret generic gcp $'--from-file=key.json=($credentials)' --dry-run=client -o yaml
+    (wrap-kubectl
+        $kubecfg
+        -n
+        $NAMESPACE
+        create
+        secret
+        generic
+        gcp
+        $'--from-file=key.json=($credentials)'
+        --dry-run=client
+        -o
+        yaml
+    )
     | wrap-kubectl $kubecfg apply -f -
     | ignore
 
-    let secret = wrap-kubectl $kubecfg -n $NAMESPACE get secret gcp -o json | from json
+    let secret = try {
+        wrap-kubectl $kubecfg -n $NAMESPACE get secret gcp -o json | from json
+    } catch {|err| fail $'Cannot read the GCP Secret: ($err.msg)' }
 
     if ($secret.data | get --optional 'key.json') == null {
         fail 'GCP secret was created without key.json'
@@ -275,11 +345,9 @@ export def apply-gcp-secret [
 # Run kubectl against the local k3d context.
 @example "List local sync pods" { wrap-kubectl '.kube/config' -n data-proxy get pods }
 export def --wrapped wrap-kubectl [kubecfg: path, ...rest: string]: string -> string, nothing -> string {
-    with-env {
-        KUBECONFIG: $kubecfg
-    } {
-        kubectl --context $PROFILE ...$rest
-    }
+    try {
+        with-env {KUBECONFIG: $kubecfg} { kubectl --context $PROFILE ...$rest }
+    } catch {|err| fail $'kubectl failed: ($err.msg)' }
 }
 
 # Run Helmfile against the local k3d kubeconfig and optional image tag.
@@ -294,13 +362,21 @@ export def --wrapped wrap-helmfile [kubecfg: path, --image-tag: string, ...rest:
 }
 
 # Wait for every listed rollout reference to become ready.
-@example "Wait for a sync rollout" { ['data-proxy/data-proxy-sync'] | wait-for deployment '.kube/config' }
+@example "Wait for a sync rollout" { [data-proxy/data-proxy-sync] | wait-for deployment '.kube/config' }
 export def wait-for [kind: string, kubecfg: path]: list<string> -> nothing {
     for ref in $in {
         let target = $ref | parse '{namespace}/{name}' | first
 
         log info $'  ($kind)/($target.namespace)/($target.name)...'
-        wrap-kubectl $kubecfg -n $target.namespace rollout status $'($kind)/($target.name)' --timeout=15m
+        (wrap-kubectl
+            $kubecfg
+            -n
+            $target.namespace
+            rollout
+            status
+            $'($kind)/($target.name)'
+            --timeout=15m
+        )
     }
 }
 
@@ -309,21 +385,24 @@ export def wait-for [kind: string, kubecfg: path]: list<string> -> nothing {
 export def render-template [template: path, context: record = {}]: nothing -> string {
     let file = mktemp --tmpdir --suffix .json
 
-    $context | to json | save --force $file
-    let result = minijinja-cli --strict --autoescape none --format json $template $file | complete
-    rm --recursive --force $file
-
-    $result | check-result $'Rendering of ($template)'
+    try {
+        $context | to json | write-text $file --force
+        minijinja-cli --strict --autoescape none --format json $template $file
+        | complete
+        | check-result $'Rendering of ($template)'
+    } finally {
+        rm --force $file
+    }
 }
 
 # Return the address of one database of the PostgreSQL test server.
-@example "Construct a test connection URL" { test-url test '5432' } --result 'postgresql://test:test@127.0.0.1:5432/test'
+@example "Construct a test connection URL" { test-url test '5432' } --result postgresql://test:test@127.0.0.1:5432/test
 export def test-url [database: string, port: string]: nothing -> string {
     $'postgresql://test:test@127.0.0.1:($port)/($database)'
 }
 
 # Run one SQL script on the database at the address, and stop at the first error.
-@example "Probe an example database" { 'SELECT 1;' | run-sql 'postgresql://localhost/example' }
+@example "Probe an example database" { 'SELECT 1;' | run-sql postgresql://localhost/example }
 export def run-sql [url: string]: string -> nothing {
     psql $url --no-psqlrc --quiet --set=ON_ERROR_STOP=1
     | complete
@@ -340,10 +419,22 @@ export const MIGRATION_ROLES = {
 }
 
 # Apply migrations to a database, optionally stopping at --to.
-@example "Apply application migrations" { goose-up console 'postgresql://localhost/example' }
-export def goose-up [folder: path, url: string, --to: int, --roles: record = {}]: nothing -> nothing {
+@example "Apply application migrations" { goose-up console postgresql://localhost/example }
+export def goose-up [
+    folder: path
+    url: string
+    --to: int
+    --roles: record = {}
+]: nothing -> nothing {
     let dir = git-root | path join migrations $folder
-    let command = if $to == null { [up] } else { [up-to ($to | into string)] }
+    let command = if $to == null {
+        [up]
+    } else {
+        [
+            up-to
+            ($to | into string)
+        ]
+    }
 
     with-env ($MIGRATION_ROLES | merge $roles) {
         goose -dir $dir postgres $url ...$command
@@ -354,7 +445,7 @@ export def goose-up [folder: path, url: string, --to: int, --roles: record = {}]
 }
 
 # Create the DBOS tables of the database at the address, which the console views read.
-@example "Apply DBOS migrations" { dbos-migrate 'postgresql://localhost/example' }
+@example "Apply DBOS migrations" { dbos-migrate postgresql://localhost/example }
 export def dbos-migrate [url: string]: nothing -> nothing {
     uv run --frozen --project (git-root | path join sync) dbos migrate --sys-db-url $url --schema dbos
     | complete

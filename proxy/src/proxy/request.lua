@@ -8,12 +8,36 @@ local regex = require("proxy.regex")
 local schemas = require("proxy.schemas.main")
 local stringx = require("pl.stringx") --[[@as pl.stringx]]
 local sync = require("proxy.sync")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 local utils = require("proxy.utils")
 
 --- Functions that build the request context and the cache key.
 ---@class Request
 local request = {}
+
+--- Normalize forwarded headers before routing and cache-key construction.
+---@param headers RawHeaderMap
+---@return HeaderMap|nil normalized nil for ambiguous singleton headers.
+function request.normalize_headers(headers)
+	---@type HeaderMap
+	local normalized = {}
+	for _, name in ipairs(constants.headers.forwarded) do
+		local value = headers[name] or headers[name:lower()]
+
+		if type(value) == "string" then
+			normalized[name] = value
+		elseif value then
+			if name == "Accept" or name == "Prefer" then
+				normalized[name] = table.concat(value, ", ")
+			elseif #value == 1 then
+				normalized[name] = value[1]
+			else
+				return nil
+			end
+		end
+	end
+	return normalized
+end
 
 --- Decode the claims of a bearer token, without checking the signature. PostgREST checks the token.
 --- The proxy uses the claims only to keep the cache entries of different users apart.
@@ -55,7 +79,7 @@ end
 --- Tell whether PostgREST can stop after the first rows that the table function returns.
 --- It cannot for a HEAD, a count, a range, or a media type of PostgREST (a single object, a plan),
 --- because each of them needs every row or checks the number of rows.
----@param input NgxRequest
+---@param input {method: string, headers_in: HeaderMap}
 ---@return boolean
 local function can_limit(input)
 	local headers = input.headers_in
@@ -66,7 +90,7 @@ local function can_limit(input)
 end
 
 --- Read the query of a read into the document of the filter header.
----@param input NgxRequest
+---@param input {method: string, args: string|nil, headers_in: HeaderMap}
 ---@return FilterDocument|nil filter nil for a write, or if there is nothing to push.
 function request.read_filter(input)
 	if not constants.http.read_methods[input.method] then return nil end
@@ -90,7 +114,7 @@ end
 
 --- Make the request headers to send to PostgREST: the allowlisted ones, and the filter header for a read.
 --- The function returns a new table and does not change the input.
----@param input NgxRequest
+---@param input {method: string, args: string|nil, headers_in: HeaderMap}
 ---@param filter FilterDocument|nil The document of the filter header. The function reads the query if it is nil.
 ---@return HeaderMap headers Headers for the PostgREST request.
 function request.make_headers(input, filter)
@@ -101,9 +125,11 @@ function request.make_headers(input, filter)
 	if filter_json then names:append(constants.headers.filter) end
 	return tablex.pairmap(function(_, name)
 		if name == constants.headers.filter then return filter_json, name end
+
 		if name == "Prefer" and constants.http.read_methods[input.method] then
 			return exact_count(input.headers_in.Prefer), name
 		end
+
 		return input.headers_in[name], name
 	end, names)
 end
@@ -195,24 +221,26 @@ function request.count_plan(input)
 
 	local path, args = aggregate_function_call(input.uri)
 	local page = count_page(input)
-	if path == nil or page == nil then return nil end
+	local applied = request.count_preference(input.headers_in.Prefer)
+	if path == nil or args == nil or page == nil or applied == nil then return nil end
 
 	local page_headers = request.make_headers(input, page)
 	page_headers.Prefer = nil
 	local count = { where = page.where, aggregate = { items = { constants.count.item } } }
+	---@type HeaderMap
 	local count_headers = tablex.copy(page_headers)
-	count_headers[constants.headers.filter] = cjson.encode(count)
+	count_headers[constants.headers.filter] = assert(cjson.encode(count))
 	return {
 		path = path,
 		args = args,
 		count_headers = count_headers,
 		page_headers = page_headers,
-		applied = request.count_preference(input.headers_in.Prefer),
+		applied = applied,
 	}
 end
 
 --- Tell whether a request asks for an internal profile, which only the cluster may use.
----@param headers table<string, string|nil> The request headers.
+---@param headers HeaderMap The request headers.
 ---@return boolean
 function request.asks_for_internal_profile(headers)
 	local internal = constants.internal_profiles

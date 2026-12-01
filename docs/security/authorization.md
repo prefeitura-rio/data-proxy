@@ -45,11 +45,13 @@ For a table with this configuration:
 an active access policy row must match the user's subject and the row's unit:
 
 ```text
-subject   = JWT preferred_username (or configured claim)
-OR unit_type/unit_id matches the row
+subject = the value of the schema's configured JWT identity claim
+AND scope covers the requested table
+AND unit_type matches the condition
+AND (unit_id matches the row OR a compatible range contains its value)
 ```
 
-A token whose `schemas` claim has `*`, or `<schema>:*` for the schema of the table, skips this condition and reads every row.
+A token whose `schemas` claim has `*`, or `<project>.<schema>:*` for the schema of the table, skips this condition and reads every row.
 
 A subject with the grant `unit_type = '*'` and `unit_id = '*'` in `access.policy` reads every row of the tables that the scope of the grant covers. The scope is `*`, a project, a schema or a table. Revoking the grant deletes the row, like any other grant.
 
@@ -79,7 +81,7 @@ The short form `{"column": "area", "unit_type": "area"}` means a rule of one con
 
 ### A table with no rules
 
-The default is to deny. A table with no `rls` rules has no unit column to match, so it returns no row to a token that lists the schema. Only two cases read it: a token with `*` or `<schema>:*`, and a subject with the grant `*` and `*`. To give a user the rows, grant `*` and `*`, or add `rls` rules to the table and grant its units.
+The default is to deny. A table with no `rls` rules has no unit column to match, so it returns no row to a token that lists the schema. Only two cases read it: a token with `*` or `<project>.<schema>:*`, and a subject with the grant `*` and `*`. To give a user the rows, grant `*` and `*`, or add `rls` rules to the table and grant its units.
 
 The same rule applies to the table function, the aggregate function and the change feed of the table.
 
@@ -100,4 +102,4 @@ Create one confidential client for the service that manages the access policy, a
 The token reads and writes `access.policy` for the scopes that its claim reaches. `dp_policy` has the four policy permissions `read_policy`, `create_policy`, `edit_policy` and `delete_policy`, and `read_config`. `read_config` shows the token the schemas and tables of its claim, and `config.config()`, so a service can list its own scopes. The token can't change the configuration. Deleting a row revokes the grant. The database records the change in `access.log`.
 
 
-Exact unit grants can also use typed numeric and temporal intervals. See [range grants](ranges.md) for boundary rules and cache isolation.
+A condition can match an exact unit grant or a compatible typed numeric or temporal range grant. See [range grants](ranges.md) for boundary rules and cache isolation.

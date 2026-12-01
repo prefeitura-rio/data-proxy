@@ -13,6 +13,7 @@
         ...
       }:
       let
+        luaTypes = "${pkgs.lua-language-server}/share/lua-language-server/meta/3rd";
         instances = {
           proxy = {
             ports = {
@@ -85,6 +86,7 @@
           utils.mkProcess {
             command = [
               "lx"
+              "--no-luarc"
               "--lua-version"
               "jit"
               "exec"
@@ -136,28 +138,54 @@
         stdenv = lib.mkOverride 900 pkgs.stdenv;
 
         env = {
+          HURL_VARIABLE_admin = host "proxy" "admin";
+          HURL_VARIABLE_admin_reload = host "proxy-reload" "admin";
+          HURL_VARIABLE_console_reload = host "proxy-reload" "postgrest";
+          HURL_VARIABLE_host = host "proxy" "main";
+          HURL_VARIABLE_host_limited = host "proxy-limited" "main";
+          HURL_VARIABLE_host_redis_down = host "proxy-redis-down" "main";
+          HURL_VARIABLE_host_reload = host "proxy-reload" "main";
+          HURL_VARIABLE_upstream = host "proxy" "postgrest";
+          BUSTED_TYPES = "${luaTypes}/busted/library";
+          LLS_CHECK_LEVEL = "Hint";
+          LLS_LOG_PATH = utils.stateFile "luals/log";
+          LLS_META_PATH = utils.stateFile "luals/meta";
           LPEG_TYPES = "${inputs.lpeg-types}/library";
+          LUASSERT_TYPES = "${luaTypes}/luassert/library";
+          OPENRESTY_TYPES = "${luaTypes}/OpenResty/library";
           PENLIGHT_TYPES = "${inputs.penlight-types}/library";
         };
 
-        packages = with pkgs; [ lux-cli ];
+        packages = with pkgs; [
+          lux-cli
+          stylua
+          selene
+        ];
 
         languages.lua = {
           enable = true;
           package = pkgs.luajit;
-          lsp.enable = lib.mkDefault false;
+          lsp = {
+            enable = true;
+            package = pkgs.lua-language-server;
+          };
         };
 
         git-hooks.hooks = {
           proxy-lint-lua = utils.mkHook {
             profile = "proxy";
             task = "proxy:lint:lua";
-            files = "^(proxy/.*\\.lua|proxy/lux\\.(toml|lock)|proxy/\\.luarc\\.json)$";
+            files = "^proxy/.*\\.(lua|toml|yaml)$";
           };
           proxy-lint-fmt = utils.mkHook {
             profile = "proxy";
             task = "proxy:lint:fmt";
             files = "^proxy/.*\\.lua$";
+          };
+          proxy-typecheck = utils.mkHook {
+            profile = "proxy";
+            task = "proxy:lint:types";
+            files = "^proxy/(.*\\.(lua|nix)|\\.luarc\\.json)$|^devenv\\.(yaml|lock)$";
           };
         };
 
@@ -181,15 +209,16 @@
           "proxy:lint:fmt" =
             utils.mkTask {
               command = [
-                "nu"
-                "scripts/lux.nu"
-                "format"
+                "stylua"
                 "--check"
+                "src"
+                "tests"
               ];
               packages = [ pkgs.stylua ];
             }
             // {
-              description = "Check the format of the Lua code of the proxy.";
+              description = "Check Lua formatting with StyLua.";
+              cwd = "${config.devenv.root}/proxy";
               execIfModified = utils.mkInputs [
                 "proxy/**/*.lua"
                 "proxy/.stylua.toml"
@@ -198,34 +227,41 @@
           "proxy:lint:lua" =
             utils.mkTask {
               command = [
-                "nu"
-                "scripts/lux.nu"
-                "lint"
+                "selene"
+                "src"
+                "tests"
+              ];
+              packages = [ pkgs.selene ];
+            }
+            // {
+              description = "Lint Lua with Selene.";
+              cwd = "${config.devenv.root}/proxy";
+              execIfModified = utils.mkInputs [
+                "proxy/src/**/*.lua"
+                "proxy/tests/**/*.lua"
+                "proxy/selene.toml"
+                "proxy/openresty.yaml"
+              ];
+            };
+          "proxy:lint:types" =
+            utils.mkTask {
+              command = [
+                "lua-language-server"
+                "--check=."
               ];
               packages = [ pkgs.lua-language-server ];
             }
             // {
-              description = "Lint the Lua code of the proxy.";
-              after = [ "proxy:install:rocks" ];
+              description = "Check Lua types with LuaLS.";
+              cwd = "${config.devenv.root}/proxy";
               execIfModified = utils.mkInputs [
                 "proxy/**/*.lua"
-                "proxy/lux.toml"
-                "proxy/lux.lock"
                 "proxy/.luarc.json"
-                "proxy/.luacheckrc"
+                "proxy/devenv.nix"
+                "devenv.yaml"
+                "devenv.lock"
               ];
             };
-        };
-
-        env = {
-          HURL_VARIABLE_host = host "proxy" "main";
-          HURL_VARIABLE_host_redis_down = host "proxy-redis-down" "main";
-          HURL_VARIABLE_host_limited = host "proxy-limited" "main";
-          HURL_VARIABLE_host_reload = host "proxy-reload" "main";
-          HURL_VARIABLE_admin = host "proxy" "admin";
-          HURL_VARIABLE_admin_reload = host "proxy-reload" "admin";
-          HURL_VARIABLE_console_reload = host "proxy-reload" "postgrest";
-          HURL_VARIABLE_upstream = host "proxy" "postgrest";
         };
 
         files = lib.mergeAttrsList (

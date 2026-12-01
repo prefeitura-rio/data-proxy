@@ -1,27 +1,40 @@
----@diagnostic disable: missing-fields
-
 local cache = require("proxy.cache")
 local constants = require("proxy.constants")
 local helpers = require("tests.unit.helpers")
 
+---@class LockCase
+---@field context RequestContext
+---@field stored CachedEntry|nil
+---@field stored_when_locking CachedEntry|nil
+---@field waited number|nil
+---@field lock_error string|nil
+---@field new_fails boolean|nil
+---@field raises boolean|nil
+---@field response Response|nil
+
+---@class LockCalls
+---@field new integer
+---@field lock integer
+---@field unlock integer
+---@field key string|nil
+---@field dict string|nil
+---@field options LockOptions|nil
+
+---@class LockOutcome
+---@field ok boolean
+---@field result CacheResult
+---@field counts {reads: integer, writes: integer, loads: integer}
+---@field calls LockCalls
+
 local check = helpers.check(describe, it)
 
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 --- A request context that the cache accepts. Each case changes some fields.
 ---@param changes table|nil
 ---@return RequestContext
 local function context_with(changes)
-	local context = {
-		method = "GET",
-		uri = "/people",
-		headers = {},
-		disabled_endpoints = { "/private" },
-		max_body = 0,
-		cache_ttl = "60",
-		started = ngx.now(),
-	}
-	return tablex.update(context, changes or {})
+	return helpers.context(tablex.update({ disabled_endpoints = { "/private" }, started = ngx.now() }, changes or {}))
 end
 
 --- A response from PostgREST that the cache accepts. Each case changes some fields.
@@ -29,8 +42,19 @@ end
 ---@return Response
 local function response_with(changes)
 	local response = { status = 200, body = '[{"id":1}]', headers = { ["Content-Type"] = "application/json" } }
-	return tablex.update(response, changes or {})
+	tablex.update(response, changes or {})
+	return response
 end
+
+describe("cache.fetch stored headers", function()
+	it("supplies empty headers when a stored entry omits them", function()
+		local result = cache.fetch(context_with(), "key", function() error("unexpected load") end, {
+			read = function() return { body = "[1]" } end,
+			write = function() return true end,
+		})
+		assert.same({ status = 200, body = "[1]", headers = {} }, result.response)
+	end)
+end)
 
 check("cache.is_cacheable", function(case) return cache.is_cacheable(case.response, case.context) end, {
 	{ name = "accepts a normal JSON answer", response = response_with(), context = context_with(), expected = true },
@@ -226,37 +250,42 @@ end, {
 })
 
 --- A module that works like resty.lock: new makes a lock, lock gives the seconds it waited, and unlock frees it.
----@param case table
+---@param case LockCase
 ---@param on_lock fun()|nil Runs when a request takes the lock, like a leader that stored the entry meanwhile.
----@return table module
----@return table calls
+---@return CacheLocks module
+---@return LockCalls calls
 local function lock_module_with(case, on_lock)
+	---@type LockCalls
 	local calls = { new = 0, lock = 0, unlock = 0 }
-	local lock = {}
-	function lock.lock(_, key)
-		calls.lock = calls.lock + 1
-		calls.key = key
-		if on_lock then on_lock() end
-		return case.waited, case.lock_error
-	end
-	function lock.unlock()
-		calls.unlock = calls.unlock + 1
-		return 1
-	end
-	local module = {}
-	function module.new(_, dict, options)
-		calls.new = calls.new + 1
-		calls.dict = dict
-		calls.options = options
-		if case.new_fails then return nil, "dictionary not found" end
-		return lock
-	end
+	---@type CacheLock
+	local lock = {
+		lock = function(_, key)
+			calls.lock = calls.lock + 1
+			calls.key = key
+			if on_lock then on_lock() end
+			return case.waited, case.lock_error
+		end,
+		unlock = function()
+			calls.unlock = calls.unlock + 1
+			return 1
+		end,
+	}
+	---@type CacheLocks
+	local module = {
+		new = function(_, dict, options)
+			calls.new = calls.new + 1
+			calls.dict = dict
+			calls.options = options
+			if case.new_fails then return nil, "dictionary not found" end
+			return lock
+		end,
+	}
 	return module, calls
 end
 
 --- Run cache.fetch with a lock module and a store that counts its calls.
----@param case table
----@return table outcome
+---@param case LockCase
+---@return LockOutcome outcome
 local function fetch_with_locks(case)
 	local entry = case.stored
 	local counts = { reads = 0, writes = 0, loads = 0 }
@@ -384,11 +413,12 @@ describe("cache.fetch with concurrent requests", function()
 end)
 
 --- Run cache.fetch with a lock module and give the lines that the proxy wrote to the nginx error log.
----@param case table
+---@param case LockCase
 ---@return string[] lines
 local function lock_log_lines(case)
+	---@type string[]
 	local lines = {}
-	local nginx = _G.ngx
+	local nginx = ngx
 	local original = nginx.log
 	nginx.log = function(_, line) lines[#lines + 1] = line end
 	local ok, failure = pcall(fetch_with_locks, case)

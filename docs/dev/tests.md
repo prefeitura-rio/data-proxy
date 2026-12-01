@@ -61,9 +61,11 @@ Database tests verify SQL permissions and scope. The e2e suite additionally veri
 
 ## Browser and proxy tests
 
-`devenv --profile console test` runs the `playwright-bdd` features in `console/ui/tests/features/`: 94 scenarios in about 30 seconds, after about 25 seconds for the processes. The header of `console/ui/playwright.config.ts` explains the projects and the tags. Set `PLAYWRIGHT_GREP` to run some scenarios.
+`devenv --profile console test` runs the `playwright-bdd` features in `console/ui/tests/features/` against the local test stack. The header of `console/ui/playwright.config.ts` explains the projects and the tags. Set `PLAYWRIGHT_GREP` to run some scenarios.
 
 The notebook site needs a Chromium for the export of marimo. The notebooks pin the same Playwright version as the console, so the `console` shell has the matching headless shell, and `nu console/notebooks/build.nu notebooks/query.py site` works in it. `Containerfile.console` uses the Playwright image of the same version. marimo starts Chromium without a path option, so a Chromium of your system needs a link in the folder layout that Playwright expects under `PLAYWRIGHT_BROWSERS_PATH`. Keep that link outside the repository.
+
+Proxy checks use Selene for linting, StyLua for formatting and LuaLS for typechecking. Run their direct commands from `proxy/`, as [Development](index.md#lua-dependencies-and-types) describes.
 
 The proxy unit specs run with `nu scripts/lux.nu test`. The Hurl files in `proxy/tests/integration/` run through `devenv --profile proxy test` against the four proxies.
 

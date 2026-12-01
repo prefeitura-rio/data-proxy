@@ -22,7 +22,9 @@ The diagram shows one API read, from the JWT check at the gateway to the cached 
 {{#include ../diagrams/api-read-sequence.mmd}}
 ```
 
-The table view calls a function that checks the access policy. The function plans DuckLake and the optional partition fallback from `data_proxy.state`, and it reads them in order. It passes the access policy predicate to DuckDB, so the Parquet scan returns only authorized rows. PostgREST filters aren't pushed into DuckDB. PostgreSQL applies them after the function returns the authorized rows.
+The table view calls a function that checks the access policy. The function plans DuckLake and the optional partition fallback from `data_proxy.state`, and it reads them in order. It passes the access policy predicate to DuckDB, so the Parquet scan returns only authorized rows. It also pushes supported request filters into the source queries. PostgreSQL rechecks the returned rows through PostgREST.
+
+Unsupported expressions retain the PostgreSQL path. See [Query pushdown](../proxy/pushdown.md).
 
 An aggregate select is the exception: the proxy calls the aggregate function of the table, and DuckDB runs the `GROUP BY`. See [Query pushdown](../proxy/pushdown.md#aggregates).
 

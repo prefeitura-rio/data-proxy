@@ -4,14 +4,50 @@ use std/assert
 def nu-findings []: nothing -> nothing {
     let root = $env.FILE_PWD | path dirname --num-levels 2
     for case in [
-        {id: suggestion, mode: hint, syntax: true, success: true}
-        {id: warning, mode: warning, syntax: true, success: true}
-        {id: error, mode: error, syntax: true, success: false}
-        {id: invalid_config, mode: config, syntax: true, success: false}
-        {id: missing_tool, mode: missing, syntax: true, success: false}
-        {id: invalid_syntax, mode: hint, syntax: false, success: false}
+        {
+            id: suggestion
+            mode: hint
+            syntax: true
+            success: true
+        }
+        {
+            id: warning
+            mode: warning
+            syntax: true
+            success: true
+        }
+        {
+            id: error
+            mode: error
+            syntax: true
+            success: false
+        }
+        {
+            id: invalid_config
+            mode: config
+            syntax: true
+            success: false
+        }
+        {
+            id: missing_tool
+            mode: missing
+            syntax: true
+            success: false
+        }
+        {
+            id: invalid_syntax
+            mode: hint
+            syntax: false
+            success: false
+        }
+        {
+            id: malformed_diagnostics
+            mode: hint
+            syntax: true
+            success: false
+        }
     ] {
-        let folder = mktemp --directory --tmpdir 'data-proxy-checks.XXXXXXXX'
+        let folder = mktemp --directory --tmpdir data-proxy-checks.XXXXXXXX
         try {
             for path in [helm/files scripts k3d/manifests/files console/notebooks bin] { mkdir ($folder | path join $path) }
             cp ($root | path join .nu-lint.toml) ($folder | path join .nu-lint.toml)
@@ -28,11 +64,19 @@ def --wrapped main [...arguments: string]: nothing -> nothing {
 ' | save $stub
             $'#!/bin/sh(char nl)exec ($nu.current-exe | to json --raw) --no-config-file ($stub | to json --raw) "$@"(char nl)' | save ($folder | path join bin nu-lint)
             chmod +x ($folder | path join bin nu-lint)
+            if $case.id == malformed_diagnostics {
+                $'#!/bin/sh(char nl)printf "not-json\\n"(char nl)' | save ($folder | path join bin nu)
+                chmod +x ($folder | path join bin nu)
+            }
             let result = with-env {PATH: ($env.PATH | prepend ($folder | path join bin)), TEST_MODE: $case.mode} {
                 cd $folder
-                nu --no-config-file ($root | path join scripts nu-lint.nu) | complete
+                ^($nu.current-exe) --no-config-file ($root | path join scripts nu-lint.nu) | complete
             }
             assert equal ($result.exit_code == 0) $case.success $'($case.id): ($result.stderr)'
+            if $case.id == malformed_diagnostics {
+                assert ($result.stderr | str contains 'Cannot parse Nu diagnostics') $result.stderr
+                assert ($result.stderr | str contains fixture.nu) $result.stderr
+            }
         } finally {
             rm --recursive --force $folder
         }
@@ -41,7 +85,7 @@ def --wrapped main [...arguments: string]: nothing -> nothing {
 
 # Verify native Vale advisory mode preserves configuration failures.
 def prose-findings []: nothing -> nothing {
-    let folder = mktemp --directory --tmpdir 'data-proxy-prose.XXXXXXXX'
+    let folder = mktemp --directory --tmpdir data-proxy-prose.XXXXXXXX
     try {
         let styles = $folder | path join styles Fixture
         mkdir $styles

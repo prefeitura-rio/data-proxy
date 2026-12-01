@@ -20,10 +20,6 @@
           };
           delve.enable = true;
         };
-        lua.lsp = {
-          enable = true;
-          package = pkgs.lua-language-server;
-        };
         python.lsp = {
           enable = true;
           package = pkgs.pyrefly;

@@ -69,7 +69,7 @@ These variables set the first values of the DBOS queues and of the sync schedule
 | `DUMP_BATCH_BYTES` | `268435456` | Logical size of the source data of one dump task. The planner joins contiguous changed partitions into one query and one file up to this size. |
 | `DUMP_QUEUE_MAX_ATTEMPTS` | `3` | Dump workflow retry attempts. |
 
-The engine creates the queues and the schedule when they don't exist, and never overwrites them. These values are only the first ones, because a restart keeps the stored values. The console shows the queues and the schedules and doesn't edit them. See [Control a run and a schedule](../console/runs.md) for what a schedule allows.
+The engine creates the queues and the schedule when they don't exist, and never overwrites them. These values are only the first ones, because a restart keeps the stored values. The console reads queue settings and can edit, pause or resume schedules. It does not edit queues. See [Control a run and a schedule](../console/runs.md) for what a schedule allows.
 
 ## Observability
 

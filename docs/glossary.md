@@ -6,7 +6,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 
 | Term          | Meaning                                                                                                                                             |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Access policy | The table `access.policy`. Each row names a scope, a subject, a unit type and a unit id, and it says which rows that subject may read.              |
+| Access policy | The table `access.policy`. Each row names a scope, subject and unit type, plus an exact unit id or typed range. It grants matching rows to that subject.              |
 | Adapter       | The code that reads one kind of source. BigQuery is the only adapter today.                                                                         |
 | Batch         | The contiguous changed partitions of one table that a single dump task extracts with one query and one file. `sync.dumpBatchBytes` limits its size. |
 | Catalog       | The DuckLake metadata of one schema. It lives in the `ducklake` database, in a metadata schema with the name of the schema.                         |
@@ -14,14 +14,14 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Fallback      | A table setting. With `fallback: true`, the table function reads the partitions that DuckLake doesn't store from the source.                        |
 | Job           | A Kubernetes Job. The chart runs jobs such as `provision`, and the sync worker creates one from a suspended CronJob on demand.                      |
 | Permission    | One right in `rbac.toml`, such as `read_sync`. A role has permissions.                                                                              |
-| Provision     | The Kubernetes Job that creates the PostgreSQL schema, the access policy and the grants for each configured schema.                                 |
+| Provision     | The Kubernetes Job that creates or removes configured PostgreSQL schemas and catalog readers, then updates the served schema list.                                 |
 | Queue         | A DBOS queue that stores workflows until a worker takes them, such as `sync`, `dump`, `publish` and `control`.                                      |
 | Resume        | Put a cancelled sync run back in its queue. Use POST `/rpc/sync` with `action: "resume"`.                                                                     |
 | Role          | One of `dp_api`, `dp_policy`, `dp_console` and `dp_admin`. The database has a role with the same name.                                              |
 | Row policy    | A PostgreSQL row-level security (RLS) policy. It limits which rows of a table a role may read or write. It isn't a row of the access policy.        |
 | Sync run      | One execution of the `run_sync` workflow. A sync run has tasks.                                                                                     |
 | Scope         | The schemas and tables that a sync run covers. The table `data_proxy.scope` records it.                                                             |
-| Snapshot      | One version of a DuckLake catalog. Each publication commits one snapshot.                                                                           |
+| Snapshot      | One version of a DuckLake catalog. Each catalog commit creates a snapshot. Publication and maintenance can create several snapshots in one sync run.                                                                           |
 | Source        | The external system that contains the original tables.                                                                                              |
 | Step          | One recorded operation inside a workflow.                                                                                                           |
 | Task          | A workflow that a sync run starts: a `dump_task` or a `publish_schema`.                                                                             |

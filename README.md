@@ -1,8 +1,8 @@
 # Data Proxy
 
-Data Proxy synchronises the tables of an external source to PostgreSQL with the pg_duckdb extension. It exposes them through a PostgREST REST API. Row-level security uses a backend-managed access policy table, keyed by JWT identity claims.
+Data Proxy synchronises source tables into DuckLake Parquet files and serves them through PostgreSQL, pg_duckdb and a PostgREST REST API. Row-level security uses an access policy table and JWT identity claims.
 
-The source is the authoritative data store. BigQuery is the only source adapter today. PostgreSQL is a disposable, eventually consistent read cache.
+BigQuery is the only source adapter today. The source owns the original application rows. PostgreSQL stores authoritative configuration, access grants, audit history, DuckLake catalogs and workflow state. A source sync cannot rebuild all this state. Sync and replication can delay when source changes reach API readers. See [Backups](docs/operations/backups.md) before an upgrade or recovery.
 
 ## Documentation
 

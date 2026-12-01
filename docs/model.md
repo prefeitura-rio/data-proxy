@@ -15,11 +15,11 @@ The application database `data-proxy` has four groups of tables.
 ```
 
 - **Configuration (`config`):** `projects`, `schemas`, `tables` and `rls` store the sync configuration. A table belongs to one schema, and a row policy rule (`rls`) belongs to one table. The name of a schema is `<project>__<schema>`. `audit` records every change of these four tables, and nobody can change or delete a row of it. The schema `console` keeps the views and the functions of the sync runs and their schedules. See [Configuration](console/configuration.md) and [Changes](console/changes.md).
-- **Engine (`data_proxy`):** `state` has the state of each synced table as JSON. `errors` has the engine errors. `scope` links a workflow to the schemas and tables that a sync run covers. The console views use it to show a user only the sync runs of its own schemas.
+- **Engine (`data_proxy`):** `state` has the state of each synced table as JSON. `meta` stores routing metadata, columns and row-rule mappings for generated data views. `errors` has the engine errors. `scope` links a workflow to the schemas and tables that a sync run covers. The console views use it to show a user only the sync runs of its own schemas.
 - **Rules (`rbac`):** `roles` has the permissions of each role, filled from `rbac.toml`. `revision` is a single row with a counter. The proxy reads the counter to find a change of the rules.
-- **Access policy (`access`):** `policy` has the grants of every project: the subjects that may read a unit, in a scope of one `ltree` column. `log` records each change. A trigger writes the log. See [Authorization](security/authorization.md).
+- **Access policy (`access`):** `policy` has exact-unit and typed-range grants for subjects, in scopes of one `ltree` column. `log` records each change. A trigger writes the log. See [Authorization](security/authorization.md).
 
-The `data_proxy` and `console` tables don't reference each other with foreign keys. `scope.schema_name` and `audit.schema_name` carry the name of a schema, and nothing enforces it.
+The `data_proxy` and `config` tables do not reference each other with foreign keys. `scope.schema_name` and `audit.schema_name` carry the name of a schema, and nothing enforces it.
 
 ## Catalog database
 

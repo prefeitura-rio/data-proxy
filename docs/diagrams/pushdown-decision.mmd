@@ -6,7 +6,7 @@ flowchart TD
   agg -->|"no"| table
   agg -->|"yes"| supported{"Group, functions and order<br/>are supported?"}
   supported -->|"no"| postgrest
-  supported -->|"yes"| agg_call["Call table_agg<br/>DuckDB groups the rows"]
+  supported -->|"yes"| agg_call["Call agg(table)<br/>DuckDB groups the rows"]
   agg_call --> empty{"Answer null, error<br/>or a fallback source?"}
   empty -->|"yes"| postgrest
   empty -->|"no"| answer["Send the answer<br/>and cache it"]

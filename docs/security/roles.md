@@ -12,7 +12,11 @@ The configuration below defines the permissions, roles and inheritance. mdBook i
 {{#include ../../helm/files/config/rbac.toml}}
 ```
 
-`dp_policy` is for an API that registers its own access policies. `dp_admin` runs schemas, and every role is limited to the schemas in its claim. A user has one role. A person who needs both console and access policy rights takes `dp_admin`.
+`dp_policy` manages access policies and reads configuration within its claimed scopes. `dp_console` reads data, controls sync runs and schedules, and edits or imports configuration within its claimed scopes.
+
+`dp_admin` inherits both roles and adds `grant_all`, `read_files` and `read_ducklake`. `grant_all` reaches every project and schema regardless of claims. It does not bypass row authorization. Wildcard schema claims or matching wildcard grants can allow every row.
+
+A user has one role. Use `dp_admin` only when the user needs its unrestricted scope and operator permissions.
 
 ## How the rules are tested
 

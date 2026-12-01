@@ -12,15 +12,27 @@ def main [
     --password: string # Password for the password grant
     --scope: string # Space-separated scopes to request
 ]: nothing -> record {
-    let local = $issuer == null
-    let realm = $issuer | default $LOCAL_ISSUER | str trim --right --char '/'
+    let target = match $issuer {
+        null => {issuer: $LOCAL_ISSUER, local: true}
+        $value => {issuer: $value, local: false}
+    }
+    let realm = $target.issuer | str trim --right --char /
     let url = $'($realm)/protocol/openid-connect/token'
-    let secret = $client_secret
-    | default $env.KEYCLOAK_CLIENT_SECRET?
-    | default (if $local { $LOCAL_CLIENT_SECRET })
+    let secret = match $client_secret {
+        null => (
+            $env.KEYCLOAK_CLIENT_SECRET?
+            | default (if $target.local { $LOCAL_CLIENT_SECRET })
+        )
+        $value => $value
+    }
 
-    if $username != null and $password == null {
-        fail '--password is required with --username'
+    let password = match $password {
+        null => (if $username != null { fail '--password is required with --username' })
+        $value => $value
+    }
+    let scope = match $scope {
+        null => ({})
+        $value => {scope: $value}
     }
 
     let form = {
@@ -29,12 +41,12 @@ def main [
         client_secret: $secret
         username: $username
         password: $password
-        scope: $scope
     }
+    | merge $scope
     | compact
 
     let response = try {
-        if $local {
+        if $target.local {
             let fields = $form
             | items {|key, value| ['--data-urlencode' $'($key)=($value)'] }
             | flatten
@@ -46,7 +58,7 @@ def main [
         }
     } catch {|err| fail $'Failed to fetch a token from ($url): ($err.msg)' }
 
-    let token = $response | get --optional access_token
+    let token = $response.access_token?
 
     if $token == null {
         fail $'The response from ($url) has no access_token'
@@ -61,7 +73,7 @@ def main [
         issuer: $realm
     }
 
-    if $local {
+    if $target.local {
         $result
         | insert port_forward 'kubectl -n istio-ingress port-forward svc/istio-ingressgateway 3111:80'
         | insert request $"curl -s http://localhost:3111/default/test/full_table -H 'Host: data-proxy.local' -H \"Authorization: Bearer $TOKEN\""

@@ -1,4 +1,4 @@
-use lib.nu [checked fail]
+use lib.nu [read-text read-data write-text checked fail]
 
 const SKIPPED_FOLDERS = [
     '**/node_modules/**'
@@ -55,7 +55,7 @@ export const RULES = [
 ]
 
 # Return rule violations with file paths, line numbers and messages.
-@example "Report a matching source rule" { line-findings {id: DEMO, pattern: bad, skip: '#', message: 'Avoid bad'} 'example.nu' 'bad' } --result ['example.nu:1: DEMO Avoid bad']
+@example "Report a matching source rule" { line-findings {id: DEMO, pattern: bad, skip: '#', message: 'Avoid bad'} example.nu bad } --result ['example.nu:1: DEMO Avoid bad']
 export def line-findings [rule: record, file: string, text: string]: nothing -> list<string> {
     $text
     | lines
@@ -76,7 +76,7 @@ def names-in [list: string]: nothing -> list<string> {
 }
 
 # Report template variables missing from header inputs and local definitions.
-@example "Check a literal SQL statement" { input-problems 'example.sql' 'SELECT 1;' } --result []
+@example "Check a literal SQL statement" { input-problems example.sql 'SELECT 1;' } --result []
 export def input-problems [file: string, text: string]: nothing -> list<string> {
     let headers = $text | parse --regex $HEADER
 
@@ -90,20 +90,20 @@ export def input-problems [file: string, text: string]: nothing -> list<string> 
         fail $'($file): Invalid template input metadata'
     }
 
-    if ($header | get --optional kind) == macro {
+    if ($header.kind?) == macro {
         return []
     }
 
-    let listed = $header | get --optional inputs | default {} | columns
+    let listed = $header.inputs? | default {} | columns
     let code = $text | str replace --all --regex '(?s)\{#.*?#\}' ''
     let tag = '\{%-?\s*'
     let name = '([A-Za-z_]\w*)'
 
     let defined = [
-        (captures $code ([$tag 'set\s+' $name] | str join))
-        (captures $code ([$tag 'for\s+' $name] | str join))
+        (captures $code ([$tag set\s+ $name] | str join))
+        (captures $code ([$tag for\s+ $name] | str join))
         (captures $code ([$tag 'for\s+\w+,\s*' $name] | str join))
-        (captures $code ([$tag 'macro\s+' $name] | str join))
+        (captures $code ([$tag macro\s+ $name] | str join))
         (
             captures $code ([$tag 'macro\s+\w+\(([^)]*)\)'] | str join)
             | each {|args| names-in $args }
@@ -132,7 +132,9 @@ export def input-problems [file: string, text: string]: nothing -> list<string> 
 }
 
 # Return a problem for each migration that disagrees with the list of hashes: a changed, a new and a missing file.
-@example "Validate matching migration checksums" { migration-problems 'abc  migrations/example.sql' [{file: 'migrations/example.sql', hash: abc}] } --result []
+@example "Validate matching migration checksums" { migration-problems 'abc  migrations/example.sql' [
+    {file: migrations/example.sql, hash: abc}
+] } --result []
 export def migration-problems [sums: string, files: table<file: string, hash: string>]: nothing -> list<string> {
     let listed = $sums
     | lines
@@ -167,13 +169,31 @@ def reserved-names [text: string, list: string, name: string]: nothing -> list<s
 }
 
 # Return a problem for each reserved project name that one of the three lists lacks: the console, the Terraform provider and the proxy.
-@example "Compare reserved project names" { reserved-project-problems ((open --raw 'console/ui/src/lib/projects.ts' | decode utf-8)) ((open --raw 'provider/internal/provider/names.go' | decode utf-8)) ((open --raw 'proxy/src/proxy/constants.lua' | decode utf-8)) }
+@example "Compare reserved project names" { reserved-project-problems ((read-text console/ui/src/lib/projects.ts)) ((read-text provider/internal/provider/names.go)) ((read-text proxy/src/proxy/constants.lua)) }
 export def reserved-project-problems [console: string, provider: string, proxy: string]: nothing -> list<string> {
     let lists = [
-        [file names];
-        [console/ui/src/lib/projects.ts (reserved-names $console '(?s)RESERVED_PROJECTS = \[(?<body>[^\]]*)\]' "'(?<name>\\w+)'")]
-        [provider/internal/provider/names.go (reserved-names $provider '(?s)func reservedProjects\(\) \[\]string \{\s*return \[\]string\{(?<body>[^}]*)\}' '"(?<name>\w+)"')]
-        [proxy/src/proxy/constants.lua (reserved-names $proxy '(?s)reserved_projects = \{(?<body>.*?)\n\t\}' '(?<name>\w+) = true')]
+        [file, names];
+        [console/ui/src/lib/projects.ts, (
+            (reserved-names
+                $console
+                '(?s)RESERVED_PROJECTS = \[(?<body>[^\]]*)\]'
+                "'(?<name>\\w+)'"
+            )
+        )]
+        [provider/internal/provider/names.go, (
+            (reserved-names
+                $provider
+                '(?s)func reservedProjects\(\) \[\]string \{\s*return \[\]string\{(?<body>[^}]*)\}'
+                '"(?<name>\w+)"'
+            )
+        )]
+        [proxy/src/proxy/constants.lua, (
+            (reserved-names
+                $proxy
+                '(?s)reserved_projects = \{(?<body>.*?)\n\t\}'
+                '(?<name>\w+) = true'
+            )
+        )]
     ]
 
     let every = $lists | get names | flatten | uniq
@@ -196,11 +216,11 @@ def migration-files []: nothing -> table<file: string, hash: string> {
     glob $'($MIGRATIONS)/*/*.sql'
     | each {|file| $file | path relative-to (pwd) }
     | sort
-    | each {|file| {file: $file, hash: ((open --raw $file | decode utf-8) | hash sha256)} }
+    | each {|file| {file: $file, hash: ((read-text $file) | hash sha256)} }
 }
 
 # Return true when the path starts with one of the files or folders that the rule allows.
-@example "Match an allowed directory" { excluded 'migrations/console/example.sql' 'migrations/' } --result true
+@example "Match an allowed directory" { excluded migrations/console/example.sql migrations/ } --result true
 export def excluded [file: string, ...except: string]: nothing -> bool {
     $except | any {|head| $file | str starts-with $head }
 }
@@ -231,7 +251,7 @@ def "main commits" []: nothing -> nothing {
 
     checked 'cog check' cog check --ignore-merge-commits ...$range | ignore
 
-    let types = open cog.toml | get commit_types | columns
+    let types = read-data cog.toml | get commit_types | columns
     let subjects = git log --max-count=50 --format=%P%x09%s
     | lines
     | parse --regex '^(?<parents>[^\t]*)\t(?<subject>.*)$'
@@ -269,13 +289,13 @@ def "main sums" []: nothing -> nothing {
     | each {|row| $'($row.hash)  ($row.file)' }
     | str join (char nl)
     | $in + (char nl)
-    | save --force $SUMS
+    | write-text $SUMS --force
 }
 
 # Check reproducibility, SQL inputs, migration integrity and release metadata.
 def main []: nothing -> nothing {
     let files = $RULES
-    | each {|rule| match-rule-files $rule | each {|file| line-findings $rule $file ((open --raw $file | decode utf-8)) } | flatten }
+    | each {|rule| match-rule-files $rule | each {|file| line-findings $rule $file ((read-text $file)) } | flatten }
     | flatten
 
     let test_templates = glob 'sync/tests/templates/**/*.sql' | each {|file| $file | path relative-to (pwd) }
@@ -284,11 +304,15 @@ def main []: nothing -> nothing {
         ...(sql-files)
         ...$test_templates
     ]
-    | each {|file| input-problems $file ((open --raw $file | decode utf-8)) }
+    | each {|file| input-problems $file ((read-text $file)) }
     | flatten
 
-    let migrations = migration-problems ((open --raw $SUMS | decode utf-8)) (migration-files)
-    let reserved = reserved-project-problems ((open --raw console/ui/src/lib/projects.ts | decode utf-8)) ((open --raw provider/internal/provider/names.go | decode utf-8)) ((open --raw proxy/src/proxy/constants.lua | decode utf-8))
+    let migrations = migration-problems ((read-text $SUMS)) (migration-files)
+    let reserved = (reserved-project-problems
+        ((read-text console/ui/src/lib/projects.ts))
+        ((read-text provider/internal/provider/names.go))
+        ((read-text proxy/src/proxy/constants.lua))
+    )
     main commits
     let found = [
         ...$files

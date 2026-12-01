@@ -6,7 +6,7 @@ sequenceDiagram
   participant db as PostgreSQL
   participant w as Sync worker (control queue)
   u->>app: cancel a sync run
-  app->>api: POST /rpc/cancel_run
+  app->>api: POST /rpc/sync (action: cancel, id)
   api->>db: check permission, scope and status
   alt refused
     db-->>api: 403, 404 or 409
