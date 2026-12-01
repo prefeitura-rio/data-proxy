@@ -16,8 +16,6 @@
 	const shown = $derived(filterLogs(lines, { level, table, text }));
 	const levels = $derived(listLogLevels(lines));
 	const tables = $derived(listLogTables(lines));
-
-	/** A log that still grows keeps its end in view, until the reader scrolls up. */
 	$effect(() => {
 		if (following && pinned && box && shown.length > 0) {
 			box.scrollTop = box.scrollHeight;
@@ -78,7 +76,6 @@
 </div>
 
 <div class="relative">
-	<!-- A box that scrolls needs the keyboard focus, so a reader without a mouse can scroll it. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<pre
 		bind:this={box}

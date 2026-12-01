@@ -13,9 +13,7 @@
 		head: string[];
 		small?: boolean;
 		class?: string;
-		/** The name of the table for a screen reader. */
 		caption?: string;
-		/** The number of rows. A table with none says `empty` below the head. */
 		count?: number;
 		empty?: string;
 		children: Snippet;

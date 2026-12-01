@@ -28,8 +28,6 @@
 	let groups = $state<rules.Groups>({ any: [], cards: [] });
 	let announce = $state('');
 	let box = $state<HTMLElement>();
-
-	/** Load the rules when the dialog opens. A refresh of the page gives a new `stored`, and it must not undo an edit. */
 	$effect(() => {
 		if (table !== null) {
 			groups = untrack(() => rules.startGroups(stored, newId));
