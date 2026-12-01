@@ -17,7 +17,7 @@ type DatabaseValue = bool | int | float | str | datetime | Instant | None
 type DatabaseRow = tuple[object, ...]
 DescribeRow: Final = tuple[str, str, object, object, object, object]
 type PostgresParams = tuple[DatabaseValue, ...] | dict[str, DatabaseValue]
-type DuckDBValue = DatabaseValue | Sequence[str]
+type DuckDBValue = DatabaseValue | Sequence[str | int]
 type DuckDBParams = Sequence[DuckDBValue]
 type NonEmptyString = Annotated[str, Field(min_length=1)]
 type RunStatus = Literal["success", "failure"]

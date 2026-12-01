@@ -2,6 +2,9 @@
 import {
     cacheHeader,
     FULL_TABLE,
+    SCHEMA,
+    startRun,
+    waitForRun,
     mutateSnapshotFixture,
     postgrestDeploymentRevision,
     proxyGet,
@@ -35,7 +38,9 @@ function historical(k8s) {
     });
 
     waitForJob(k8s, mutateSnapshotFixture(k8s, SNAPSHOT_SOURCE, "B"));
-    waitForJob(k8s, triggerSync(k8s));
+    const run = startRun([SCHEMA], [SNAPSHOT_SOURCE]);
+    requirePrecondition("a targeted historical sync starts", run !== null, {});
+    if (run !== null) requirePrecondition("the historical sync completes", waitForRun(run) === "SUCCESS", {});
     const snapshotN1 = snapshotValue(token);
     const historical = proxyGet(path, token, { "X-DuckLake-Snapshot": snapshotN });
     const latest = proxyGet(path, token);

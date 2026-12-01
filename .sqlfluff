@@ -49,6 +49,7 @@ data_path = "'s3://bucket/ducklake/pic'"
 encrypted = false
 type = INTEGER
 max_compacted_files = 10
+max_snapshots = 5
 rewrite_delete_threshold = 0.95
 option = target_file_size
 value = "'512MB'"

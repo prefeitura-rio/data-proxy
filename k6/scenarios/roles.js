@@ -28,6 +28,7 @@ import {
     safeJson,
     scenario,
     SCHEMA,
+    snapshotValue,
     schemaIdentity,
     tokenClaims,
     waitUntil,
@@ -81,7 +82,7 @@ const CATALOG_DOCUMENT = {
 const PROBES = {
     read_api: (client) => proxyGet(`/${FULL_TABLE}?select=unit_id&limit=1`, clientToken(client)).status === 200,
     read_ducklake: (client) =>
-        proxyGet(`/rpc/changes?table=${FULL_TABLE}&select=change_type&start=0&limit=1`, clientToken(client))
+        proxyGet(`/rpc/changes?table=${FULL_TABLE}&select=change_type&start=${snapshotValue(clientToken("admin"))}&limit=1`, clientToken(client))
             .status === 200,
     read_files: (client) =>
         consoleCall("GET", `/rpc/files?schema=${SCHEMA}&table=${FULL_SOURCE}`, client).status === 200,

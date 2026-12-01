@@ -339,6 +339,19 @@ class TestDucklakeMaintenance:
             },
         )
 
+        expired = await executor.query(
+            "duckdb/expired_snapshots",
+            mapping={"interval": Literal("0 seconds"), "max_snapshots": Literal(1)},
+            expect=tuple[int],
+        )
+        assert len(expired) > 0
+        await executor.execute(
+            "duckdb/expire_snapshots", params=[[row[0] for row in expired]]
+        )
+        await executor.execute(
+            "duckdb/cleanup_files", mapping={"interval": Literal("0 seconds")}
+        )
+
         assert await snapshot_count(duckdb) < snapshots_before
         assert await ducklake_row_count(duckdb, "people") == rows
         assert len(list((tmp_path / "data").rglob("*.parquet"))) == 1

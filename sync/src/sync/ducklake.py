@@ -582,16 +582,32 @@ async def apply_maintenance(
 ) -> int:
     """Apply DuckLake maintenance to one catalog and return its current snapshot."""
     await attach_catalog(duckdb_conn, paths, encrypted)
-    await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
+    executor = Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn)
+    await executor.execute(
         "duckdb/maintenance",
         mapping={
-            "interval": f"{settings.DUCKLAKE_SNAPSHOT_EXPIRATION.removesuffix('d')} days",
             "max_compacted_files": Literal(settings.DUCKLAKE_MAX_COMPACTED_FILES),
             "rewrite_delete_threshold": Literal(
                 settings.DUCKLAKE_REWRITE_DELETE_THRESHOLD
             ),
         },
     )
+    interval = Literal(
+        f"{settings.DUCKLAKE_SNAPSHOT_EXPIRATION.removesuffix('d')} days"
+    )
+    expired = await executor.query(
+        "duckdb/expired_snapshots",
+        mapping={
+            "interval": interval,
+            "max_snapshots": Literal(settings.DUCKLAKE_MAX_SNAPSHOTS),
+        },
+        expect=tuple[int],
+    )
+    if len(expired) > 0:
+        await executor.execute(
+            "duckdb/expire_snapshots", params=[[row[0] for row in expired]]
+        )
+    await executor.execute("duckdb/cleanup_files", mapping={"interval": interval})
 
     return await current_snapshot_id(duckdb_conn)
 

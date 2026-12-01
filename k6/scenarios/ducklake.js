@@ -16,6 +16,11 @@ import {
     scenario,
     SCHEMA,
     SNAPSHOT_TABLE,
+    SNAPSHOT_SOURCE,
+    mutateSnapshotFixture,
+    startRun,
+    waitForRun,
+    waitForJob,
     snapshotHeader,
     snapshotValue,
     sourceHeader,
@@ -90,14 +95,21 @@ function instanceCatalogs(k8s, token) {
 
 /**
  * Verifies the change feed: only read_ducklake reads it, and it returns only the changes of the units of the token.
+ * @param {Kubernetes} k8s
  */
-function changeFeed() {
+function changeFeed(k8s) {
+    const start = snapshotValue(userToken());
+    waitForJob(k8s, mutateSnapshotFixture(k8s, SNAPSHOT_SOURCE, "C"));
+    const run = startRun([SCHEMA], [SNAPSHOT_SOURCE]);
+    if (run === null) throw new Error("The change-feed fixture sync did not start");
+    if (waitForRun(run) !== "SUCCESS") throw new Error("The change-feed fixture sync failed");
     const token = clientToken("admin");
     const otherToken = clientToken("admin_other");
     const latest = Number(snapshotValue(token));
     const changeTypes = ["insert", "delete", "update_preimage", "update_postimage"];
 
     const feeds = [
+        {table: SNAPSHOT_TABLE, columns: "unit_id", permitted: /** @param {Record<string, unknown>} row */ row => row.unit_id === "unit_1"},
         {
             table: FULL_TABLE,
             columns: "unit_id",
@@ -117,14 +129,14 @@ function changeFeed() {
             .split(",")
             .map((name) => `${name}:data->>${name}`)
             .join(",");
-        const path = `/rpc/changes?table=${feed.table}&select=change_snapshot_id,change_type,${columns}&start=0`;
+        const path = `/rpc/changes?table=${feed.table}&select=change_snapshot_id,change_type,${columns}&start=${start}`;
         const all = proxyGet(path, token);
         const rows = readRows(all);
         const bounded = proxyGet(`${path}&end=${latest}`, token);
         const refused = proxyGet(path, clientToken("api"));
         const other = proxyGet(path, otherToken);
         expect(`${feed.table} change feed answers 200`, all.status === 200);
-        expect(`${feed.table} change feed returns rows`, rows.length > 0);
+        if (feed.table === SNAPSHOT_TABLE) expect("the changed snapshot fixture has change-feed rows", rows.length > 0);
         expect(`${feed.table} change feed returns only permitted units`, rows.every(feed.permitted));
 
         expect(
@@ -295,7 +307,7 @@ export function source(token, k8s) {
 /** @type {Step[]} */
 export const steps = [
     { scenario: "ducklake", name: "publication", stage: 110, run: () => publication(userToken()) },
-    { scenario: "ducklake", name: "changeFeed", stage: 120, run: () => changeFeed() },
+    { scenario: "ducklake", name: "changeFeed", stage: 120, run: ({ k8s }) => changeFeed(k8s) },
     { scenario: "ducklake", name: "genericFunctions", stage: 125, run: () => genericFunctions() },
     { scenario: "ducklake", name: "changeFeedRefusals", stage: 126, run: () => changeFeedRefusals() },
     { scenario: "ducklake", name: "catalogSync", stage: 130, run: ({ k8s }) => catalogSync(k8s) },

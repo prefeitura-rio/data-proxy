@@ -30,7 +30,8 @@ These variables set the object store and the DuckLake catalogs.
 | `DUCKLAKE_CATALOG_URL` | required | Connection URI of the catalog database, with the `ops` role. The chart builds it from the password Secret of `ops`. Each schema writes to its own metadata schema. |
 | `DUCKLAKE_CATALOG_PATH` | `ducklake` | S3 prefix for the per-schema Parquet data. |
 | `DUCKLAKE_TARGET_FILE_SIZE` | `512MB` | Target Parquet file size for DuckLake writes. |
-| `DUCKLAKE_SNAPSHOT_EXPIRATION` | `7d` | Age at which old snapshots are expired and files become eligible for cleanup. |
+| `DUCKLAKE_SNAPSHOT_EXPIRATION` | `7d` | Snapshot age limit and the existing physical-file cleanup age policy. |
+| `DUCKLAKE_MAX_SNAPSHOTS` | `5` | Positive count limit per schema catalog after successful DuckLake maintenance. |
 | `DUCKLAKE_COMMIT_MAX_ATTEMPTS` | `60` | How many times the commit and the maintenance of a schema retry while the catalog is locked. |
 | `DUCKLAKE_COMMIT_RETRY_SECONDS` | `1.0` | Seconds between two of those retries. |
 | `DUCKLAKE_MAX_COMPACTED_FILES` | `10` | Maximum compacted files per table in one maintenance call. |

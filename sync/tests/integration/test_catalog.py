@@ -1,10 +1,11 @@
+from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
 
 import duckdb as duckdb_module
 import psycopg
 import pytest
-from psycopg.sql import SQL, Identifier
+from psycopg.sql import SQL, Identifier, Literal
 
 from sync.duckdb import DuckDB, limits_sql
 from sync.ducklake import (
@@ -16,6 +17,7 @@ from sync.ducklake import (
     current_snapshot_id,
     publish_tables,
 )
+from sync.executor import Executor
 from sync.models import (
     FullTable,
     PartitionChange,
@@ -25,6 +27,7 @@ from sync.models import (
 from sync.postgres import Postgres
 from sync.settings import settings
 from sync.state import read_table_signature
+from sync.types import DatabaseRow, DuckDBParams
 from tests.constants import PARQUET
 from tests.helpers.ducklake import attach_ducklake, write_tagged_rows
 from tests.helpers.state import partition, sync_config
@@ -250,3 +253,141 @@ class TestApplyMaintenance:
         assert snapshot_id == await current_snapshot_id(duckdb)
         rows = duckdb.connection.execute("SELECT id FROM dl.items ORDER BY id")
         assert rows.fetchall() == [(1,), (2,)]
+
+
+@pytest.fixture
+async def maintenance_paths(
+    duckdb: DuckDB, catalog_paths: DuckLakePaths
+) -> AsyncIterator[DuckLakePaths]:
+    """Release the catalog reader before its metadata schema fixture drops the schema."""
+    try:
+        yield catalog_paths
+    finally:
+        databases = duckdb.connection.execute(
+            "SELECT database_name FROM duckdb_databases()"
+        ).fetchall()
+        if ("dl",) in databases:
+            duckdb.connection.execute("DETACH dl")
+
+
+async def test_maintenance_limits_snapshot_count_without_losing_current_rows(
+    duckdb: DuckDB, maintenance_paths: DuckLakePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Expire by count even when every snapshot is younger than the age cap."""
+    monkeypatch.setattr(settings, "DUCKLAKE_MAX_SNAPSHOTS", 5)
+    await attach_catalog(duckdb, maintenance_paths, encrypted=False)
+    duckdb.connection.execute("CREATE TABLE dl.items (id INTEGER)")
+    for value in range(8):
+        duckdb.connection.execute("INSERT INTO dl.items VALUES (?)", [value])
+    before = duckdb.connection.execute(
+        "SELECT snapshot_id FROM dl.snapshots() ORDER BY snapshot_id"
+    ).fetchall()
+    assert len(before) > 5
+    duckdb.connection.execute("DETACH dl")
+
+    current = await apply_maintenance(duckdb, maintenance_paths, encrypted=False)
+
+    retained = duckdb.connection.execute(
+        "SELECT snapshot_id FROM dl.snapshots() ORDER BY snapshot_id"
+    ).fetchall()
+    assert len(retained) == 5
+    assert retained[-1] == (current,)
+    assert retained[0][0] > before[0][0]
+    assert duckdb.connection.execute(
+        "SELECT id FROM dl.items ORDER BY id"
+    ).fetchall() == [(i,) for i in range(8)]
+
+
+@pytest.mark.parametrize("maximum", [5, 100], ids=["age-and-count", "age-only"])
+async def test_retention_expires_old_snapshots_even_inside_the_count_window(
+    duckdb: DuckDB,
+    maintenance_paths: DuckLakePaths,
+    monkeypatch: pytest.MonkeyPatch,
+    maximum: int,
+) -> None:
+    monkeypatch.setattr(settings, "DUCKLAKE_MAX_SNAPSHOTS", maximum)
+    await attach_catalog(duckdb, maintenance_paths, encrypted=False)
+    duckdb.connection.execute("CREATE TABLE dl.items(id INTEGER)")
+    for i in range(8):
+        duckdb.connection.execute("INSERT INTO dl.items VALUES (?)", [i])
+    ids = duckdb.connection.execute(
+        "SELECT snapshot_id FROM dl.snapshots() ORDER BY snapshot_id"
+    ).fetchall()
+    old = ids[-2][0]
+    duckdb.connection.execute("DETACH dl")
+    async with await psycopg.AsyncConnection.connect(
+        settings.DUCKLAKE_CATALOG_URL.get_secret_value(),
+        autocommit=True,
+        options="-c statement_timeout=10000",
+    ) as catalog:
+        await catalog.execute(
+            SQL(
+                "UPDATE {}.ducklake_snapshot SET snapshot_time = now() - interval '8 days' WHERE snapshot_id = %s"
+            ).format(Identifier(maintenance_paths.metadata_schema)),
+            (old,),
+        )
+    current = await apply_maintenance(duckdb, maintenance_paths, encrypted=False)
+    retained = duckdb.connection.execute(
+        "SELECT snapshot_id FROM dl.snapshots()"
+    ).fetchall()
+    assert (old,) not in retained
+    assert (current,) in retained
+    assert len(retained) <= maximum
+    assert duckdb.connection.execute("SELECT count(*) FROM dl.items").fetchone() == (8,)
+
+
+async def test_snapshot_count_uses_actual_rows_when_identifiers_have_gaps(
+    duckdb: DuckDB, maintenance_paths: DuckLakePaths
+) -> None:
+    await attach_catalog(duckdb, maintenance_paths, encrypted=False)
+    duckdb.connection.execute("CREATE TABLE dl.items(id INTEGER)")
+    for i in range(8):
+        duckdb.connection.execute("INSERT INTO dl.items VALUES (?)", [i])
+    ids = duckdb.connection.execute(
+        "SELECT snapshot_id FROM dl.snapshots() ORDER BY snapshot_id"
+    ).fetchall()
+    duckdb.connection.execute(
+        "CALL ducklake_expire_snapshots('dl', versions => ?)",
+        [[ids[-2][0], ids[-4][0]]],
+    )
+    duckdb.connection.execute("DETACH dl")
+    current = await apply_maintenance(duckdb, maintenance_paths, encrypted=False)
+    retained = duckdb.connection.execute(
+        "SELECT snapshot_id FROM dl.snapshots() ORDER BY snapshot_id"
+    ).fetchall()
+    assert len(retained) == 5
+    assert retained[-1] == (current,)
+
+
+async def test_expiration_keeps_the_current_snapshot_even_when_it_is_old(
+    duckdb: DuckDB, maintenance_paths: DuckLakePaths
+) -> None:
+    await attach_catalog(duckdb, maintenance_paths, encrypted=False)
+    duckdb.connection.execute("CREATE TABLE dl.items(id INTEGER)")
+    duckdb.connection.execute("INSERT INTO dl.items VALUES (1)")
+    current = await current_snapshot_id(duckdb)
+    duckdb.connection.execute("DETACH dl")
+    async with await psycopg.AsyncConnection.connect(
+        settings.DUCKLAKE_CATALOG_URL.get_secret_value(), autocommit=True
+    ) as catalog:
+        await catalog.execute(
+            SQL(
+                "UPDATE {}.ducklake_snapshot SET snapshot_time = now() - interval '8 days'"
+            ).format(Identifier(maintenance_paths.metadata_schema))
+        )
+    await attach_catalog(duckdb, maintenance_paths, encrypted=False)
+    executor = Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb)
+    expired = await executor.query(
+        "duckdb/expired_snapshots",
+        mapping={"interval": Literal("7 days"), "max_snapshots": Literal(5)},
+        expect=tuple[int],
+    )
+    assert (current,) not in expired
+    assert len(expired) > 0
+    await executor.execute(
+        "duckdb/expire_snapshots", params=[[row[0] for row in expired]]
+    )
+    assert duckdb.connection.execute(
+        "SELECT snapshot_id FROM dl.snapshots()"
+    ).fetchall() == [(current,)]
+    assert duckdb.connection.execute("SELECT id FROM dl.items").fetchall() == [(1,)]

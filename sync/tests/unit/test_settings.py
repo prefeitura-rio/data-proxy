@@ -159,3 +159,15 @@ class TestApplicationVersion:
         )
 
         assert chart_version == Settings().DBOS_APPLICATION_VERSION
+
+
+class TestSnapshotLimit:
+    """Snapshot retention has a positive count cap as well as an age cap."""
+
+    def test_keeps_five_snapshots_by_default(self) -> None:
+        assert Settings().DUCKLAKE_MAX_SNAPSHOTS == 5
+
+    @pytest.mark.parametrize("value", [0, -1])
+    def test_rejects_a_nonpositive_limit(self, value: int) -> None:
+        with pytest.raises(ValidationError):
+            Settings(DUCKLAKE_MAX_SNAPSHOTS=value)

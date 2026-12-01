@@ -22,6 +22,8 @@
   value: {{ .Values.ducklake.targetFileSize | quote }}
 - name: DUCKLAKE_SNAPSHOT_EXPIRATION
   value: {{ .Values.ducklake.snapshotExpiration | quote }}
+- name: DUCKLAKE_MAX_SNAPSHOTS
+  value: {{ .Values.ducklake.maxSnapshots | quote }}
 - name: DUCKLAKE_MAX_COMPACTED_FILES
   value: {{ .Values.ducklake.maxCompactedFiles | quote }}
 - name: DUCKLAKE_REWRITE_DELETE_THRESHOLD

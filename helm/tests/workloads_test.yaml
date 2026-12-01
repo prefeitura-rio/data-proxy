@@ -152,7 +152,7 @@ tests:
   - it: sync reaches the database, the proxy admin address and its executor identity
     asserts:
       - matchRegex:
-          path: spec.template.spec.containers[0].env[19].value
+          path: spec.template.spec.containers[0].env[?(@.name == "DBOS_SYSTEM_DATABASE_URL")].value
           pattern: data-proxy-rw\.NAMESPACE\.svc\.cluster\.local:5432/data-proxy
         template: deployment-sync.yaml
       - contains:
@@ -364,3 +364,27 @@ tests:
           value: data-proxy-maintenance
         template: jobs.yaml
 
+
+  - it: limits snapshots to five by default alongside the age policy
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DUCKLAKE_MAX_SNAPSHOTS, value: "5"}
+        template: deployment-sync.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DUCKLAKE_SNAPSHOT_EXPIRATION, value: "7d"}
+        template: deployment-sync.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DUCKLAKE_MAX_SNAPSHOTS, value: "5"}
+        template: deployment-recovery.yaml
+
+  - it: accepts an explicit snapshot count cap
+    set:
+      ducklake.maxSnapshots: 12
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: DUCKLAKE_MAX_SNAPSHOTS, value: "12"}
+        template: deployment-sync.yaml

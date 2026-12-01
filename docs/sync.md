@@ -58,7 +58,7 @@ These fields describe one table of a schema in `sync.json`. The table says which
 
 ## Pipeline
 
-The scheduled `run_sync` workflow plans the changed tables and partitions, dumps them as scratch Parquet files and publishes each schema to its DuckLake catalog. Publishing runs in parallel across schemas and in sequence within a schema, so each catalog has one writer. After a publication, the workflow expires old snapshots, merges and rewrites files and cleans orphaned files. A maintenance error is logged and doesn't stop the sync run. [Sync layer](architecture/sync.md) lists the workflows and shows the sequence.
+The scheduled `run_sync` workflow plans the changed tables and partitions, dumps them as scratch Parquet files and publishes each schema to its DuckLake catalog. Publishing runs in parallel across schemas and in sequence within a schema, so each catalog has one writer. After a publication, the workflow expires old snapshots, merges and rewrites files and cleans orphaned files. A maintenance error does not stop the sync run. [Sync layer](architecture/sync.md) lists the workflows and shows the sequence.
 
 ## DuckLake partitioning and encryption
 
@@ -129,3 +129,14 @@ The provision job creates the role that reads the metadata of each configured sc
 Application table names are PostgreSQL views over DuckLake functions.
 
 ---
+
+
+## Snapshot retention
+
+DuckLake maintenance enforces both a count cap and an age cap for each schema catalog. Defaults are `DUCKLAKE_MAX_SNAPSHOTS=5` and `DUCKLAKE_SNAPSHOT_EXPIRATION=7d`.
+
+Maintenance expires a snapshot when it exceeds either limit, except the current snapshot. Compaction and rewriting run first, so their commits count toward the cap too. Five snapshots means five DuckLake commits, not five sync runs. A busy sync can consume that history window.
+
+The cap applies after successful maintenance, not after every individual commit. Existing catalogs can exceed it before maintenance runs. Expiration uses the actual retained snapshot list, not differences between snapshot IDs. Physical-file cleanup keeps its existing age policy, so metadata expiration does not guarantee immediate disk savings.
+
+Use `ducklake.maxSnapshots` in Helm to override the count cap with a positive integer. Keep a larger value when change-feed consumers need a longer window. A count cap can shorten time travel below seven days. Expired snapshots and cursors return 404. Rebuild consumer state from current data before obtaining a new cursor.

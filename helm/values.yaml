@@ -221,6 +221,8 @@ ducklake:
   targetFileSize: 512MB
   ## Expire snapshots older than this duration after each publication.
   snapshotExpiration: 7d
+  ## Maximum snapshots per schema catalog after maintenance, in addition to the age limit.
+  maxSnapshots: 5
   ## Maximum compacted files produced by one maintenance call per table.
   maxCompactedFiles: 10
   ## Rewrite files when this fraction of rows is deleted.
