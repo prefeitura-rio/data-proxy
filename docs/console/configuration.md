@@ -26,6 +26,8 @@ Constraints replace a validation step:
 - A table needs a schema that exists, and an `rls` rule needs a schema with a `claim`.
 - A schema can't lose its `claim` while one of its tables has a rule.
 
+Column mappings also accept typed range grants in the access policy. See [range grants](../security/ranges.md).
+
 The engine checks the rules of a source, such as the form of a table name, when a sync run starts.
 
 Two read-only views compare the configuration with the system. `health` shows, for each schema, whether the PostgreSQL schema exists and how many views it has. `synced` shows, for each table, whether a sync committed its state, with the signature and the number of partitions.

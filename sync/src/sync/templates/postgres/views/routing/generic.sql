@@ -83,6 +83,11 @@ BEGIN
       END AS term
     FROM (
       SELECT
+        col, ut, key,
+        CASE WHEN unit_filter IS NULL THEN range_filter
+            WHEN range_filter IS NULL THEN unit_filter
+            ELSE '(' || unit_filter || ' OR ' || range_filter || ')' END AS rule_filter
+      FROM (SELECT
         t.col,
         t.ut,
         coalesce(t.grp, -row_number() OVER (ORDER BY t.col, t.ut)) AS key,
@@ -98,12 +103,13 @@ BEGIN
             t.col,
             string_agg(quote_literal(p.unit_id), ',')
           )
-        END AS rule_filter
+        END AS unit_filter,
+        '(' || string_agg(DISTINCT {{ schema }}.range_predicate(p.range, t.ty, t.col), ' OR ') || ')' AS range_filter
       FROM jsonb_to_recordset(p_mappings) AS t(col text, ut text, ty text, grp integer)
       LEFT JOIN access.policy p
         ON p.unit_type = t.ut AND p.subject = p_subject
         AND {{ schema }}.covers(p.scope, p_scope)
-      GROUP BY t.grp, t.col, t.ty, t.ut
+      GROUP BY t.grp, t.col, t.ty, t.ut) AS comparisons
     ) AS rules
     GROUP BY key
     HAVING bool_and(rule_filter IS NOT NULL)
@@ -394,6 +400,12 @@ BEGIN
   ELSE
     v_end := p_end;
   END IF;
+
+  IF p_start IS NULL OR p_start < 0 OR v_end < p_start THEN
+    RAISE EXCEPTION 'Invalid snapshot range' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  PERFORM {{ schema }}.assert_snapshot_exists(p_start, p_schema);
+  PERFORM {{ schema }}.assert_snapshot_exists(v_end, p_schema);
 
   v_view := 'dl_changes_' || p_schema || '_' || p_table;
   PERFORM duckdb.raw_query(format(

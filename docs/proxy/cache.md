@@ -27,7 +27,7 @@ Redis keeps the counters as `policy:generation` and `cache:generation:<schema>`.
 
 ## The scope
 
-The document of `config.config(query => '{"view":"proxy"}')` lists a scope for each subject of the access policies. The scope is the MD5 digest of the grants of the subject in every schema: the schema, the unit type and the unit id, sorted. Two subjects with the same grants have the same scope, so the proxy puts `scope:<digest>` in the key and they share the answers. A subject that the document doesn't list gets `sub:<user>`, so the key is its own. A user name that looks like a digest never reads the entries of a scope, because of the prefixes.
+The document of `config.config(query => '{"view":"proxy"}')` lists a scope for each subject of the access policies. The scope is a SHA-256 digest of canonical structured grants. It includes scope, unit type, grant kind, exact value or range, and all boundary flags. This separates interval grants from exact values and prevents ambiguous delimiter encodings. Two subjects with the same grants have the same scope, so the proxy puts `scope:<digest>` in the key and they share the answers. A subject that the document doesn't list gets `sub:<user>`, so the key is its own. A user name that looks like a digest never reads the entries of a scope, because of the prefixes.
 
 The document has no scopes if a schema reads its rows by another claim than `preferred_username`, because the proxy names a subject by that claim. A change of one grant moves `rbac.revision`, so the next document has new scopes and every answer has a new key. The document grows with the number of subjects, about 60 bytes for each, and the shared dictionary `proxy_settings` has 4 MB for it.
 

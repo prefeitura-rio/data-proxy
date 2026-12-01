@@ -57,7 +57,8 @@
 			<button class="btn btn-sm" type="button" disabled={pending} onclick={ask}>Explain</button>
 		</div>
 		<p class="text-xs text-base-content/60">
-			It reads the grants of the subject in {schema}. It shows no row count, because a count needs a read of the data.
+			It reads the grants of the subject in {schema}. Ranges apply only to compatible numeric or temporal columns. It
+			shows no row count, because a count needs a read of the data.
 		</p>
 		<div aria-live="polite" class="flex flex-col gap-2">
 			{#if message}<p role="alert" class="text-sm text-error">{message}</p>{/if}

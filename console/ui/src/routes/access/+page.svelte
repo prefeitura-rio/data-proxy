@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import GrantValue from '#lib/components/GrantValue.svelte';
+	import { grantLabel, policyKey } from '#lib/policy.js';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { Plus } from '@lucide/svelte';
@@ -26,13 +28,13 @@
 	let removing = $state<PolicyRow | null>(null);
 	const gone = new SvelteSet<string>();
 
-	const policyRowKey = (row: PolicyRow) => `${row.scope}|${row.subject}|${row.unit_type}|${row.unit_id}`;
+	const policyRowKey = policyKey;
 	const scopeLabel = (scope: string) => (scope === '' ? '*' : scope);
 	const rows = $derived(data.policy.filter((row) => !gone.has(policyRowKey(row))));
 	const add = new Submission();
 	const update = new Submission({
 		inline: true,
-		onsuccess: () => {
+		onupdated: () => {
 			editing = null;
 		}
 	});
@@ -68,8 +70,8 @@
 {#if data.scope}
 	<Section title="Access policy">
 		<p class="text-sm text-base-content/70">
-			A grant covers its scope and what is below it. The scope * covers every project. A change takes effect
-			immediately.
+			A grant covers its scope and what is below it. The scope * covers every project. Updates queue a proxy reload that
+			invalidates cached answers.
 		</p>
 		<FilterForm
 			action={resolve('/access')}
@@ -92,7 +94,7 @@
 					<td>{scopeLabel(row.scope)}</td>
 					<td>{row.subject}</td>
 					<td>{row.unit_type ?? ''}</td>
-					<td>{row.unit_id ?? ''}</td>
+					<td>{grantLabel(row)}</td>
 					<td class="whitespace-nowrap">
 						{#if data.can.edit}<EditButton aria-label="Edit {row.subject}" onclick={() => (editing = row)} />{/if}
 						{#if data.can.delete}<DeleteButton
@@ -126,16 +128,7 @@
 				</label>
 				<Field label="Subject" name="subject" placeholder="subject" required />
 				<Field label="Unit type" name="unit_type" placeholder="unit type" required />
-				<label class="flex min-w-64 flex-col gap-1 text-sm">
-					<span class="text-base-content/70">Unit id</span>
-					<textarea
-						class="textarea field-sizing-content min-h-8 w-full resize-none py-[calc(0.25rem-1px)] leading-6 textarea-sm"
-						name="unit_id"
-						rows="1"
-						placeholder="north, south"
-						aria-describedby="unit-id-help"
-						required></textarea>
-				</label>
+				<GrantValue multiple />
 				<SubmitButton class="btn-primary btn-sm" pending={add.pending}><Plus size={14} /> Add</SubmitButton>
 				<p id="unit-id-help" class="basis-full text-xs text-base-content/60">
 					One id, or several separated by a comma or a new line. For every row use unit type * and unit id *.
@@ -161,9 +154,10 @@
 		<input type="hidden" name="old_subject" value={editing.subject} />
 		<input type="hidden" name="old_unit_type" value={editing.unit_type ?? ''} />
 		<input type="hidden" name="old_unit_id" value={editing.unit_id ?? ''} />
+		<input type="hidden" name="old_range" value={JSON.stringify(editing.range)} />
 		<Field label="Subject" name="subject" value={editing.subject} required />
 		<Field label="Unit type" name="unit_type" value={editing.unit_type ?? ''} required />
-		<Field label="Unit id" name="unit_id" value={editing.unit_id ?? ''} required />
+		<GrantValue unit={editing.unit_id} range={editing.range} />
 	{/if}
 </FormDialog>
 
@@ -178,12 +172,13 @@
 >
 	{#if removing}
 		<p>
-			{removing.subject} loses access to {removing.unit_type}:{removing.unit_id} in {scopeLabel(removing.scope)}. The
-			change takes effect immediately.
+			{removing.subject} loses access to {removing.unit_type}:{grantLabel(removing)} in {scopeLabel(removing.scope)}.
+			The change takes effect immediately.
 		</p>
 		<input type="hidden" name="old_scope" value={removing.scope} />
 		<input type="hidden" name="old_subject" value={removing.subject} />
 		<input type="hidden" name="old_unit_type" value={removing.unit_type ?? ''} />
 		<input type="hidden" name="old_unit_id" value={removing.unit_id ?? ''} />
+		<input type="hidden" name="old_range" value={JSON.stringify(removing.range)} />
 	{/if}
 </FormDialog>

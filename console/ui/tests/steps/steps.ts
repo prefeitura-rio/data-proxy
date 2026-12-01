@@ -901,3 +901,30 @@ Then('the access log lists {string} with the action {string}', async ({ page }, 
 When('I confirm the deletion', async ({ page }) => {
 	await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
 });
+
+When(
+	'I add the range policy {string} from {string} to {string} with bounds {string}',
+	async ({ page }, subject: string, lower: string, upper: string, bounds: string) => {
+		const form = page.locator('form[action^="?/add"]');
+		await form.getByLabel('Subject', { exact: true }).fill(subject);
+		await form.getByLabel('Unit type', { exact: true }).fill('account');
+		await form.getByRole('combobox', { name: 'Grant', exact: true }).selectOption('range');
+		await form.getByLabel('Lower bound', { exact: true }).fill(lower);
+		await form.getByLabel('Upper bound', { exact: true }).fill(upper);
+		await form.getByRole('combobox', { name: 'Bounds', exact: true }).selectOption(bounds);
+		await saved(page, () => form.getByRole('button', { name: 'Add', exact: true }).click());
+	}
+);
+
+Then('the policy {string} shows range {string}', async ({ page }, subject: string, range: string) => {
+	await expect(policy(page, subject).getByRole('cell', { name: range, exact: true })).toBeVisible();
+});
+
+When(
+	'I change the upper bound of the policy {string} to {string}',
+	async ({ page }, subject: string, upper: string) => {
+		await policy(page, subject).getByRole('button', { name: 'Edit' }).click();
+		await page.getByRole('dialog').getByLabel('Upper bound', { exact: true }).fill(upper);
+		await saved(page, () => page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click());
+	}
+);

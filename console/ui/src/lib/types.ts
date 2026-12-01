@@ -166,11 +166,20 @@ export const Synced = v.object({
 	partition_count: v.number()
 });
 
+export const GrantRange = v.object({
+	type: v.picklist(['number', 'date', 'timestamp', 'timestamptz']),
+	lower: v.optional(v.string()),
+	upper: v.optional(v.string()),
+	bounds: v.optional(v.picklist(['[]', '[)', '(]', '()']), '[]')
+});
+export type GrantRange = v.InferOutput<typeof GrantRange>;
+
 export const PolicyRow = v.object({
 	subject: v.string(),
 	scope: v.string(),
 	unit_type: nullableString,
-	unit_id: nullableString
+	unit_id: nullableString,
+	range: v.optional(v.nullable(GrantRange), null)
 });
 
 export const AccessLogRow = v.object({

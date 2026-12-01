@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,7 +18,8 @@ type Grant struct {
 	Scope    string `json:"scope"`
 	Subject  string `json:"subject"`
 	UnitType string `json:"unit_type"`
-	UnitID   string `json:"unit_id"`
+	UnitID   string `json:"unit_id,omitempty"`
+	Range    *Range `json:"range,omitempty"`
 }
 
 // provisionInterval is the time between two checks while the client waits for the sync.
@@ -45,27 +47,41 @@ func decodeScope(path string) string {
 }
 
 // grantBody builds the JSON body that adds a grant.
-func grantBody(grant Grant) map[string]string {
-	return map[string]string{
+func grantBody(grant Grant) map[string]any {
+	body := map[string]any{
 		"scope":     scopePath(grant.Scope),
 		"subject":   grant.Subject,
 		"unit_type": grant.UnitType,
-		"unit_id":   grant.UnitID,
 	}
+	if grant.Range != nil {
+		body["range"] = grant.Range.Normalized()
+	} else {
+		body["unit_id"] = grant.UnitID
+	}
+	return body
 }
 
 // grantFilters builds the filters that select one grant by its four columns.
-func grantFilters(grant Grant) []Filter {
-	return []Filter{
-		Eq("scope", scopePath(grant.Scope)),
-		Eq("subject", grant.Subject),
-		Eq("unit_type", grant.UnitType),
-		Eq("unit_id", grant.UnitID),
+func grantFilters(grant Grant) ([]Filter, error) {
+	if grant.Range != nil && grant.UnitID != "" {
+		return nil, fmt.Errorf("%w: choose unit_id or range", ErrInvalidRange)
 	}
+	filters := []Filter{Eq("scope", scopePath(grant.Scope)), Eq("subject", grant.Subject), Eq("unit_type", grant.UnitType)}
+	if grant.Range == nil {
+		return append(filters, Eq("unit_id", grant.UnitID)), nil
+	}
+	encoded, err := json.Marshal(grant.Range.Normalized())
+	if err != nil {
+		return nil, fmt.Errorf("encode range filter: %w", err)
+	}
+	return append(filters, IsNull("unit_id"), Eq("range", string(encoded))), nil
 }
 
 // CreateGrant adds the row to access.policy.
 func (c *Client) CreateGrant(ctx context.Context, grant Grant) error {
+	if grant.Range != nil && grant.UnitID != "" {
+		return fmt.Errorf("%w: choose unit_id or range", ErrInvalidRange)
+	}
 	return c.Insert(ctx, accessProfile, "policy", grantBody(grant), nil)
 }
 
@@ -73,7 +89,11 @@ func (c *Client) CreateGrant(ctx context.Context, grant Grant) error {
 func (c *Client) ListGrants(ctx context.Context, grant Grant) ([]Grant, error) {
 	var rows []Grant
 
-	err := c.Get(ctx, accessProfile, "policy", grantFilters(grant), &rows)
+	filters, err := grantFilters(grant)
+	if err != nil {
+		return nil, err
+	}
+	err = c.Get(ctx, accessProfile, "policy", filters, &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +107,11 @@ func (c *Client) ListGrants(ctx context.Context, grant Grant) ([]Grant, error) {
 
 // DeleteGrant removes the row that matches the grant.
 func (c *Client) DeleteGrant(ctx context.Context, grant Grant) error {
-	return c.Delete(ctx, accessProfile, "policy", grantFilters(grant), nil)
+	filters, err := grantFilters(grant)
+	if err != nil {
+		return err
+	}
+	return c.Delete(ctx, accessProfile, "policy", filters, nil)
 }
 
 // IsNotProvisioned reports whether the error says that PostgREST doesn't serve the profile: it doesn't know the

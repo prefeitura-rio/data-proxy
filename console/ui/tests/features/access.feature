@@ -121,3 +121,15 @@ Feature: Who manages the access policy
     Then I see the policy "bdd-everyone" with unit id "999"
     When I remove the policy "bdd-everyone"
     Then I see no policy "bdd-everyone"
+
+  Scenario: An admin manages a precise range grant
+    Given I sign in as "web_admin"
+    When I open the Access tab of the schema "default__test"
+    And I add the range policy "bdd-range" from "1" to "9876543210" with bounds "[)"
+    Then the policy "bdd-range" shows range "[1, 9876543210) (number)"
+    When I set "Subject or unit id contains" to "9876543210" in the form "Search the policy" and submit it
+    Then the policy "bdd-range" shows range "[1, 9876543210) (number)"
+    When I change the upper bound of the policy "bdd-range" to "500"
+    Then the policy "bdd-range" shows range "[1, 500) (number)"
+    When I remove the policy "bdd-range"
+    Then I see no policy "bdd-range"

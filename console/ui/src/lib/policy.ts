@@ -1,3 +1,7 @@
+import { text } from './forms';
+import * as v from 'valibot';
+import { GrantRange, type PolicyRow } from './types';
+
 export const MAX_UNITS = 100;
 
 export type Unit = { unit_type: string; unit_id: string };
@@ -59,3 +63,37 @@ export const explainPath = (entries: { table_name: string | null; path: string |
 
 	return own ?? entries.find((entry) => entry.table_name === null)?.path ?? null;
 };
+
+/** Parse exact bulk units or one typed range without converting precise values to JavaScript numbers. */
+export function parseGrant(
+	form: FormData
+): { ok: true; rows: { unit_type: string; unit_id?: string; range?: GrantRange }[] } | { ok: false; message: string } {
+	const unitType = text(form, 'unit_type').trim();
+	const mode = text(form, 'mode') || 'exact';
+	if (mode === 'exact') return parseUnits(unitType, text(form, 'unit_id'));
+	if (mode !== 'range' || unitType === '' || unitType === '*')
+		return { ok: false, message: 'A range needs a non-wildcard unit type.' };
+	const lower = text(form, 'lower').trim();
+	const upper = text(form, 'upper').trim();
+	const value = v.safeParse(GrantRange, {
+		type: form.get('range_type'),
+		bounds: text(form, 'bounds') || '[]',
+		...(lower === '' ? {} : { lower }),
+		...(upper === '' ? {} : { upper })
+	});
+	if (!value.success || (lower === '' && upper === ''))
+		return { ok: false, message: 'Choose a range type and at least one endpoint.' };
+	return { ok: true, rows: [{ unit_type: unitType, range: value.output }] };
+}
+
+/** Describe the permission value without rounding its bounds. */
+export function grantLabel(grant: { unit_id: string | null; range?: GrantRange | null }): string {
+	const range = grant.range;
+	return range
+		? `${range.bounds[0]}${range.lower ?? '−∞'}, ${range.upper ?? '∞'}${range.bounds[1]} (${range.type})`
+		: (grant.unit_id ?? '');
+}
+
+/** A structural key distinguishes exact grants, ranges and punctuation in subject names. */
+export const policyKey = (row: PolicyRow) =>
+	JSON.stringify([row.scope, row.subject, row.unit_type, row.unit_id, row.range ?? null]);

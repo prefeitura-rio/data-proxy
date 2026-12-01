@@ -154,7 +154,9 @@ STUB_COLUMNS: Final = [
 ]
 
 
-async def install_view_over_stub(pg: Postgres) -> None:
+async def install_view_over_stub(
+    pg: Postgres, *, mappings: list[dict[str, str | None]] | None = None
+) -> None:
     """Render the table function and the boundary view that the sync stage creates, over the rows of the stub helper.
 
     The view is the object that PostgREST reads, so a test that reads it sees the types that a client sees.
@@ -171,7 +173,7 @@ async def install_view_over_stub(pg: Postgres) -> None:
             "duckdb_view": "dl_t",
             "columns": function_columns(STUB_COLUMNS, raw_json=True),
             "claim_setting": "app.claim_sub",
-            "rls_mappings": Literal("[]"),
+            "rls_mappings": Literal(json.dumps([] if mappings is None else mappings)),
             "source_table": Literal(ROUTED_TABLE),
             "fallbacks": [],
             "user_role": Identifier(settings.AUTH_USER_ROLE),

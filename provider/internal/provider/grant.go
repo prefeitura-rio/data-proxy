@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"data-proxy/internal/client"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -36,11 +39,20 @@ type grantResource struct {
 
 // grantModel is the Terraform state of a grant.
 type grantModel struct {
-	ID       types.String `tfsdk:"id"`
-	Scope    types.String `tfsdk:"scope"`
-	Subject  types.String `tfsdk:"subject"`
-	UnitType types.String `tfsdk:"unit_type"`
-	UnitID   types.String `tfsdk:"unit_id"`
+	ID       types.String     `tfsdk:"id"`
+	Scope    types.String     `tfsdk:"scope"`
+	Subject  types.String     `tfsdk:"subject"`
+	UnitType types.String     `tfsdk:"unit_type"`
+	UnitID   types.String     `tfsdk:"unit_id"`
+	Range    *grantRangeModel `tfsdk:"range"`
+}
+
+// grantRangeModel keeps endpoints as strings, including exact decimals and timezone offsets.
+type grantRangeModel struct {
+	Type   types.String `tfsdk:"type"`
+	Lower  types.String `tfsdk:"lower"`
+	Upper  types.String `tfsdk:"upper"`
+	Bounds types.String `tfsdk:"bounds"`
 }
 
 // newGrantResource makes the resource data_proxy_grant.
@@ -49,8 +61,17 @@ func newGrantResource() resource.Resource {
 }
 
 // grantID joins the four columns of a grant into its ID.
-func grantID(grant client.Grant) string {
-	return strings.Join([]string{grant.Scope, grant.Subject, grant.UnitType, grant.UnitID}, "/")
+func grantID(grant client.Grant) (string, error) {
+	if grant.Range == nil {
+		return strings.Join([]string{grant.Scope, grant.Subject, grant.UnitType, grant.UnitID}, "/"), nil
+	}
+	normalized := grant.Range.Normalized()
+	grant.Range = &normalized
+	encoded, err := json.Marshal(grant)
+	if err != nil {
+		return "", fmt.Errorf("encode range identity: %w", err)
+	}
+	return "range:" + base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
 // The errors of an import ID that is not a grant, for [errors.Is].
@@ -66,6 +87,25 @@ const grantIDParts = 4
 
 // parseGrantID splits an import ID into a grant. The subject can hold slashes, because the ID ends with the two units.
 func parseGrantID(importID string) (client.Grant, error) {
+	if strings.HasPrefix(importID, "range:") {
+		encoded, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(importID, "range:"))
+		if err != nil {
+			return client.Grant{}, fmt.Errorf("decode range identity: %w", err)
+		}
+		var grant client.Grant
+		if err := json.Unmarshal(encoded, &grant); err != nil {
+			return client.Grant{}, fmt.Errorf("decode range grant: %w", err)
+		}
+		if !grantScope.MatchString(grant.Scope) || grant.Subject == "" || grant.UnitType == "" || grant.UnitType == "*" || grant.UnitID != "" || grant.Range == nil {
+			return client.Grant{}, errGrantIDValue
+		}
+		normalized := grant.Range.Normalized()
+		if err := normalized.Validate(); err != nil {
+			return client.Grant{}, err
+		}
+		grant.Range = &normalized
+		return grant, nil
+	}
 	parts := strings.Split(importID, "/")
 	if len(parts) < grantIDParts {
 		return client.Grant{}, fmt.Errorf("the ID %q %w", importID, errGrantIDParts)
@@ -88,12 +128,16 @@ func parseGrantID(importID string) (client.Grant, error) {
 
 // grantFromModel reads the grant that the state or the plan describes.
 func grantFromModel(model grantModel) client.Grant {
-	return client.Grant{
+	grant := client.Grant{
 		Scope:    model.Scope.ValueString(),
 		Subject:  model.Subject.ValueString(),
 		UnitType: model.UnitType.ValueString(),
 		UnitID:   model.UnitID.ValueString(),
 	}
+	if model.Range != nil {
+		grant.Range = &client.Range{Type: model.Range.Type.ValueString(), Lower: model.Range.Lower.ValueStringPointer(), Upper: model.Range.Upper.ValueStringPointer(), Bounds: model.Range.Bounds.ValueString()}
+	}
+	return grant
 }
 
 // Metadata names the resource with the type name of the provider and the suffix _grant.
@@ -113,6 +157,16 @@ func (gr *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"because an application " +
 			"that registers its own grants would delete rows that it didn't write.",
 		Attributes: map[string]schema.Attribute{
+			"range": schema.SingleNestedAttribute{
+				Optional:    true,
+				Description: "A numeric or temporal interval, instead of unit_id. Endpoints are precise strings.",
+				Attributes: map[string]schema.Attribute{
+					"type":   schema.StringAttribute{Required: true, Validators: []validator.String{stringvalidator.OneOf("number", "date", "timestamp", "timestamptz")}, PlanModifiers: replace},
+					"lower":  schema.StringAttribute{Optional: true, Validators: notEmpty, PlanModifiers: replace},
+					"upper":  schema.StringAttribute{Optional: true, Validators: notEmpty, PlanModifiers: replace},
+					"bounds": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("[]"), Validators: []validator.String{stringvalidator.OneOf("[]", "[)", "(]", "()")}, PlanModifiers: replace},
+				},
+			},
 			"id": schema.StringAttribute{
 				Description:   "The scope, the subject, the unit type and the unit ID joined with slashes.",
 				Computed:      true,
@@ -141,12 +195,42 @@ func (gr *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				PlanModifiers: replace,
 			},
 			"unit_id": schema.StringAttribute{
-				Description:   "The unit that the grant covers. Changing it replaces the grant.",
-				Required:      true,
+				Description:   "The exact unit. Set unit_id or range, never both. Changing it replaces the grant.",
+				Optional:      true,
 				Validators:    notEmpty,
 				PlanModifiers: replace,
 			},
 		},
+	}
+}
+
+// ValidateConfig requires exactly one permission value and validates typed range endpoints.
+func (gr *grantResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var raw types.Object
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("range"), &raw)...)
+	if resp.Diagnostics.HasError() || raw.IsUnknown() {
+		return
+	}
+	var model grantModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &model)...)
+	if resp.Diagnostics.HasError() || model.UnitID.IsUnknown() {
+		return
+	}
+	if (model.Range == nil) == model.UnitID.IsNull() {
+		resp.Diagnostics.AddError("Invalid grant", "Set exactly one of unit_id and range.")
+		return
+	}
+	if model.Range != nil {
+		if model.Range.Type.IsUnknown() || model.Range.Lower.IsUnknown() || model.Range.Upper.IsUnknown() || model.Range.Bounds.IsUnknown() {
+			return
+		}
+		if model.UnitType.ValueString() == "*" {
+			resp.Diagnostics.AddError("Invalid range", "A range needs a non-wildcard unit type.")
+			return
+		}
+		if err := grantFromModel(model).Range.Validate(); err != nil {
+			resp.Diagnostics.AddError("Invalid range", err.Error())
+		}
 	}
 }
 
@@ -165,16 +249,24 @@ func (gr *grantResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	if (plan.Range == nil) == plan.UnitID.IsNull() {
+		resp.Diagnostics.AddError("Invalid grant", "Set exactly one of unit_id and range.")
+		return
+	}
 	grant := grantFromModel(plan)
-
-	err := gr.client.CreateGrant(ctx, grant)
+	id, err := grantID(grant)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid grant identity", err.Error())
+		return
+	}
+	err = gr.client.CreateGrant(ctx, grant)
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "Couldn't create the grant", "create_policy", err)
 
 		return
 	}
 
-	plan.ID = types.StringValue(grantID(grant))
+	plan.ID = types.StringValue(id)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -248,5 +340,12 @@ func (gr *grantResource) ImportState(
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("scope"), grant.Scope)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("subject"), grant.Subject)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("unit_type"), grant.UnitType)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("unit_id"), grant.UnitID)...)
+	if grant.Range == nil {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("unit_id"), grant.UnitID)...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("range"), (*grantRangeModel)(nil))...)
+	} else {
+		value := grant.Range.Normalized()
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("unit_id"), types.StringNull())...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("range"), &grantRangeModel{Type: types.StringValue(value.Type), Lower: types.StringPointerValue(value.Lower), Upper: types.StringPointerValue(value.Upper), Bounds: types.StringValue(value.Bounds)})...)
+	}
 }

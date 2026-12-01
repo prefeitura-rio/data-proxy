@@ -342,3 +342,27 @@ devenv --profile provider shell -- nu scripts/ci.nu publish terraform
 Keep the existing signing key while historical versions depend on it. Key rotation needs a separate migration for those signatures.
 
 [CI and releases](dev/ci.md) describes chart publication and component isolation.
+
+
+## Range grants
+
+Use `range` instead of `unit_id` for a numeric or temporal interval. Endpoints are strings, so Terraform does not round precise values.
+
+```hcl
+resource "data_proxy_grant" "accounts" {
+  provider  = data-proxy
+  scope     = "sales.orders"
+  subject   = "ana"
+  unit_type = "account"
+  range = {
+    type   = "number"
+    lower  = "1"
+    upper  = "1000"
+    bounds = "[)"
+  }
+}
+```
+
+The table's row rule still maps its column to `unit_type`. Set exactly one of `unit_id` and `range`. Either endpoint can be absent, but not both. Supported types are `number`, `date`, `timestamp` and `timestamptz`. Bounds default to `[]`. See [range grants](security/ranges.md) for precision, timezones and compatibility rules.
+
+Every range attribute replaces the grant when it changes. Existing exact grants retain their four-part IDs and import syntax. Range IDs use an opaque `range:` prefix with an encoded grant. Use that computed ID for imports. Import and refresh preserve endpoint strings and boundary flags.

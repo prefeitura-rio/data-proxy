@@ -1086,7 +1086,7 @@ class TestProxyScopes:
         assert scopes["alice"] == scopes["bob"]
         assert scopes["dave"] == scopes["erin"]
         assert len({scopes["alice"], scopes["carol"], scopes["dave"]}) == 3
-        assert all(len(str(scope)) == 32 for scope in scopes.values())
+        assert all(len(str(scope)) == 64 for scope in scopes.values())
 
     async def test_the_grants_of_every_schema_count(
         self, console_api: Postgres

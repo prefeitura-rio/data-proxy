@@ -2,12 +2,12 @@ import * as v from 'valibot';
 import { error, fail } from '@sveltejs/kit';
 import { text } from '#lib/forms.js';
 import { containsFilter, parsePage, rangeQuery } from '#lib/list.js';
-import { parseUnits } from '#lib/policy.js';
+import { parseGrant } from '#lib/policy.js';
 import { can } from '#lib/permissions.js';
 import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
 import { CONFIG, type Result } from '#lib/server/postgrest.js';
-import { AccessLogRow, CatalogPath, PolicyRow, ProjectRow } from '#lib/types.js';
+import { AccessLogRow, CatalogPath, GrantRange, PolicyRow, ProjectRow } from '#lib/types.js';
 import type { Actions, PageServerLoad } from './$types';
 
 const PAGE = 50;
@@ -61,7 +61,7 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 	const scopeFilter = `&scope=eq.${encodeURIComponent(toPath(scope))}`;
 	const [policy, log] = await Promise.all([
 		client.page(
-			`/policy?order=subject,unit_type,unit_id&${rangeQuery(policyPage)}${scopeFilter}${containsFilter(['subject', 'unit_id'], url.searchParams.get('q') ?? '')}`,
+			`/policy?order=subject,unit_type,unit_id&${rangeQuery(policyPage)}${scopeFilter}${containsFilter(['subject', 'unit_id', 'range->>lower', 'range->>upper'], url.searchParams.get('q') ?? '')}`,
 			v.array(PolicyRow),
 			ACCESS
 		),
@@ -98,15 +98,31 @@ const done = (result: Result<unknown>) =>
 const addedMessage = (asked: number, added: number) =>
 	added === asked ? 'Saved.' : `Saved ${added}, skipped ${asked - added} that already exist.`;
 
-const match = (form: FormData, prefix: string) =>
-	['scope', 'subject', 'unit_type', 'unit_id']
-		.map((column) => `${column}=eq.${encodeURIComponent(text(form, `${prefix}${column}`))}`)
-		.join('&');
+const match = (form: FormData, prefix: string) => {
+	const filters = ['scope', 'subject', 'unit_type'].map(
+		(column) => `${column}=eq.${encodeURIComponent(text(form, `${prefix}${column}`))}`
+	);
+	const raw = text(form, `${prefix}range`);
+	if (raw !== '' && raw !== 'null') {
+		let range: unknown;
+		try {
+			range = JSON.parse(raw);
+		} catch {
+			error(400, 'Invalid range identity.');
+		}
+		const parsed = v.safeParse(GrantRange, range);
+		if (!parsed.success) error(400, 'Invalid range identity.');
+		filters.push('unit_id=is.null', `range=eq.${encodeURIComponent(JSON.stringify(parsed.output))}`);
+	} else {
+		filters.push(`unit_id=eq.${encodeURIComponent(text(form, `${prefix}unit_id`))}`);
+	}
+	return filters.join('&');
+};
 
 export const actions: Actions = {
 	add: async ({ locals, request }) => {
 		const form = await request.formData();
-		const units = parseUnits(text(form, 'unit_type'), text(form, 'unit_id'));
+		const units = parseGrant(form);
 
 		if (!units.ok) {
 			return fail(400, { message: units.message });
@@ -118,7 +134,7 @@ export const actions: Actions = {
 			'/policy',
 			units.rows.map((row) => ({ scope, subject, ...row })),
 			ACCESS,
-			{ skipDuplicates: ['subject', 'scope', 'unit_type', 'unit_id'] }
+			units.rows[0]?.range ? undefined : { skipDuplicates: ['subject', 'scope', 'unit_type', 'unit_id'] }
 		);
 
 		if (!result.ok) {
@@ -129,7 +145,7 @@ export const actions: Actions = {
 	},
 	edit: async ({ locals, request }) => {
 		const form = await request.formData();
-		const units = parseUnits(text(form, 'unit_type'), text(form, 'unit_id'));
+		const units = parseGrant(form);
 
 		if (!units.ok) {
 			return fail(400, { message: units.message });
@@ -142,7 +158,13 @@ export const actions: Actions = {
 		return done(
 			await api(locals.session).patch(
 				`/policy?${match(form, 'old_')}`,
-				{ scope: text(form, 'old_scope'), subject: text(form, 'subject'), ...units.rows[0] },
+				{
+					scope: text(form, 'old_scope'),
+					subject: text(form, 'subject'),
+					...units.rows[0],
+					unit_id: units.rows[0]?.unit_id ?? null,
+					range: units.rows[0]?.range ?? null
+				},
 				ACCESS
 			)
 		);

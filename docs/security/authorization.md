@@ -98,3 +98,6 @@ Create one confidential client for the service that manages the access policy, a
 ```
 
 The token reads and writes `access.policy` for the scopes that its claim reaches. `dp_policy` has the four policy permissions `read_policy`, `create_policy`, `edit_policy` and `delete_policy`, and `read_config`. `read_config` shows the token the schemas and tables of its claim, and `config.config()`, so a service can list its own scopes. The token can't change the configuration. Deleting a row revokes the grant. The database records the change in `access.log`.
+
+
+Exact unit grants can also use typed numeric and temporal intervals. See [range grants](ranges.md) for boundary rules and cache isolation.

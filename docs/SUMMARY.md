@@ -23,6 +23,7 @@
 - [Security](security/index.md)
   - [Required JWT claims](security/claims.md)
   - [Permissions](security/permissions.md)
+  - [Range grants](security/ranges.md)
   - [Roles](security/roles.md)
   - [Authorization flow](security/flow.md)
   - [Schema and row authorization](security/authorization.md)

@@ -371,3 +371,59 @@ resource "data_proxy_grant" "this" {
 		},
 	})
 }
+
+func TestRangeGrantCreate(t *testing.T) {
+	t.Parallel()
+	body := `{"scope":"sales.orders","subject":"reader@example.org","unit_type":"account","range":{"type":"number","lower":"1","upper":"1000","bounds":"[)"}}`
+	res := newTestGrant(t, []step{{method: "POST", uri: "/policy", body: body, status: 201, response: "[]"}})
+	schema := resourceSchema(t, res)
+	model := grantConfig(types.StringNull())
+	model.UnitType = types.StringValue("account")
+	model.UnitID = types.StringNull()
+	model.Range = &provider.GrantRangeModel{Type: types.StringValue("number"), Lower: types.StringValue("1"), Upper: types.StringValue("1000"), Bounds: types.StringValue("[)")}
+	resp := resource.CreateResponse{State: nullState(schema)}
+	res.Create(context.Background(), resource.CreateRequest{Plan: makePlan(t, schema, model)}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+	var saved provider.GrantModel
+	if diags := resp.State.Get(context.Background(), &saved); diags.HasError() {
+		t.Fatal(diags)
+	}
+	parsed, err := provider.ParseGrantID(saved.ID.ValueString())
+	if err != nil || parsed.Range == nil || *parsed.Range.Lower != "1" || parsed.Range.Bounds != "[)" {
+		t.Fatalf("range identity = %+v, %v", parsed, err)
+	}
+}
+
+//nolint:paralleltest // Acceptance tests share one OpenTofu run.
+func TestAccRangeGrantResource(t *testing.T) {
+	subject := testAccName() + "@example.org"
+	scope := strings.Replace(testAccProvisionedSchema, "__", ".", 1)
+	config := fmt.Sprintf(`
+resource "data_proxy_grant" "this" {
+  provider = data-proxy
+  scope = %q
+  subject = %q
+  unit_type = "account"
+  range = {
+    type = "number"
+    lower = "9007199254740993"
+    upper = "9007199254740994"
+    bounds = "[)"
+  }
+}
+`, scope, subject)
+	acc.Test(t, acc.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProviderFactories(),
+		Steps: []acc.TestStep{
+			{Config: config, Check: acc.ComposeTestCheckFunc(
+				acc.TestCheckResourceAttr("data_proxy_grant.this", "range.lower", "9007199254740993"),
+				acc.TestCheckResourceAttr("data_proxy_grant.this", "range.upper", "9007199254740994"),
+				acc.TestCheckResourceAttr("data_proxy_grant.this", "range.bounds", "[)"),
+			)},
+			{ResourceName: "data_proxy_grant.this", ImportState: true, ImportStateVerify: true},
+		},
+	})
+}

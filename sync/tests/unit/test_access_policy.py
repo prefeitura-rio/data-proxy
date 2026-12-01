@@ -141,7 +141,7 @@ class TestPolicyColumns:
             ),
             pytest.param(
                 "INSERT INTO access.policy VALUES ('a', 'p', 'cpf', NULL)",
-                NOT_NULL_VIOLATION,
+                CHECK_VIOLATION,
                 id="no-unit-id",
             ),
             pytest.param(

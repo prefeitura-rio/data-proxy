@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { grantLabel, policyKey } from '#lib/policy.js';
 	import { resolve } from '$app/paths';
 	import FilterForm from '#lib/components/FilterForm.svelte';
 	import Field from '#lib/components/Field.svelte';
@@ -49,11 +50,11 @@
 		count={log.length}
 		empty="No change matches these filters."
 	>
-		{#each log as row (`${row.changed_at}|${row.scope}|${row.subject}|${row.action}|${row.unit_id}`)}
+		{#each log as row (`${row.changed_at}|${row.action}|${policyKey(row)}`)}
 			<tr
 				><td><Time value={row.changed_at} /></td><td>{row.action}</td><td>{row.subject}</td><td
 					>{row.scope === '' ? '*' : row.scope}</td
-				><td>{row.unit_type}:{row.unit_id}</td></tr
+				><td>{row.unit_type}:{grantLabel(row)}</td></tr
 			>
 		{/each}
 	</Table>
