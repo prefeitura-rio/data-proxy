@@ -1,5 +1,4 @@
-"""Create DuckLake catalogs and tables, and count their rows."""
-
+from contextlib import closing
 from pathlib import Path
 
 import duckdb
@@ -109,34 +108,30 @@ async def snapshot_count(duckdb: DuckDB) -> int:
 def write_unsorted_batches(directory: Path, count: int) -> list[str]:
     """Write one Parquet file for each batch, with rows of a contiguous key range in random order."""
     paths: list[str] = []
-    connection = duckdb.connect()
-
-    for batch in range(count):
-        path = str(directory / f"batch-{batch}.parquet")
-        connection.execute(
-            f"""
-            COPY (
-                SELECT {batch} * 1000000 + (hash(i) % 1000000)::BIGINT AS cpf, i AS number
-                FROM range({batch * 30000}, {(batch + 1) * 30000}) AS t (i)
-                ORDER BY hash(i + 1)
-            ) TO '{path}' (FORMAT parquet, ROW_GROUP_SIZE 10000)
-            """
-        )
-        paths.append(path)
-
-    connection.close()
+    with closing(duckdb.connect()) as connection:
+        for batch in range(count):
+            path = str(directory / f"batch-{batch}.parquet")
+            connection.execute(
+                f"""
+                COPY (
+                    SELECT {batch} * 1000000 + (hash(i) % 1000000)::BIGINT AS cpf, i AS number
+                    FROM range({batch * 30000}, {(batch + 1) * 30000}) AS t (i)
+                    ORDER BY hash(i + 1)
+                ) TO '{path}' (FORMAT parquet, ROW_GROUP_SIZE 10000)
+                """
+            )
+            paths.append(path)
 
     return paths
 
 
 def write_tagged_rows(path: Path, lower: int, upper: int, tag: str) -> str:
     """Write one Parquet file with one row for each integer of [lower, upper), marked with the tag."""
-    connection = duckdb.connect()
-    connection.execute(
-        f"COPY (SELECT i AS cpf, '{tag}' AS tag FROM range({lower}, {upper}) AS t (i)) "
-        f"TO '{path}' (FORMAT parquet)"
-    )
-    connection.close()
+    with closing(duckdb.connect()) as connection:
+        connection.execute(
+            f"COPY (SELECT i AS cpf, '{tag}' AS tag FROM range({lower}, {upper}) AS t (i)) "
+            f"TO '{path}' (FORMAT parquet)"
+        )
 
     return str(path)
 

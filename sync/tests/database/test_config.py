@@ -1,0 +1,2395 @@
+import asyncio
+import json
+from typing import ClassVar, LiteralString
+
+import psycopg
+import pytest
+from psycopg import AsyncConnection
+from psycopg.sql import SQL, Identifier
+from psycopg.types.json import Jsonb
+from pydantic import JsonValue
+
+from sync.models import PartitionedTable, SyncConfig
+from sync.state import read_sync_config
+from tests.constants import PROXY_CONSOLE_CONFIG
+from tests.fixtures.console import (
+    add_policy_schema,
+    add_schema,
+    add_table,
+    as_token,
+    refusal,
+    seed,
+    use_database_role,
+)
+from tests.fixtures.types import Postgres
+from tests.helpers.console import (
+    ADD_PROJECT,
+    ADD_SCHEMA,
+    RULES,
+    Document,
+    add_projects,
+    add_schemas,
+    export,
+    export_config,
+    exported,
+    hr_schema,
+    load_claims,
+    member,
+    preview,
+    projects_document,
+)
+from tests.helpers.core import (
+    helm_sql,
+    names,
+    scalar,
+    set_request_headers,
+    set_setting,
+)
+from tests.helpers.migrations import (
+    GOOSE,
+    goose,
+    scratch_url,
+)
+from tests.helpers.rbac import (
+    RBAC,
+    SOURCE_HASH,
+    empty_queues,
+    queued_workflows,
+)
+
+CHECK_VIOLATION = "23514"
+
+
+FOREIGN_KEY_VIOLATION = "23503"
+
+
+UNIQUE_VIOLATION = "23505"
+
+
+RESTRICT_VIOLATION = "23001"
+
+
+INSUFFICIENT = "42501"
+
+
+@pytest.mark.postgres
+class TestProjectNames:
+    """A schema has one name in the database: its project, two underscores and its short name, also in the project default."""
+
+    @pytest.mark.parametrize(
+        ("project", "short_name", "name"),
+        [
+            pytest.param(
+                "sales", "orders", "sales__orders", id="a-project-adds-its-prefix"
+            ),
+            pytest.param(
+                "default", "orders", "default__orders", id="default-has-a-prefix-too"
+            ),
+            pytest.param(
+                "sales", "a_b", "sales__a_b", id="the-short-name-keeps-its-underscores"
+            ),
+        ],
+    )
+    async def test_the_name_comes_from_the_project_and_the_short_name(
+        self, console_api: Postgres, project: str, short_name: str, name: str
+    ) -> None:
+        """Let the database build the name that the sync, the proxy and the roles use."""
+        await add_projects(console_api, "sales")
+
+        await add_schemas(console_api, (project, short_name))
+
+        assert await names(console_api, "SELECT name FROM config.schemas") == [name]
+
+    async def test_a_name_with_its_project_gives_the_short_name(
+        self, console_api: Postgres
+    ) -> None:
+        """Let an insert that gives only the name work, when the name starts with its project."""
+        await console_api.connection.execute(
+            b"INSERT INTO config.schemas (name) VALUES ('default__hr')"
+        )
+
+        cursor = await console_api.connection.execute(
+            b"SELECT name, project, short_name FROM config.schemas"
+        )
+
+        assert await cursor.fetchall() == [("default__hr", "default", "hr")]
+
+    @pytest.mark.parametrize(
+        ("project", "state"),
+        [
+            pytest.param("sales2", None, id="letters-and-digits"),
+            pytest.param("a_b", CHECK_VIOLATION, id="underscore"),
+            pytest.param("Sales", CHECK_VIOLATION, id="upper-case"),
+            pytest.param("1sales", CHECK_VIOLATION, id="starts-with-a-digit"),
+            pytest.param("a" * 30, None, id="30-characters"),
+            pytest.param("a" * 31, CHECK_VIOLATION, id="31-characters"),
+            pytest.param("default", UNIQUE_VIOLATION, id="default-exists"),
+        ],
+    )
+    async def test_a_project_name_has_letters_and_digits_only(
+        self, console_api: Postgres, project: str, state: str | None
+    ) -> None:
+        """Keep the first underscore of a name the end of the project, so a name has one reading."""
+        assert await refusal(console_api, ADD_PROJECT, project) == state
+
+    @pytest.mark.parametrize(
+        ("project", "short_name", "state"),
+        [
+            pytest.param("sales", "orders", None, id="a-valid-schema"),
+            pytest.param(
+                "missing", "orders", FOREIGN_KEY_VIOLATION, id="unknown-project"
+            ),
+            pytest.param("sales", "x" * 49, None, id="name-of-56-characters"),
+            pytest.param(
+                "sales", "x" * 50, CHECK_VIOLATION, id="name-of-57-characters"
+            ),
+            pytest.param(
+                "sales", "Orders", CHECK_VIOLATION, id="upper-case-short-name"
+            ),
+        ],
+    )
+    async def test_the_schema_checks_follow_the_whole_name(
+        self,
+        console_api: Postgres,
+        project: str,
+        short_name: str,
+        state: str | None,
+    ) -> None:
+        """Apply the rules of the schema name to the name that the project makes."""
+        await add_projects(console_api, "sales")
+
+        assert await refusal(console_api, ADD_SCHEMA, project, short_name) == state
+
+    async def test_two_schemas_never_share_a_name(self, console_api: Postgres) -> None:
+        """Refuse `a_b` of default and `b` of project a, because both would keep their files in the S3 folder `a_b`."""
+        await add_projects(console_api, "a")
+        await add_schemas(console_api, ("default", "a_b"))
+
+        assert await refusal(console_api, ADD_SCHEMA, "a", "b") == UNIQUE_VIOLATION
+
+    async def test_a_schema_cannot_change_its_project_or_its_short_name(
+        self, console_api: Postgres
+    ) -> None:
+        """Make a rename the same as a delete and an add, because the physical schema follows the name."""
+        await add_projects(console_api, "sales", "hr")
+        await add_schemas(console_api, ("sales", "orders"))
+
+        move = "UPDATE config.schemas SET project = 'hr' WHERE name = 'sales__orders'"
+        rename = "UPDATE config.schemas SET short_name = 'sales' WHERE name = 'sales__orders'"
+        same = "UPDATE config.schemas SET short_name = short_name WHERE name = 'sales__orders'"
+
+        assert await refusal(console_api, move) == CHECK_VIOLATION
+        assert await refusal(console_api, rename) == CHECK_VIOLATION
+        assert await refusal(console_api, same) is None
+
+    async def test_a_project_with_schemas_cannot_be_deleted(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep a delete of a project from reaching the data of its schemas."""
+        await add_projects(console_api, "sales", "empty")
+        await add_schemas(console_api, ("sales", "orders"))
+
+        full = "DELETE FROM config.projects WHERE name = 'sales'"
+        empty = "DELETE FROM config.projects WHERE name = 'empty'"
+
+        assert await refusal(console_api, full) == RESTRICT_VIOLATION
+        assert await refusal(console_api, empty) is None
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("claim_seed")
+class TestProjectClaim:
+    """A token with the projects claim reaches every schema of its projects, also a schema that comes later."""
+
+    @pytest.mark.parametrize(
+        ("schemas", "projects", "expected"),
+        [
+            pytest.param("", "", "", id="no-claim"),
+            pytest.param(
+                "default.legacy", "", ",default__legacy,", id="schemas-claim-only"
+            ),
+            pytest.param("", "sales", ",sales__crm,sales__orders,", id="a-project"),
+            pytest.param(
+                "",
+                "sales:*",
+                ",sales__crm:*,sales__orders:*,",
+                id="all-rows-of-a-project",
+            ),
+            pytest.param(
+                "",
+                "sales,hr",
+                ",hr__staff,sales__crm,sales__orders,",
+                id="two-projects",
+            ),
+            pytest.param(
+                "default.legacy",
+                "hr",
+                ",default__legacy,hr__staff,",
+                id="schemas-and-projects",
+            ),
+            pytest.param("", "default", ",default__legacy,", id="the-default-project"),
+            pytest.param("", "missing", "", id="an-unknown-project"),
+            pytest.param("", "*", ",*,", id="every-project"),
+            pytest.param("", "sale", "", id="a-prefix-is-not-a-project"),
+        ],
+    )
+    async def test_the_projects_claim_expands_into_schemas(
+        self, console_api: Postgres, schemas: str, projects: str, expected: str
+    ) -> None:
+        """Let `rbac.mine` and every view read one list, whatever claim gave the schemas."""
+        assert (
+            await load_claims(console_api, schemas=schemas, projects=projects)
+            == expected
+        )
+
+    async def test_a_schema_that_comes_later_is_in_the_next_expansion(
+        self, console_api: Postgres
+    ) -> None:
+        """Give the project a new schema and read it with the same claim."""
+        before = await load_claims(console_api, projects="hr")
+        await add_schemas(console_api, ("hr", "payroll"))
+
+        assert before == ",hr__staff,"
+        assert (
+            await load_claims(console_api, projects="hr") == ",hr__payroll,hr__staff,"
+        )
+
+    @pytest.mark.parametrize(
+        ("claim", "reads"),
+        [
+            pytest.param("sales", ["sales__crm", "sales__orders"], id="its-project"),
+            pytest.param("hr", ["hr__staff"], id="another-project"),
+            pytest.param("sales:*", ["sales__crm", "sales__orders"], id="all-rows"),
+            pytest.param("none", [], id="no-project"),
+        ],
+    )
+    async def test_a_project_token_reads_the_schemas_of_the_project_only(
+        self, console_api: Postgres, claim: str, reads: list[str]
+    ) -> None:
+        """Run the row policies of the console tables on the expanded claim."""
+        await load_claims(console_api, projects=claim)
+        await use_database_role(console_api)
+
+        assert (
+            await names(console_api, "SELECT name FROM config.schemas ORDER BY name")
+            == reads
+        )
+
+    @pytest.mark.parametrize(
+        ("role", "projects", "project", "state"),
+        [
+            pytest.param(
+                "dp_console",
+                ["sales"],
+                "sales",
+                None,
+                id="a-schema-that-does-not-exist-yet",
+            ),
+            pytest.param(
+                "dp_console", ["sales"], "hr", INSUFFICIENT, id="another-project"
+            ),
+            pytest.param(
+                "dp_console", ["sales:*"], "sales", None, id="all-rows-of-the-project"
+            ),
+            pytest.param("dp_console", ["*"], "hr", None, id="every-project"),
+            pytest.param(
+                "dp_api",
+                ["sales"],
+                "sales",
+                INSUFFICIENT,
+                id="no-create-permission",
+            ),
+            pytest.param("dp_console", [], "sales", INSUFFICIENT, id="no-claim"),
+            pytest.param("dp_admin", [], "hr", None, id="grant_all-needs-no-claim"),
+        ],
+    )
+    async def test_a_token_adds_a_schema_in_the_projects_of_its_claim(
+        self,
+        console_api: Postgres,
+        role: str,
+        projects: list[str],
+        project: str,
+        state: str | None,
+    ) -> None:
+        """Let the row policy of `schemas` ask for the project of the new row."""
+        await as_token(console_api, role, [], projects=projects, database_role=True)
+
+        assert await refusal(console_api, ADD_SCHEMA, project, "ledger") == state
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("rows_seed")
+class TestProjectRows:
+    """A token sees and changes the project rows of its claim."""
+
+    @pytest.mark.parametrize(
+        ("schemas", "projects", "reads"),
+        [
+            pytest.param([], ["sales"], ["sales"], id="by-the-project-claim"),
+            pytest.param(["hr__staff"], [], ["hr"], id="by-a-schema-of-the-project"),
+            pytest.param([], [], [], id="no-claim"),
+            pytest.param(
+                [], ["*"], ["default", "empty", "hr", "sales"], id="every-project"
+            ),
+        ],
+    )
+    async def test_a_token_reads_a_project_by_its_claim_or_by_one_of_its_schemas(
+        self,
+        console_api: Postgres,
+        schemas: list[str],
+        projects: list[str],
+        reads: list[str],
+    ) -> None:
+        """Show a user the project of every schema that the user reaches."""
+        await as_token(
+            console_api, "dp_console", schemas, projects=projects, database_role=True
+        )
+
+        assert (
+            await names(console_api, "SELECT name FROM config.projects ORDER BY name")
+            == reads
+        )
+
+    @pytest.mark.parametrize(
+        ("role", "projects", "state"),
+        [
+            pytest.param("dp_console", ["new"], None, id="a-project-of-the-claim"),
+            pytest.param(
+                "dp_console", ["other"], INSUFFICIENT, id="a-project-outside-the-claim"
+            ),
+            pytest.param("dp_console", ["*"], None, id="every-project"),
+            pytest.param("dp_api", ["new"], INSUFFICIENT, id="no-create-permission"),
+            pytest.param("dp_admin", [], None, id="grant_all-needs-no-claim"),
+        ],
+    )
+    async def test_a_token_adds_a_project_only_inside_its_claim(
+        self, console_api: Postgres, role: str, projects: list[str], state: str | None
+    ) -> None:
+        """Let the claim name a project that does not exist yet, as it does for a schema."""
+        await as_token(console_api, role, [], projects=projects, database_role=True)
+
+        assert await refusal(console_api, ADD_PROJECT, "new") == state
+
+    async def test_the_global_wildcard_of_the_schemas_claim_adds_a_project(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep a token that reaches every schema able to add a project, as it was able to add a schema."""
+        await as_token(console_api, "dp_console", ["*"], database_role=True)
+
+        assert await refusal(console_api, ADD_PROJECT, "new") is None
+
+    @pytest.mark.parametrize(
+        ("role", "projects", "deleted"),
+        [
+            pytest.param("dp_console", ["empty"], 1, id="a-project-of-the-claim"),
+            pytest.param("dp_console", ["hr"], 0, id="a-project-outside-the-claim"),
+            pytest.param("dp_api", ["empty"], 0, id="no-delete-permission"),
+        ],
+    )
+    async def test_a_token_deletes_a_project_of_its_claim_with_permission(
+        self,
+        console_api: Postgres,
+        role: str,
+        projects: list[str],
+        deleted: int,
+    ) -> None:
+        """A row policy that hides the row removes nothing, and the answer is not an error."""
+        await as_token(console_api, role, [], projects=projects, database_role=True)
+
+        cursor = await console_api.connection.execute(
+            b"DELETE FROM config.projects WHERE name = 'empty'"
+        )
+
+        assert cursor.rowcount == deleted
+
+
+@pytest.mark.postgres
+class TestDefaultProject:
+    """No token deletes the project default, which the schemas of an old install belong to."""
+
+    @pytest.mark.parametrize(
+        ("project", "deleted"),
+        [
+            pytest.param("default", 0, id="default-stays"),
+            pytest.param("empty", 1, id="another-empty-project-goes"),
+        ],
+    )
+    async def test_a_global_token_deletes_no_default_project(
+        self, console_api: Postgres, project: str, deleted: int
+    ) -> None:
+        """A row policy that hides the row removes nothing, also for the role with grant_all."""
+        await add_projects(console_api, "empty")
+        await as_token(console_api, "dp_admin", [], database_role=True)
+
+        cursor = await console_api.connection.execute(
+            b"DELETE FROM config.projects WHERE name = %s", (project,)
+        )
+
+        assert cursor.rowcount == deleted
+
+
+@pytest.mark.postgres
+class TestCatalog:
+    """The view config.catalog gives every project, schema and table one ltree path."""
+
+    async def test_the_catalog_lists_each_schema_and_each_table_once(
+        self, console_api: Postgres
+    ) -> None:
+        """A schema is a row with no table, and a table is a row with its schema and its project."""
+        await add_projects(console_api, "sales")
+        await add_schemas(console_api, ("sales", "orders"), ("default", "legacy"))
+        await add_table(console_api, "p.d.items", "sales__orders")
+
+        cursor = await console_api.connection.execute(
+            b"SELECT path::text, project, schema_name, table_name, physical_schema "
+            b"FROM config.catalog ORDER BY path"
+        )
+
+        assert await cursor.fetchall() == [
+            ("default.legacy", "default", "legacy", None, "default__legacy"),
+            ("sales.orders", "sales", "orders", None, "sales__orders"),
+            ("sales.orders.items", "sales", "orders", "items", "sales__orders"),
+        ]
+
+    async def test_a_name_that_ltree_refuses_gets_no_path_and_does_not_break_the_view(
+        self, console_api: Postgres
+    ) -> None:
+        """A table name with a dollar sign can't be an ltree label, and the rest of the view still reads."""
+        await add_schemas(console_api, ("default", "legacy"))
+        await add_table(console_api, "p.d.odd$name", "default__legacy")
+
+        cursor = await console_api.connection.execute(
+            b"SELECT table_name, path IS NULL FROM config.catalog ORDER BY table_name NULLS FIRST"
+        )
+
+        assert await cursor.fetchall() == [(None, False), ("odd$name", True)]
+
+    @pytest.mark.parametrize(
+        ("role", "schemas", "projects", "seen"),
+        [
+            pytest.param(
+                "dp_console",
+                ["sales__orders"],
+                [],
+                ["sales__orders"],
+                id="a-schema-of-the-claim",
+            ),
+            pytest.param(
+                "dp_console", [], ["hr"], ["hr__staff"], id="a-project-of-the-claim"
+            ),
+            pytest.param("dp_api", ["sales__orders"], [], [], id="no-read-config"),
+            pytest.param("dp_console", [], [], [], id="no-claim"),
+            pytest.param(
+                "dp_admin", [], [], ["hr__staff", "sales__orders"], id="grant-all"
+            ),
+        ],
+    )
+    async def test_a_token_reads_the_catalog_rows_of_its_scope_only(
+        self,
+        console_api: Postgres,
+        role: str,
+        schemas: list[str],
+        projects: list[str],
+        seen: list[str],
+    ) -> None:
+        """The view runs with the rights of the caller, so the row policies of the tables decide."""
+        await add_projects(console_api, "sales", "hr")
+        await add_schemas(console_api, ("sales", "orders"), ("hr", "staff"))
+        await as_token(
+            console_api, role, schemas, projects=projects, database_role=True
+        )
+
+        cursor = await console_api.connection.execute(
+            b"SELECT DISTINCT physical_schema FROM config.catalog ORDER BY 1"
+        )
+
+        assert [row[0] for row in await cursor.fetchall()] == seen
+
+
+@pytest.mark.postgres
+class TestResourceRPCs:
+    """The resource RPCs validate commands and preserve scope and import isolation."""
+
+    @pytest.mark.parametrize("preview", [True, False], ids=["preview", "apply"])
+    async def test_import_reports_project_changes(
+        self, console_api: Postgres, preview: bool
+    ) -> None:
+        """Preview and apply report the same change, but only apply stores the project and audit."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        audit_before = await scalar(console_api, "SELECT count(*) FROM config.audit")
+        assert isinstance(audit_before, int)
+        workflows_before = await scalar(
+            console_api, "SELECT count(*) FROM console.runs"
+        )
+        result = await scalar(
+            console_api,
+            "SELECT config.config(document => %s::jsonb, preview => %s)",
+            json.dumps({"projects": {"fresh": {"schemas": {}}}}),
+            preview,
+        )
+        assert result == {
+            "preview": preview,
+            "changes": [
+                {
+                    "object": "projects",
+                    "schema_name": "",
+                    "key": "fresh",
+                    "action": "insert",
+                }
+            ],
+        }
+        assert await scalar(
+            console_api, "SELECT count(*) FROM config.projects WHERE name = 'fresh'"
+        ) == int(not preview)
+        assert await scalar(
+            console_api, "SELECT count(*) FROM config.audit"
+        ) == audit_before + int(not preview)
+        assert (
+            await scalar(console_api, "SELECT count(*) FROM console.runs")
+            == workflows_before
+        )
+
+    async def test_rules_use_table_for_reads_and_writes(
+        self, console_api: Postgres
+    ) -> None:
+        """A single rules resource replaces and reads the groups with the same table field."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await console_api.connection.execute(
+            'SELECT config.rules("table" => %s, groups => %s)',
+            ("p.d.orders", Jsonb([])),
+        )
+        rows = await (
+            await console_api.connection.execute("SELECT * FROM config.rules()")
+        ).fetchall()
+        assert all(row[0] != "p.d.orders" for row in rows)
+        cursor = await console_api.connection.execute(
+            "SELECT * FROM config.rules() LIMIT 0"
+        )
+        columns = cursor.description
+        assert columns is not None
+        assert [column.name for column in columns] == ["table", "groups"]
+
+    @pytest.mark.skipif(GOOSE is None, reason="goose is not installed")
+    async def test_preview_reports_only_its_own_changes_during_another_commit(
+        self, scratch_databases: tuple[str, str]
+    ) -> None:
+        """An advisory-lock handshake lets another editor commit between preview start and its first insert."""
+        app, _ = scratch_databases
+        assert (await goose("console", app, "up")).returncode == 0
+        async with (
+            await AsyncConnection.connect(scratch_url(app)) as editor,
+            await AsyncConnection.connect(scratch_url(app)) as preview,
+        ):
+            await editor.execute(
+                helm_sql(
+                    "load_rbac",
+                    {
+                        "rules": RBAC.context(),
+                        "anonymous_role": Identifier("anon"),
+                        "source_hash": SOURCE_HASH,
+                    },
+                ).encode()
+            )
+            await editor.execute(
+                "CREATE FUNCTION public.wait_for_editor() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name = 'target' THEN PERFORM pg_advisory_xact_lock(841295); END IF; RETURN NEW; END $$"
+            )
+            await editor.execute(
+                "CREATE TRIGGER wait_for_editor BEFORE INSERT ON config.projects FOR EACH ROW EXECUTE FUNCTION public.wait_for_editor()"
+            )
+            await editor.commit()
+            await preview.execute(
+                "SELECT set_config('app.claim_role', 'dp_admin', false); SELECT rbac.load()"
+            )
+            await editor.execute("SELECT pg_advisory_xact_lock(841295)")
+            importing = asyncio.create_task(
+                preview.execute(
+                    'SELECT config.config(document => \'{"projects":{"target":{"schemas":{}}}}\'::jsonb, preview => true)'
+                )
+            )
+            try:
+                async with asyncio.timeout(10):
+                    while True:
+                        waiting = await (
+                            await editor.execute(
+                                "SELECT EXISTS (SELECT FROM pg_locks WHERE pid = %s AND locktype = 'advisory' AND NOT granted)",
+                                (preview.info.backend_pid,),
+                            )
+                        ).fetchone()
+                        if waiting == (True,):
+                            break
+                        await asyncio.sleep(0.01)
+                await editor.execute(
+                    "INSERT INTO config.projects (name) VALUES ('other')"
+                )
+                await editor.commit()
+                cursor = await asyncio.wait_for(importing, 10)
+                row = await cursor.fetchone()
+                assert row == (
+                    {
+                        "preview": True,
+                        "changes": [
+                            {
+                                "object": "projects",
+                                "schema_name": "",
+                                "key": "target",
+                                "action": "insert",
+                            }
+                        ],
+                    },
+                )
+                await preview.commit()
+                assert await (
+                    await editor.execute(
+                        "SELECT name FROM config.projects WHERE name IN ('target', 'other')"
+                    )
+                ).fetchall() == [("other",)]
+                assert await (
+                    await editor.execute(
+                        "SELECT key FROM config.audit WHERE object = 'projects'"
+                    )
+                ).fetchall() == [("other",)]
+            finally:
+                await editor.rollback()
+                importing.cancel()
+                await asyncio.gather(importing, return_exceptions=True)
+
+    async def test_import_cannot_create_a_reserved_project(
+        self, console_api: Postgres
+    ) -> None:
+        """The database enforces reserved routing names for imports, not just browser forms."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        assert (
+            await refusal(
+                console_api,
+                "SELECT config.config(document => %s)",
+                Jsonb({"projects": {"config": {"schemas": {}}}}),
+            )
+            == "23514"
+        )
+
+
+@pytest.mark.postgres
+class TestRangeGrants:
+    """Typed grants compare values, not their text representations."""
+
+    async def test_range_bounds_change_the_cache_identity(
+        self, console_api: Postgres
+    ) -> None:
+        await add_schema(console_api, "default__range", claim="preferred_username")
+        for subject, upper in [("alice", "5"), ("bob", "10")]:
+            await console_api.connection.execute(
+                "INSERT INTO access.policy (subject, scope, unit_type, range) VALUES (%s, '', 'account', %s)",
+                (subject, Jsonb({"type": "number", "lower": "1", "upper": upper})),
+            )
+        scopes = await scalar(console_api, "SELECT data_proxy.scopes()")
+        assert isinstance(scopes, dict)
+        assert scopes["alice"] != scopes["bob"]
+        await console_api.connection.execute(
+            "UPDATE access.policy SET range = %s WHERE subject = 'alice'",
+            (Jsonb({"type": "number", "lower": "1", "upper": "5", "bounds": "[)"}),),
+        )
+        changed = await scalar(console_api, "SELECT data_proxy.scopes()")
+        assert isinstance(changed, dict)
+        assert scopes["alice"] != changed["alice"]
+
+
+UNDEFINED_FUNCTION = "42883"
+
+
+@pytest.mark.postgres
+class TestSyncConfig:
+    """config.config() writes the configuration as the sync.json that the worker reads."""
+
+    async def test_writes_each_schema_with_its_claim_its_source_and_its_tables(
+        self, console_api: Postgres
+    ) -> None:
+        """Leave out every value that the table does not set."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        assert await export(console_api) == exported()
+
+    async def test_marks_an_encrypted_schema_and_keeps_the_source_settings(
+        self, console_api: Postgres
+    ) -> None:
+        """Write the ducklake block only for an encrypted schema."""
+        await console_api.connection.execute(
+            "INSERT INTO config.schemas (name, source, settings, encrypted) VALUES "
+            "('default__vault', 'bigquery', '{\"project\": \"p\"}', TRUE)"
+        )
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        document = await export(console_api)
+
+        assert document == {
+            "schemas": {
+                "default__vault": {
+                    "source": {"type": "bigquery", "settings": {"project": "p"}},
+                    "ducklake": {"encrypted": True},
+                    "tables": [],
+                }
+            }
+        }
+
+    async def test_shows_only_the_schemas_of_the_token(
+        self, console_api: Postgres
+    ) -> None:
+        """Apply the row policies, so a token exports its part of the configuration."""
+        await seed(console_api)
+        await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
+
+        assert await export(console_api) == {"schemas": {"default__hr": hr_schema()}}
+
+
+@pytest.mark.postgres
+class TestImportPreview:
+    """The config resource previews an import without changing its state."""
+
+    async def test_an_exported_document_is_all_unchanged(
+        self, console_api: Postgres
+    ) -> None:
+        """Import what the console exports and find no change."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        document = await export(console_api)
+
+        rows = await preview(console_api, document)
+
+        assert len(rows) > 0
+        assert {action for *_, action in rows} == {"unchanged"}
+
+    @pytest.mark.parametrize(
+        ("document", "expected"),
+        [
+            pytest.param(
+                exported(ttl=120),
+                [("tables", "default__sales", "p.d.orders", "update")],
+                id="cache-ttl-changes",
+            ),
+            pytest.param(
+                exported(hr_claim="other"),
+                [("schemas", "default__hr", "default__hr", "update")],
+                id="claim-changes",
+            ),
+            pytest.param(
+                exported(rules=RULES[:1]),
+                [("rls", "default__sales", "p.d.orders.cnpj", "delete")],
+                id="rule-goes-away",
+            ),
+            pytest.param(
+                exported(rules=[*RULES, {"column": "email", "unit_type": "mail"}]),
+                [("rls", "default__sales", "p.d.orders.email", "insert")],
+                id="rule-comes",
+            ),
+            pytest.param(
+                exported(rules=[{"column": "cpf", "unit_type": "tax_id"}, RULES[1]]),
+                [("rls", "default__sales", "p.d.orders.cpf", "update")],
+                id="rule-changes-its-unit-type",
+            ),
+            pytest.param(
+                exported(
+                    more={
+                        "new": {
+                            "claim": "cpf",
+                            "tables": [{"name": "p.d.fresh", "strategy": "full"}],
+                        }
+                    }
+                ),
+                [
+                    ("schemas", "default__new", "default__new", "insert"),
+                    ("tables", "default__new", "p.d.fresh", "insert"),
+                ],
+                id="schema-and-table-come",
+            ),
+        ],
+    )
+    async def test_lists_each_change_of_the_document(
+        self,
+        console_api: Postgres,
+        document: Document,
+        expected: list[tuple[str, str, str, str]],
+    ) -> None:
+        """Name the object, the schema, the key and the action of every row that differs."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        assert await export(console_api) == exported()
+
+        rows = await preview(console_api, document)
+
+        assert [row for row in rows if row[3] != "unchanged"] == expected
+
+    async def test_changes_nothing(self, console_api: Postgres) -> None:
+        """Roll the import back, with its history rows."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        before = await export(console_api)
+        history = await scalar(console_api, "SELECT count(*) FROM config.audit")
+
+        await preview(console_api, exported(ttl=5))
+
+        assert await export(console_api) == before
+        assert await scalar(console_api, "SELECT count(*) FROM config.audit") == history
+
+    @pytest.mark.parametrize("preview_mode", [True, False], ids=["preview", "apply"])
+    async def test_needs_the_import_permission(
+        self, console_api: Postgres, preview_mode: bool
+    ) -> None:
+        """Refuse a token without the import permission."""
+        await seed(console_api)
+        await as_token(console_api, "dp_api", ["*"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "SELECT config.config(document => %s, preview => %s)",
+            Jsonb({"schemas": {}}),
+            preview_mode,
+        )
+
+        assert state == INSUFFICIENT
+
+
+@pytest.mark.postgres
+class TestImportConfig:
+    """The config resource imports a document within the rights of the token."""
+
+    async def test_an_import_writes_what_the_preview_said(
+        self, console_api: Postgres
+    ) -> None:
+        """Apply the changes of a document to the tables."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        document = exported(ttl=120, rules=[{"column": "email", "unit_type": "mail"}])
+        planned = await preview(console_api, document)
+
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)", (Jsonb(document),)
+        )
+
+        assert (
+            await scalar(
+                console_api,
+                "SELECT cache_ttl FROM config.tables WHERE name = 'p.d.orders'",
+            )
+            == 120
+        )
+        assert await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
+        ) == [{"conditions": [{"column": "email", "unit_type": "mail"}]}]
+        assert [row for row in planned if row[3] != "unchanged"] == [
+            ("rls", "default__sales", "p.d.orders.cnpj", "delete"),
+            ("rls", "default__sales", "p.d.orders.cpf", "delete"),
+            ("rls", "default__sales", "p.d.orders.email", "insert"),
+            ("tables", "default__sales", "p.d.orders", "update"),
+        ]
+
+    async def test_importing_an_export_changes_no_value(
+        self, console_api: Postgres
+    ) -> None:
+        """Make the export and the import the two halves of one round trip."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        before = await export(console_api)
+
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)", (Jsonb(before),)
+        )
+
+        assert await export(console_api) == before
+
+    async def test_a_document_never_deletes_a_schema_or_a_table(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep what the document does not name, and replace only the rules of the tables that it names."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)",
+            (Jsonb({"schemas": {"default__sales": {"claim": "cpf", "tables": []}}}),),
+        )
+
+        assert await scalar(console_api, "SELECT count(*) FROM config.schemas") == 2
+        assert await scalar(console_api, "SELECT count(*) FROM config.tables") == 3
+        assert (
+            await scalar(
+                console_api,
+                "SELECT count(*) FROM config.rules() AS r, jsonb_array_elements(r.groups)",
+            )
+            == 2
+        )
+
+    async def test_refuses_a_schema_outside_the_claim_of_the_token(
+        self, console_api: Postgres
+    ) -> None:
+        """Let the row policies of the tables stop an import that reaches beyond the schemas of the token."""
+        await seed(console_api)
+        await as_token(
+            console_api, "dp_console", ["default__sales"], database_role=True
+        )
+
+        state = await refusal(
+            console_api,
+            "SELECT config.config(document => %s)",
+            Jsonb({"schemas": {"default__hr": {"claim": "cpf", "tables": []}}}),
+        )
+
+        assert state == INSUFFICIENT
+
+    async def test_refuses_a_rule_on_a_schema_with_no_claim(
+        self, console_api: Postgres
+    ) -> None:
+        """Say why: the schema needs a claim before its tables can have row rules."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        document = {
+            "schemas": {
+                "open": {
+                    "tables": [
+                        {
+                            "name": "p.d.t",
+                            "rls": [{"column": "cpf", "unit_type": "cpf"}],
+                        }
+                    ]
+                }
+            }
+        }
+
+        state = await refusal(
+            console_api, "SELECT config.config(document => %s)", Jsonb(document)
+        )
+
+        assert state == CHECK_VIOLATION
+
+
+@pytest.mark.postgres
+class TestRuleGroups:
+    """A rule is a condition, or a group that holds conditions that all must match. No number is visible."""
+
+    WAYS: ClassVar[list[JsonValue]] = [
+        {
+            "conditions": [
+                {"column": "region_id", "unit_type": "region"},
+                {"column": "unit_id", "unit_type": "unit"},
+            ]
+        },
+        {"conditions": [{"column": "area", "unit_type": "area"}]},
+    ]
+
+    async def replace(
+        self, pg: Postgres, groups: list[JsonValue], table: str = "p.d.orders"
+    ) -> None:
+        """Replace the rules of a table, as the console and Terraform do."""
+        await pg.connection.execute(
+            b"SELECT data_proxy.replace_rls(%s, %s)", (table, Jsonb(groups))
+        )
+
+    async def test_writes_every_rule_as_a_list_of_conditions(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep the shape that the user sent, and leave out every number."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await self.replace(console_api, self.WAYS)
+
+        assert await export(console_api) == exported(rules=self.WAYS)
+
+    async def test_a_flat_condition_is_stored_as_a_rule_of_one_condition(
+        self, console_api: Postgres
+    ) -> None:
+        """Let the live configuration files keep the flat shape: it reads as one condition."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await self.replace(console_api, [{"column": "area", "unit_type": "area"}])
+
+        assert await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
+        ) == [{"conditions": [{"column": "area", "unit_type": "area"}]}]
+
+    async def test_an_export_with_rules_of_one_condition_holds_no_group(
+        self, console_api: Postgres
+    ) -> None:
+        """Let a table with plain rules have the same document as before."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        document = await export(console_api)
+
+        assert document == exported()
+        assert '"all"' not in json.dumps(document)
+        assert "rule_group" not in json.dumps(document)
+
+    async def test_importing_an_export_with_a_way_changes_no_value(
+        self, console_api: Postgres
+    ) -> None:
+        """Make the export and the import the two halves of one round trip, groups included."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await self.replace(console_api, self.WAYS)
+        before = await export(console_api)
+
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)", (Jsonb(before),)
+        )
+
+        assert await export(console_api) == before
+
+    async def test_the_same_ways_give_the_same_document_every_time(
+        self, console_api: Postgres
+    ) -> None:
+        """Number the groups by position, so a second save changes nothing and no table rebuilds."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await self.replace(console_api, self.WAYS)
+        first = await export(console_api)
+        await self.replace(console_api, self.WAYS)
+        await self.replace(console_api, self.WAYS)
+
+        assert await export(console_api) == first
+
+    async def test_the_order_of_the_ways_is_part_of_the_document(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep the order, so a change of the order is a change that the sync sees."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await self.replace(console_api, self.WAYS)
+        straight = await export(console_api)
+        await self.replace(console_api, list(reversed(self.WAYS)))
+
+        assert await export(console_api) != straight
+
+    async def test_replace_swaps_all_the_rules_of_one_table_at_once(
+        self, console_api: Postgres
+    ) -> None:
+        """Delete the old rules and write the new ones in one call."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        await self.replace(console_api, [{"column": "email", "unit_type": "mail"}])
+
+        assert await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
+        ) == [{"conditions": [{"column": "email", "unit_type": "mail"}]}]
+
+    @pytest.mark.parametrize(
+        ("groups", "state"),
+        [
+            pytest.param(
+                [{"conditions": [{"column": "", "unit_type": "x"}]}],
+                CHECK_VIOLATION,
+                id="empty-column",
+            ),
+            pytest.param(
+                [
+                    {"conditions": [{"column": "a", "unit_type": "x"}]},
+                    {"conditions": [{"column": "a", "unit_type": "x"}]},
+                ],
+                "23505",
+                id="the-same-rule-twice",
+            ),
+            pytest.param([{"conditions": []}], "22023", id="a-rule-with-no-condition"),
+            pytest.param([{"unit_type": "x"}], "22023", id="a-rule-with-no-conditions"),
+            pytest.param(
+                [{"conditions": "nope"}], "22023", id="a-rule-that-is-not-a-list"
+            ),
+        ],
+    )
+    async def test_replace_keeps_the_old_rules_when_one_new_rule_is_wrong(
+        self,
+        console_api: Postgres,
+        groups: list[dict[str, object]],
+        state: str,
+    ) -> None:
+        """Roll the delete back, so a bad list never leaves a table with fewer rules."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        before = await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
+        )
+
+        found = await refusal(
+            console_api,
+            "SELECT data_proxy.replace_rls(%s, %s)",
+            "p.d.orders",
+            Jsonb(groups),
+        )
+
+        assert found == state
+        assert (
+            await scalar(
+                console_api,
+                "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
+            )
+            == before
+        )
+
+    async def test_replace_needs_the_create_and_delete_permissions(
+        self, console_api: Postgres
+    ) -> None:
+        """Refuse a token that may only read the configuration."""
+        await seed(console_api)
+        await as_token(console_api, "dp_policy", ["sales"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "SELECT data_proxy.replace_rls(%s, %s)",
+            "p.d.orders",
+            Jsonb([]),
+        )
+
+        assert state == INSUFFICIENT
+
+    async def test_replace_refuses_a_table_outside_the_claim_of_the_token(
+        self, console_api: Postgres
+    ) -> None:
+        """Repeat the row policy of the table, because the function writes past it."""
+        await seed(console_api)
+        await as_token(console_api, "dp_console", ["hr"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "SELECT data_proxy.replace_rls(%s, %s)",
+            "p.d.orders",
+            Jsonb([{"column": "a", "unit_type": "x"}]),
+        )
+
+        assert state == INSUFFICIENT
+
+    async def test_the_history_shows_a_way_with_no_number(
+        self, console_api: Postgres
+    ) -> None:
+        """Record a rule of a group by its table and its column, and keep the number out of the rows."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await self.replace(console_api, self.WAYS)
+
+        rows = await scalar(
+            console_api,
+            "SELECT array_agg(new_row::text) FROM config.audit WHERE object = 'rls' AND action = 'insert'",
+        )
+        keys = await scalar(
+            console_api,
+            "SELECT array_agg(key) FROM config.audit WHERE object = 'rls'",
+        )
+
+        assert isinstance(rows, list)
+        assert isinstance(keys, list)
+        assert len(rows) > 0
+        assert all(
+            isinstance(row, str) and "rule_group" not in row and "sort_order" not in row
+            for row in rows
+        )
+        assert "p.d.orders.region_id" in keys
+
+
+@pytest.mark.postgres
+class TestRulesAreReachedOnlyThroughFunctions:
+    """The group number is internal. The token role reads and writes the rules through functions, never through the table."""
+
+    async def test_the_token_role_cannot_read_the_table_of_rules(
+        self, console_api: Postgres
+    ) -> None:
+        """A flat read would show the conditions of a group as alternatives."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        state = await refusal(console_api, "SELECT * FROM config.rls")
+
+        assert state == INSUFFICIENT
+
+    async def test_the_token_role_cannot_write_the_table_of_rules(
+        self, console_api: Postgres
+    ) -> None:
+        """Only replace_rls writes the rules, so a caller never passes a number."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'a', 'x')",
+        )
+
+        assert state == INSUFFICIENT
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(
+                "SELECT console.write_rls('p.d.orders', '[]'::jsonb)",
+                id="write_rls-in-the-exposed-schema",
+            ),
+            pytest.param(
+                "SELECT * FROM console.groups()", id="groups-in-the-exposed-schema"
+            ),
+        ],
+    )
+    async def test_the_helpers_are_not_in_the_schema_that_the_api_exposes(
+        self, console_api: Postgres, call: str
+    ) -> None:
+        """PostgREST serves the schema console, so a helper there is a route that skips the checks."""
+        await seed(console_api)
+        await as_token(console_api, "dp_console", ["*"], database_role=True)
+
+        state = await refusal(console_api, call)
+
+        assert state == UNDEFINED_FUNCTION
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(
+                "SELECT data_proxy.write_rls('p.d.orders', '[]'::jsonb)", id="write_rls"
+            ),
+            pytest.param("SELECT * FROM data_proxy.groups()", id="groups"),
+        ],
+    )
+    async def test_the_public_has_no_right_on_the_helpers(
+        self, console_api: Postgres, call: str
+    ) -> None:
+        """Only the functions that check the token may call the helpers, so a role outside them is refused."""
+        await seed(console_api)
+        await console_api.connection.execute(
+            "CREATE ROLE stranger NOLOGIN; GRANT USAGE ON SCHEMA data_proxy TO stranger; SET LOCAL ROLE stranger"
+        )
+
+        state = await refusal(console_api, call)
+
+        assert state == INSUFFICIENT
+
+    async def test_a_token_without_the_write_permissions_changes_no_rule(
+        self, console_api: Postgres
+    ) -> None:
+        """replace_rls is the only way to write, and it refuses a token without create and delete."""
+        await seed(console_api)
+        await as_token(console_api, "dp_api", ["*"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "SELECT data_proxy.replace_rls('p.d.orders', '[]'::jsonb)",
+        )
+
+        assert state == INSUFFICIENT
+
+    async def test_the_owner_without_a_claim_reads_every_rule_in_sync_config(
+        self, console_api: Postgres
+    ) -> None:
+        """The sync worker and the helm jobs read the configuration with no token, so they must still see the rules."""
+        await seed(console_api)
+
+        document = await export(console_api)
+
+        schemas = document["schemas"]
+        assert isinstance(schemas, dict)
+        sales = schemas["default__sales"]
+        assert isinstance(sales, dict)
+        tables = sales["tables"]
+        assert isinstance(tables, list)
+        orders = next(
+            table
+            for table in tables
+            if isinstance(table, dict) and table["name"] == "p.d.orders"
+        )
+        assert isinstance(orders, dict)
+        assert orders["rls"] == [
+            {"conditions": [{"column": "cpf", "unit_type": "cpf"}]},
+            {"conditions": [{"column": "cnpj", "unit_type": "cnpj"}]},
+        ]
+
+    async def test_rules_gives_the_groups_of_a_table_with_no_number(
+        self, console_api: Postgres
+    ) -> None:
+        """Read the rules as the console and Terraform do, and find no group key."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await console_api.connection.execute(
+            b"SELECT data_proxy.replace_rls(%s, %s)",
+            (
+                "p.d.orders",
+                Jsonb(
+                    [
+                        {"conditions": [{"column": "area", "unit_type": "area"}]},
+                        {
+                            "conditions": [
+                                {"column": "region_id", "unit_type": "region"},
+                                {"column": "unit_id", "unit_type": "unit"},
+                            ]
+                        },
+                    ]
+                ),
+            ),
+        )
+
+        document = await scalar(
+            console_api,
+            'SELECT jsonb_agg(to_jsonb(r) ORDER BY "table") FROM config.rules() AS r WHERE "table" = \'p.d.orders\'',
+        )
+
+        assert document == [
+            {
+                "table": "p.d.orders",
+                "groups": [
+                    {"conditions": [{"column": "area", "unit_type": "area"}]},
+                    {
+                        "conditions": [
+                            {"column": "region_id", "unit_type": "region"},
+                            {"column": "unit_id", "unit_type": "unit"},
+                        ]
+                    },
+                ],
+            }
+        ]
+        assert "rule_group" not in json.dumps(document)
+
+    async def test_rules_shows_a_token_only_the_tables_of_its_schemas(
+        self, console_api: Postgres
+    ) -> None:
+        """Repeat the row policy of the table, because the function reads past it."""
+        await seed(console_api)
+        await as_token(console_api, "dp_console", ["hr"], database_role=True)
+
+        tables = await scalar(
+            console_api, 'SELECT array_agg("table") FROM config.rules()'
+        )
+
+        assert tables in (None, [])
+
+    async def test_rules_needs_the_permission_to_read_the_configuration(
+        self, console_api: Postgres
+    ) -> None:
+        """A token that may not read the configuration gets nothing."""
+        await seed(console_api)
+        await as_token(console_api, "dp_api", ["sales"], database_role=True)
+
+        state = await refusal(console_api, "SELECT * FROM config.rules()")
+
+        assert state == INSUFFICIENT
+
+
+@pytest.mark.postgres
+class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
+    """The triggers that guard a claim read config.rls, which the role of the tokens cannot read."""
+
+    async def test_a_token_changes_the_settings_of_a_schema_that_has_rules(
+        self, console_api: Postgres
+    ) -> None:
+        """Mark a schema as encrypted. The trigger keep_claim reads the rules, and it must not need a right on the table."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        await console_api.connection.execute(
+            b"UPDATE config.schemas SET encrypted = TRUE WHERE name = 'default__sales'"
+        )
+
+        assert (
+            await scalar(
+                console_api,
+                "SELECT encrypted FROM config.schemas WHERE name = 'default__sales'",
+            )
+            is True
+        )
+
+    async def test_a_token_cannot_clear_the_claim_of_a_schema_that_has_rules(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep the old guard: a schema with a rule keeps its claim, with the reason in the message."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "UPDATE config.schemas SET claim = NULL WHERE name = 'default__sales'",
+        )
+
+        assert state == CHECK_VIOLATION
+
+    async def test_a_token_adds_a_rule_to_a_table_of_a_schema_with_a_claim(
+        self, console_api: Postgres
+    ) -> None:
+        """The trigger require_claim reads the schema and the table, and the new write path runs it too."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        await console_api.connection.execute(
+            b"SELECT data_proxy.replace_rls(%s, %s)",
+            ("p.d.staff", Jsonb([{"column": "cpf", "unit_type": "cpf"}])),
+        )
+
+        assert await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.staff'",
+        ) == [{"conditions": [{"column": "cpf", "unit_type": "cpf"}]}]
+
+    async def test_a_rule_on_a_schema_with_no_claim_is_refused(
+        self, console_api: Postgres
+    ) -> None:
+        """Say why: the schema needs a claim before its tables can have rules."""
+        await seed(console_api)
+        await add_schema(console_api, "default__open")
+        await add_table(console_api, "p.d.open", "default__open")
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "SELECT data_proxy.replace_rls(%s, %s)",
+            "p.d.open",
+            Jsonb([{"column": "cpf", "unit_type": "cpf"}]),
+        )
+
+        assert state == CHECK_VIOLATION
+
+
+@pytest.mark.postgres
+class TestProjectDocument:
+    """The document has a projects form, and the old schemas form belongs to the project default."""
+
+    async def test_the_projects_form_adds_the_projects_and_names_the_schemas_by_project(
+        self, console_api: Postgres
+    ) -> None:
+        """Make `sales/orders` the schema `sales__orders`, and keep its table under that name."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)",
+            (Jsonb(projects_document(("sales", "orders"))),),
+        )
+
+        cursor = await console_api.connection.execute(
+            b"SELECT project, short_name, name FROM config.schemas"
+        )
+        assert await cursor.fetchall() == [("sales", "orders", "sales__orders")]
+        assert (
+            await scalar(console_api, "SELECT schema FROM config.tables")
+            == "sales__orders"
+        )
+        assert [
+            row[0]
+            for row in await (
+                await console_api.connection.execute(
+                    b"SELECT name FROM config.projects ORDER BY name"
+                )
+            ).fetchall()
+        ] == ["default", "empty", "sales"]
+
+    async def test_the_schemas_form_belongs_to_default(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep a document of the old form working, with the names that it has."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)",
+            (Jsonb({"schemas": {"hr": {"claim": "cpf", "tables": []}}}),),
+        )
+
+        cursor = await console_api.connection.execute(
+            b"SELECT project, short_name, name FROM config.schemas"
+        )
+        assert await cursor.fetchall() == [("default", "hr", "default__hr")]
+
+    async def test_the_export_by_project_imports_without_a_change(
+        self, console_api: Postgres
+    ) -> None:
+        """Make `export_config` and `import_config` the two halves of one round trip, empty projects too."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)",
+            (
+                Jsonb(
+                    projects_document(
+                        ("sales", "orders"), ("sales", "crm"), ("hr", "staff")
+                    )
+                ),
+            ),
+        )
+
+        document = await export_config(console_api)
+        rows = await preview(console_api, document)
+
+        assert set(document) == {"projects"}
+        assert document["projects"] == {
+            "default": {"schemas": {}},
+            "empty": {"schemas": {}},
+            "hr": {"schemas": {"staff": member("hr", "staff")}},
+            "sales": {
+                "schemas": {
+                    "crm": member("sales", "crm"),
+                    "orders": member("sales", "orders"),
+                }
+            },
+        }
+        assert {action for *_, action in rows} == {"unchanged"}
+
+    async def test_the_flat_export_for_the_sync_keeps_the_names_of_the_schemas(
+        self, console_api: Postgres
+    ) -> None:
+        """Give the engine one name for each schema, with no project in it."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await console_api.connection.execute(
+            b"SELECT config.config(document => %s)",
+            (Jsonb(projects_document(("sales", "orders"))),),
+        )
+
+        schemas = (await export(console_api))["schemas"]
+        assert isinstance(schemas, dict)
+        assert set(schemas) == {"sales__orders"}
+
+    @pytest.mark.parametrize(
+        ("project", "state"),
+        [
+            pytest.param("sales", None, id="a-schema-of-a-project-of-the-claim"),
+            pytest.param("hr", INSUFFICIENT, id="a-schema-of-another-project"),
+        ],
+    )
+    async def test_a_project_token_imports_a_schema_that_did_not_exist(
+        self, console_api: Postgres, project: str, state: str | None
+    ) -> None:
+        """Let the row policies of the tables decide, with the project of the new schema and of its tables."""
+        await console_api.connection.execute(
+            b"INSERT INTO config.projects (name) VALUES ('sales'), ('hr')"
+        )
+        await as_token(
+            console_api, "dp_console", [], projects=["sales"], database_role=True
+        )
+
+        assert (
+            await refusal(
+                console_api,
+                "SELECT config.config(document => %s)",
+                Jsonb(
+                    {
+                        "projects": {
+                            project: {
+                                "schemas": {
+                                    "ledger": {
+                                        "claim": "cpf",
+                                        "tables": [{"name": "p.d.ledger"}],
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ),
+            )
+            == state
+        )
+
+
+@pytest.mark.postgres
+class TestConfigHistory:
+    """A change to the configuration writes a row that says who changed what."""
+
+    async def test_records_an_insert_an_update_and_a_delete_with_the_user_name(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep the old and the new row of a change."""
+        await as_token(console_api, "dp_admin", ["*"], user="lia", database_role=True)
+
+        await console_api.connection.execute(
+            "INSERT INTO config.schemas (name, claim) VALUES ('default__sales', 'cpf')"
+        )
+        await console_api.connection.execute(
+            "UPDATE config.schemas SET claim = 'tax' WHERE name = 'default__sales'"
+        )
+        await console_api.connection.execute(
+            "DELETE FROM config.schemas WHERE name = 'default__sales'"
+        )
+
+        cursor = await console_api.connection.execute(
+            b"SELECT action, object, key, changed_by, old_row ->> 'claim', new_row ->> 'claim' "
+            b"FROM config.audit ORDER BY id"
+        )
+        assert await cursor.fetchall() == [
+            ("insert", "schemas", "default__sales", "lia", None, "cpf"),
+            ("update", "schemas", "default__sales", "lia", "cpf", "tax"),
+            ("delete", "schemas", "default__sales", "lia", "tax", None),
+        ]
+
+    async def test_names_a_rule_by_its_table_and_its_column(
+        self, console_api: Postgres
+    ) -> None:
+        """Give the key of a row rule as table.column, in the schema of the table."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        cursor = await console_api.connection.execute(
+            b"SELECT schema_name, key FROM config.audit WHERE object = 'rls' ORDER BY key"
+        )
+
+        assert await cursor.fetchall() == [
+            ("default__sales", "p.d.orders.cnpj"),
+            ("default__sales", "p.d.orders.cpf"),
+        ]
+
+    async def test_shows_a_token_the_history_of_its_own_schemas(
+        self, console_api: Postgres
+    ) -> None:
+        """Hide the changes of a schema that the token does not reach."""
+        await seed(console_api)
+        await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
+
+        cursor = await console_api.connection.execute(
+            b"SELECT DISTINCT schema_name FROM config.audit"
+        )
+
+        assert await cursor.fetchall() == [("default__hr",)]
+
+    async def test_a_token_that_may_not_read_the_configuration_sees_no_history(
+        self, console_api: Postgres
+    ) -> None:
+        """Apply the permission and not only the schema."""
+        await seed(console_api)
+        await as_token(console_api, "dp_api", ["*"], database_role=True)
+
+        assert await scalar(console_api, "SELECT count(*) FROM config.audit") == 0
+
+
+@pytest.mark.postgres
+class TestProxyConfig:
+    """config.config(query => '{\"view\":\"proxy\"}'::jsonb) is the one document that the proxy reads."""
+
+    async def test_lists_each_table_with_its_ttl_and_the_revision_of_the_rules(
+        self, console_api: Postgres
+    ) -> None:
+        """Leave out the values that the proxy does not read, and the TTL of a table that has none."""
+        await seed(console_api)
+        revision = await scalar(console_api, "SELECT value FROM rbac.revision")
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert config == {
+            "revision": revision,
+            "schemas": {
+                "default__hr": {"tables": [{"name": "p.d.staff"}]},
+                "default__sales": {
+                    "tables": [
+                        {"name": "p.d.events"},
+                        {"name": "p.d.orders", "cache_ttl": 60},
+                    ]
+                },
+            },
+        }
+
+    async def test_is_the_document_that_the_proxy_reads(
+        self, console_api: Postgres
+    ) -> None:
+        """Match the golden file that the specs of the proxy check against its schema."""
+        await seed(console_api)
+        await console_api.connection.execute("UPDATE rbac.revision SET value = 7")
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert config == json.loads(PROXY_CONSOLE_CONFIG.read_text())
+
+    async def test_is_the_same_for_every_token(self, console_api: Postgres) -> None:
+        """Give the proxy every schema, whatever the claim of the token that the call carries."""
+        await seed(console_api)
+        await as_token(console_api, "dp_api", ["default__hr"], database_role=True)
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert isinstance(config, dict)
+        assert sorted(config["schemas"]) == ["default__hr", "default__sales"]
+
+    async def test_lists_a_schema_with_no_table_as_an_empty_list(
+        self, console_api: Postgres
+    ) -> None:
+        """Say that the schema exists, so the proxy keeps its cache rules."""
+        await add_schema(console_api, "default__sales", claim="cpf")
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert isinstance(config, dict)
+        assert (
+            json.dumps(config["schemas"], sort_keys=True)
+            == '{"default__sales": {"tables": []}}'
+        )
+
+
+@pytest.mark.postgres
+class TestProxyScopes:
+    """data_proxy.scopes() names the grants of each subject, so the proxy shares its cache between equal grants."""
+
+    async def test_subjects_with_the_same_grants_get_the_same_scope(
+        self, console_api: Postgres
+    ) -> None:
+        """Compare the grants as a set: their order and their subject do not matter."""
+        await add_policy_schema(
+            console_api,
+            "default__sales",
+            {
+                "alice": [("cras", "1"), ("cras", "2")],
+                "bob": [("cras", "2"), ("cras", "1")],
+                "carol": [("cras", "1")],
+                "dave": [("*", "*")],
+                "erin": [("*", "*")],
+            },
+            "preferred_username",
+        )
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert isinstance(config, dict)
+        scopes = config["scopes"]
+        assert isinstance(scopes, dict)
+        assert scopes["alice"] == scopes["bob"]
+        assert scopes["dave"] == scopes["erin"]
+        assert len({scopes["alice"], scopes["carol"], scopes["dave"]}) == 3
+        assert all(len(str(scope)) == 64 for scope in scopes.values())
+
+    async def test_the_grants_of_every_schema_count(
+        self, console_api: Postgres
+    ) -> None:
+        """Give another scope to a subject that has the same grants in one schema and more in another."""
+        await add_policy_schema(
+            console_api,
+            "default__sales",
+            {"alice": [("cras", "1")], "bob": [("cras", "1")]},
+            "preferred_username",
+        )
+        await add_policy_schema(
+            console_api, "default__hr", {"bob": [("cras", "1")]}, "preferred_username"
+        )
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert isinstance(config, dict)
+        scopes = config["scopes"]
+        assert isinstance(scopes, dict)
+        assert scopes["alice"] != scopes["bob"]
+
+    async def test_the_scope_changes_with_a_grant(self, console_api: Postgres) -> None:
+        """Move the scope of a subject when it gets one more grant."""
+        await add_policy_schema(
+            console_api,
+            "default__sales",
+            {"alice": [("cras", "1")]},
+            "preferred_username",
+        )
+        before = await scalar(console_api, "SELECT data_proxy.scopes() -> 'alice'")
+
+        await console_api.connection.execute(
+            "INSERT INTO access.policy VALUES ('alice', 'default.sales', 'cras', '2')"
+        )
+
+        assert (
+            await scalar(console_api, "SELECT data_proxy.scopes() -> 'alice'") != before
+        )
+
+    async def test_no_scope_when_a_schema_uses_another_claim(
+        self, console_api: Postgres
+    ) -> None:
+        """The proxy keys the cache by the user name, so a schema with another claim must not share entries."""
+        await add_policy_schema(
+            console_api,
+            "default__sales",
+            {"alice": [("cras", "1")]},
+            "preferred_username",
+        )
+        await add_policy_schema(
+            console_api, "default__hr", {"alice": [("cras", "1")]}, "cpf"
+        )
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert isinstance(config, dict)
+        assert "scopes" not in config
+
+    async def test_no_scope_for_a_schema_without_a_grant(
+        self, console_api: Postgres
+    ) -> None:
+        """Leave the key out when no subject has a grant yet."""
+        await add_schema(
+            console_api, "default__sales", claim="preferred_username", provisioned=False
+        )
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert isinstance(config, dict)
+        assert "scopes" not in config
+
+
+@pytest.mark.postgres
+class TestWorkerContract:
+    """The sync worker reads the configuration that the console tables describe, through its own model."""
+
+    async def test_the_document_of_the_console_is_a_valid_sync_config(
+        self, console_api: Postgres
+    ) -> None:
+        """Parse what read_sync_config returns, with every table of every schema."""
+        await seed(console_api)
+
+        config = SyncConfig.model_validate_json(
+            await read_sync_config(console_api.backend)
+        )
+
+        assert {
+            name: sorted(table.name for table in schema.tables)
+            for name, schema in config.schemas.items()
+        } == {
+            "default__hr": ["p.d.staff"],
+            "default__sales": ["p.d.events", "p.d.orders"],
+        }
+
+    async def test_a_partitioned_table_keeps_its_settings_through_the_database(
+        self, console_api: Postgres
+    ) -> None:
+        """Carry n, the fallback, the partitioning and the sort from the row to the model."""
+        await seed(console_api)
+
+        config = SyncConfig.model_validate_json(
+            await read_sync_config(console_api.backend)
+        )
+
+        [events] = [
+            t for t in config.schemas["default__sales"].tables if t.name == "p.d.events"
+        ]
+        assert isinstance(events, PartitionedTable)
+        assert (events.n, events.fallback, events.ducklake.sort) == (
+            4,
+            True,
+            ["dt", "id"],
+        )
+        partitioning = events.ducklake.partitioning
+        assert partitioning is not None
+        assert [partition.column for partition in partitioning] == ["dt"]
+
+
+BLOCKED_SECONDS = 0.5
+
+
+ADD_RULE = "INSERT INTO console.rls (table_name, column_name, unit_type) VALUES ('p.d.t', 'id', 'cpf')"
+
+
+CLEAR_CLAIM = "UPDATE console.schemas SET claim = NULL WHERE name = 's'"
+
+
+@pytest.mark.postgres
+class TestClaimChecksUnderConcurrency:
+    """A schema with a row rule keeps its claim, also when two editors act together."""
+
+    async def test_a_claim_cleared_while_a_rule_is_added_waits_and_is_refused(
+        self, claim_database: tuple[AsyncConnection, AsyncConnection]
+    ) -> None:
+        """Both checks read what the other has not committed, so without a lock both pass and the schema ends with a rule and no claim."""
+        first, second = claim_database
+
+        async with first.transaction():
+            await first.execute(ADD_RULE)
+            clearing = asyncio.create_task(second.execute(CLEAR_CLAIM))
+            done, _ = await asyncio.wait({clearing}, timeout=BLOCKED_SECONDS)
+            assert len(done) == 0, "The change did not wait for the open transaction"
+
+        with pytest.raises(psycopg.errors.CheckViolation, match="needs a claim"):
+            await clearing
+
+    async def test_a_rule_added_while_a_claim_is_cleared_waits_and_is_refused(
+        self, claim_database: tuple[AsyncConnection, AsyncConnection]
+    ) -> None:
+        """The same race in the other order: the rule must see the cleared claim."""
+        first, second = claim_database
+
+        async with first.transaction():
+            await first.execute(CLEAR_CLAIM)
+            adding = asyncio.create_task(second.execute(ADD_RULE))
+            done, _ = await asyncio.wait({adding}, timeout=BLOCKED_SECONDS)
+            assert len(done) == 0, "The change did not wait for the open transaction"
+
+        with pytest.raises(psycopg.errors.CheckViolation, match="has no claim"):
+            await adding
+
+
+@pytest.mark.postgres
+class TestConfigEndpoint:
+    """One RPC serves scoped exports, restricted proxy settings and transactional imports."""
+
+    async def test_full_export_includes_empty_projects(
+        self, console_api: Postgres
+    ) -> None:
+        """The default document keeps projects even when they have no schemas."""
+        await console_api.connection.execute(
+            "INSERT INTO config.projects (name) VALUES ('empty')"
+        )
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        document = await scalar(console_api, "SELECT config.config()")
+        assert document == {
+            "projects": {"default": {"schemas": {}}, "empty": {"schemas": {}}}
+        }
+
+    async def test_full_export_and_filters_keep_the_token_scope(
+        self, console_api: Postgres
+    ) -> None:
+        """A query narrows the visible schemas and never widens the token claim."""
+        await seed(console_api)
+        await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
+        document = await scalar(
+            console_api,
+            "SELECT config.config(query => %s)",
+            json.dumps({"project": "default", "schema": "hr"}),
+        )
+        assert document == {"projects": {"default": {"schemas": {"hr": hr_schema()}}}}
+        assert await scalar(
+            console_api,
+            "SELECT config.config(query => %s)",
+            json.dumps({"schema": "sales"}),
+        ) == {"projects": {}}
+
+    async def test_anonymous_requests_need_the_explicit_proxy_view(
+        self, console_api: Postgres
+    ) -> None:
+        """Anonymous access returns no source settings, rules or full export."""
+        await add_schema(console_api, "default__sales", claim="cpf")
+        await console_api.connection.execute("SET LOCAL ROLE anon")
+        assert await refusal(console_api, "SELECT config.config()") == "42501"
+        assert (
+            await refusal(
+                console_api,
+                "SELECT config.config(query => %s)",
+                Jsonb({"view": "full"}),
+            )
+            == "42501"
+        )
+        document = await scalar(
+            console_api,
+            "SELECT config.config(query => %s)",
+            json.dumps({"view": "proxy"}),
+        )
+        assert isinstance(document, dict)
+        assert set(document) <= {"schemas", "revision", "scopes"}
+        assert document["schemas"] == {"default__sales": {"tables": []}}
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            None,
+            [],
+            {"view": "other"},
+            {"view": 1},
+            {"project": []},
+            {"schema": None},
+            {"sql": "SELECT 1"},
+            {"view": "proxy", "schema": "hr"},
+        ],
+    )
+    async def test_invalid_queries_fail(
+        self, console_api: Postgres, query: object
+    ) -> None:
+        """Malformed and unknown filters cannot silently alter the selected projection."""
+        assert (
+            await refusal(
+                console_api, "SELECT config.config(query => %s)", Jsonb(query)
+            )
+            == "22023"
+        )
+
+    async def test_import_and_export_round_trip(self, console_api: Postgres) -> None:
+        """An empty project survives a JSON import and export."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        document: Document = {"projects": {"empty": {"schemas": {}}}}
+        await console_api.connection.execute(
+            "SELECT config.config(document => %s)", (Jsonb(document),)
+        )
+        result = await scalar(console_api, "SELECT config.config()")
+        assert result == {
+            "projects": {"default": {"schemas": {}}, "empty": {"schemas": {}}}
+        }
+
+    async def test_import_refuses_queries_and_proxy_metadata(
+        self, console_api: Postgres
+    ) -> None:
+        """Only configuration enters the import path, never client-provided cache metadata."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        assert (
+            await refusal(
+                console_api,
+                "SELECT config.config(document => %s, query => %s)",
+                Jsonb({"projects": {}}),
+                json.dumps({"view": "proxy"}),
+            )
+            == "42883"
+        )
+        assert (
+            await refusal(
+                console_api,
+                "SELECT config.config(document => %s)",
+                Jsonb({"revision": 99, "schemas": {}}),
+            )
+            == "22023"
+        )
+
+    async def test_old_rpc_names_do_not_exist(self, console_api: Postgres) -> None:
+        """Only the consolidated RPC remains in the served schema."""
+        for signature in [
+            "config.sync_config()",
+            "config.export_config()",
+            "config.import_config(jsonb)",
+        ]:
+            assert (
+                await scalar(console_api, "SELECT to_regprocedure(%s)", signature)
+                is None
+            )
+
+
+@pytest.mark.postgres
+class TestPreRequest:
+    """The pre_request function that maps the claims of a token to session settings."""
+
+    @pytest.mark.parametrize(
+        ("claims", "expected"),
+        [
+            pytest.param(
+                {"sub": "u1", "schemas": ["a", "b"]},
+                {"app.claim_sub": "u1", "app.claim_schemas": "a,b"},
+                id="string-and-array-claims",
+            ),
+            pytest.param(
+                {"preferred_username": "test_user_1", "level": 5},
+                {"app.claim_preferred_username": "test_user_1", "app.claim_level": "5"},
+                id="string-and-number-claims",
+            ),
+            pytest.param(None, {"app.claim_sub": None}, id="no-claims"),
+            pytest.param(
+                {"sub": "u1", "allowed-origins": ["http://console.localhost"]},
+                {"app.claim_sub": "u1"},
+                id="claim-whose-name-is-not-a-setting-name",
+            ),
+        ],
+    )
+    async def test_pre_request_maps_each_claim_to_an_app_setting(
+        self,
+        rbac: Postgres,
+        claims: dict[str, str | int | list[str]] | None,
+        expected: dict[str, str | None],
+    ) -> None:
+        """Copy every claim of the token into a setting of the transaction."""
+        postgres = rbac
+        if claims is not None:
+            await set_setting(postgres, "request.jwt.claims", json.dumps(claims))
+
+        await postgres.connection.execute("SELECT data_proxy.pre_request()")
+
+        assert {
+            name: await scalar(postgres, "SELECT current_setting(%s, true)", name)
+            for name in expected
+        } == expected
+
+    @pytest.mark.parametrize(
+        ("claims", "can_read_sync", "can_start_sync", "mine_pic"),
+        [
+            pytest.param(
+                {"role": "dp_console", "schemas": ["pic"]},
+                True,
+                True,
+                True,
+                id="console-of-one-schema",
+            ),
+            pytest.param(
+                {"role": "dp_admin", "schemas": ["pic", "brt"]},
+                True,
+                True,
+                True,
+                id="admin-of-two-schemas",
+            ),
+            pytest.param(
+                {"role": "dp_admin", "schemas": ["brt"]},
+                True,
+                True,
+                True,
+                id="admin-of-another-schema",
+            ),
+            pytest.param(
+                {"role": "dp_console", "schemas": ["brt"]},
+                True,
+                True,
+                False,
+                id="console-of-another-schema",
+            ),
+            pytest.param(
+                {"role": "dp_ghost", "schemas": ["pic"]},
+                False,
+                False,
+                True,
+                id="unknown-role",
+            ),
+            pytest.param(None, False, False, False, id="no-token"),
+        ],
+    )
+    async def test_pre_request_loads_the_rules_for_the_role_and_schemas_of_the_token(
+        self,
+        rbac: Postgres,
+        claims: dict[str, str | list[str]] | None,
+        can_read_sync: bool,
+        can_start_sync: bool,
+        mine_pic: bool,
+    ) -> None:
+        """After the pre-request function, the checks answer for the role and the schemas of the token."""
+        if claims is not None:
+            await set_setting(rbac, "request.jwt.claims", json.dumps(claims))
+
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+
+        assert [
+            await scalar(rbac, "SELECT rbac.can('read_sync')"),
+            await scalar(rbac, "SELECT rbac.can('start_sync')"),
+            await scalar(rbac, "SELECT rbac.mine('pic')"),
+        ] == [can_read_sync, can_start_sync, mine_pic]
+
+    @pytest.mark.parametrize(
+        ("role", "can_control_sync"),
+        [
+            pytest.param("dp_admin", True, id="admin"),
+            pytest.param("dp_console", True, id="console"),
+            pytest.param("dp_policy", False, id="policy"),
+            pytest.param("dp_api", False, id="api"),
+        ],
+    )
+    async def test_the_console_and_the_admin_control_runs_and_schedules(
+        self, rbac: Postgres, role: str, can_control_sync: bool
+    ) -> None:
+        """Cancelling a run and pausing a schedule are rights of dp_console and dp_admin."""
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps({"role": role, "schemas": ["pic"]}),
+        )
+
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+
+        assert await scalar(rbac, "SELECT rbac.can('control_sync')") is can_control_sync
+
+    @pytest.mark.parametrize(
+        ("profile", "longer"),
+        [
+            pytest.param("console", True, id="console-profile"),
+            pytest.param("access", True, id="access-profile"),
+            pytest.param("sales", False, id="data-profile"),
+        ],
+    )
+    async def test_pre_request_gives_the_console_profile_a_longer_timeout(
+        self, rbac: Postgres, profile: str, longer: bool
+    ) -> None:
+        """A request to the console reads views over the engine tables, and one to access reads the policy, so each may run for 30 seconds."""
+        postgres = rbac
+        before = await scalar(postgres, "SELECT current_setting('statement_timeout')")
+        await set_request_headers(postgres, {"accept-profile": profile})
+
+        await postgres.connection.execute("SELECT data_proxy.pre_request()")
+
+        after = await scalar(postgres, "SELECT current_setting('statement_timeout')")
+        assert after == ("30s" if longer else before)
+
+
+@pytest.mark.postgres
+class TestReloadAndTriggers:
+    """The reload and the console triggers."""
+
+    @pytest.mark.parametrize(
+        ("statement", "expected"),
+        [
+            pytest.param(
+                "INSERT INTO config.schemas (name) VALUES ('default__a') ON CONFLICT DO NOTHING",
+                ["provision_schemas", "reconcile_schedules", "reload_proxy"],
+                id="schema-added",
+            ),
+            pytest.param(
+                "UPDATE config.schemas SET settings = settings",
+                ["provision_schemas", "reload_proxy"],
+                id="schema-changed",
+            ),
+            pytest.param(
+                "UPDATE config.schemas SET name = name",
+                ["provision_schemas", "reconcile_schedules", "reload_proxy"],
+                id="schema-renamed",
+            ),
+            pytest.param(
+                "UPDATE config.schemas SET project = project",
+                ["provision_schemas", "reconcile_schedules", "reload_proxy"],
+                id="schema-moved-to-another-project",
+            ),
+            pytest.param(
+                "UPDATE config.schemas SET short_name = short_name",
+                ["provision_schemas", "reconcile_schedules", "reload_proxy"],
+                id="schema-short-name-changed",
+            ),
+            pytest.param(
+                "DELETE FROM config.schemas",
+                ["provision_schemas", "reconcile_schedules", "reload_proxy"],
+                id="schema-removed",
+            ),
+            pytest.param(
+                "INSERT INTO config.tables (name, schema) SELECT 't', 'a' WHERE false",
+                ["reload_proxy"],
+                id="table-added",
+            ),
+            pytest.param(
+                "DELETE FROM config.tables",
+                ["cleanup_tables", "reload_proxy"],
+                id="table-removed",
+            ),
+            pytest.param(
+                "UPDATE rbac.revision SET value = value + 1",
+                ["reload_proxy"],
+                id="rules-or-policy-revision-moved",
+            ),
+            pytest.param(
+                "INSERT INTO access.policy VALUES ('ana', 'default.a', 'unit', 'u1') ON CONFLICT DO NOTHING",
+                ["reload_proxy"],
+                id="policy-written",
+            ),
+        ],
+    )
+    async def test_console_triggers_queues_the_workflow_that_the_change_needs(
+        self,
+        rbac: Postgres,
+        dbos_schema: str,
+        statement: LiteralString,
+        expected: list[str],
+    ) -> None:
+        """A change queues each workflow once, so that a burst of changes shares one run."""
+        await empty_queues(rbac, dbos_schema)
+        sql = SQL(statement)
+
+        before = await queued_workflows(rbac, dbos_schema)
+        await rbac.connection.execute(sql)
+        await rbac.connection.execute(sql)
+
+        queued = await queued_workflows(rbac, dbos_schema)
+        assert sorted(set(queued) - set(before)) == expected
+        assert len(queued) - len(before) == len(expected)
+
+    async def test_console_triggers_queues_the_reconcile_of_the_schedules_in_a_queue_of_its_own(
+        self, rbac: Postgres, dbos_schema: str
+    ) -> None:
+        """The queue runs one reconcile at a time, so two changes never create the same schedule twice."""
+        await empty_queues(rbac, dbos_schema)
+        await rbac.connection.execute(
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__a')")
+        )
+
+        cursor = await rbac.connection.execute(
+            SQL(
+                "SELECT queue_name FROM {}.workflow_status WHERE name = 'reconcile_schedules'"
+            ).format(Identifier(dbos_schema))
+        )
+        assert [queue for (queue,) in await cursor.fetchall()] == ["schedules"]
+
+    async def test_console_triggers_queues_the_reconcile_of_the_schedules_after_a_rename(
+        self, rbac: Postgres, dbos_schema: str
+    ) -> None:
+        """A renamed schema needs the schedule of its new name, and its old schedule must go. The trigger keep_name refuses a rename today, so the test turns it off in its own transaction."""
+        await rbac.connection.execute(
+            SQL(
+                "INSERT INTO config.schemas (project, short_name) VALUES ('default', 'a')"
+            )
+        )
+        await rbac.connection.execute(
+            SQL("ALTER TABLE config.schemas DISABLE TRIGGER keep_name")
+        )
+        await empty_queues(rbac, dbos_schema)
+
+        await rbac.connection.execute(
+            SQL(
+                "UPDATE config.schemas SET name = 'default__b', short_name = 'b' WHERE name = 'default__a'"
+            )
+        )
+
+        assert await queued_workflows(rbac, dbos_schema) == [
+            "provision_schemas",
+            "reconcile_schedules",
+            "reload_proxy",
+        ]
+
+    async def test_console_triggers_queues_the_next_run_while_one_is_running(
+        self, rbac: Postgres, dbos_schema: str
+    ) -> None:
+        """A change that arrives during a run waits for the next run, because the running one may have read the data already."""
+        await empty_queues(rbac, dbos_schema)
+        await rbac.connection.execute(
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__a')")
+        )
+        await rbac.connection.execute(
+            SQL(
+                "UPDATE {}.workflow_status SET status = 'PENDING' WHERE name = 'provision_schemas' AND status = 'ENQUEUED'"
+            ).format(Identifier(dbos_schema))
+        )
+
+        await rbac.connection.execute(
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__b')")
+        )
+        await rbac.connection.execute(
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__c')")
+        )
+
+        cursor = await rbac.connection.execute(
+            SQL(
+                "SELECT status FROM {}.workflow_status WHERE name = 'provision_schemas' ORDER BY status"
+            ).format(Identifier(dbos_schema))
+        )
+        assert [status for (status,) in await cursor.fetchall()] == [
+            "ENQUEUED",
+            "PENDING",
+        ]
+
+
+@pytest.mark.postgres
+class TestGrantProxyConfig:
+    """The grants of the migrations let the anonymous role read the one document that the proxy needs."""
+
+    async def test_the_anonymous_role_reads_the_config_and_nothing_else_of_the_console(
+        self, console_api: Postgres
+    ) -> None:
+        """Keep the console views and the other functions closed to a request with no token."""
+        await add_schema(console_api, "default__sales", claim="cpf")
+        await console_api.connection.execute(b"SET LOCAL ROLE anon")
+
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
+
+        assert isinstance(config, dict)
+        assert list(config["schemas"]) == ["default__sales"]
+        assert await refusal(console_api, "SELECT config.config()") == INSUFFICIENT
+        assert await refusal(console_api, "SELECT * FROM console.runs") == INSUFFICIENT
+        assert (
+            await refusal(console_api, "SELECT * FROM config.schemas") == INSUFFICIENT
+        )
+
+    async def test_without_the_grant_the_anonymous_role_cannot_read_the_config(
+        self, console_api: Postgres
+    ) -> None:
+        """Show that the grant is what opens the document."""
+        await console_api.connection.execute(
+            b"REVOKE ALL ON FUNCTION config.config(jsonb) FROM anon; "
+            b"REVOKE USAGE ON SCHEMA console FROM anon; "
+            b"SET LOCAL ROLE anon"
+        )
+
+        assert (
+            await refusal(
+                console_api,
+                'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)',
+            )
+            == INSUFFICIENT
+        )
+
+
+pytestmark = pytest.mark.postgres

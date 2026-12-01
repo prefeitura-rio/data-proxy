@@ -3,7 +3,6 @@ import pytest
 from sync.settings import settings
 from sync.utils import (
     RemovalLimitError,
-    destination_name,
     json_digest,
     limit_removals,
     sha256_hex,
@@ -73,9 +72,6 @@ class TestLimitRemovals:
 
 class TestNames:
     """One function joins a schema and a table, and one cuts a name where PostgreSQL cuts it."""
-
-    def test_joins_a_schema_and_a_table_with_a_dot(self) -> None:
-        assert destination_name("sales", "orders") == "sales.orders"
 
     @pytest.mark.parametrize(
         ("name", "expected"),

@@ -1,10 +1,10 @@
 # Tests
 
-`devenv --profile <component> test` runs every hook of the component in parallel. Each hook runs one lint or format-check task. Then `enterTest` runs the unit tests, which need no service, and the integration tests, which use the services of the component. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md#tests) explains test design principles.
+`devenv --profile <component> test` runs every hook of the component in parallel. Each hook runs one lint or format-check task. Then `enterTest` runs the component suites. Sync separates Python unit tests, database tests and cross-component integration tests. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md#tests) explains test design principles.
 
-| Component | Unit tests (no service) | Integration tests (services) |
+| Component | Unit tests (no service) | Service-backed tests |
 | --- | --- | --- |
-| `sync` | `pytest tests/unit -m "not postgres"` | `pytest tests/integration` and `pytest tests/unit -m postgres`, with PostgreSQL and SeaweedFS |
+| `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
 | `console` | Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
 | `chart` | The Helm chart tests | None |
@@ -45,11 +45,19 @@ Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first 
 
 The suite runs with `pytest-xdist` on up to four workers. Each worker clones its own database from `test_template`. A setup that every worker runs takes a file lock (`one_worker_at_a_time` in `sync/tests/helpers/core.py`). A new test uses only its own schema, so it runs on any worker.
 
-- **Unit tests** check one function or template with every input. The template tests are in `sync/tests/unit/test_templates_*.py`, one file for each family: `duckdb`, `routing`, `filter`, `serving`, `access`, `maintenance` and `roles`. All but `duckdb` run on the real test server. The `rbac` tests also use Hypothesis, with 300 examples (`RBAC_EXAMPLES` sets another number).
-- **Console SQL tests** build the console from the real migrations and templates with the fixture `console_api`. They cover the functions, the views, the import and the migrations on older data. `proxy/tests/unit/fixtures/console_config.json` is the document that `config.config(query => '{"view":"proxy"}')` writes, and a pytest case and the Lua specs both check it.
-- **Integration tests** (`sync/tests/integration/`) check behavior across units. `test_pipeline.py` runs the body of `run_sync` with its real steps, a fake source and the real PostgreSQL, S3 and DuckLake.
+- **Unit tests** mirror Python owners under `sync/tests/unit/`. For example, `dbos/test_workflows.py` owns workflow decisions and `views/test_mappings.py` owns view mappings. They connect to no service.
+- **Database tests** live under `sync/tests/database/`. They exercise owned SQL behavior with PostgreSQL or DuckDB. Subdirectories follow SQL owners, including `routing`, `postgres`, `duckdb` and `views`. Configuration, access and migration infrastructure have named owner modules. RBAC property tests use 300 examples by default (`RBAC_EXAMPLES` changes the count).
+- **Integration tests** live under `sync/tests/integration/`. They exercise cross-component pipeline, catalog, storage, worker shutdown and PostgreSQL/DuckDB aggregate compatibility.
 
-These tests don't cover the API schemas, the database roles or what a token may do. The end-to-end suite covers those.
+`devenv --profile sync test` runs unit, database and integration suites in that order. Run a focused case with `uv run --directory sync --frozen pytest tests/<level>/<owner>/test_<module>.py`. Database and integration cases need the relevant test services.
+
+Put a new case in its existing owner file. Mirror Python package boundaries rather than creating a file for each feature or regression. Use classes for related functions within an owner. SQL behavior belongs with its SQL owner, not an unrelated Python wrapper. Shared fixtures and helpers stay in `tests/fixtures` and `tests/helpers`. Keep one-off setup local instead of adding universal factories.
+
+Prefer observable results, permissions, state changes and cleanup guarantees over constructor echoes or scans of incidental names. Preserve important stored-format golden cases and real-engine comparisons. Remove a case only when it adds no distinct contract or duplicates stronger coverage.
+
+The fixture `console_api` builds the configuration and console SQL from migrations. `proxy/tests/unit/fixtures/console_config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
+
+Database tests verify SQL permissions and scope. The e2e suite additionally verifies HTTP profile exposure and signed-token behavior.
 
 ## Browser and proxy tests
 

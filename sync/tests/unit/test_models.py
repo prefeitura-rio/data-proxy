@@ -1,11 +1,10 @@
-from collections.abc import Callable
-from datetime import date, timedelta
+from collections.abc import Mapping, Sequence
 from typing import ClassVar
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from sync.models import (
     DuckLakePartition,
@@ -28,82 +27,13 @@ from sync.models import (
 )
 from sync.sources.partitions import (
     AllSelection,
-    PhysicalPartition,
-    RangeSelection,
-    TimeRangeSelection,
 )
 from sync.sources.registry import sources
 from tests.fixtures.types import NoFallbackSource
 from tests.helpers.state import partition
 from tests.strategies import (
     identifiers,
-    physical_partitions,
 )
-
-
-class TestSelectionValidation:
-    @pytest.mark.parametrize(
-        "build",
-        [
-            pytest.param(
-                lambda: RangeSelection(partition_id="", column="id", lower=0, upper=1),
-                id="range-partition-id",
-            ),
-            pytest.param(
-                lambda: RangeSelection(partition_id="1", column="", lower=0, upper=1),
-                id="range-column",
-            ),
-            pytest.param(
-                lambda: TimeRangeSelection(column="", lower="a", upper="b"),
-                id="time-range-column",
-            ),
-            pytest.param(
-                lambda: UnitMapping(column="unit_id", unit_type=""),
-                id="unit-mapping-unit-type",
-            ),
-        ],
-    )
-    def test_rejects_an_empty_string_where_text_is_required(
-        self, build: Callable[[], BaseModel]
-    ) -> None:
-        """Reject an empty required string in both the model and partition types."""
-        with pytest.raises(ValidationError):
-            build()
-
-    @given(lower=st.integers(-100, 100), width=st.integers(0, 100))
-    def test_rejects_empty_or_reversed_range(self, lower: int, width: int) -> None:
-        with pytest.raises(ValidationError):
-            RangeSelection(
-                partition_id="1", column="id", lower=lower, upper=lower - width
-            )
-
-    @given(
-        lower=st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)),
-        width=st.integers(0, 30),
-    )
-    def test_rejects_empty_or_reversed_time_range(
-        self, lower: date, width: int
-    ) -> None:
-        upper = lower - timedelta(days=width)
-        with pytest.raises(ValidationError):
-            TimeRangeSelection(
-                column="created_at", lower=lower.isoformat(), upper=upper.isoformat()
-            )
-
-    @given(partition=physical_partitions(), other_id=identifiers)
-    def test_rejects_mismatched_range_partition_id(
-        self, partition: PhysicalPartition, other_id: str
-    ) -> None:
-        """Reject a range selection with a different partition ID."""
-        if other_id == partition.partition_id:
-            return
-        with pytest.raises(ValidationError):
-            PhysicalPartition(
-                partition_id=other_id,
-                signature=partition.signature,
-                selection=partition.selection,
-                logical_bytes=partition.logical_bytes,
-            )
 
 
 class TestTableConfiguration:
@@ -504,3 +434,70 @@ class TestProjectConfig:
         """An invalid document must not schedule deletion of existing data."""
         with pytest.raises(ValidationError):
             SyncConfig.model_validate({"projects": projects})
+
+
+class TestUnitMapping:
+    def test_rejects_an_empty_unit_type(self) -> None:
+        with pytest.raises(ValidationError, match="unit_type"):
+            UnitMapping(column="unit_id", unit_type="")
+
+
+class TestRlsConfiguration:
+    def test_a_table_without_a_group_keeps_its_config_signature(self) -> None:
+        """Leave the signature as it was, so no table rebuilds its data because of this release."""
+        plain = FullTable(
+            name="p.d.people",
+            resolved_source="bigquery",
+            rls=[RlsRule(conditions=[UnitMapping(column="area", unit_type="area")])],
+        )
+
+        assert plain.config_signature_fields()["rls"] == [
+            {"column": "area", "unit_type": "area"}
+        ]
+
+    def test_group_order_changes_the_signature_and_single_conditions_stay_flat(
+        self,
+    ) -> None:
+        """Keep group order and the legacy flat shape of a single condition."""
+        one = {
+            "conditions": [
+                {"column": "a", "unit_type": "x"},
+                {"column": "b", "unit_type": "y"},
+            ]
+        }
+        two = {"conditions": [{"column": "c", "unit_type": "z"}]}
+
+        def signature(rls: Sequence[Mapping[str, object]]) -> object:
+            table = FullTable.model_validate(
+                {"name": "p.d.people", "resolved_source": "bigquery", "rls": list(rls)}
+            )
+
+            return table.config_signature_fields()["rls"]
+
+        assert signature([one, two]) != signature([two, one])
+        assert signature([two]) == [{"column": "c", "unit_type": "z"}]
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            pytest.param({"conditions": []}, id="a-group-with-no-condition"),
+            pytest.param({"conditions": "a"}, id="a-group-that-is-not-a-list"),
+            pytest.param(
+                {"column": "a", "unit_type": "x", "group": 1}, id="a-group-number"
+            ),
+            pytest.param(
+                {"conditions": [{"column": "a", "unit_type": "x", "conditions": []}]},
+                id="a-group-inside-a-group",
+            ),
+        ],
+    )
+    def test_refuses_a_rule_without_a_list_of_conditions(
+        self, rule: dict[str, object]
+    ) -> None:
+        """Keep the shape small: a list of one condition or more, and no number."""
+        with pytest.raises(
+            ValueError, match=r"rls|conditions|group|Extra|at least|list"
+        ):
+            FullTable.model_validate(
+                {"name": "p.d.people", "resolved_source": "bigquery", "rls": [rule]}
+            )

@@ -1,5 +1,3 @@
-"""Fixtures that install the routing functions and the rbac schema in the test transaction."""
-
 from collections.abc import Iterator
 
 import psycopg

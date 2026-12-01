@@ -1,5 +1,3 @@
-"""Build the console documents, the runs and the schedules."""
-
 import json
 
 from pydantic import JsonValue

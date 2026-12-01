@@ -1,5 +1,3 @@
-"""Seed the test catalog and its table files function for the console tests."""
-
 import duckdb
 from psycopg import connect
 from psycopg.sql import Identifier, Literal

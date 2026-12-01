@@ -1,5 +1,3 @@
-"""A sync run with its real steps, a fake source and the real PostgreSQL, S3 and DuckLake of the test stack."""
-
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import closing
 from dataclasses import dataclass, field

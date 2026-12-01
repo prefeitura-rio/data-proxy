@@ -1,4 +1,5 @@
 import secrets
+from asyncio import to_thread
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from uuid import uuid4
@@ -73,44 +74,43 @@ def dbos_database(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 @pytest.fixture
 async def postgres(storage: Storage, database: str) -> AsyncIterator[Postgres]:
-    """Provide the async PostgreSQL boundary for one isolated schema."""
+    """Own one schema and restore connection settings on every exit path."""
     namespace = PostgresTestNamespace(f"test_{secrets.token_hex(8)}")
     dsn = f"{POSTGRES_URL}/{database}"
 
-    setup = await psycopg.AsyncConnection.connect(dsn)
-    await setup.execute(SQL("CREATE SCHEMA {}").format(namespace.identifier))
-    await setup.commit()
-    await setup.close()
-
-    fixture = FILES / "people_partition_10.parquet"
-    storage.client.fput_object(
-        "test-bucket", f"{namespace.schema}/people/data.parquet", str(fixture)
-    )
-
-    connection = await psycopg.AsyncConnection.connect(dsn, autocommit=True)
-    await connection.execute(
-        render_template(
-            "postgres/create_s3_secret",
-            S3_SECRET_INPUTS,
-            root=TEST_SQL_DIR,
-        ).encode()
-    )
-    settings.DBOS_SYSTEM_DATABASE_URL = SecretStr(dsn)
-    await connection.set_autocommit(False)
-    try:
-        yield Postgres(connection=connection, dsn=dsn, namespace=namespace)
-    finally:
-        await connection.rollback()
-        await connection.execute("RESET ROLE")
-        await connection.commit()
-        await connection.close()
-
-        cleanup = await psycopg.AsyncConnection.connect(dsn)
-        await cleanup.execute(
-            SQL("DROP SCHEMA {} CASCADE").format(namespace.identifier)
-        )
-        await cleanup.commit()
-        await cleanup.close()
+    async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as owner:
+        await owner.execute(SQL("CREATE SCHEMA {}").format(namespace.identifier))
+        try:
+            fixture = FILES / "people_partition_10.parquet"
+            await to_thread(
+                storage.client.fput_object,
+                "test-bucket",
+                f"{namespace.schema}/people/data.parquet",
+                str(fixture),
+            )
+            async with await psycopg.AsyncConnection.connect(
+                dsn, autocommit=True
+            ) as connection:
+                await connection.execute(
+                    render_template(
+                        "postgres/create_s3_secret", S3_SECRET_INPUTS, root=TEST_SQL_DIR
+                    ).encode()
+                )
+                await connection.set_autocommit(False)
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(dsn))
+                    try:
+                        yield Postgres(
+                            connection=connection, dsn=dsn, namespace=namespace
+                        )
+                    finally:
+                        await connection.rollback()
+                        await connection.execute("RESET ROLE")
+                        await connection.commit()
+        finally:
+            await owner.execute(
+                SQL("DROP SCHEMA {} CASCADE").format(namespace.identifier)
+            )
 
 
 @pytest.fixture(name="duckdb")

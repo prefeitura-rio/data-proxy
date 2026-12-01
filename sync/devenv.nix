@@ -139,9 +139,9 @@
 
         enterTest = ''
           set -e
-          uv run --directory sync --frozen pytest tests/unit -m "not postgres"
+          uv run --directory sync --frozen pytest tests/unit
+          uv run --directory sync --frozen pytest tests/database --numprocesses auto --maxprocesses 4
           uv run --directory sync --frozen pytest tests/integration --numprocesses auto --maxprocesses 4
-          uv run --directory sync --frozen pytest tests/unit -m postgres --numprocesses auto --maxprocesses 4
         '';
       };
   };

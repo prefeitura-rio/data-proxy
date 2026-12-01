@@ -1,5 +1,3 @@
-"""Stub the workflows, the steps, the logs and the clients of the sync worker."""
-
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime

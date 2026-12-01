@@ -1,5 +1,3 @@
-"""Read the goose migrations of the repository, so that a test can run them in its own transaction."""
-
 import asyncio
 import os
 import re
@@ -122,28 +120,6 @@ def console_section(number: int) -> str:
     found = dict(zip(sections[1::2], sections[2::2], strict=True))
 
     return str(found[f"{number:05d}"])
-
-
-def description_lines(text: str) -> list[str]:
-    """Return the comment lines of the paragraph that describes a migration.
-
-    The paragraph starts at the first comment that is not a goose or noqa directive,
-    and it ends at the first blank line, directive or statement.
-    """
-    lines: list[str] = []
-    started = False
-
-    for line in text.split("\n"):
-        directive = line.startswith(
-            ("-- +goose", "-- noqa", "-- From console migration")
-        )
-        if line.startswith("--") and not directive:
-            lines.append(line)
-            started = True
-        elif started:
-            break
-
-    return lines
 
 
 def scratch_url(name: str) -> str:

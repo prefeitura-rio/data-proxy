@@ -1,5 +1,3 @@
-"""The console schema, which the migrations made in the test database, and the helpers that act on it."""
-
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack

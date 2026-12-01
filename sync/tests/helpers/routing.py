@@ -1,5 +1,3 @@
-"""Install the serving functions and the access policy, and call them."""
-
 import json
 from decimal import Decimal
 from typing import Final

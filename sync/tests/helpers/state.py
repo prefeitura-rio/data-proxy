@@ -1,5 +1,3 @@
-"""Build the sync models and the state of the tables for the tests."""
-
 from datetime import UTC, datetime
 from typing import Final
 from typing import Literal as ChangeLiteral

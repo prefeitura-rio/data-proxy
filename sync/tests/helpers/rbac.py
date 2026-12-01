@@ -1,5 +1,3 @@
-"""Install the rbac rules and the roles, and read them back."""
-
 import itertools
 import tomllib
 from collections.abc import Mapping

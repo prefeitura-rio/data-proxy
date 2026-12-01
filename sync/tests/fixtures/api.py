@@ -36,17 +36,15 @@ async def dbos_conn(
     """Provide an async connection to the DBOS system database with the data_proxy schema initialized."""
     url = f"{POSTGRES_URL}/{dbos_database}"
     monkeypatch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(url))
-    conn = await psycopg.AsyncConnection.connect(url, autocommit=True)
-    await conn.execute(migration_sql("console", "00002_state.sql").encode())
-    await conn.execute(
-        SQL("TRUNCATE {}.state, {}.errors").format(
-            Identifier(settings.DBOS_APP_SCHEMA), Identifier(settings.DBOS_APP_SCHEMA)
+    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+        await conn.execute(migration_sql("console", "00002_state.sql").encode())
+        await conn.execute(
+            SQL("TRUNCATE {}.state, {}.errors").format(
+                Identifier(settings.DBOS_APP_SCHEMA),
+                Identifier(settings.DBOS_APP_SCHEMA),
+            )
         )
-    )
-    try:
         yield conn
-    finally:
-        await conn.close()
 
 
 @pytest.fixture

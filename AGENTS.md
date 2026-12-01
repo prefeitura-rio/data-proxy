@@ -25,12 +25,12 @@ When `devenv` or Podman is missing, run the lint and the unit tests of each comp
 
 ```bash
 cd sync && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pyrefly check
-cd sync && uv run --frozen pytest tests/unit -m "not postgres"
+cd sync && uv run --frozen pytest tests/unit
 cd console/ui && pnpm install --frozen-lockfile && pnpm test && pnpm lint && pnpm format:check && pnpm check
 cd provider && test -z "$(golangci-lint fmt --diff ./...)" && go build ./... && go vet ./... && go test ./...
 ```
 
-- `pytest` reads its settings from the environment. `devenv` sets them in the `env` block of `sync/devenv.nix`. Without `devenv`, export the keys of that block with placeholder values. The `not postgres` tests connect to no service.
+- `pytest` reads its settings from the environment. `devenv` sets them in the `env` block of `sync/devenv.nix`. Without `devenv`, export the keys of that block with placeholder values. The unit tests connect to no service. Database tests live in `sync/tests/database/`.
 - `sync:lint:py` in `sync/devenv.nix` has more Python checks. They also run with `uv run --frozen`.
 - The Lua checks, the SQL lint and the `:int` suites need `devenv`.
 - CI runs every check and the `:int` suites on a pull request that changes a path of the filter in `.github/workflows/ci.yaml`. That run is the proof for the checks that you can't run.

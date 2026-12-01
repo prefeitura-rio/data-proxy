@@ -1,5 +1,3 @@
-"""Tests for the response cache that the sync run invalidates."""
-
 import pytest
 
 from sync.cache import bump_cache_generations

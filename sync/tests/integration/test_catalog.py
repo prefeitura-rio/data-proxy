@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -45,40 +45,39 @@ pytestmark = pytest.mark.postgres
 async def test_each_schema_writes_to_its_own_metadata_schema(tmp_path: Path) -> None:
     """Keep the metadata of two schemas apart in one catalog database."""
     names = [f"catalog_{uuid4().hex[:8]}" for _ in range(2)]
-    connection = duckdb_module.connect()
-    duckdb_conn = DuckDB(connection=connection)
-    catalog = await psycopg.AsyncConnection.connect(
+    async with await psycopg.AsyncConnection.connect(
         settings.DUCKLAKE_CATALOG_URL.get_secret_value(), autocommit=True
-    )
-    try:
-        for index, name in enumerate(names):
-            paths = DuckLakePaths(
-                catalog=f"ducklake:postgres:{settings.DUCKLAKE_CATALOG_URL.get_secret_value()}",
-                data=str(tmp_path / name),
-                metadata_schema=name,
-            )
-            await attach_catalog(duckdb_conn, paths, encrypted=False)
-            connection.execute(f"CREATE TABLE dl.items AS SELECT {index} AS id")
-            connection.execute("DETACH dl")
+    ) as catalog:
+        try:
+            with closing(duckdb_module.connect()) as connection:
+                duckdb_conn = DuckDB(connection=connection)
+                for index, name in enumerate(names):
+                    paths = DuckLakePaths(
+                        catalog=f"ducklake:postgres:{settings.DUCKLAKE_CATALOG_URL.get_secret_value()}",
+                        data=str(tmp_path / name),
+                        metadata_schema=name,
+                    )
+                    await attach_catalog(duckdb_conn, paths, encrypted=False)
+                    connection.execute(f"CREATE TABLE dl.items AS SELECT {index} AS id")
+                    connection.execute("DETACH dl")
 
-        found = await catalog.execute(
-            "SELECT schema_name FROM information_schema.schemata WHERE schema_name = ANY(%s) ORDER BY 1",
-            [names],
-        )
-        assert [row[0] for row in await found.fetchall()] == sorted(names)
-        for name in names:
-            tables = await catalog.execute(
-                SQL(
-                    "SELECT count(*) FROM {}.ducklake_table WHERE table_name = 'items'"
-                ).format(Identifier(name))
-            )
-            assert await tables.fetchone() == (1,)
-    finally:
-        for name in names:
-            await catalog.execute(
-                SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(Identifier(name))
-            )
-        await catalog.close()
+                found = await catalog.execute(
+                    "SELECT schema_name FROM information_schema.schemata WHERE schema_name = ANY(%s) ORDER BY 1",
+                    [names],
+                )
+                assert [row[0] for row in await found.fetchall()] == sorted(names)
+                for name in names:
+                    tables = await catalog.execute(
+                        SQL(
+                            "SELECT count(*) FROM {}.ducklake_table WHERE table_name = 'items'"
+                        ).format(Identifier(name))
+                    )
+                    assert await tables.fetchone() == (1,)
+        finally:
+            for name in names:
+                await catalog.execute(
+                    SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(Identifier(name))
+                )
 
 
 async def test_configure_catalog_sets_the_row_group_size(

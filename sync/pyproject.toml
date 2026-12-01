@@ -30,7 +30,6 @@ dev = [
   "hypothesis>=6.165.10",
   "minio>=7.2.20",
   "pytest-asyncio>=0.24.0",
-  "pytest-bdd==8.1.0",
   "pytest-cov>=6.0.0",
   "pytest>=8.0.0",
   "pyrefly>=0.1.0",
@@ -57,15 +56,9 @@ asyncio_mode = "auto"
 strict = true
 addopts = ["--import-mode=importlib"]
 pythonpath = ["."]
-bdd_features_base_dir = "tests/integration/features"
 markers = [
   "postgres: scenarios that require the PostgreSQL test service",
   "s3: scenarios that require S3-compatible object storage",
-]
-filterwarnings = [
-  "ignore::pytest.PytestRemovedIn10Warning:pytest_bdd.compat",
-  "ignore::pytest.PytestRemovedIn10Warning:_pytest.fixtures",
-  "ignore::DeprecationWarning:gherkin.gherkin_line",
 ]
 
 [tool.ruff]
@@ -109,8 +102,6 @@ ignore_decorators = [
   "@DBOS.workflow*", # DBOS starts a workflow by name from the queue, so no code calls it
   "@pytest.fixture",
   "@given",
-  "@when",
-  "@then",
   "@field_validator",
   "@model_validator",
 ]
