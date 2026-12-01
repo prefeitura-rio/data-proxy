@@ -243,16 +243,16 @@ After({ tags: '@new-schema' }, async ({ world }) => {
 
 	if (names.length > 0) {
 		await sql(`
-			DELETE FROM console.rls WHERE table_name IN (SELECT name FROM console.tables WHERE schema IN (${names.join(', ')}));
-			DELETE FROM console.tables WHERE schema IN (${names.join(', ')});
-			DELETE FROM console.schemas WHERE name IN (${names.join(', ')})`);
+			DELETE FROM config.rls WHERE table_name IN (SELECT name FROM config.tables WHERE schema IN (${names.join(', ')}));
+			DELETE FROM config.tables WHERE schema IN (${names.join(', ')});
+			DELETE FROM config.schemas WHERE name IN (${names.join(', ')})`);
 	}
 
 	if (projects.length > 0) {
-		await sql(`DELETE FROM console.projects WHERE name IN (${projects.join(', ')})`);
+		await sql(`DELETE FROM config.projects WHERE name IN (${projects.join(', ')})`);
 	}
 });
 
 After({ tags: '@import-ttl' }, async () => {
-	await sql("UPDATE console.tables SET cache_ttl = NULL WHERE schema = 'default__test' AND cache_ttl = 322");
+	await sql("UPDATE config.tables SET cache_ttl = NULL WHERE schema = 'default__test' AND cache_ttl = 322");
 });

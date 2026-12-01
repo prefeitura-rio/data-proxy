@@ -13,7 +13,7 @@ local sync = require("proxy.sync")
 ---@type Config|nil
 local config
 
---- The dictionary that every worker shares. It holds the text of sync.json and its version. init sets it.
+--- The dictionary that every worker shares. It holds the text of proxy configuration and its version. init sets it.
 ---@type SettingsStore|nil
 local store
 
@@ -25,10 +25,10 @@ local cache = {}
 ---@class Main
 local main = {}
 
---- Load the config and the first sync.json. The first sync.json comes from the file if it exists. The
+--- Load the config and the first proxy configuration. The first proxy configuration comes from the file if it exists. The
 --- console replaces it later. If a variable is not valid, or the file is not valid or is missing and no
 --- console address is set, the function raises an error, and nginx does not start. Call from init_by_lua_block.
----@param path string Path of sync.json.
+---@param path string Path of proxy configuration.
 ---@param getenv (fun(name: string): string|nil)|nil Gives the text of a variable. Default: os.getenv.
 ---@return nil
 function main.init(path, getenv)
@@ -46,7 +46,7 @@ function main.init(path, getenv)
 	end
 end
 
---- Start to check the console for a new sync.json, in one worker only. Call from init_worker_by_lua_block.
+--- Start to check the console for a new proxy configuration, in one worker only. Call from init_worker_by_lua_block.
 ---@return nil
 function main.start()
 	if config == nil or store == nil then error("main.init was not called") end
@@ -72,7 +72,7 @@ function main.handle()
 	handler.handle(settings.current(store, cache), config)
 end
 
---- Load sync.json from the console now, and answer with the result. The console calls this after it
+--- Load proxy configuration from the console now, and answer with the result. The console calls this after it
 --- changes the config. Call from content_by_lua_block of the admin server.
 ---@return nil
 function main.reload()

@@ -162,9 +162,10 @@ Every data source needs `provider = data-proxy` too. A read fails when the objec
 | `data_proxy_table` | `name` | The table row and its `rls` list. |
 | `data_proxy_schema_health` | `name` | Whether the sync created the schema (`schema_exists`), and the `view_count`. |
 | `data_proxy_table_sync_state` | `name` | Whether the sync published the table (`synced`), its `signature` and `partition_count`. |
-| `data_proxy_export_config` | none | The configuration as a JSON `document` grouped by project, with the empty projects. |
-| `data_proxy_sync_config` | none | The flat `document` that the sync engine reads, with physical schema names as keys. |
-| `data_proxy_config_history` | `schema` and `limit`, both optional | The newest changes in `entries`, newest first. The default `limit` is 100. |
+| `data_proxy_config` | none | The configuration as a JSON `document` grouped by project, with the empty projects. |
+| `data_proxy_audit` | `schema` and `limit`, both optional | The audit of the configuration: the newest changes in `entries`, newest first. The default `limit` is 100. |
+
+The data source `data_proxy_config` replaces `data_proxy_export_config` and `data_proxy_sync_config`. Update their declarations and references together.
 
 ### Examples
 
@@ -183,15 +184,15 @@ resource "data_proxy_table" "orders" {
 }
 ```
 
-Start from an existing environment. The export has the same shape that the console exports and `import_config` reads:
+Start from an existing environment. The export has the same shape that the console exports and `POST /rpc/config` imports:
 
 ```hcl
-data "data_proxy_export_config" "this" {
+data "data_proxy_config" "this" {
   provider = data-proxy
 }
 
 output "projects" {
-  value = keys(jsondecode(data.data_proxy_export_config.this.document).projects)
+  value = keys(jsondecode(data.data_proxy_config.this.document).projects)
 }
 ```
 

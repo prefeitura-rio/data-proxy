@@ -34,7 +34,7 @@ func deleteError(t *testing.T, status int, body string) error {
 
 	err = apiClient.Delete(
 		context.Background(),
-		client.ConsoleProfile,
+		client.ConfigProfile,
 		"schemas",
 		[]client.Filter{client.Eq("name", "alpha")},
 		nil,

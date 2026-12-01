@@ -96,9 +96,21 @@ export const SETUP_ATTEMPTS = 6;
 export const SETUP_RETRY_SECONDS = 5;
 export const VALKEY_POD = "data-proxy-valkey-0";
 
-export const CONSOLE_VIEWS = [
+/** The tables, the view and the functions of the schema config. Every other object of the console is in the schema console. */
+export const CONFIG_OBJECTS = [
+    "projects",
     "schemas",
     "tables",
+    "rls",
+    "catalog",
+    "audit",
+    "config",
+    "rules",
+];
+
+export const CONFIG_VIEWS = ["projects", "schemas", "tables", "catalog", "audit"];
+
+export const CONSOLE_VIEWS = [
     "queues",
     "schedules",
     "runs",

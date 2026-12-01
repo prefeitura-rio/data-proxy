@@ -44,18 +44,18 @@ class TestProjectNames:
 
         await add_schemas(console_api, (project, short_name))
 
-        assert await names(console_api, "SELECT name FROM console.schemas") == [name]
+        assert await names(console_api, "SELECT name FROM config.schemas") == [name]
 
     async def test_a_name_with_its_project_gives_the_short_name(
         self, console_api: Postgres
     ) -> None:
         """Let an insert that gives only the name work, when the name starts with its project."""
         await console_api.connection.execute(
-            b"INSERT INTO console.schemas (name) VALUES ('default__hr')"
+            b"INSERT INTO config.schemas (name) VALUES ('default__hr')"
         )
 
         cursor = await console_api.connection.execute(
-            b"SELECT name, project, short_name FROM console.schemas"
+            b"SELECT name, project, short_name FROM config.schemas"
         )
 
         assert await cursor.fetchall() == [("default__hr", "default", "hr")]
@@ -120,9 +120,9 @@ class TestProjectNames:
         await add_projects(console_api, "sales", "hr")
         await add_schemas(console_api, ("sales", "orders"))
 
-        move = "UPDATE console.schemas SET project = 'hr' WHERE name = 'sales__orders'"
-        rename = "UPDATE console.schemas SET short_name = 'sales' WHERE name = 'sales__orders'"
-        same = "UPDATE console.schemas SET short_name = short_name WHERE name = 'sales__orders'"
+        move = "UPDATE config.schemas SET project = 'hr' WHERE name = 'sales__orders'"
+        rename = "UPDATE config.schemas SET short_name = 'sales' WHERE name = 'sales__orders'"
+        same = "UPDATE config.schemas SET short_name = short_name WHERE name = 'sales__orders'"
 
         assert await refusal(console_api, move) == CHECK_VIOLATION
         assert await refusal(console_api, rename) == CHECK_VIOLATION
@@ -135,8 +135,8 @@ class TestProjectNames:
         await add_projects(console_api, "sales", "empty")
         await add_schemas(console_api, ("sales", "orders"))
 
-        full = "DELETE FROM console.projects WHERE name = 'sales'"
-        empty = "DELETE FROM console.projects WHERE name = 'empty'"
+        full = "DELETE FROM config.projects WHERE name = 'sales'"
+        empty = "DELETE FROM config.projects WHERE name = 'empty'"
 
         assert await refusal(console_api, full) == RESTRICT_VIOLATION
         assert await refusal(console_api, empty) is None
@@ -217,7 +217,7 @@ class TestProjectClaim:
         await use_database_role(console_api)
 
         assert (
-            await names(console_api, "SELECT name FROM console.schemas ORDER BY name")
+            await names(console_api, "SELECT name FROM config.schemas ORDER BY name")
             == reads
         )
 
@@ -292,7 +292,7 @@ class TestProjectRows:
         )
 
         assert (
-            await names(console_api, "SELECT name FROM console.projects ORDER BY name")
+            await names(console_api, "SELECT name FROM config.projects ORDER BY name")
             == reads
         )
 
@@ -343,7 +343,7 @@ class TestProjectRows:
         await as_token(console_api, role, [], projects=projects, database_role=True)
 
         cursor = await console_api.connection.execute(
-            b"DELETE FROM console.projects WHERE name = 'empty'"
+            b"DELETE FROM config.projects WHERE name = 'empty'"
         )
 
         assert cursor.rowcount == deleted
@@ -368,7 +368,7 @@ class TestDefaultProject:
         await as_token(console_api, "dp_admin", [], database_role=True)
 
         cursor = await console_api.connection.execute(
-            b"DELETE FROM console.projects WHERE name = %s", (project,)
+            b"DELETE FROM config.projects WHERE name = %s", (project,)
         )
 
         assert cursor.rowcount == deleted
@@ -376,7 +376,7 @@ class TestDefaultProject:
 
 @pytest.mark.postgres
 class TestCatalog:
-    """The view console.catalog gives every project, schema and table one ltree path."""
+    """The view config.catalog gives every project, schema and table one ltree path."""
 
     @pytest.mark.parametrize(
         ("ancestor", "path", "expected"),
@@ -414,7 +414,7 @@ class TestCatalog:
 
         cursor = await console_api.connection.execute(
             b"SELECT path::text, project, schema_name, table_name, physical_schema "
-            b"FROM console.catalog ORDER BY path"
+            b"FROM config.catalog ORDER BY path"
         )
 
         assert await cursor.fetchall() == [
@@ -431,7 +431,7 @@ class TestCatalog:
         await add_table(console_api, "p.d.odd$name", "default__legacy")
 
         cursor = await console_api.connection.execute(
-            b"SELECT table_name, path IS NULL FROM console.catalog ORDER BY table_name NULLS FIRST"
+            b"SELECT table_name, path IS NULL FROM config.catalog ORDER BY table_name NULLS FIRST"
         )
 
         assert await cursor.fetchall() == [(None, False), ("odd$name", True)]
@@ -472,7 +472,7 @@ class TestCatalog:
         )
 
         cursor = await console_api.connection.execute(
-            b"SELECT DISTINCT physical_schema FROM console.catalog ORDER BY 1"
+            b"SELECT DISTINCT physical_schema FROM config.catalog ORDER BY 1"
         )
 
         assert [row[0] for row in await cursor.fetchall()] == seen

@@ -37,6 +37,7 @@ import { Kubernetes } from "k6/x/kubernetes";
 import { Counter, Rate, Trend } from "k6/metrics";
 import {
     combineChecks,
+    consoleProfile,
     API_URL,
     DATA_URL,
     schemaPath,
@@ -385,7 +386,7 @@ function verifyConsole(tokens) {
     for (const route of CONSOLE_ROUTES) {
         for (const clientId of route.clients) {
             const response = setupGet(`${POSTGREST_URL}${route.path}`, {
-                headers: { Authorization: `Bearer ${tokens[clientId].token}`, "Accept-Profile": "console" },
+                headers: { Authorization: `Bearer ${tokens[clientId].token}`, "Accept-Profile": consoleProfile(route.path) },
                 tags: { name: `load_setup:console:${route.name}` },
             });
 
@@ -766,13 +767,13 @@ const CONSOLE_ROUTES = [
         nonEmpty: true,
         checkRows: (rows) => rows.some((row) => row.name === SCHEMA),
     },
-    { name: "runs", path: "/runs?order=created_at.desc&limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+    { name: "runs", path: "/rpc/sync?order=created_at.desc&limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     { name: "tasks", path: "/tasks?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     { name: "logs", path: "/logs?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },
     { name: "errors", path: "/errors?limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },
     { name: "health", path: "/health", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     { name: "synced", path: "/synced?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
-    { name: "schedules", path: "/schedules", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+    { name: "schedules", path: "/rpc/schedule", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     { name: "queues", path: "/queues", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     {
         name: "schemas",
@@ -784,7 +785,7 @@ const CONSOLE_ROUTES = [
     { name: "tables", path: "/tables?select=name,schema&limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     {
         name: "table_files",
-        path: `/rpc/table_files?schema_name=${SCHEMA}&table_name=${FULL_SOURCE}`,
+        path: `/rpc/files?schema=${SCHEMA}&table=${FULL_SOURCE}`,
         clients: [CONSOLE_ADMIN_CLIENT_ID],
         nonEmpty: true,
         checkRows: (rows) => rows.every((row) => String(row.path).endsWith(".parquet")),
@@ -799,7 +800,7 @@ const CONSOLE_ROUTES = [
  */
 function consoleRead(route, clientId, token) {
     const response = http.get(`${POSTGREST_URL}${route.path}`, {
-        headers: { Authorization: `Bearer ${token}`, "Accept-Profile": "console" },
+        headers: { Authorization: `Bearer ${token}`, "Accept-Profile": consoleProfile(route.path) },
         tags: { name: `console:${route.name}`, tag: `console:${route.name}` },
     });
 

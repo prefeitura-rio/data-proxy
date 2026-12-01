@@ -243,18 +243,20 @@ def stored_roles_sync(
     return [(str(name), list(permissions)) for name, permissions in rows]
 
 
-async def relations_with(pg: Postgres, privilege: str, *, any_column: bool) -> set[str]:
-    """Return the console tables on which the role of the tokens holds a privilege, on a column or on the table."""
+async def relations_with(
+    pg: Postgres, privilege: str, *, any_column: bool, schema: str = "config"
+) -> set[str]:
+    """Return the tables of a schema on which the role of the tokens holds a privilege, on a column or on the table."""
     check = "has_any_column_privilege" if any_column else "has_table_privilege"
     cursor = await pg.connection.execute(
         f"""
         SELECT c.relname
         FROM pg_class AS c
         INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid
-        WHERE n.nspname = 'console' AND c.relkind IN ('r', 'p')
+        WHERE n.nspname = %s AND c.relkind IN ('r', 'p')
             AND {check}('dp_api', c.oid, %s)
         """.encode(),
-        (privilege,),
+        (schema, privilege),
     )
 
     return {name for (name,) in await cursor.fetchall()}

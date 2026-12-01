@@ -1,6 +1,7 @@
 /** @import { Response as K6Response } from 'k6/http' */
 import http from "k6/http";
 import {
+    CONFIG_VIEWS,
     CONSOLE_VIEWS,
     consoleCall,
     consoleRows,
@@ -11,6 +12,8 @@ import {
     OIDC_USER_CLIENT_ID,
     PARTITIONED_TABLE,
     POSTGREST_URL,
+    postgrestCall,
+    readRecord,
     readRows,
     safeJson,
     scenario,
@@ -24,7 +27,7 @@ import {
 
 const { expect, expectEach } = scenario("console");
 
-/** The rule of one unit column, as `replace_rls` takes it and `sync.json` shows it. */
+/** The rule of one unit column, as `rules` takes it and `sync.json` shows it. */
 const UNIT_RULE = { conditions: [{ column: "unit_id", unit_type: "unit" }] };
 
 /**
@@ -37,11 +40,11 @@ export function console() {
     expect("a viewer reads one overview row", overview.length === 1);
     expect("the overview row is the one of its schema", overview[0]?.name === SCHEMA);
     expect("the overview counts every fixture table", Number(overview[0]?.tables) >= TABLES.length);
-    expect("a viewer sees the runs that covered its schema", consoleRows("/runs", "console") > 0);
+    expect("a viewer sees the runs that covered its schema", consoleRows("/rpc/sync", "console") > 0);
     expect("a viewer sees the tasks that covered its schema", consoleRows("/tasks", "console") > 0);
 
     expectEach(
-        ["/schemas", "/tables", "/overview", "/runs", "/tasks", "/logs?limit=5"],
+        ["/schemas", "/tables", "/overview", "/rpc/sync", "/tasks", "/logs?limit=5"],
         (path) => `a token for another schema reads nothing from ${path.split("?")[0]}`,
         (path) => consoleRows(path, "admin_other") === 0,
     );
@@ -70,10 +73,10 @@ export function console() {
 
     expect(
         "a console client can't start a run for a schema outside its token",
-        consoleCall("POST", "/rpc/start_sync", "console", { schemas: ["default__other"] }).status === 403,
+        consoleCall("POST", "/rpc/sync", "console", { action: "start", schemas: ["default__other"] }).status === 403,
     );
 
-    expect("a role without start_sync can't start a run", consoleCall("POST", "/rpc/start_sync", "api", {}).status === 403);
+    expect("a role without start_sync can't start a run", consoleCall("POST", "/rpc/sync", "api", { action: "start" }).status === 403);
     const table = `/tables?name=eq.${FULL_SOURCE}`;
 
     expect(
@@ -96,7 +99,7 @@ export function console() {
         readRows(consoleCall("PATCH", table, "admin", { cache_ttl: null })).length === 1,
     );
 
-    const filesPath = `/rpc/table_files?schema_name=${SCHEMA}&table_name=${FULL_SOURCE}`;
+    const filesPath = `/rpc/files?schema=${SCHEMA}&table=${FULL_SOURCE}`;
     const files = consoleCall("GET", filesPath, "admin");
     const listed = readRows(files);
     expect("an admin lists the files of a table of its schema", files.status === 200 && listed.length > 0);
@@ -113,7 +116,7 @@ export function console() {
     );
 }
 
-const CONSOLE_FUNCTIONS = ["config", "sync_config", "username", "rules"];
+const CONSOLE_FUNCTIONS = ["config", "rules", "sync", "schedule"];
 const CONSOLE_LEVELS = ["console", "admin"];
 
 /**
@@ -122,8 +125,51 @@ const CONSOLE_LEVELS = ["console", "admin"];
  * schedules are read-only, and a request without the right token is refused.
  */
 function surface() {
+    expectEach(
+        ["sync_config", "export_config", "import_config", "import_preview", "replace_rls", "import_schemas", "mine_table", "scopes"],
+        (name) => "the removed configuration RPC " + name + " answers 404",
+        (name) => postgrestCall("config", "GET", "/rpc/" + name, "admin").status === 404,
+    );
+    expectEach(
+        ["start_sync", "cancel_run", "resume_run", "retry_run", "pause_schedule", "resume_schedule", "set_schedule", "table_files", "username", "start_scope", "guard_run", "control_run", "guard_schedule", "control_schedule", "schedule_schema"],
+        (name) => `the removed console RPC ${name} answers 404`,
+        (name) => postgrestCall("console", "GET", `/rpc/${name}`, "admin").status === 404,
+    );
+    expectEach(
+        ["covers", "in_reach"],
+        (name) => `the access helper ${name} is not served`,
+        (name) => postgrestCall("access", "GET", `/rpc/${name}`, "admin").status === 404,
+    );
+    const proxyQuery = encodeURIComponent(JSON.stringify({ view: "proxy" }));
+    const anonymousHeaders = { "Accept-Profile": "config" };
+    expect("anonymous requests cannot export the full configuration", http.get(
+        `${POSTGREST_URL}/rpc/config`,
+        { headers: anonymousHeaders },
+    ).status === 401);
+    const proxyDocument = http.get(
+        `${POSTGREST_URL}/rpc/config?query=${proxyQuery}`,
+        { headers: anonymousHeaders },
+    );
+    expect("anonymous requests can explicitly read the proxy projection", proxyDocument.status === 200);
+
+    expectEach(
+        ["/projects", "/schemas", "/tables", "/rls", "/catalog", "/config_history", "/rpc/config", "/rpc/rules"],
+        (path) => `the old console path ${path} answers 404`,
+        (path) => postgrestCall("console", "GET", path, "admin").status === 404,
+    );
+
+    const { project, short_name: shortName } = schemaIdentity(SCHEMA);
+    const filteredQuery = encodeURIComponent(JSON.stringify({ project, schema: shortName }));
+    const filtered = consoleCall("GET", "/rpc/config?query=" + filteredQuery, "console");
+    const projects = readRecord(safeJson(filtered), "projects");
+    expect("the JSON query selects one visible project", filtered.status === 200 && Object.keys(projects).join() === project);
+    expect("the JSON query selects one visible schema", Object.keys(readRecord(projects[project], "schemas")).join() === shortName);
+    expect("an unknown JSON query field is refused", consoleCall(
+        "GET", "/rpc/config?query=" + encodeURIComponent(JSON.stringify({ sql: "SELECT 1" })), "admin",
+    ).status === 400);
+
     CONSOLE_LEVELS.forEach((client) => {
-        CONSOLE_VIEWS.forEach((view) =>
+        [...CONFIG_VIEWS, ...CONSOLE_VIEWS].forEach((view) =>
             expect(`${client} reads ${view}`, consoleCall("GET", `/${view}?limit=1`, client).status === 200),
         );
 
@@ -134,14 +180,19 @@ function surface() {
 
     CONSOLE_LEVELS.forEach((client) =>
         expect(
-            `${client} can't read the table of rules, which only rules() and replace_rls() reach`,
+            `${client} can't read the table of rules, which only rules() and rules() reach`,
             consoleCall("GET", "/rls?limit=1", client).status === 403,
         ),
     );
 
-    expect(
-        "the helper function returns the user name of the token",
-        safeJson(consoleCall("GET", "/rpc/username", "console")) === "test_console",
+    CONSOLE_LEVELS.forEach((client) =>
+        expect(
+            `${client} can't change or delete the history of the configuration`,
+            [
+                consoleCall("PATCH", "/audit?id=gt.0", client, { changed_by: "eve" }).status,
+                consoleCall("DELETE", "/audit?id=gt.0", client).status,
+            ].every((status) => status === 403),
+        ),
     );
 
     const health = readRows(consoleCall("GET", `/health?name=eq.${SCHEMA}`, "console"));
@@ -167,12 +218,12 @@ function surface() {
     expect("a viewer reads the logs of its runs", consoleRows(`/logs?schema_name=eq.${SCHEMA}&limit=1`, "console") > 0);
     expect("a viewer reads the steps of its runs", consoleRows("/steps?limit=1", "console") > 0);
     expect("the admin reads the queue of the sync", consoleRows("/queues?name=eq.sync", "admin") === 1);
-    const schedule = readRows(consoleCall("GET", "/schedules?limit=1", "admin"))[0];
+    const schedule = readRows(consoleCall("GET", "/rpc/schedule?limit=1", "admin"))[0];
 
     if (schedule !== undefined) {
         expectEach(
             ["api", "console", "admin"],
-            (client) => `the ${client} client can't change a schedule`,
+            (client) => `the ${client} client cannot patch the read-only schedule view`,
             (client) =>
                 consoleCall("PATCH", `/schedules?name=eq.${schedule.name}`, client, {
                     timezone: schedule.timezone,
@@ -216,7 +267,7 @@ function surface() {
 
     expect(
         "a role without import_config can't import a configuration",
-        consoleCall("POST", "/rpc/import_config", "api", { document: { schemas: {} } }).status === 403,
+        consoleCall("POST", "/rpc/config", "api", { document: { schemas: {} } }).status === 403,
     );
 
     expectEach(
@@ -235,7 +286,7 @@ function surface() {
 }
 
 /**
- * Replaces the rules of a table through the function that migration 00018 added. The table `console.rls` is closed to
+ * Replaces the rules of a table through the function that migration 00018 added. The table `config.rls` is closed to
  * the token role, so a rule goes in only through this function.
  * @param {string} table
  * @param {unknown[]} groups
@@ -243,7 +294,7 @@ function surface() {
  * @returns {K6Response}
  */
 function replaceRules(table, groups, client = "admin") {
-    return consoleCall("POST", "/rpc/replace_rls", client, { table_name: table, groups });
+    return consoleCall("POST", "/rpc/rules", client, { table, groups });
 }
 
 /**
@@ -254,7 +305,7 @@ function countRules() {
     const response = consoleCall("GET", "/rpc/rules", "admin");
 
     return response.status === 200
-        ? readRows(response).filter((row) => String(row.table_name).startsWith("p.d.")).length
+        ? readRows(response).filter((row) => String(row.table).startsWith("p.d.")).length
         : -1;
 }
 
@@ -281,7 +332,7 @@ function behaviour() {
         expect(`${what} goes in as a row with a 201`, created[index]?.status === 201),
     );
 
-    expect("the rule of p.d.one goes in through replace_rls with a 204", replaceRules("p.d.one", [UNIT_RULE]).status === 204);
+    expect("the rule of p.d.one goes in through rules with a 204", replaceRules("p.d.one", [UNIT_RULE]).status === 204);
 
     expect(
         "sync.json shows a schema, a table, and a rule that went in as rows",
@@ -327,17 +378,17 @@ function behaviour() {
 
     expect(
         "a run for an unknown schema is refused",
-        consoleCall("POST", "/rpc/start_sync", "admin", { schemas: ["default__console_bad"] }).status === 400,
+        consoleCall("POST", "/rpc/sync", "admin", { action: "start", schemas: ["default__console_bad"] }).status === 400,
     );
 
     expect(
         "a run for a table of another schema is refused",
-        consoleCall("POST", "/rpc/start_sync", "admin_other", { tables: ["p.d.beta"] }).status === 403,
+        consoleCall("POST", "/rpc/sync", "admin_other", { action: "start", tables: ["p.d.beta"] }).status === 403,
     );
 
     expect(
         "a table that doesn't exist gets the same refusal as a table outside the token",
-        consoleCall("GET", `/rpc/table_files?schema_name=${SCHEMA}&table_name=none_such`, "admin").status === 403,
+        consoleCall("GET", `/rpc/files?schema=${SCHEMA}&table=none_such`, "admin").status === 403,
     );
 
     const errors = readRows(consoleCall("GET", "/errors?select=recorded_at&limit=50", "admin"));
@@ -377,9 +428,9 @@ function behaviour() {
     });
 
     const load = /** @param {Record<string, unknown>} schemas */ (schemas) =>
-        consoleCall("POST", "/rpc/import_config", "admin", { document: { schemas } }).status;
+        consoleCall("POST", "/rpc/config", "admin", { document: { schemas } }).status;
 
-    expect("an admin imports a document", load({ [importKey]: entry([full, partitioned]) }) === 204);
+    expect("an admin imports a document", load({ [importKey]: entry([full, partitioned]) }) === 200);
 
     expect(
         "the endpoint returns the document that was imported",
@@ -387,7 +438,7 @@ function behaviour() {
     );
 
     const replaced = { ...full, rls: [{ conditions: [{ column: "other", unit_type: "unit" }] }] };
-    expect("a second import is accepted", load({ [importKey]: entry([replaced]) }) === 204);
+    expect("a second import is accepted", load({ [importKey]: entry([replaced]) }) === 200);
 
     expect(
         "importing again replaces the rules of a table and keeps the other tables",

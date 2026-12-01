@@ -31,7 +31,7 @@ PROVISION_QUEUE = "provision"
 CONTROL_QUEUE = "control"
 SCHEDULES_QUEUE = "schedules"
 
-# Migration 00010 and `console.guard_schedule` repeat the prefix, because DBOS pickles the context and SQL cannot read it.
+# Migration 00010 and `data_proxy.guard_schedule` repeat the prefix, because DBOS pickles the context and SQL cannot read it.
 SCHEDULE_PREFIX: Final = "sync-"
 # The global schedule of the old design. Remove it after every deployment has run one reconcile.
 LEGACY_SCHEDULE: Final = "sync"

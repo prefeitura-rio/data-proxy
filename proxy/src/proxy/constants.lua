@@ -61,10 +61,11 @@ return {
 			max_step = 0.05, -- A follower looks at the lock at least every 50 ms, so it wakes up soon after the leader.
 		},
 	},
-	internal_profile = "console",
-	internal_profiles = { console = true, access = true }, -- Profiles that only the cluster may use.
+	internal_profile = "config",
+	internal_profiles = { console = true, config = true, access = true }, -- Profiles that only the cluster may use.
 	reserved_projects = { -- The first segments that are never a project: they belong to the services of the host.
 		access = true,
+		config = true,
 		console = true,
 		rbac = true,
 		dbos = true,

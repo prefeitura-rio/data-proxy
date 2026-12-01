@@ -117,10 +117,10 @@ function changeFeed() {
             .split(",")
             .map((name) => `${name}:data->>${name}`)
             .join(",");
-        const path = `/rpc/changes?table=${feed.table}&select=change_snapshot_id,change_type,${columns}&start_snapshot=0`;
+        const path = `/rpc/changes?table=${feed.table}&select=change_snapshot_id,change_type,${columns}&start=0`;
         const all = proxyGet(path, token);
         const rows = readRows(all);
-        const bounded = proxyGet(`${path}&end_snapshot=${latest}`, token);
+        const bounded = proxyGet(`${path}&end=${latest}`, token);
         const refused = proxyGet(path, clientToken("api"));
         const other = proxyGet(path, otherToken);
         expect(`${feed.table} change feed answers 200`, all.status === 200);
@@ -248,21 +248,21 @@ function changeFeedRefusals() {
 
     expect(
         "the change feed refuses a table that is not served",
-        proxyGet(`/rpc/changes?table=nothing_here&start_snapshot=0`, token).status === 403,
+        proxyGet(`/rpc/changes?table=nothing_here&start=0`, token).status === 403,
     );
     expect(
         "the change feed of a table name that holds SQL is refused",
-        proxyGet(`/rpc/changes?table=${encodeURIComponent("x'; DROP TABLE y;--")}&start_snapshot=0`, token).status === 403,
+        proxyGet(`/rpc/changes?table=${encodeURIComponent("x'; DROP TABLE y;--")}&start=0`, token).status === 403,
     );
     expect(
         "the functions with the old dl_ names are gone",
-        ["dl_chg?table=nothing_here&start_snapshot=0", "dl_table_files?table=nothing_here", "dl_latest_snapshot"].every(
+        ["dl_chg?table=nothing_here&start=0", "dl_table_files?table=nothing_here", "dl_latest_snapshot"].every(
             (path) => proxyGet(`/rpc/${path}`, token).status === 404,
         ),
     );
     expect(
         "the function of one table, which the generic function replaced, is gone",
-        proxyGet(`/rpc/${FULL_TABLE}_dl_chg?start_snapshot=0`, token).status === 404,
+        proxyGet(`/rpc/${FULL_TABLE}_dl_chg?start=0`, token).status === 404,
     );
     expect(
         "the aggregate function of one table, which the generic function replaced, is gone",

@@ -39,7 +39,7 @@ in
           password = postgres.passwords.serving;
         };
         PGRST_SERVER_PORT = data.port "pgrest" "main";
-        PGRST_DB_SCHEMAS = "console";
+        PGRST_DB_SCHEMAS = "config,console";
         PGRST_DB_ANON_ROLE = postgres.roles.anon;
         PGRST_JWT_ROLE_CLAIM_KEY = ".role";
         PGRST_DB_PRE_REQUEST = "data_proxy.pre_request";

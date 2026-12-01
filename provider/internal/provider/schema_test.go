@@ -92,7 +92,7 @@ func TestSchemaCreate(t *testing.T) {
 	create := step{
 		method:   "POST",
 		uri:      "/schemas",
-		profile:  "console",
+		profile:  "config",
 		status:   201,
 		response: "[" + schemaRowJSON + "]",
 		body: `{"project":"sales","short_name":"orders","source":"bigquery","settings":{"a":2,"b":1},` +
@@ -239,7 +239,7 @@ func TestSchemaUpdate(t *testing.T) {
 		{
 			name: "the server accepts the write",
 			step: step{
-				method: "PATCH", uri: "/schemas?name=eq.sales_orders", profile: "console", response: "[" + schemaRowJSON + "]",
+				method: "PATCH", uri: "/schemas?name=eq.sales_orders", profile: "config", response: "[" + schemaRowJSON + "]",
 				body: `{"source":"bigquery","settings":{"a":2,"b":1},"claim":"preferred_username","encrypted":false}`,
 			},
 		},
@@ -285,7 +285,7 @@ func TestSchemaUpdate(t *testing.T) {
 func TestSchemaDelete(t *testing.T) {
 	t.Parallel()
 
-	deleteStep := step{method: "DELETE", uri: "/schemas?name=eq.sales_orders", profile: "console", response: "[]"}
+	deleteStep := step{method: "DELETE", uri: "/schemas?name=eq.sales_orders", profile: "config", response: "[]"}
 
 	tests := []struct {
 		name          string

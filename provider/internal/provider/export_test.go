@@ -103,14 +103,14 @@ func LegacySchemaName(name string) string {
 	return legacySchemaName(name)
 }
 
-// NewConfigHistoryDataSource is newConfigHistoryDataSource, for the tests.
-func NewConfigHistoryDataSource() datasource.DataSource {
-	return newConfigHistoryDataSource()
+// NewAuditDataSource is newAuditDataSource, for the tests.
+func NewAuditDataSource() datasource.DataSource {
+	return newAuditDataSource()
 }
 
-// NewExportConfigDataSource is newExportConfigDataSource, for the tests.
-func NewExportConfigDataSource() datasource.DataSource {
-	return newExportConfigDataSource()
+// NewConfigDataSource is newConfigDataSource, for the tests.
+func NewConfigDataSource() datasource.DataSource {
+	return newConfigDataSource()
 }
 
 // NewPermissionsDataSource is newPermissionsDataSource, for the tests.
@@ -136,11 +136,6 @@ func NewSchemaHealthDataSource() datasource.DataSource {
 // NewSchemaResource is newSchemaResource, for the tests.
 func NewSchemaResource() resource.Resource {
 	return newSchemaResource()
-}
-
-// NewSyncConfigDataSource is newSyncConfigDataSource, for the tests.
-func NewSyncConfigDataSource() datasource.DataSource {
-	return newSyncConfigDataSource()
 }
 
 // NewTableDataSource is newTableDataSource, for the tests.

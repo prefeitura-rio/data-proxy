@@ -30,14 +30,14 @@ const endStream = (): void => undefined;
 export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 	const client = api(locals.session);
 	const id = encodeURIComponent(params.id);
-	const known = need(await client.get(`/runs?id=eq.${id}`, v.array(Run)))[0];
+	const known = need(await client.get(`/rpc/sync?id=${id}`, v.array(Run)))[0];
 
 	if (!known) {
 		error(404, 'No such run');
 	}
 
 	const source: Source = {
-		status: async () => need(await client.get(`/runs?id=eq.${id}`, v.array(Run)))[0]?.status ?? known.status,
+		status: async () => need(await client.get(`/rpc/sync?id=${id}`, v.array(Run)))[0]?.status ?? known.status,
 		lines: async (after) =>
 			need(
 				await client.get(

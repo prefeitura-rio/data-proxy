@@ -196,7 +196,7 @@ initContainers:
       - name: PROBE_NAME
         value: the migrations of the application database and the rules
       - name: PROBE
-        value: {{ printf "SELECT has_function_privilege(%s, 'console.config()', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)" (squote $root.Values.auth.anonRole) | quote }}
+        value: {{ printf "SELECT has_function_privilege(%s, 'config.config(jsonb)', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)" (squote $root.Values.auth.anonRole) | quote }}
       {{- include "data-proxy.pgEnv" $root | nindent 6 }}
     volumeMounts:
       - name: scripts

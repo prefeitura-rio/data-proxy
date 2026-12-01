@@ -20,16 +20,16 @@ class TestGrantProxyConfig:
         await add_schema(console_api, "default__sales", claim="cpf")
         await console_api.connection.execute(b"SET LOCAL ROLE anon")
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert isinstance(config, dict)
         assert list(config["schemas"]) == ["default__sales"]
-        assert (
-            await refusal(console_api, "SELECT console.sync_config()") == INSUFFICIENT
-        )
+        assert await refusal(console_api, "SELECT config.config()") == INSUFFICIENT
         assert await refusal(console_api, "SELECT * FROM console.runs") == INSUFFICIENT
         assert (
-            await refusal(console_api, "SELECT * FROM console.schemas") == INSUFFICIENT
+            await refusal(console_api, "SELECT * FROM config.schemas") == INSUFFICIENT
         )
 
     async def test_without_the_grant_the_anonymous_role_cannot_read_the_config(
@@ -37,12 +37,18 @@ class TestGrantProxyConfig:
     ) -> None:
         """Show that the grant is what opens the document."""
         await console_api.connection.execute(
-            b"REVOKE ALL ON FUNCTION console.config() FROM anon; "
+            b"REVOKE ALL ON FUNCTION config.config(jsonb) FROM anon; "
             b"REVOKE USAGE ON SCHEMA console FROM anon; "
             b"SET LOCAL ROLE anon"
         )
 
-        assert await refusal(console_api, "SELECT console.config()") == INSUFFICIENT
+        assert (
+            await refusal(
+                console_api,
+                'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)',
+            )
+            == INSUFFICIENT
+        )
 
 
 @pytest.mark.postgres

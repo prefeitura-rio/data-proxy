@@ -26,7 +26,7 @@ def bootstrap-config []: nothing -> nothing {
         return
     }
 
-    "BEGIN; SELECT set_config('app.claim_role', 'dp_admin', true); SELECT rbac.load(); SELECT console.import_config(:'document'::jsonb); COMMIT;"
+    "BEGIN; SELECT set_config('app.claim_role', 'dp_admin', true); SELECT rbac.load(); SELECT config.config(document => :'document'::jsonb); COMMIT;"
     | psql $env.PG_DATABASE_URL --no-psqlrc --quiet -v ON_ERROR_STOP=1 --set $"document=($bootstrap | to json --raw)"
     | complete
     | check-result 'Import of the values file'
@@ -57,7 +57,7 @@ def create-schemas [...names: string]: nothing -> nothing {
 
 # Return configured schemas that the database still lacks.
 def unprovisioned-schemas []: nothing -> list<string> {
-    let query = "SELECT name FROM console.schemas WHERE to_regnamespace(quote_ident(name)) IS NULL ORDER BY name"
+    let query = "SELECT name FROM config.schemas WHERE to_regnamespace(quote_ident(name)) IS NULL ORDER BY name"
     query-sql $query | lines
 }
 

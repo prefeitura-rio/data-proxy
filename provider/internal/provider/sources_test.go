@@ -20,7 +20,7 @@ func TestProjectDataSource(t *testing.T) {
 
 	c := newStepClient(
 		t,
-		[]step{{method: "GET", uri: "/projects?name=eq.sales", profile: "console", response: "[" + projectRowJSON + "]"}},
+		[]step{{method: "GET", uri: "/projects?name=eq.sales", profile: "config", response: "[" + projectRowJSON + "]"}},
 	)
 
 	resp, got := readDataSource(t, provider.NewProjectDataSource(), c, provider.ProjectDataModel{
@@ -170,19 +170,18 @@ func TestDocumentDataSources(t *testing.T) {
 		response string
 	}{
 		{
-			name:     "export_config",
-			source:   provider.NewExportConfigDataSource,
-			uri:      "/rpc/export_config",
+			name:     "config",
+			source:   provider.NewConfigDataSource,
+			uri:      "/rpc/config",
 			response: `{"projects":{}}`,
 		},
-		{name: "sync_config", source: provider.NewSyncConfigDataSource, uri: "/rpc/sync_config", response: `{"schemas":{}}`},
 	}
 
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			c := newStepClient(t, []step{{method: "GET", uri: testCase.uri, profile: "console", response: testCase.response}})
+			c := newStepClient(t, []step{{method: "GET", uri: testCase.uri, profile: "config", response: testCase.response}})
 
 			resp, got := readDataSource(
 				t,
@@ -286,7 +285,7 @@ func TestTableSyncStateDataSource(t *testing.T) {
 	}
 }
 
-func TestConfigHistoryDataSource(t *testing.T) {
+func TestAuditDataSource(t *testing.T) {
 	t.Parallel()
 
 	entry := `[{"changed_at":"t","changed_by":null,"action":"insert","object":"tables","schema_name":"s","key":"k",` +
@@ -302,13 +301,13 @@ func TestConfigHistoryDataSource(t *testing.T) {
 			name:   "the default limit",
 			schema: types.StringNull(),
 			limit:  types.Int64Null(),
-			uri:    "/config_history?order=changed_at.desc&limit=100",
+			uri:    "/audit?order=changed_at.desc&limit=100",
 		},
 		{
 			name:   "a schema and a limit",
 			schema: types.StringValue("s"),
 			limit:  types.Int64Value(5),
-			uri:    "/config_history?order=changed_at.desc&limit=5&schema_name=eq.s",
+			uri:    "/audit?order=changed_at.desc&limit=5&schema_name=eq.s",
 		},
 	}
 
@@ -320,7 +319,7 @@ func TestConfigHistoryDataSource(t *testing.T) {
 
 			resp, got := readDataSource(
 				t,
-				provider.NewConfigHistoryDataSource(),
+				provider.NewAuditDataSource(),
 				c,
 				provider.HistoryModel{ID: types.StringNull(), Schema: testCase.schema, Limit: testCase.limit},
 			)
@@ -385,12 +384,12 @@ data "data_proxy_table" "this" {
   name     = data_proxy_table.this.name
 }
 
-data "data_proxy_export_config" "this" {
+data "data_proxy_config" "this" {
   provider   = data-proxy
   depends_on = [data_proxy_table.this]
 }
 
-data "data_proxy_config_history" "this" {
+data "data_proxy_audit" "this" {
   provider   = data-proxy
   schema     = data_proxy_schema.this.name
   limit      = 5
@@ -416,14 +415,14 @@ data "data_proxy_schema_health" "provisioned" {
 					acc.TestCheckResourceAttr("data.data_proxy_table.this", "cache_ttl", "30"),
 					acc.TestCheckResourceAttr("data.data_proxy_table.this", "rls.0.unit_type", "unit"),
 					acc.TestCheckResourceAttr("data.data_proxy_schema_health.provisioned", "schema_exists", "true"),
-					acc.TestCheckResourceAttrWith("data.data_proxy_config_history.this", "entries.#", func(value string) error {
+					acc.TestCheckResourceAttrWith("data.data_proxy_audit.this", "entries.#", func(value string) error {
 						if value == "0" {
 							return fmt.Errorf("%w: the history of %s", errNoEntry, project)
 						}
 
 						return nil
 					}),
-					acc.TestCheckResourceAttrWith("data.data_proxy_export_config.this", "document", func(value string) error {
+					acc.TestCheckResourceAttrWith("data.data_proxy_config.this", "document", func(value string) error {
 						var document struct {
 							Projects map[string]json.RawMessage `json:"projects"`
 						}

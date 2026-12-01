@@ -25,9 +25,9 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 	const errorsPage = parsePage(url.searchParams, ERRORS_PAGE, 'errors_page');
 	const [overview, runs, queues, schedules, errors] = await Promise.all([
 		client.get('/overview?order=name', v.array(Overview)),
-		client.page(`/runs?order=created_at.desc&${rangeQuery(page)}${runFilters(url.searchParams)}`, v.array(Run)),
+		client.page(`/rpc/sync?order=created_at.desc&${rangeQuery(page)}${runFilters(url.searchParams)}`, v.array(Run)),
 		client.get('/queues?order=name', v.array(Queue)),
-		client.get('/schedules?order=name', v.array(Schedule)),
+		client.get('/rpc/schedule?order=name', v.array(Schedule)),
 		client.page(
 			`/errors?${rangeQuery(errorsPage)}${containsFilter(['reason'], url.searchParams.get('reason') ?? '')}`,
 			v.array(ErrorRow)
@@ -52,22 +52,24 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 };
 
 const schedule =
-	(name: 'pause_schedule' | 'resume_schedule', done: string): Actions[string] =>
+	(action: 'pause' | 'resume', done: string): Actions[string] =>
 	async ({ locals, request }) => {
-		const result = await api(locals.session).rpc(name, v.unknown(), {
-			schedule_name: text(await request.formData(), 'name')
+		const result = await api(locals.session).rpc('schedule', v.unknown(), {
+			action,
+			name: text(await request.formData(), 'name')
 		});
 
 		return result.ok ? { toast: done } : fail(result.status, { scheduleMessage: result.message });
 	};
 
 export const actions: Actions = {
-	pause: schedule('pause_schedule', 'Pause requested.'),
-	resume: schedule('resume_schedule', 'Resume requested.'),
+	pause: schedule('pause', 'Pause requested.'),
+	resume: schedule('resume', 'Resume requested.'),
 	set: async ({ locals, request }) => {
 		const form = await request.formData();
-		const result = await api(locals.session).rpc('set_schedule', v.unknown(), {
-			schedule_name: text(form, 'name'),
+		const result = await api(locals.session).rpc('schedule', v.unknown(), {
+			action: 'set',
+			name: text(form, 'name'),
 			cron: text(form, 'cron').trim()
 		});
 
@@ -81,10 +83,14 @@ export const actions: Actions = {
 			.map((line) => line.trim())
 			.filter(Boolean);
 
-		const result = await api(locals.session).rpc('start_sync', v.string(), { schemas, tables });
+		const result = await api(locals.session).rpc('sync', v.object({ action: v.string(), id: v.string() }), {
+			action: 'start',
+			schemas,
+			tables
+		});
 
 		return result.ok
-			? { toast: `Run ${result.data} started.`, run: result.data }
+			? { toast: `Run ${result.data.id} started.`, run: result.data.id }
 			: fail(result.status, { message: startRunMessage(result) ?? result.message });
 	}
 };

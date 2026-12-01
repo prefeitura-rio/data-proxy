@@ -50,7 +50,7 @@ func TestProjectCreate(t *testing.T) {
 				{
 					method:   "POST",
 					uri:      "/projects",
-					profile:  "console",
+					profile:  "config",
 					body:     `{"name":"sales"}`,
 					status:   201,
 					response: "[" + projectRowJSON + "]",
@@ -130,7 +130,7 @@ func TestProjectRead(t *testing.T) {
 		{
 			name: "refreshes the row",
 			steps: []step{
-				{method: "GET", uri: "/projects?name=eq.sales", profile: "console", response: "[" + projectRowJSON + "]"},
+				{method: "GET", uri: "/projects?name=eq.sales", profile: "config", response: "[" + projectRowJSON + "]"},
 			},
 		},
 		{name: "drops a project that no longer exists", steps: []step{{response: "[]"}}, wantRemoved: true},
@@ -196,7 +196,7 @@ func TestProjectDelete(t *testing.T) {
 	}{
 		{
 			name:  "removes the project",
-			steps: []step{{method: "DELETE", uri: "/projects?name=eq.sales", profile: "console", response: "[]"}},
+			steps: []step{{method: "DELETE", uri: "/projects?name=eq.sales", profile: "config", response: "[]"}},
 		},
 		{
 			name: "shows why the database refuses a project with schemas",

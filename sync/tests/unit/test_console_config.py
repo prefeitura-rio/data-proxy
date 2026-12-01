@@ -37,7 +37,7 @@ CHECK_VIOLATION = "23514"
 
 @pytest.mark.postgres
 class TestSyncConfig:
-    """console.sync_config() writes the configuration as the sync.json that the worker reads."""
+    """config.sync_config() writes the configuration as the sync.json that the worker reads."""
 
     async def test_writes_each_schema_with_its_claim_its_source_and_its_tables(
         self, console_api: Postgres
@@ -53,7 +53,7 @@ class TestSyncConfig:
     ) -> None:
         """Write the ducklake block only for an encrypted schema."""
         await console_api.connection.execute(
-            "INSERT INTO console.schemas (name, source, settings, encrypted) VALUES "
+            "INSERT INTO config.schemas (name, source, settings, encrypted) VALUES "
             "('default__vault', 'bigquery', '{\"project\": \"p\"}', TRUE)"
         )
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
@@ -82,7 +82,7 @@ class TestSyncConfig:
 
 @pytest.mark.postgres
 class TestImportPreview:
-    """console.import_preview() says what an import does, and changes nothing."""
+    """The config resource previews an import without changing its state."""
 
     async def test_an_exported_document_is_all_unchanged(
         self, console_api: Postgres
@@ -162,28 +162,26 @@ class TestImportPreview:
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         before = await export(console_api)
-        history = await scalar(
-            console_api, "SELECT count(*) FROM console.config_history"
-        )
+        history = await scalar(console_api, "SELECT count(*) FROM config.audit")
 
         await preview(console_api, exported(ttl=5))
 
         assert await export(console_api) == before
-        assert (
-            await scalar(console_api, "SELECT count(*) FROM console.config_history")
-            == history
-        )
+        assert await scalar(console_api, "SELECT count(*) FROM config.audit") == history
 
-    @pytest.mark.parametrize("function", ["import_preview", "import_config"])
+    @pytest.mark.parametrize("preview_mode", [True, False], ids=["preview", "apply"])
     async def test_needs_the_import_permission(
-        self, console_api: Postgres, function: str
+        self, console_api: Postgres, preview_mode: bool
     ) -> None:
         """Refuse a token without the import permission."""
         await seed(console_api)
         await as_token(console_api, "dp_api", ["*"], database_role=True)
 
         state = await refusal(
-            console_api, f"SELECT * FROM console.{function}(%s)", Jsonb({"schemas": {}})
+            console_api,
+            "SELECT config.config(document => %s, preview => %s)",
+            Jsonb({"schemas": {}}),
+            preview_mode,
         )
 
         assert state == INSUFFICIENT
@@ -191,7 +189,7 @@ class TestImportPreview:
 
 @pytest.mark.postgres
 class TestImportConfig:
-    """console.import_config() writes the document, inside the rights of the token."""
+    """The config resource imports a document within the rights of the token."""
 
     async def test_an_import_writes_what_the_preview_said(
         self, console_api: Postgres
@@ -203,19 +201,19 @@ class TestImportConfig:
         planned = await preview(console_api, document)
 
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)", (Jsonb(document),)
+            b"SELECT config.config(document => %s)", (Jsonb(document),)
         )
 
         assert (
             await scalar(
                 console_api,
-                "SELECT cache_ttl FROM console.tables WHERE name = 'p.d.orders'",
+                "SELECT cache_ttl FROM config.tables WHERE name = 'p.d.orders'",
             )
             == 120
         )
         assert await scalar(
             console_api,
-            "SELECT groups FROM console.rules() WHERE table_name = 'p.d.orders'",
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
         ) == [{"conditions": [{"column": "email", "unit_type": "mail"}]}]
         assert [row for row in planned if row[3] != "unchanged"] == [
             ("rls", "default__sales", "p.d.orders.cnpj", "delete"),
@@ -233,7 +231,7 @@ class TestImportConfig:
         before = await export(console_api)
 
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)", (Jsonb(before),)
+            b"SELECT config.config(document => %s)", (Jsonb(before),)
         )
 
         assert await export(console_api) == before
@@ -246,16 +244,16 @@ class TestImportConfig:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)",
+            b"SELECT config.config(document => %s)",
             (Jsonb({"schemas": {"default__sales": {"claim": "cpf", "tables": []}}}),),
         )
 
-        assert await scalar(console_api, "SELECT count(*) FROM console.schemas") == 2
-        assert await scalar(console_api, "SELECT count(*) FROM console.tables") == 3
+        assert await scalar(console_api, "SELECT count(*) FROM config.schemas") == 2
+        assert await scalar(console_api, "SELECT count(*) FROM config.tables") == 3
         assert (
             await scalar(
                 console_api,
-                "SELECT count(*) FROM console.rules() AS r, jsonb_array_elements(r.groups)",
+                "SELECT count(*) FROM config.rules() AS r, jsonb_array_elements(r.groups)",
             )
             == 2
         )
@@ -271,7 +269,7 @@ class TestImportConfig:
 
         state = await refusal(
             console_api,
-            "SELECT console.import_config(%s)",
+            "SELECT config.config(document => %s)",
             Jsonb({"schemas": {"default__hr": {"claim": "cpf", "tables": []}}}),
         )
 
@@ -296,7 +294,7 @@ class TestImportConfig:
         }
 
         state = await refusal(
-            console_api, "SELECT console.import_config(%s)", Jsonb(document)
+            console_api, "SELECT config.config(document => %s)", Jsonb(document)
         )
 
         assert state == CHECK_VIOLATION
@@ -321,7 +319,7 @@ class TestRuleGroups:
     ) -> None:
         """Replace the rules of a table, as the console and Terraform do."""
         await pg.connection.execute(
-            b"SELECT console.replace_rls(%s, %s)", (table, Jsonb(groups))
+            b"SELECT data_proxy.replace_rls(%s, %s)", (table, Jsonb(groups))
         )
 
     async def test_writes_every_rule_as_a_list_of_conditions(
@@ -344,7 +342,7 @@ class TestRuleGroups:
 
         assert await scalar(
             console_api,
-            "SELECT groups FROM console.rules() WHERE table_name = 'p.d.orders'",
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
         ) == [{"conditions": [{"column": "area", "unit_type": "area"}]}]
 
     async def test_an_export_with_rules_of_one_condition_holds_no_group(
@@ -370,7 +368,7 @@ class TestRuleGroups:
         before = await export(console_api)
 
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)", (Jsonb(before),)
+            b"SELECT config.config(document => %s)", (Jsonb(before),)
         )
 
         assert await export(console_api) == before
@@ -411,7 +409,7 @@ class TestRuleGroups:
 
         assert await scalar(
             console_api,
-            "SELECT groups FROM console.rules() WHERE table_name = 'p.d.orders'",
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
         ) == [{"conditions": [{"column": "email", "unit_type": "mail"}]}]
 
     @pytest.mark.parametrize(
@@ -448,12 +446,12 @@ class TestRuleGroups:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         before = await scalar(
             console_api,
-            "SELECT groups FROM console.rules() WHERE table_name = 'p.d.orders'",
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
         )
 
         found = await refusal(
             console_api,
-            "SELECT console.replace_rls(%s, %s)",
+            "SELECT data_proxy.replace_rls(%s, %s)",
             "p.d.orders",
             Jsonb(groups),
         )
@@ -462,7 +460,7 @@ class TestRuleGroups:
         assert (
             await scalar(
                 console_api,
-                "SELECT groups FROM console.rules() WHERE table_name = 'p.d.orders'",
+                "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
             )
             == before
         )
@@ -475,7 +473,10 @@ class TestRuleGroups:
         await as_token(console_api, "dp_policy", ["sales"], database_role=True)
 
         state = await refusal(
-            console_api, "SELECT console.replace_rls(%s, %s)", "p.d.orders", Jsonb([])
+            console_api,
+            "SELECT data_proxy.replace_rls(%s, %s)",
+            "p.d.orders",
+            Jsonb([]),
         )
 
         assert state == INSUFFICIENT
@@ -489,7 +490,7 @@ class TestRuleGroups:
 
         state = await refusal(
             console_api,
-            "SELECT console.replace_rls(%s, %s)",
+            "SELECT data_proxy.replace_rls(%s, %s)",
             "p.d.orders",
             Jsonb([{"column": "a", "unit_type": "x"}]),
         )
@@ -506,11 +507,11 @@ class TestRuleGroups:
 
         rows = await scalar(
             console_api,
-            "SELECT array_agg(new_row::text) FROM console.config_history WHERE object = 'rls' AND action = 'insert'",
+            "SELECT array_agg(new_row::text) FROM config.audit WHERE object = 'rls' AND action = 'insert'",
         )
         keys = await scalar(
             console_api,
-            "SELECT array_agg(key) FROM console.config_history WHERE object = 'rls'",
+            "SELECT array_agg(key) FROM config.audit WHERE object = 'rls'",
         )
 
         assert isinstance(rows, list)
@@ -534,7 +535,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
-        state = await refusal(console_api, "SELECT * FROM console.rls")
+        state = await refusal(console_api, "SELECT * FROM config.rls")
 
         assert state == INSUFFICIENT
 
@@ -547,7 +548,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
 
         state = await refusal(
             console_api,
-            "INSERT INTO console.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'a', 'x')",
+            "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'a', 'x')",
         )
 
         assert state == INSUFFICIENT
@@ -606,7 +607,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
 
         state = await refusal(
             console_api,
-            "SELECT console.replace_rls('p.d.orders', '[]'::jsonb)",
+            "SELECT data_proxy.replace_rls('p.d.orders', '[]'::jsonb)",
         )
 
         assert state == INSUFFICIENT
@@ -643,7 +644,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         await console_api.connection.execute(
-            b"SELECT console.replace_rls(%s, %s)",
+            b"SELECT data_proxy.replace_rls(%s, %s)",
             (
                 "p.d.orders",
                 Jsonb(
@@ -662,12 +663,12 @@ class TestRulesAreReachedOnlyThroughFunctions:
 
         document = await scalar(
             console_api,
-            "SELECT jsonb_agg(to_jsonb(r) ORDER BY table_name) FROM console.rules() AS r WHERE table_name = 'p.d.orders'",
+            'SELECT jsonb_agg(to_jsonb(r) ORDER BY "table") FROM config.rules() AS r WHERE "table" = \'p.d.orders\'',
         )
 
         assert document == [
             {
-                "table_name": "p.d.orders",
+                "table": "p.d.orders",
                 "groups": [
                     {"conditions": [{"column": "area", "unit_type": "area"}]},
                     {
@@ -689,7 +690,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
         await as_token(console_api, "dp_console", ["hr"], database_role=True)
 
         tables = await scalar(
-            console_api, "SELECT array_agg(table_name) FROM console.rules()"
+            console_api, 'SELECT array_agg("table") FROM config.rules()'
         )
 
         assert tables in (None, [])
@@ -701,14 +702,14 @@ class TestRulesAreReachedOnlyThroughFunctions:
         await seed(console_api)
         await as_token(console_api, "dp_api", ["sales"], database_role=True)
 
-        state = await refusal(console_api, "SELECT * FROM console.rules()")
+        state = await refusal(console_api, "SELECT * FROM config.rules()")
 
         assert state == INSUFFICIENT
 
 
 @pytest.mark.postgres
 class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
-    """The triggers that guard a claim read console.rls, which the role of the tokens cannot read."""
+    """The triggers that guard a claim read config.rls, which the role of the tokens cannot read."""
 
     async def test_a_token_changes_the_settings_of_a_schema_that_has_rules(
         self, console_api: Postgres
@@ -718,13 +719,13 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"UPDATE console.schemas SET encrypted = TRUE WHERE name = 'default__sales'"
+            b"UPDATE config.schemas SET encrypted = TRUE WHERE name = 'default__sales'"
         )
 
         assert (
             await scalar(
                 console_api,
-                "SELECT encrypted FROM console.schemas WHERE name = 'default__sales'",
+                "SELECT encrypted FROM config.schemas WHERE name = 'default__sales'",
             )
             is True
         )
@@ -738,7 +739,7 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
 
         state = await refusal(
             console_api,
-            "UPDATE console.schemas SET claim = NULL WHERE name = 'default__sales'",
+            "UPDATE config.schemas SET claim = NULL WHERE name = 'default__sales'",
         )
 
         assert state == CHECK_VIOLATION
@@ -751,13 +752,13 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"SELECT console.replace_rls(%s, %s)",
+            b"SELECT data_proxy.replace_rls(%s, %s)",
             ("p.d.staff", Jsonb([{"column": "cpf", "unit_type": "cpf"}])),
         )
 
         assert await scalar(
             console_api,
-            "SELECT groups FROM console.rules() WHERE table_name = 'p.d.staff'",
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.staff'",
         ) == [{"conditions": [{"column": "cpf", "unit_type": "cpf"}]}]
 
     async def test_a_rule_on_a_schema_with_no_claim_is_refused(
@@ -771,7 +772,7 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
 
         state = await refusal(
             console_api,
-            "SELECT console.replace_rls(%s, %s)",
+            "SELECT data_proxy.replace_rls(%s, %s)",
             "p.d.open",
             Jsonb([{"column": "cpf", "unit_type": "cpf"}]),
         )
@@ -790,23 +791,23 @@ class TestProjectDocument:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)",
+            b"SELECT config.config(document => %s)",
             (Jsonb(projects_document(("sales", "orders"))),),
         )
 
         cursor = await console_api.connection.execute(
-            b"SELECT project, short_name, name FROM console.schemas"
+            b"SELECT project, short_name, name FROM config.schemas"
         )
         assert await cursor.fetchall() == [("sales", "orders", "sales__orders")]
         assert (
-            await scalar(console_api, "SELECT schema FROM console.tables")
+            await scalar(console_api, "SELECT schema FROM config.tables")
             == "sales__orders"
         )
         assert [
             row[0]
             for row in await (
                 await console_api.connection.execute(
-                    b"SELECT name FROM console.projects ORDER BY name"
+                    b"SELECT name FROM config.projects ORDER BY name"
                 )
             ).fetchall()
         ] == ["default", "empty", "sales"]
@@ -818,12 +819,12 @@ class TestProjectDocument:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)",
+            b"SELECT config.config(document => %s)",
             (Jsonb({"schemas": {"hr": {"claim": "cpf", "tables": []}}}),),
         )
 
         cursor = await console_api.connection.execute(
-            b"SELECT project, short_name, name FROM console.schemas"
+            b"SELECT project, short_name, name FROM config.schemas"
         )
         assert await cursor.fetchall() == [("default", "hr", "default__hr")]
 
@@ -833,7 +834,7 @@ class TestProjectDocument:
         """Make `export_config` and `import_config` the two halves of one round trip, empty projects too."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)",
+            b"SELECT config.config(document => %s)",
             (
                 Jsonb(
                     projects_document(
@@ -866,7 +867,7 @@ class TestProjectDocument:
         """Give the engine one name for each schema, with no project in it."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         await console_api.connection.execute(
-            b"SELECT console.import_config(%s)",
+            b"SELECT config.config(document => %s)",
             (Jsonb(projects_document(("sales", "orders"))),),
         )
 
@@ -886,7 +887,7 @@ class TestProjectDocument:
     ) -> None:
         """Let the row policies of the tables decide, with the project of the new schema and of its tables."""
         await console_api.connection.execute(
-            b"INSERT INTO console.projects (name) VALUES ('sales'), ('hr')"
+            b"INSERT INTO config.projects (name) VALUES ('sales'), ('hr')"
         )
         await as_token(
             console_api, "dp_console", [], projects=["sales"], database_role=True
@@ -895,7 +896,7 @@ class TestProjectDocument:
         assert (
             await refusal(
                 console_api,
-                "SELECT console.import_config(%s)",
+                "SELECT config.config(document => %s)",
                 Jsonb(
                     {
                         "projects": {
@@ -926,18 +927,18 @@ class TestConfigHistory:
         await as_token(console_api, "dp_admin", ["*"], user="lia", database_role=True)
 
         await console_api.connection.execute(
-            "INSERT INTO console.schemas (name, claim) VALUES ('default__sales', 'cpf')"
+            "INSERT INTO config.schemas (name, claim) VALUES ('default__sales', 'cpf')"
         )
         await console_api.connection.execute(
-            "UPDATE console.schemas SET claim = 'tax' WHERE name = 'default__sales'"
+            "UPDATE config.schemas SET claim = 'tax' WHERE name = 'default__sales'"
         )
         await console_api.connection.execute(
-            "DELETE FROM console.schemas WHERE name = 'default__sales'"
+            "DELETE FROM config.schemas WHERE name = 'default__sales'"
         )
 
         cursor = await console_api.connection.execute(
             b"SELECT action, object, key, changed_by, old_row ->> 'claim', new_row ->> 'claim' "
-            b"FROM console.config_history ORDER BY id"
+            b"FROM config.audit ORDER BY id"
         )
         assert await cursor.fetchall() == [
             ("insert", "schemas", "default__sales", "lia", None, "cpf"),
@@ -953,7 +954,7 @@ class TestConfigHistory:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         cursor = await console_api.connection.execute(
-            b"SELECT schema_name, key FROM console.config_history WHERE object = 'rls' ORDER BY key"
+            b"SELECT schema_name, key FROM config.audit WHERE object = 'rls' ORDER BY key"
         )
 
         assert await cursor.fetchall() == [
@@ -969,7 +970,7 @@ class TestConfigHistory:
         await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
 
         cursor = await console_api.connection.execute(
-            b"SELECT DISTINCT schema_name FROM console.config_history"
+            b"SELECT DISTINCT schema_name FROM config.audit"
         )
 
         assert await cursor.fetchall() == [("default__hr",)]
@@ -981,15 +982,12 @@ class TestConfigHistory:
         await seed(console_api)
         await as_token(console_api, "dp_api", ["*"], database_role=True)
 
-        assert (
-            await scalar(console_api, "SELECT count(*) FROM console.config_history")
-            == 0
-        )
+        assert await scalar(console_api, "SELECT count(*) FROM config.audit") == 0
 
 
 @pytest.mark.postgres
 class TestProxyConfig:
-    """console.config() is the one document that the proxy reads."""
+    """config.config(query => '{\"view\":\"proxy\"}'::jsonb) is the one document that the proxy reads."""
 
     async def test_lists_each_table_with_its_ttl_and_the_revision_of_the_rules(
         self, console_api: Postgres
@@ -998,7 +996,9 @@ class TestProxyConfig:
         await seed(console_api)
         revision = await scalar(console_api, "SELECT value FROM rbac.revision")
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert config == {
             "revision": revision,
@@ -1020,7 +1020,9 @@ class TestProxyConfig:
         await seed(console_api)
         await console_api.connection.execute("UPDATE rbac.revision SET value = 7")
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert config == json.loads(PROXY_CONSOLE_CONFIG.read_text())
 
@@ -1029,7 +1031,9 @@ class TestProxyConfig:
         await seed(console_api)
         await as_token(console_api, "dp_api", ["default__hr"], database_role=True)
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert isinstance(config, dict)
         assert sorted(config["schemas"]) == ["default__hr", "default__sales"]
@@ -1040,7 +1044,9 @@ class TestProxyConfig:
         """Say that the schema exists, so the proxy keeps its cache rules."""
         await add_schema(console_api, "default__sales", claim="cpf")
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert isinstance(config, dict)
         assert (
@@ -1051,7 +1057,7 @@ class TestProxyConfig:
 
 @pytest.mark.postgres
 class TestProxyScopes:
-    """console.scopes() names the grants of each subject, so the proxy shares its cache between equal grants."""
+    """data_proxy.scopes() names the grants of each subject, so the proxy shares its cache between equal grants."""
 
     async def test_subjects_with_the_same_grants_get_the_same_scope(
         self, console_api: Postgres
@@ -1070,7 +1076,9 @@ class TestProxyScopes:
             "preferred_username",
         )
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert isinstance(config, dict)
         scopes = config["scopes"]
@@ -1094,7 +1102,9 @@ class TestProxyScopes:
             console_api, "default__hr", {"bob": [("cras", "1")]}, "preferred_username"
         )
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert isinstance(config, dict)
         scopes = config["scopes"]
@@ -1109,13 +1119,15 @@ class TestProxyScopes:
             {"alice": [("cras", "1")]},
             "preferred_username",
         )
-        before = await scalar(console_api, "SELECT console.scopes() -> 'alice'")
+        before = await scalar(console_api, "SELECT data_proxy.scopes() -> 'alice'")
 
         await console_api.connection.execute(
             "INSERT INTO access.policy VALUES ('alice', 'default.sales', 'cras', '2')"
         )
 
-        assert await scalar(console_api, "SELECT console.scopes() -> 'alice'") != before
+        assert (
+            await scalar(console_api, "SELECT data_proxy.scopes() -> 'alice'") != before
+        )
 
     async def test_no_scope_when_a_schema_uses_another_claim(
         self, console_api: Postgres
@@ -1131,7 +1143,9 @@ class TestProxyScopes:
             console_api, "default__hr", {"alice": [("cras", "1")]}, "cpf"
         )
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert isinstance(config, dict)
         assert "scopes" not in config
@@ -1144,7 +1158,9 @@ class TestProxyScopes:
             console_api, "default__sales", claim="preferred_username", provisioned=False
         )
 
-        config = await scalar(console_api, "SELECT console.config()")
+        config = await scalar(
+            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+        )
 
         assert isinstance(config, dict)
         assert "scopes" not in config

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, ClassVar, Literal, Self, override
+from typing import Annotated, ClassVar, Literal, Self, cast, override
 
 from pydantic import (
     BaseModel,
@@ -260,6 +260,23 @@ class SyncConfig(BaseModel):
     """The full set of schemas and their nested tables a synchronization run manages."""
 
     schemas: dict[str, SchemaConfig] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_projects(cls, data: object) -> object:
+        """Resolve the project-grouped export at the sync boundary, retaining legacy flat inputs."""
+        if not isinstance(data, dict) or "projects" not in data:
+            return data
+        projects = cast(dict[str, object], data)["projects"]
+        if not isinstance(projects, dict) or "schemas" in data:
+            raise ValueError("Use a projects object or a schemas object, not both")
+        schemas: dict[str, object] = {}
+        for project, body in cast(dict[str, object], projects).items():
+            if not isinstance(body, dict) or not isinstance(body.get("schemas"), dict):
+                raise ValueError("Each project needs a schemas object")
+            for name, schema in cast(dict[str, object], body["schemas"]).items():
+                schemas[f"{project}__{name}"] = schema
+        return {"schemas": schemas}
 
     def scoped(self, scope: SyncScope) -> SyncConfig:
         """Return the config reduced to the tables in scope, without schemas that have none."""

@@ -14,9 +14,9 @@ $$;
 
 DO $$
 BEGIN
-  IF to_regclass('console.schemas') IS NOT NULL THEN
-    DELETE FROM console.tables WHERE schema = '{{ new_schema }}';
-    DELETE FROM console.schemas WHERE name = '{{ new_schema }}';
+  IF to_regclass('config.schemas') IS NOT NULL THEN
+    DELETE FROM config.tables WHERE schema = '{{ new_schema }}';
+    DELETE FROM config.schemas WHERE name = '{{ new_schema }}';
   END IF;
 END;
 $$;

@@ -197,42 +197,42 @@ class TestReloadAndTriggers:
         ("statement", "expected"),
         [
             pytest.param(
-                "INSERT INTO console.schemas (name) VALUES ('default__a') ON CONFLICT DO NOTHING",
+                "INSERT INTO config.schemas (name) VALUES ('default__a') ON CONFLICT DO NOTHING",
                 ["provision_schemas", "reconcile_schedules", "reload_proxy"],
                 id="schema-added",
             ),
             pytest.param(
-                "UPDATE console.schemas SET settings = settings",
+                "UPDATE config.schemas SET settings = settings",
                 ["provision_schemas", "reload_proxy"],
                 id="schema-changed",
             ),
             pytest.param(
-                "UPDATE console.schemas SET name = name",
+                "UPDATE config.schemas SET name = name",
                 ["provision_schemas", "reconcile_schedules", "reload_proxy"],
                 id="schema-renamed",
             ),
             pytest.param(
-                "UPDATE console.schemas SET project = project",
+                "UPDATE config.schemas SET project = project",
                 ["provision_schemas", "reconcile_schedules", "reload_proxy"],
                 id="schema-moved-to-another-project",
             ),
             pytest.param(
-                "UPDATE console.schemas SET short_name = short_name",
+                "UPDATE config.schemas SET short_name = short_name",
                 ["provision_schemas", "reconcile_schedules", "reload_proxy"],
                 id="schema-short-name-changed",
             ),
             pytest.param(
-                "DELETE FROM console.schemas",
+                "DELETE FROM config.schemas",
                 ["provision_schemas", "reconcile_schedules", "reload_proxy"],
                 id="schema-removed",
             ),
             pytest.param(
-                "INSERT INTO console.tables (name, schema) SELECT 't', 'a' WHERE false",
+                "INSERT INTO config.tables (name, schema) SELECT 't', 'a' WHERE false",
                 ["reload_proxy"],
                 id="table-added",
             ),
             pytest.param(
-                "DELETE FROM console.tables",
+                "DELETE FROM config.tables",
                 ["cleanup_tables", "reload_proxy"],
                 id="table-removed",
             ),
@@ -273,7 +273,7 @@ class TestReloadAndTriggers:
         """The queue runs one reconcile at a time, so two changes never create the same schedule twice."""
         await empty_queues(rbac, dbos_schema)
         await rbac.connection.execute(
-            SQL("INSERT INTO console.schemas (name) VALUES ('default__a')")
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__a')")
         )
 
         cursor = await rbac.connection.execute(
@@ -289,17 +289,17 @@ class TestReloadAndTriggers:
         """A renamed schema needs the schedule of its new name, and its old schedule must go. The trigger keep_name refuses a rename today, so the test turns it off in its own transaction."""
         await rbac.connection.execute(
             SQL(
-                "INSERT INTO console.schemas (project, short_name) VALUES ('default', 'a')"
+                "INSERT INTO config.schemas (project, short_name) VALUES ('default', 'a')"
             )
         )
         await rbac.connection.execute(
-            SQL("ALTER TABLE console.schemas DISABLE TRIGGER keep_name")
+            SQL("ALTER TABLE config.schemas DISABLE TRIGGER keep_name")
         )
         await empty_queues(rbac, dbos_schema)
 
         await rbac.connection.execute(
             SQL(
-                "UPDATE console.schemas SET name = 'default__b', short_name = 'b' WHERE name = 'default__a'"
+                "UPDATE config.schemas SET name = 'default__b', short_name = 'b' WHERE name = 'default__a'"
             )
         )
 
@@ -315,7 +315,7 @@ class TestReloadAndTriggers:
         """A change that arrives during a run waits for the next run, because the running one may have read the data already."""
         await empty_queues(rbac, dbos_schema)
         await rbac.connection.execute(
-            SQL("INSERT INTO console.schemas (name) VALUES ('default__a')")
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__a')")
         )
         await rbac.connection.execute(
             SQL(
@@ -324,10 +324,10 @@ class TestReloadAndTriggers:
         )
 
         await rbac.connection.execute(
-            SQL("INSERT INTO console.schemas (name) VALUES ('default__b')")
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__b')")
         )
         await rbac.connection.execute(
-            SQL("INSERT INTO console.schemas (name) VALUES ('default__c')")
+            SQL("INSERT INTO config.schemas (name) VALUES ('default__c')")
         )
 
         cursor = await rbac.connection.execute(

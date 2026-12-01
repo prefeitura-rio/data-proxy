@@ -291,3 +291,64 @@ class TestPolicyCommit:
         )
 
         assert (before, during, after) == ("on", "remote_apply", "on")
+
+
+async def add_history_row(pg: Postgres) -> None:
+    """Write one row of the configuration history, as the trigger record_change does."""
+    await pg.connection.execute(
+        "INSERT INTO config.schemas (name, project, short_name) VALUES ('default__hist', 'default', 'hist')"
+    )
+
+
+@pytest.mark.postgres
+class TestAppendOnlyTables:
+    """The configuration history and the access log only grow, also for the owner."""
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            pytest.param("UPDATE config.audit SET changed_by = 'eve'", id="update"),
+            pytest.param("DELETE FROM config.audit", id="delete"),
+            pytest.param("TRUNCATE config.audit", id="truncate"),
+        ],
+    )
+    async def test_the_history_of_the_configuration_only_grows(
+        self, console_api: Postgres, statement: str
+    ) -> None:
+        """A history that an editor or the owner can change proves nothing, as for the access log."""
+        await add_history_row(console_api)
+
+        assert await refusal(console_api, statement) == INSUFFICIENT
+
+    async def test_the_history_keeps_the_row_that_a_change_wrote(
+        self, console_api: Postgres
+    ) -> None:
+        """The refusal leaves the insert of the trigger alone."""
+        await add_history_row(console_api)
+
+        assert (
+            await scalar(
+                console_api,
+                "SELECT count(*) FROM config.audit WHERE key = 'default__hist'",
+            )
+            == 1
+        )
+
+    async def test_a_token_without_read_config_sees_no_project_audit(
+        self, console_api: Postgres
+    ) -> None:
+        """A project claim does not grant permission to read the audit."""
+        await console_api.connection.execute(
+            "INSERT INTO config.projects (name) VALUES ('auditproject')"
+        )
+        await act_as(console_api, "dp_api", [], ["auditproject"])
+
+        assert await scalar(console_api, "SELECT count(*) FROM config.audit") == 0
+
+    async def test_the_access_log_refuses_a_truncate(
+        self, console_api: Postgres
+    ) -> None:
+        """A row trigger does not see TRUNCATE, so the log needs its own guard."""
+        await seed_grants(console_api, SCOPES)
+
+        assert await refusal(console_api, "TRUNCATE access.log") == INSUFFICIENT

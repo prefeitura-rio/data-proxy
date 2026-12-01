@@ -32,7 +32,7 @@ async def add_schema(
     """Add a schema to the console by its name `<project>__<schema>`. A provisioned schema exists in the database."""
     project, _, short_name = name.partition("__")
     await pg.connection.execute(
-        "INSERT INTO console.schemas (project, short_name, claim) VALUES (%s, %s, %s)",
+        "INSERT INTO config.schemas (project, short_name, claim) VALUES (%s, %s, %s)",
         (project, short_name, claim),
     )
 
@@ -52,13 +52,13 @@ async def add_table(
 ) -> None:
     """Add a table of a schema, with a row rule when `rls` has a column and a unit type."""
     await pg.connection.execute(
-        "INSERT INTO console.tables (name, schema, cache_ttl) VALUES (%s, %s, %s)",
+        "INSERT INTO config.tables (name, schema, cache_ttl) VALUES (%s, %s, %s)",
         (name, schema, cache_ttl),
     )
 
     if rls is not None:
         await pg.connection.execute(
-            "INSERT INTO console.rls (table_name, column_name, unit_type) VALUES (%s, %s, %s)",
+            "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES (%s, %s, %s)",
             (name, *rls),
         )
 
@@ -173,7 +173,7 @@ async def start(
     await as_token(pg, "dp_admin", ["default__sales", "default__hr"])
     run = await scalar(
         pg,
-        "SELECT console.start_sync(%s, %s)",
+        "SELECT data_proxy.start_sync(%s, %s)",
         schemas,
         [] if tables is None else tables,
     )
@@ -190,12 +190,12 @@ async def seed(pg: Postgres) -> None:
         pg, "p.d.orders", "default__sales", cache_ttl=60, rls=("cpf", "cpf")
     )
     await pg.connection.execute(
-        "INSERT INTO console.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
+        "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
     )
     await add_table(pg, "p.d.staff", "default__hr")
     await pg.connection.execute(
         """
-        INSERT INTO console.tables (name, schema, strategy, n, fallback, partitioning, sort)
+        INSERT INTO config.tables (name, schema, strategy, n, fallback, partitioning, sort)
         VALUES ('p.d.events', 'default__sales', 'partitioned', 4, TRUE, '[{"column": "dt"}]', ARRAY['dt', 'id'])
         """
     )

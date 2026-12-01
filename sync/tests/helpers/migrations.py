@@ -22,6 +22,26 @@ ROLES: Final = {
 }
 
 
+# The tables and the functions that migration 27 moved from the schema console to the schema config.
+MOVED_TO_CONFIG: Final = (
+    "projects",
+    "schemas",
+    "tables",
+    "rls",
+    "catalog",
+    "config",
+    "sync_config",
+    "export_config",
+    "import_config",
+    "import_preview",
+    "import_schemas",
+    "rules",
+    "replace_rls",
+    "scopes",
+    "mine_table",
+)
+
+
 def migration_files(folder: str) -> list[Path]:
     """Return the migrations of one folder, in the order that goose applies them."""
     return sorted((MIGRATIONS / folder).glob("*.sql"))
@@ -66,11 +86,29 @@ def migration_sql(
     """Return one part of one migration as SQL that a test can run.
 
     With `schema`, the application schema data_proxy becomes that schema, so that a test can try the objects of a
-    migration in a schema of its own, which the test drops afterward.
+    migration in a schema of its own, which the test drops afterward. The test database has every migration, so the
+    text names the objects where migration 27 put them.
     """
     text = (MIGRATIONS / folder / name).read_text()
     sql = fill(up_part(text) if part == "up" else down_part(text), env)
+    sql = re.sub(r"\bconsole\.config_history\b", "config.audit", sql)
+    sql = re.sub(rf"\bconsole\.({'|'.join(MOVED_TO_CONFIG)})\b", r"config.\1", sql)
 
+    sql = re.sub(
+        r"\bconfig\.(sync_config|export_config|import_config)\b", r"data_proxy.\1", sql
+    )
+    sql = re.sub(r"\bconfig\.config\(\)", "data_proxy.proxy_config()", sql)
+    sql = re.sub(
+        r"\bconsole\.(username|start_scope|guard_run|control_run|guard_schedule|control_schedule|schedule_schema|start_sync|cancel_run|resume_run|retry_run|pause_schedule|resume_schedule|set_schedule|table_files)\b",
+        r"data_proxy.\1",
+        sql,
+    )
+    sql = re.sub(
+        r"\bconfig\.(import_preview|import_schemas|mine_table|scopes|replace_rls)\b",
+        r"data_proxy.\1",
+        sql,
+    )
+    sql = re.sub(r"\baccess\.(covers|in_reach)\b", r"data_proxy.\1", sql)
     return re.sub(r"\bdata_proxy\b", schema, sql) if schema is not None else sql
 
 

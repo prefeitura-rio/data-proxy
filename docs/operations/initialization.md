@@ -26,7 +26,7 @@ The migrations make what changes only with the code:
 
 - the extensions `postgis`, `pg_duckdb` and `ltree`
 - the `data_proxy` schema: the state tables, the reload functions, the pre-request function and the maintenance procedures
-- the `rbac` schema with its functions, and the `console` schema with its tables, views, functions and triggers
+- the `rbac` schema with its functions, and the `config` schema with the configuration tables and the `console` schema with the views and functions of the runs
 - the grants to the request roles
 - in the catalog database, the table of the sealed keys and the privileges of the catalog reader
 
@@ -60,7 +60,7 @@ A suspended CronJob never runs on a clock. It contains the pod definition, and b
 | Context | Who creates the Job | What runs |
 | --- | --- | --- |
 | Install and upgrade | Helm | The per-revision Jobs, with every schema (`PROVISION_ALL=true`). |
-| An editor adds or removes a schema in the console | The sync worker. A trigger on `console.schemas` queues the workflow `provision_schemas`. | `provision`: what's pending and what's removed. |
+| An editor adds or removes a schema in the console | The sync worker. A trigger on `config.schemas` queues the workflow `provision_schemas`. | `provision`: what's pending and what's removed. |
 | The start of every sync run | The sync worker, with the same call | `provision`. A lost event or a drift heals here. |
 | An operator, after a change of `rbac.toml` or a failed run | A person | `configure-db` or `provision`. |
 

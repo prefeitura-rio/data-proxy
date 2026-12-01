@@ -24,7 +24,7 @@ import (
 const (
 	tableRowJSON = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
-	rlsRowsJSON = `[{"table_name":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
+	rlsRowsJSON = `[{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
 		`{"conditions":[{"column":"region_id","unit_type":"region"}]}]}]`
 )
 
@@ -180,7 +180,7 @@ func TestTableCreate(t *testing.T) {
 	createStep := step{
 		method:   "POST",
 		uri:      "/tables",
-		profile:  "console",
+		profile:  "config",
 		status:   201,
 		response: "[" + tableRowJSON + "]",
 		body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
@@ -188,10 +188,10 @@ func TestTableCreate(t *testing.T) {
 	}
 	rulesStep := step{
 		method:   "POST",
-		uri:      "/rpc/replace_rls",
-		profile:  "console",
+		uri:      "/rpc/rules",
+		profile:  "config",
 		response: nullJSON,
-		body: `{"table_name":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
+		body: `{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
 			`{"conditions":[{"column":"region_id","unit_type":"region"}]}]}`,
 	}
 
@@ -337,10 +337,10 @@ func TestTableUpdate(t *testing.T) {
 	t.Parallel()
 
 	patch := step{
-		method: "PATCH", uri: "/tables?name=eq.sales.orders", profile: "console", response: "[" + tableRowJSON + "]",
+		method: "PATCH", uri: "/tables?name=eq.sales.orders", profile: "config", response: "[" + tableRowJSON + "]",
 		body: `{"strategy":"partitioned","n":3,"fallback":false,"cache_ttl":60,"partitioning":null,"sort":["order_id"]}`,
 	}
-	replaceRules := step{method: "POST", uri: "/rpc/replace_rls", response: "null"}
+	replaceRules := step{method: "POST", uri: "/rpc/rules", response: "null"}
 
 	tests := []struct {
 		name        string
@@ -427,7 +427,7 @@ func TestTableDelete(t *testing.T) {
 	}{
 		{
 			name:  "removes the table",
-			steps: []step{{method: "DELETE", uri: "/tables?name=eq.sales.orders", profile: "console", response: "[]"}},
+			steps: []step{{method: "DELETE", uri: "/tables?name=eq.sales.orders", profile: "config", response: "[]"}},
 		},
 		{
 			name:        "reports a refused delete",
@@ -773,21 +773,21 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 
 	ctx := context.Background()
 
-	err = apiClient.Insert(ctx, client.ConsoleProfile, "projects", map[string]any{"name": project}, nil)
+	err = apiClient.Insert(ctx, client.ConfigProfile, "projects", map[string]any{"name": project}, nil)
 	if err != nil {
 		t.Fatalf("add the project: %v", err)
 	}
 
 	schemaRow := map[string]any{"project": project, "short_name": "orders", "claim": "preferred_username"}
 
-	err = apiClient.Insert(ctx, client.ConsoleProfile, "schemas", schemaRow, nil)
+	err = apiClient.Insert(ctx, client.ConfigProfile, "schemas", schemaRow, nil)
 	if err != nil {
 		t.Fatalf("add the schema: %v", err)
 	}
 
 	tableRow := map[string]any{"name": table, "schema": project + "__orders"}
 
-	err = apiClient.Insert(ctx, client.ConsoleProfile, "tables", tableRow, nil)
+	err = apiClient.Insert(ctx, client.ConfigProfile, "tables", tableRow, nil)
 	if err != nil {
 		t.Fatalf("add the table: %v", err)
 	}
@@ -801,21 +801,21 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 		{
 			name:     "write_rls is not served",
 			function: "write_rls",
-			args:     map[string]any{"table_name": table, "groups": []any{}},
+			args:     map[string]any{"table": table, "groups": []any{}},
 			wantErr:  client.ErrNotFound,
 		},
 		{name: "groups is not served", function: "groups", wantErr: client.ErrNotFound},
 		{name: "rules is served", function: "rules"},
 		{
-			name:     "replace_rls is served",
-			function: "replace_rls",
-			args:     map[string]any{"table_name": table, "groups": []any{}},
+			name:     "rules writes are served",
+			function: "rules",
+			args:     map[string]any{"table": table, "groups": []any{}},
 		},
 	}
 
 	for _, testCase := range tests { //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 		t.Run(testCase.name, func(t *testing.T) {
-			err := apiClient.RPC(ctx, client.ConsoleProfile, testCase.function, testCase.args, nil)
+			err := apiClient.RPC(ctx, client.ConfigProfile, testCase.function, testCase.args, nil)
 
 			if testCase.wantErr == nil && err != nil {
 				t.Fatalf("RPC(%s) = %v, want no error", testCase.function, err)

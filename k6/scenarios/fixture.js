@@ -21,14 +21,16 @@ const { requirePrecondition } = scenario("fixture");
  * Verifies that the configuration of the console matches the k6 fixture contract.
  */
 export function contract() {
-    const response = consoleCall("GET", "/rpc/sync_config", "admin");
+    const response = consoleCall("GET", "/rpc/config", "admin");
 
     requirePrecondition("the console serves the sync configuration", response.status === 200, {
         status: response.status,
         body: String(response.body).slice(0, 300),
     });
 
-    const schema = readRecord(readRecord(safeJson(response), "schemas"), SCHEMA);
+    const [project, shortName] = SCHEMA.split("__");
+    const projects = readRecord(safeJson(response), "projects");
+    const schema = readRecord(readRecord(projects[project], "schemas"), shortName);
     const tables = filterRecords(schema.tables);
     const table = /** @param {string} name */ (name) => tables.find((item) => String(item.name).endsWith(`.${name}`));
     const partitioned = tables.find((item) => item.name === PARTITIONED_SOURCE);

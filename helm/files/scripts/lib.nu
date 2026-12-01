@@ -72,7 +72,7 @@ export def schema-list []: record -> list<string> {
 }
 
 # Run one read query on the database and return the rows as text, one line for each row and a comma between the columns.
-@example "Read configured schema names" { query-sql 'SELECT name FROM console.schemas' }
+@example "Read configured schema names" { query-sql 'SELECT name FROM config.schemas' }
 export def query-sql [query: string]: nothing -> string {
     psql $env.PG_DATABASE_URL --no-psqlrc --quiet -t -A -F ',' -c $query | complete | check-result 'SQL query'
 }
@@ -80,7 +80,15 @@ export def query-sql [query: string]: nothing -> string {
 # Read the synchronization configuration from the console tables or fail with contextual logging.
 @example "Read configured schema names" { sync-config | get schemas | columns }
 export def sync-config []: nothing -> record {
-    query-sql 'SELECT console.sync_config()' | from json
+    let document = query-sql 'SELECT config.config()' | from json
+    let schemas = $document.projects | transpose project body | each {|project|
+        $project.body.schemas | transpose name body | each {|schema|
+            {name: $'($project.project)__($schema.name)', body: $schema.body}
+        }
+    } | flatten | reduce --fold {} {|schema, result|
+        $result | insert $schema.name $schema.body
+    }
+    {schemas: $schemas}
 }
 
 # Wait until a relation exists in PostgreSQL or fail after the configured timeout.
@@ -356,7 +364,7 @@ export def backup-plan [bucket: string, prefix: string, date: string]: nothing -
 }
 
 # Return the PostgREST schema list with data schemas before console and access.
-@example "Order served schemas" { served-schemas sales__orders default__people } --result 'default__people,sales__orders,console,access'
+@example "Order served schemas" { served-schemas sales__orders default__people } --result 'default__people,sales__orders,config,console,access'
 export def served-schemas [...names: string]: nothing -> string {
-    ($names | sort) ++ ['console' 'access'] | str join ','
+    ($names | sort) ++ ['config' 'console' 'access'] | str join ','
 }

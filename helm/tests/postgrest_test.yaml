@@ -52,7 +52,7 @@ tests:
           path: spec.replicas
         template: deployment-postgrest.yaml
 
-  - it: starts PostgREST with the console schema, and the provision job adds the others
+  - it: starts PostgREST with the config and console schemas, and the provision job adds the others
     set:
       sync.config.schemas.test.tables: []
     asserts:
@@ -60,7 +60,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: PGRST_DB_SCHEMAS
-            value: console
+            value: config,console
 
   - it: configures a bounded and persistent PostgREST database pool
     asserts:

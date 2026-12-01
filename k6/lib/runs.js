@@ -1,5 +1,5 @@
 import { consoleCall } from "./console.js";
-import { readRows, safeJson } from "./http.js";
+import { isRecord, readRows, safeJson } from "./http.js";
 import { waitUntil } from "./wait.js";
 
 const FINAL_STATUSES = ["SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"];
@@ -11,7 +11,7 @@ const FINAL_STATUSES = ["SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_
  * @returns {Record<string, unknown> | undefined}
  */
 export function readRun(runId, client = "admin") {
-    return readRows(consoleCall("GET", `/runs?id=eq.${encodeURIComponent(runId)}`, client))[0];
+    return readRows(consoleCall("GET", `/rpc/sync?id=${encodeURIComponent(runId)}`, client))[0];
 }
 
 /**
@@ -22,8 +22,9 @@ export function readRun(runId, client = "admin") {
  * @returns {string | null}
  */
 export function startRun(schemas, tables = [], client = "admin") {
-    const response = consoleCall("POST", "/rpc/start_sync", client, { schemas, tables });
-    const runId = safeJson(response);
+    const response = consoleCall("POST", "/rpc/sync", client, { action: "start", schemas, tables });
+    const document = safeJson(response);
+    const runId = isRecord(document) ? document.id : null;
 
     return response.status === 200 && typeof runId === "string" ? runId : null;
 }

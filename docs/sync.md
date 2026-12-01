@@ -2,24 +2,27 @@
 
 This page is the reference for the sync configuration. The sync configuration is a JSON document that declares PostgreSQL schemas, their ingestion sources and source tables. The field `source.type` names the source adapter, and `bigquery` is the only adapter today. Each sync run loads the document once, at its start, so a change never reaches a sync run that already started.
 
-The tables of the `console` schema contain the configuration ([Console](console/configuration.md#configuration-tables)), and the engine reads it with `console.sync_config()`. An empty configuration means there is nothing to sync.
+The tables of the `config` schema contain the configuration ([Console](console/configuration.md#configuration-tables)), and the engine reads it with `config.config()`. An empty configuration means there is nothing to sync.
 
 ```json
 {
-  "schemas": {
-    "my_schema": {
-      "source": { "type": "bigquery" },
-      "claim": "preferred_username",
-      "ducklake": { "encrypted": false },
-      "tables": [
-        {
-          "name": "project.dataset.events",
-          "strategy": "partitioned",
-          "n": 7,
-          "ducklake": { "sort": ["event_time", "unit_id"] },
-          "rls": [{ "column": "unit_id", "unit_type": "unit" }]
+  "projects": {
+    "sales": {
+      "schemas": {
+        "orders": {
+          "source": { "type": "bigquery" },
+          "claim": "preferred_username",
+          "tables": [
+            {
+              "name": "project.dataset.events",
+              "strategy": "partitioned",
+              "n": 7,
+              "ducklake": { "sort": ["event_time", "unit_id"] },
+              "rls": [{ "conditions": [{ "column": "unit_id", "unit_type": "unit" }] }]
+            }
+          ]
         }
-      ]
+      }
     }
   }
 }
@@ -34,15 +37,9 @@ The tables of the `console` schema contain the configuration ([Console](console/
 | `tables`   | No                      | Tables in this PostgreSQL schema. Defaults to `[]`.                                       |
 | `ducklake` | No                      | Schema-level DuckLake settings, including `encrypted`.                                    |
 
-The schema key is the target PostgreSQL schema. Don't add a schema field to a table entry.
+The schema key is its short name inside a project. The engine resolves `sales.orders` to the physical schema `sales__orders`. Do not add a schema field to a table entry.
 
-The console exports and imports the same document grouped by project, and the schema key is then the short name. The import also reads the form above, and puts those schemas in the project `default`.
-
-```json
-{ "projects": { "sales": { "schemas": { "orders": { "tables": [] } } } } }
-```
-
-This document makes the schema `sales_orders`. The engine reads `sync_config()`, which lists each schema by its physical name.
+The console export, Terraform and the engine read this same project-grouped document through `config.config()`. Empty projects remain in exports. Imports also accept the legacy top-level `schemas` object, where keys identify physical schemas. A legacy key without a project prefix belongs to `default`.
 
 ## Table fields
 

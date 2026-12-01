@@ -77,7 +77,7 @@ class TestGrantsOfTheMigrations:
             b"""
             SELECT count(*) FROM pg_class AS c
             INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid
-            WHERE n.nspname = 'console' AND c.relkind IN ('r', 'p', 'v')
+            WHERE n.nspname IN ('console', 'config') AND c.relkind IN ('r', 'p', 'v')
                 AND c.relname <> 'rls'
                 AND NOT has_table_privilege('dp_api', c.oid, 'SELECT')
             """
@@ -91,7 +91,13 @@ class TestGrantsOfTheMigrations:
         )
         assert (
             await scalar(
-                rbac, "SELECT has_table_privilege('dp_api', 'console.rls', 'SELECT')"
+                rbac, "SELECT has_schema_privilege('dp_api', 'config', 'USAGE')"
+            )
+            is True
+        )
+        assert (
+            await scalar(
+                rbac, "SELECT has_table_privilege('dp_api', 'config.rls', 'SELECT')"
             )
             is False
         )
@@ -196,7 +202,7 @@ class TestMigrationRun:
             await AsyncConnection.connect(scratch_url(catalog)) as catalog_connection,
         ):
             cursor = await connection.execute(
-                b"SELECT to_regclass('console.schemas'), to_regclass('data_proxy.state'), to_regproc('rbac.can')"
+                b"SELECT to_regclass('config.schemas'), to_regclass('data_proxy.state'), to_regproc('rbac.can')"
             )
             row = await cursor.fetchone()
             assert row is not None
@@ -297,7 +303,7 @@ class TestMigrationRun:
         async def parts() -> tuple[bool, bool]:
             async with await AsyncConnection.connect(scratch_url(app)) as connection:
                 cursor = await connection.execute(
-                    b"SELECT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'console' AND table_name = 'rls' AND column_name = 'rule_group'), to_regprocedure('console.replace_rls(text, jsonb)') IS NOT NULL"
+                    b"SELECT EXISTS (SELECT FROM information_schema.columns WHERE table_name = 'rls' AND column_name = 'rule_group'), coalesce(to_regprocedure('config.replace_rls(text, jsonb)'), to_regprocedure('data_proxy.replace_rls(text, jsonb)')) IS NOT NULL"
                 )
                 row = await cursor.fetchone()
                 assert row is not None
@@ -319,10 +325,11 @@ class TestMigrationRun:
         async def state() -> tuple[object, ...]:
             async with await AsyncConnection.connect(scratch_url(app)) as connection:
                 cursor = await connection.execute(
-                    b"SELECT to_regclass('console.catalog') IS NOT NULL,"
+                    b"SELECT coalesce(to_regclass('config.catalog'), to_regclass('console.catalog')) IS NOT NULL,"
                     b" EXISTS (SELECT FROM pg_extension WHERE extname = 'ltree'),"
-                    b" (SELECT qual LIKE '%default%' FROM pg_policies"
-                    b"  WHERE schemaname = 'console' AND tablename = 'projects' AND policyname = 'delete_scope')"
+                    b" coalesce((SELECT qual LIKE '%default%' FROM pg_policies"
+                    b"  WHERE schemaname IN ('config', 'console') AND tablename = 'projects'"
+                    b"  AND policyname = 'delete_scope'), FALSE)"
                 )
                 row = await cursor.fetchone()
                 assert row is not None
@@ -353,8 +360,8 @@ class TestProjectSchemaNames:
         b" VALUES ('i', 'sync-sales_orders', 'run_sync', '0 2 * * *', '{\"schemas\": [\"sales_orders\"]}')"
     )
     STATE = (
-        b"SELECT (SELECT array_agg(name ORDER BY name) FROM console.schemas),"
-        b" (SELECT schema FROM console.tables),"
+        b"SELECT (SELECT array_agg(name ORDER BY name) FROM {schemas}),"
+        b" (SELECT schema FROM {tables}),"
         b" (SELECT array_agg(nspname ORDER BY nspname) FROM pg_namespace"
         b"  WHERE nspname IN ('legacy', 'sales_orders', 'default__legacy', 'sales__orders')),"
         b" (SELECT table_name FROM data_proxy.state),"
@@ -363,9 +370,20 @@ class TestProjectSchemaNames:
     )
 
     async def state(self, app: str) -> tuple[object, ...]:
-        """Read the names that the migration changes."""
+        """Read the names that the migration changes, from the schema that holds the tables at the version of the database."""
         async with await AsyncConnection.connect(scratch_url(app)) as connection:
-            row = await (await connection.execute(self.STATE)).fetchone()
+            moved = (
+                await (
+                    await connection.execute(
+                        b"SELECT to_regclass('config.schemas') IS NOT NULL"
+                    )
+                ).fetchone()
+            ) == (True,)
+            schema = "config" if moved else "console"
+            query = self.STATE.decode().format(
+                schemas=f"{schema}.schemas", tables=f"{schema}.tables"
+            )
+            row = await (await connection.execute(query.encode())).fetchone()
             assert row is not None
             return row
 
@@ -460,7 +478,7 @@ class TestProjectSchemaNames:
                 psycopg.errors.CheckViolation, match="schemas_name_parts"
             ):
                 await connection.execute(
-                    b"INSERT INTO console.schemas (name, project, short_name) VALUES ('hr', 'default', 'hr')"
+                    b"INSERT INTO config.schemas (name, project, short_name) VALUES ('hr', 'default', 'hr')"
                 )
 
     async def test_a_schema_added_later_gets_the_new_name(
@@ -474,10 +492,10 @@ class TestProjectSchemaNames:
             scratch_url(app), autocommit=True
         ) as connection:
             await connection.execute(
-                b"INSERT INTO console.schemas (project, short_name) VALUES ('default', 'hr')"
+                b"INSERT INTO config.schemas (project, short_name) VALUES ('default', 'hr')"
             )
             row = await (
-                await connection.execute(b"SELECT name FROM console.schemas")
+                await connection.execute(b"SELECT name FROM config.schemas")
             ).fetchone()
 
         assert row == ("default__hr",)
@@ -492,17 +510,15 @@ class TestProjectSchemaNames:
         async with await AsyncConnection.connect(
             scratch_url(app), autocommit=True
         ) as connection:
+            await connection.execute(b"INSERT INTO config.projects (name) VALUES ('a')")
             await connection.execute(
-                b"INSERT INTO console.projects (name) VALUES ('a')"
-            )
-            await connection.execute(
-                b"INSERT INTO console.schemas (project, short_name) VALUES ('default', 'a_b')"
+                b"INSERT INTO config.schemas (project, short_name) VALUES ('default', 'a_b')"
             )
             with pytest.raises(
                 psycopg.errors.UniqueViolation, match="schemas_data_prefix"
             ):
                 await connection.execute(
-                    b"INSERT INTO console.schemas (project, short_name) VALUES ('a', 'b')"
+                    b"INSERT INTO config.schemas (project, short_name) VALUES ('a', 'b')"
                 )
 
 
@@ -748,7 +764,7 @@ class TestRenameFunctionsMigration:
         self, at_24: str
     ) -> None:
         """console.table_files calls files and no longer dl_table_files."""
-        await goose("console", at_24, "up")
+        await goose("console", at_24, "up-to", "25")
 
         (definition,) = await self.read(
             at_24,
@@ -764,7 +780,7 @@ class TestRenameFunctionsMigration:
         """The Down part brings back rbac.all_rows and the old call, and the Up part works once more."""
         await goose("console", at_24, "up")
 
-        assert (await goose("console", at_24, "down")).returncode == 0
+        assert (await goose("console", at_24, "down-to", "24")).returncode == 0
         assert await self.read(
             at_24, "SELECT to_regprocedure('rbac.all_rows(text)') IS NOT NULL"
         ) == (True,)

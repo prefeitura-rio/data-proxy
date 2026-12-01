@@ -7,7 +7,7 @@ import { parseRules } from '#lib/rules.js';
 import { can } from '#lib/permissions.js';
 import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
-import type { Result } from '#lib/server/postgrest.js';
+import { CONFIG, type Result } from '#lib/server/postgrest.js';
 import {
 	HistoryRow,
 	Health,
@@ -23,7 +23,7 @@ import type { Actions, PageServerLoad } from './$types';
 
 const TABLES_PAGE = 25;
 const HISTORY_PAGE = 25;
-const OBJECTS = ['schemas', 'tables', 'rls'];
+const OBJECTS = ['projects', 'schemas', 'tables', 'rls'];
 
 export const load: PageServerLoad = async ({ locals, parent, url, depends }) => {
 	depends('app:config');
@@ -37,10 +37,10 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 	const tablesPage = parsePage(url.searchParams, TABLES_PAGE, 'tables_page');
 	const historyPage = parsePage(url.searchParams, HISTORY_PAGE, 'history_page');
 	const [projects, schemas, tableNames, rls, health] = await Promise.all([
-		client.get('/projects?order=name', v.array(ProjectRow)),
-		client.get('/schemas?order=name', v.array(SchemaRow)),
-		client.get('/tables?select=name,schema&order=schema,name', v.array(TableName)),
-		client.rpc('rules', v.array(RulesRow)),
+		client.get('/projects?order=name', v.array(ProjectRow), CONFIG),
+		client.get('/schemas?order=name', v.array(SchemaRow), CONFIG),
+		client.get('/tables?select=name,schema&order=schema,name', v.array(TableName), CONFIG),
+		client.rpc('rules', v.array(RulesRow), undefined, CONFIG),
 		client.get('/health?order=name', v.array(Health))
 	]);
 	const schemaRows = need(schemas);
@@ -55,12 +55,14 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 			: '') + (OBJECTS.includes(historyObject) ? `&object=eq.${historyObject}` : '');
 	const [historyAnswer, shownAnswer] = await Promise.all([
 		client.page(
-			`/config_history?order=changed_at.desc,id.desc&${rangeQuery(historyPage)}${historyFilter}`,
-			v.array(HistoryRow)
+			`/audit?order=changed_at.desc,id.desc&${rangeQuery(historyPage)}${historyFilter}`,
+			v.array(HistoryRow),
+			CONFIG
 		),
 		client.page(
 			`/tables?order=schema,name&${rangeQuery(tablesPage)}${schemaFilter}${containsFilter(['name'], url.searchParams.get('table_q') ?? '')}`,
-			v.array(TableRow)
+			v.array(TableRow),
+			CONFIG
 		)
 	]);
 	const history = need(historyAnswer);
@@ -126,28 +128,36 @@ export const actions: Actions = {
 		const name = text(await request.formData(), 'name');
 		const problem = projectProblem(name);
 
-		return problem ? fail(400, { message: problem }) : done(await api(locals.session).post('/projects', { name }));
+		return problem
+			? fail(400, { message: problem })
+			: done(await api(locals.session).post('/projects', { name }, CONFIG));
 	},
 	deleteProject: async ({ locals, request }) => {
 		const name = encodeURIComponent(text(await request.formData(), 'name'));
 
-		return done(await api(locals.session).delete(`/projects?name=eq.${name}`));
+		return done(await api(locals.session).delete(`/projects?name=eq.${name}`, CONFIG));
 	},
 	createSchema: async ({ locals, request }) => {
 		const payload = schemaPayload(await request.formData());
 		const problem = schemaProblem(payload.project, payload.short_name);
 
-		return problem ? fail(400, { message: problem }) : done(await api(locals.session).post('/schemas', payload));
+		return problem
+			? fail(400, { message: problem })
+			: done(await api(locals.session).post('/schemas', payload, CONFIG));
 	},
 	updateSchema: async ({ locals, request }) => {
 		const form = await request.formData();
 		const name = encodeURIComponent(text(form, 'name'));
 
 		return done(
-			await api(locals.session).patch(`/schemas?name=eq.${name}`, {
-				claim: optional(form, 'claim'),
-				encrypted: form.get('encrypted') === 'on'
-			})
+			await api(locals.session).patch(
+				`/schemas?name=eq.${name}`,
+				{
+					claim: optional(form, 'claim'),
+					encrypted: form.get('encrypted') === 'on'
+				},
+				CONFIG
+			)
 		);
 	},
 	deleteSchema: async ({ locals, request }) => {
@@ -158,19 +168,23 @@ export const actions: Actions = {
 			return fail(400, { message: 'Type the name of the schema to delete it.' });
 		}
 
-		return done(await api(locals.session).delete(`/schemas?name=eq.${encodeURIComponent(name)}`));
+		return done(await api(locals.session).delete(`/schemas?name=eq.${encodeURIComponent(name)}`, CONFIG));
 	},
 	createTable: async ({ locals, request }) => {
 		const form = await request.formData();
 		const strategy = text(form, 'strategy') || 'full';
 
 		return done(
-			await api(locals.session).post('/tables', {
-				name: text(form, 'name'),
-				schema: text(form, 'schema'),
-				strategy,
-				fallback: form.get('fallback') === 'on'
-			})
+			await api(locals.session).post(
+				'/tables',
+				{
+					name: text(form, 'name'),
+					schema: text(form, 'schema'),
+					strategy,
+					fallback: form.get('fallback') === 'on'
+				},
+				CONFIG
+			)
 		);
 	},
 	updateTable: async ({ locals, request }) => {
@@ -178,19 +192,23 @@ export const actions: Actions = {
 		const name = encodeURIComponent(text(form, 'name'));
 
 		return done(
-			await api(locals.session).patch(`/tables?name=eq.${name}`, {
-				strategy: text(form, 'strategy') || 'full',
-				n: whole(form, 'n'),
-				fallback: form.get('fallback') === 'on',
-				cache_ttl: whole(form, 'cache_ttl'),
-				sort: list(form, 'sort')
-			})
+			await api(locals.session).patch(
+				`/tables?name=eq.${name}`,
+				{
+					strategy: text(form, 'strategy') || 'full',
+					n: whole(form, 'n'),
+					fallback: form.get('fallback') === 'on',
+					cache_ttl: whole(form, 'cache_ttl'),
+					sort: list(form, 'sort')
+				},
+				CONFIG
+			)
 		);
 	},
 	deleteTable: async ({ locals, request }) => {
 		const name = encodeURIComponent(text(await request.formData(), 'name'));
 
-		return done(await api(locals.session).delete(`/tables?name=eq.${name}`));
+		return done(await api(locals.session).delete(`/tables?name=eq.${name}`, CONFIG));
 	},
 	saveRules: async ({ locals, request }) => {
 		const form = await request.formData();
@@ -201,10 +219,15 @@ export const actions: Actions = {
 		}
 
 		return done(
-			await api(locals.session).rpc('replace_rls', v.unknown(), {
-				table_name: text(form, 'table_name'),
-				groups: rules.rows
-			})
+			await api(locals.session).rpc(
+				'rules',
+				v.unknown(),
+				{
+					table: text(form, 'table_name'),
+					groups: rules.rows
+				},
+				CONFIG
+			)
 		);
 	},
 	preview: async ({ locals, request }) => {
@@ -220,10 +243,15 @@ export const actions: Actions = {
 			return fail(400, { message: 'The file is not valid JSON.' });
 		}
 
-		const result = await api(locals.session).rpc('import_preview', v.array(ImportChange), { document });
+		const result = await api(locals.session).rpc(
+			'config',
+			v.object({ preview: v.boolean(), changes: v.array(ImportChange) }),
+			{ document, preview: true },
+			CONFIG
+		);
 
 		return result.ok
-			? { preview: result.data, documentText: text }
+			? { preview: result.data.changes, documentText: text }
 			: fail(result.status, { message: writeMessage(result) });
 	},
 	import: async ({ locals, request }) => {
@@ -239,6 +267,6 @@ export const actions: Actions = {
 			return fail(400, { message: 'The file is not valid JSON.' });
 		}
 
-		return done(await api(locals.session).rpc('import_config', v.unknown(), { document }));
+		return done(await api(locals.session).rpc('config', v.unknown(), { document }, CONFIG));
 	}
 };

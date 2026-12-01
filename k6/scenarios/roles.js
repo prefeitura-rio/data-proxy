@@ -81,14 +81,14 @@ const CATALOG_DOCUMENT = {
 const PROBES = {
     read_api: (client) => proxyGet(`/${FULL_TABLE}?select=unit_id&limit=1`, clientToken(client)).status === 200,
     read_ducklake: (client) =>
-        proxyGet(`/rpc/changes?table=${FULL_TABLE}&select=change_type&start_snapshot=0&limit=1`, clientToken(client))
+        proxyGet(`/rpc/changes?table=${FULL_TABLE}&select=change_type&start=0&limit=1`, clientToken(client))
             .status === 200,
     read_files: (client) =>
-        consoleCall("GET", `/rpc/table_files?schema_name=${SCHEMA}&table_name=${FULL_SOURCE}`, client).status === 200,
-    read_sync: (client) => consoleRows("/runs?limit=1", client) > 0,
-    start_sync: (client) => consoleCall("POST", "/rpc/start_sync", client, { schemas: ["default__console_bad"] }).status !== 403,
+        consoleCall("GET", `/rpc/files?schema=${SCHEMA}&table=${FULL_SOURCE}`, client).status === 200,
+    read_sync: (client) => consoleRows("/rpc/sync?limit=1", client) > 0,
+    start_sync: (client) => consoleCall("POST", "/rpc/sync", client, { action: "start", schemas: ["default__console_bad"] }).status !== 403,
     control_sync: (client) =>
-        consoleCall("POST", "/rpc/cancel_run", client, { run: "e2e-no-such-run" }).status !== 403,
+        consoleCall("POST", "/rpc/sync", client, { action: "cancel", id: "e2e-no-such-run" }).status !== 403,
     read_config: (client) => consoleRows(`/schemas?name=eq.${SCHEMA}`, client) > 0,
     create_config: (client) =>
         withRow(
@@ -118,7 +118,7 @@ const PROBES = {
             removeSchema,
             () => readRows(consoleCall("DELETE", `/schemas?name=eq.${PROBE_SCHEMA}`, client)).length === 1,
         ),
-    import_config: (client) => consoleCall("POST", "/rpc/import_config", client, CATALOG_DOCUMENT).status !== 403,
+    import_config: (client) => consoleCall("POST", "/rpc/config", client, CATALOG_DOCUMENT).status !== 403,
     grant_all: (client) =>
         withRow(
             nothing,
@@ -227,12 +227,22 @@ function accessCatalog(k8s) {
         [
             "access-relations",
             "SELECT string_agg(c.relname, ',' ORDER BY c.relname) FROM pg_class AS c INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid WHERE n.nspname = 'console' AND c.relkind IN ('r', 'v')",
-            "catalog,config_history,errors,health,logs,overview,projects,queues,rls,runs,schedules,schemas,steps,synced,tables,tasks",
+            "errors,health,logs,overview,queues,runs,schedules,steps,synced,tasks",
+        ],
+        [
+            "access-config-relations",
+            "SELECT string_agg(c.relname, ',' ORDER BY c.relname) FROM pg_class AS c INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid WHERE n.nspname = 'config' AND c.relkind IN ('r', 'v')",
+            "audit,catalog,projects,rls,schemas,tables",
         ],
         [
             "access-functions",
             "SELECT string_agg(DISTINCT p.proname, ',' ORDER BY p.proname) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'console' AND p.prorettype <> 'trigger'::regtype",
-            "cancel_run,config,control_run,control_schedule,export_config,guard_run,guard_schedule,import_config,import_preview,import_schemas,mine_table,pause_schedule,permissions,replace_rls,resume_run,resume_schedule,retry_run,rules,schedule_schema,scopes,set_schedule,start_scope,start_sync,sync_config,table_files,username",
+            "files,permissions,schedule,sync",
+        ],
+        [
+            "access-config-functions",
+            "SELECT string_agg(DISTINCT p.proname, ',' ORDER BY p.proname) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'config' AND p.prorettype <> 'trigger'::regtype",
+            "config,rules",
         ],
         [
             "access-rbac-functions",
@@ -267,8 +277,8 @@ function accessCatalog(k8s) {
         ],
         [
             "access-anon-functions",
-            "SELECT string_agg(p.proname, ',') FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'console' AND has_function_privilege('anon', p.oid, 'EXECUTE') AND p.prorettype <> 'trigger'::regtype",
-            "config",
+            "SELECT coalesce(string_agg(n.nspname || '.' || p.proname, ','), '') FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname IN ('console', 'config') AND has_function_privilege('anon', p.oid, 'EXECUTE') AND p.prorettype <> 'trigger'::regtype",
+            "config.config",
         ],
     ];
 

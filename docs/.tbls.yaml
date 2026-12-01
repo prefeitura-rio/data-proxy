@@ -10,11 +10,11 @@ application:
     - name: application
       desc: Application database tables
       tables:
-        - console.projects
-        - console.schemas
-        - console.tables
-        - console.rls
-        - console.config_history
+        - config.projects
+        - config.schemas
+        - config.tables
+        - config.rls
+        - config.audit
         - data_proxy.*
         - rbac.*
         - access.*
@@ -22,14 +22,14 @@ application:
     - table: data_proxy.scope
       columns:
         - schema_name
-      parentTable: console.schemas
+      parentTable: config.schemas
       parentColumns:
         - name
       def: same name
-    - table: console.config_history
+    - table: config.audit
       columns:
         - schema_name
-      parentTable: console.schemas
+      parentTable: config.schemas
       parentColumns:
         - name
       def: same name

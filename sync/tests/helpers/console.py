@@ -1,6 +1,7 @@
 """Build the console documents, the runs and the schedules."""
 
-from psycopg.types.json import Jsonb
+import json
+
 from pydantic import JsonValue
 
 from tests.fixtures.types import Postgres
@@ -29,15 +30,23 @@ Document = dict[str, JsonValue]
 
 async def export(pg: Postgres) -> Document:
     """Return the configuration that the console exports."""
-    document = await scalar(pg, "SELECT console.sync_config()")
+    document = await scalar(pg, "SELECT config.config()")
     assert isinstance(document, dict)
-
-    return document
+    projects = document["projects"]
+    assert isinstance(projects, dict)
+    schemas: Document = {}
+    for project, body in projects.items():
+        assert isinstance(body, dict)
+        members = body["schemas"]
+        assert isinstance(members, dict)
+        for name, schema in members.items():
+            schemas[f"{project}__{name}"] = schema
+    return {"schemas": schemas}
 
 
 async def export_config(pg: Postgres) -> Document:
     """Return the configuration that the console exports by project."""
-    document = await scalar(pg, "SELECT console.export_config()")
+    document = await scalar(pg, "SELECT config.config()")
     assert isinstance(document, dict)
 
     return document
@@ -45,12 +54,21 @@ async def export_config(pg: Postgres) -> Document:
 
 async def preview(pg: Postgres, document: Document) -> list[tuple[str, str, str, str]]:
     """Return what an import of the document would do, as (object, schema, key, action)."""
-    cursor = await pg.connection.execute(
-        b"SELECT object, schema_name, key, action FROM console.import_preview(%s)",
-        (Jsonb(document),),
+    result = await scalar(
+        pg,
+        "SELECT config.config(document => %s, preview => true)",
+        json.dumps(document),
     )
-
-    return [(a, b, c, d) for a, b, c, d in await cursor.fetchall()]
+    assert isinstance(result, dict)
+    changes = result["changes"]
+    assert isinstance(changes, list)
+    rows: list[tuple[str, str, str, str]] = []
+    for row in changes:
+        assert isinstance(row, dict)
+        values = [row[key] for key in ("object", "schema_name", "key", "action")]
+        assert all(isinstance(value, str) for value in values)
+        rows.append((str(values[0]), str(values[1]), str(values[2]), str(values[3])))
+    return rows
 
 
 RULES: list[JsonValue] = [
@@ -144,8 +162,8 @@ def projects_document(*schemas: tuple[str, str]) -> Document:
     }
 
 
-ADD_PROJECT = "INSERT INTO console.projects (name) VALUES (%s)"
-ADD_SCHEMA = "INSERT INTO console.schemas (project, short_name) VALUES (%s, %s)"
+ADD_PROJECT = "INSERT INTO config.projects (name) VALUES (%s)"
+ADD_SCHEMA = "INSERT INTO config.schemas (project, short_name) VALUES (%s, %s)"
 
 
 async def add_projects(pg: Postgres, *projects: str) -> None:

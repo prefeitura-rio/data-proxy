@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import * as v from 'valibot';
 import { can } from '#lib/permissions.js';
 import { api, need } from '#lib/server/api.js';
+import { CONFIG } from '#lib/server/postgrest.js';
 import { explainPath, expandScopes } from '#lib/policy.js';
 import { CatalogEntry, PolicyRow } from '#lib/types.js';
 import type { RequestHandler } from './$types';
@@ -28,7 +29,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	const entries = need(
 		await client.get(
 			`/catalog?select=table_name,path&physical_schema=eq.${encodeURIComponent(schema)}`,
-			v.array(CatalogEntry)
+			v.array(CatalogEntry),
+			CONFIG
 		)
 	);
 	const path = explainPath(entries, table);

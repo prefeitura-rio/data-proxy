@@ -6,7 +6,7 @@ import { parseUnits } from '#lib/policy.js';
 import { can } from '#lib/permissions.js';
 import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
-import type { Result } from '#lib/server/postgrest.js';
+import { CONFIG, type Result } from '#lib/server/postgrest.js';
 import { AccessLogRow, CatalogPath, PolicyRow, ProjectRow } from '#lib/types.js';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -30,8 +30,8 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 
 	const client = api(locals.session);
 	const [projects, catalog] = await Promise.all([
-		client.get('/projects?select=name&order=name', v.array(ProjectName)),
-		client.get('/catalog?select=path&path=not.is.null&order=path', v.array(CatalogPath))
+		client.get('/projects?select=name&order=name', v.array(ProjectName), CONFIG),
+		client.get('/catalog?select=path&path=not.is.null&order=path', v.array(CatalogPath), CONFIG)
 	]);
 	const scopes = [
 		...(can(permissions, 'grant_all') ? [ALL] : []),

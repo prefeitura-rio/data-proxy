@@ -50,8 +50,8 @@ function newSchema(k8s) {
         const created = [
             consoleCall("POST", "/schemas", "admin", { ...schemaIdentity(NEW_SCHEMA), claim: "preferred_username" }),
             consoleCall("POST", "/tables", "admin", { name: NEW_SCHEMA_SOURCE, schema: NEW_SCHEMA, strategy: "full" }),
-            consoleCall("POST", "/rpc/replace_rls", "admin", {
-                table_name: NEW_SCHEMA_SOURCE,
+            consoleCall("POST", "/rpc/rules", "admin", {
+                table: NEW_SCHEMA_SOURCE,
                 groups: [{ conditions: [{ column: "unit_id", unit_type: "unit" }] }],
             }),
         ];

@@ -472,3 +472,35 @@ class TestTableSignatureFields:
         assert with_rule.config_signature_fields()["rls"] == [
             {"column": "cpf", "unit_type": "cpf"}
         ]
+
+
+class TestProjectConfig:
+    """The unified export and legacy flat input resolve to identical sync configuration."""
+
+    def test_project_document_keeps_physical_names_and_signatures(self) -> None:
+        """Empty projects create no schema, and grouping does not change table signatures."""
+        body = {"tables": [{"name": "p.d.orders", "strategy": "full"}]}
+        flat = SyncConfig.model_validate({"schemas": {"sales__orders": body}})
+        grouped = SyncConfig.model_validate(
+            {
+                "projects": {
+                    "sales": {"schemas": {"orders": body}},
+                    "empty": {"schemas": {}},
+                }
+            }
+        )
+        assert grouped == flat
+        assert (
+            grouped.tables[0].config_signature_fields()
+            == flat.tables[0].config_signature_fields()
+        )
+
+    @pytest.mark.parametrize(
+        "projects", [None, [], {"sales": None}, {"sales": {"schemas": []}}]
+    )
+    def test_malformed_projects_cannot_become_an_empty_configuration(
+        self, projects: object
+    ) -> None:
+        """An invalid document must not schedule deletion of existing data."""
+        with pytest.raises(ValidationError):
+            SyncConfig.model_validate({"projects": projects})

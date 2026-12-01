@@ -1,6 +1,6 @@
 /** @import { Response as K6Response } from 'k6/http' */
 import http from "k6/http";
-import { POSTGREST_URL } from "./env.js";
+import { CONFIG_OBJECTS, POSTGREST_URL } from "./env.js";
 import { isRecord, readRecord, readRows, safeJson } from "./http.js";
 import { clientToken } from "./auth.js";
 import { rememberRequest } from "./log.js";
@@ -57,7 +57,18 @@ export function postgrestRows(profile, path, clientId) {
 }
 
 /**
- * Sends one request to the console schema of PostgREST.
+ * Tells which schema of PostgREST holds the object of a path: the configuration in `config`, the runs and their controls in `console`.
+ * @param {string} path
+ * @returns {string}
+ */
+export function consoleProfile(path) {
+    const name = path.split("?")[0].replace(/^\/(rpc\/)?/, "");
+
+    return CONFIG_OBJECTS.includes(name) ? "config" : "console";
+}
+
+/**
+ * Sends one request to the console or the config schema of PostgREST, by the object that the path names.
  * @param {Method} method
  * @param {string} path
  * @param {string} clientId
@@ -65,7 +76,7 @@ export function postgrestRows(profile, path, clientId) {
  * @returns {K6Response}
  */
 export function consoleCall(method, path, clientId, body) {
-    return postgrestCall("console", method, path, clientId, body);
+    return postgrestCall(consoleProfile(path), method, path, clientId, body);
 }
 
 /**
@@ -75,7 +86,7 @@ export function consoleCall(method, path, clientId, body) {
  * @returns {number}
  */
 export function consoleRows(path, clientId) {
-    return postgrestRows("console", path, clientId);
+    return postgrestRows(consoleProfile(path), path, clientId);
 }
 
 /**
@@ -107,7 +118,9 @@ function canonical(value) {
  * @returns {unknown}
  */
 export function readSchemaConfig(name) {
-    return readRecord(safeJson(consoleCall("GET", "/rpc/sync_config", "admin")), "schemas")[name];
+    const [project, schema] = name.split("__");
+    const projects = readRecord(safeJson(consoleCall("GET", "/rpc/config", "admin")), "projects");
+    return readRecord(projects[project], "schemas")[schema];
 }
 
 /**

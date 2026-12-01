@@ -1,11 +1,11 @@
 %% Application database tables
 erDiagram
 
-"console.schemas" }o--|| "console.projects" : ""
-"console.tables" }o--|| "console.schemas" : ""
-"console.rls" }o--|| "console.tables" : ""
-"data_proxy.scope" }o--|| "console.schemas" : ""
-"console.config_history" }o--|| "console.schemas" : ""
+"config.schemas" }o--|| "config.projects" : ""
+"config.tables" }o--|| "config.schemas" : ""
+"config.rls" }o--|| "config.tables" : ""
+"data_proxy.scope" }o--|| "config.schemas" : ""
+"config.audit" }o--|| "config.schemas" : ""
 
 "data_proxy.state" {
   text table_name
@@ -32,7 +32,7 @@ erDiagram
   text__ permissions
   text wrapped
 }
-"console.schemas" {
+"config.schemas" {
   text name
   text source
   jsonb settings
@@ -43,7 +43,7 @@ erDiagram
   text project
   text short_name
 }
-"console.tables" {
+"config.tables" {
   text name
   text schema
   text strategy
@@ -55,7 +55,7 @@ erDiagram
   timestamp_with_time_zone updated_at
   text updated_by
 }
-"console.rls" {
+"config.rls" {
   bigint id
   text table_name
   text column_name
@@ -65,7 +65,7 @@ erDiagram
   integer rule_group
   integer sort_order
 }
-"console.config_history" {
+"config.audit" {
   bigint id
   timestamp_with_time_zone changed_at
   text changed_by
@@ -76,7 +76,7 @@ erDiagram
   jsonb old_row
   jsonb new_row
 }
-"console.projects" {
+"config.projects" {
   text name
   timestamp_with_time_zone updated_at
   text updated_by

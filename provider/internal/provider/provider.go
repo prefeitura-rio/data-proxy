@@ -285,10 +285,9 @@ func (dp *dataProxyProvider) DataSources(_ context.Context) []func() datasource.
 		newProjectDataSource,
 		newSchemaDataSource,
 		newTableDataSource,
-		newExportConfigDataSource,
-		newSyncConfigDataSource,
+		newConfigDataSource,
 		newSchemaHealthDataSource,
 		newTableSyncStateDataSource,
-		newConfigHistoryDataSource,
+		newAuditDataSource,
 	}
 }

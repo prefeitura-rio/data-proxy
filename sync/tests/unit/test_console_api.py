@@ -174,12 +174,12 @@ class TestViewsAreScopedBySchema:
         await as_token(console_api, role, schemas, database_role=True)
 
         assert (
-            await values(console_api, "SELECT name FROM console.schemas ORDER BY name")
+            await values(console_api, "SELECT name FROM config.schemas ORDER BY name")
             == expected
         )
         assert (
             await values(
-                console_api, "SELECT DISTINCT schema FROM console.tables ORDER BY 1"
+                console_api, "SELECT DISTINCT schema FROM config.tables ORDER BY 1"
             )
             == expected
         )
@@ -203,7 +203,7 @@ class TestViewsAreScopedBySchema:
         await as_token(console_api, role, schemas, database_role=True)
 
         state = await refusal(
-            console_api, "INSERT INTO console.schemas (name) VALUES ('default__sales')"
+            console_api, "INSERT INTO config.schemas (name) VALUES ('default__sales')"
         )
 
         assert state == (INSUFFICIENT if refused else None)
@@ -251,7 +251,7 @@ class TestViewsAreScopedBySchema:
 
 @pytest.mark.postgres
 class TestStartSync:
-    """console.start_sync() and console.start_scope() check the token, and then queue the run."""
+    """data_proxy.start_sync() and data_proxy.start_scope() check the token, and then queue the run."""
 
     async def test_queues_one_run_with_its_scope_and_the_user_name(
         self, console_api: Postgres
@@ -263,7 +263,7 @@ class TestStartSync:
         )
 
         run = await scalar(
-            console_api, "SELECT console.start_sync(%s, %s)", ["default__hr"], []
+            console_api, "SELECT data_proxy.start_sync(%s, %s)", ["default__hr"], []
         )
 
         cursor = await console_api.connection.execute(
@@ -284,7 +284,7 @@ class TestStartSync:
         await two_schemas(console_api)
         await as_token(console_api, "dp_admin", ["default__sales", "default__hr"])
 
-        scope = await scalar(console_api, "SELECT console.start_scope('{}', '{}')")
+        scope = await scalar(console_api, "SELECT data_proxy.start_scope('{}', '{}')")
 
         assert scope == ["default__hr", "default__sales"]
 
@@ -296,7 +296,7 @@ class TestStartSync:
         await as_token(console_api, "dp_admin", ["default__sales", "default__hr"])
 
         scope = await scalar(
-            console_api, "SELECT console.start_scope('{}', %s)", ["p.d.staff"]
+            console_api, "SELECT data_proxy.start_scope('{}', %s)", ["p.d.staff"]
         )
 
         assert scope == ["default__hr"]
@@ -355,7 +355,7 @@ class TestStartSync:
         before = await scalar(console_api, "SELECT count(*) FROM dbos.workflow_status")
 
         state = await refusal(
-            console_api, "SELECT console.start_sync(%s, %s)", asked, tables
+            console_api, "SELECT data_proxy.start_sync(%s, %s)", asked, tables
         )
 
         assert state == INSUFFICIENT
@@ -371,7 +371,7 @@ class TestStartSync:
         await add_schema(console_api, "default__sales", claim="cpf", provisioned=False)
         await as_token(console_api, "dp_admin", ["default__sales"])
 
-        state = await refusal(console_api, "SELECT console.start_sync('{}', '{}')")
+        state = await refusal(console_api, "SELECT data_proxy.start_sync('{}', '{}')")
 
         assert state == CONFLICT
 
@@ -382,7 +382,7 @@ class TestStartSync:
         await as_token(console_api, "dp_admin", ["*"])
 
         state = await refusal(
-            console_api, "SELECT console.start_sync(%s, '{}')", ["ghost"]
+            console_api, "SELECT data_proxy.start_sync(%s, '{}')", ["ghost"]
         )
 
         assert state == BAD_REQUEST
@@ -421,7 +421,8 @@ class TestRunControl:
         await set_status(console_api, run, status)
 
         await console_api.connection.execute(
-            f"SELECT console.{function}(%s)".encode(), (run,)
+            f"SELECT console.sync(action => '{function.removesuffix('_run')}', id => %s)".encode(),
+            (run,),
         )
 
         cursor = await console_api.connection.execute(
@@ -448,7 +449,11 @@ class TestRunControl:
         await set_status(console_api, run, status)
 
         assert (
-            await refusal(console_api, f"SELECT console.{function}(%s)", run)
+            await refusal(
+                console_api,
+                f"SELECT console.sync(action => '{function.removesuffix('_run')}', id => %s)",
+                run,
+            )
             == CONFLICT
         )
 
@@ -479,7 +484,8 @@ class TestRunControl:
         await as_token(console_api, role, schemas)
 
         assert (
-            await refusal(console_api, "SELECT console.cancel_run(%s)", run) == expected
+            await refusal(console_api, "SELECT data_proxy.cancel_run(%s)", run)
+            == expected
         )
 
     async def test_answers_not_found_for_a_run_that_does_not_exist(
@@ -490,7 +496,7 @@ class TestRunControl:
         await as_token(console_api, "dp_admin", ["default__sales"])
 
         assert (
-            await refusal(console_api, "SELECT console.cancel_run('ghost')")
+            await refusal(console_api, "SELECT data_proxy.cancel_run('ghost')")
             == NOT_FOUND
         )
 
@@ -502,7 +508,7 @@ class TestRunControl:
         run = await start(console_api, ["default__sales", "default__hr"])
         await set_status(console_api, run, "ERROR")
 
-        again = await scalar(console_api, "SELECT console.retry_run(%s)", run)
+        again = await scalar(console_api, "SELECT data_proxy.retry_run(%s)", run)
 
         assert again != run
         assert await values(
@@ -520,7 +526,7 @@ class TestRunControl:
         await set_status(console_api, run, "SUCCESS")
         await as_token(console_api, "dp_console", ["default__sales"])
 
-        again = await scalar(console_api, "SELECT console.retry_run(%s)", run)
+        again = await scalar(console_api, "SELECT data_proxy.retry_run(%s)", run)
 
         assert await values(
             console_api,
@@ -536,7 +542,8 @@ class TestRunControl:
         run = await start(console_api, ["default__sales"])
 
         assert (
-            await refusal(console_api, "SELECT console.retry_run(%s)", run) == CONFLICT
+            await refusal(console_api, "SELECT data_proxy.retry_run(%s)", run)
+            == CONFLICT
         )
 
 
@@ -573,7 +580,7 @@ class TestScheduleControl:
         await as_token(console_api, "dp_admin", ["default__sales"])
 
         await console_api.connection.execute(
-            f"SELECT console.{function}({arguments})".encode()
+            f"SELECT data_proxy.{function}({arguments})".encode()
         )
 
         assert await values(
@@ -601,8 +608,8 @@ class TestScheduleControl:
     @pytest.mark.parametrize(
         "statement",
         [
-            "SELECT console.pause_schedule('sync-default__sales')",
-            "SELECT console.set_schedule('sync-default__sales', '30 3 * * 1')",
+            "SELECT data_proxy.pause_schedule('sync-default__sales')",
+            "SELECT data_proxy.set_schedule('sync-default__sales', '30 3 * * 1')",
         ],
     )
     async def test_needs_the_schema_of_the_schedule_and_the_permission_to_control(
@@ -638,7 +645,7 @@ class TestScheduleControl:
         await as_token(console_api, "dp_admin", ["*"])
 
         assert (
-            await refusal(console_api, "SELECT console.pause_schedule(%s)", name)
+            await refusal(console_api, "SELECT data_proxy.pause_schedule(%s)", name)
             == NOT_FOUND
         )
 
@@ -662,7 +669,7 @@ class TestScheduleControl:
         assert (
             await refusal(
                 console_api,
-                "SELECT console.set_schedule('sync-default__sales', %s)",
+                "SELECT data_proxy.set_schedule('sync-default__sales', %s)",
                 cron,
             )
             == BAD_REQUEST
@@ -678,7 +685,7 @@ class TestScheduleControl:
 
 @pytest.mark.postgres
 class TestTableFiles:
-    """console.table_files() lists the files of one table for a token that may read them."""
+    """console.files() lists the files of one table for a token that may read them."""
 
     async def test_lists_the_files_of_a_table_by_its_short_name(
         self, console_api: Postgres
@@ -690,7 +697,7 @@ class TestTableFiles:
 
         paths = await values(
             console_api,
-            "SELECT path FROM console.table_files('default__sales', 'p.d.orders')",
+            "SELECT path FROM console.files('default__sales', 'p.d.orders')",
         )
 
         assert paths == ["orders.parquet"]
@@ -735,7 +742,7 @@ class TestTableFiles:
         await as_token(console_api, role, schemas)
 
         state = await refusal(
-            console_api, "SELECT * FROM console.table_files(%s, %s)", schema, table
+            console_api, "SELECT * FROM console.files(%s, %s)", schema, table
         )
 
         assert state == INSUFFICIENT
@@ -747,13 +754,13 @@ class TestTableFiles:
         await two_schemas(console_api)
         await add_files_function(console_api, "default__sales")
         await console_api.connection.execute(
-            "UPDATE console.schemas SET encrypted = TRUE WHERE name = 'default__sales'"
+            "UPDATE config.schemas SET encrypted = TRUE WHERE name = 'default__sales'"
         )
         await as_token(console_api, "dp_admin", ["default__sales"])
 
         state = await refusal(
             console_api,
-            "SELECT * FROM console.table_files('default__sales', 'p.d.orders')",
+            "SELECT * FROM console.files('default__sales', 'p.d.orders')",
         )
 
         assert state == CONFLICT

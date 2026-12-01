@@ -7,7 +7,7 @@
 ---@field locks LockConstants The lock that lets one request ask PostgREST for a cache key.
 ---@field http HttpConstants HTTP methods, statuses, media types and the 502 answer.
 ---@field internal_profile string The schema profile that only the cluster may use. The proxy refuses it.
----@field disabled_endpoints string[] Path prefixes that are never cached, unless sync.json replaces them.
+---@field disabled_endpoints string[] Path prefixes that are never cached, unless proxy configuration replaces them.
 ---@field internal_profiles table<string, boolean> The profiles that only the cluster may use.
 ---@field reserved_projects table<string, boolean> The first path segments that are never a project.
 ---@field schema_separator string The text between the project and the schema in the name of a schema of the database.
@@ -16,7 +16,7 @@
 ---@field postgrest PostgrestConstants Limits for the calls to PostgREST.
 ---@field jwt JwtConstants Reading the bearer token.
 ---@field time TimeConstants Units of time.
----@field settings SettingsConstants Limits for the call to the console that gives sync.json.
+---@field settings SettingsConstants Limits for the call to the console that gives proxy configuration.
 ---@field filter FilterConstants Reading the filter parameters of a query.
 ---@field aggregate AggregateConstants Calling the aggregate function of a table.
 ---@field count CountConstants Answering a count of rows with a count in DuckDB.
@@ -97,7 +97,7 @@
 ---@class TimeConstants
 ---@field milliseconds_per_second integer
 
---- Limits for the call to the console that gives sync.json, in milliseconds.
+--- Limits for the call to the console that gives proxy configuration, in milliseconds.
 ---@class SettingsConstants
 ---@field connect_ms integer
 ---@field send_ms integer

@@ -6,7 +6,18 @@ export const DEFAULT_PROJECT = 'default';
 export const MAX_NAME_BYTES = 56;
 
 /** Project names that a URL or a PostgreSQL schema of the system uses. The pattern of a project name has no underscore, so `data_proxy`, `information_schema` and `pg_*` can't match it. */
-export const RESERVED_PROJECTS = ['access', 'console', 'rbac', 'dbos', 'public', 'duckdb', 'rpc', 'docs', 'v1'];
+export const RESERVED_PROJECTS = [
+	'access',
+	'config',
+	'console',
+	'rbac',
+	'dbos',
+	'public',
+	'duckdb',
+	'rpc',
+	'docs',
+	'v1'
+];
 
 /** The reason that a new project can't have this name, or null. */
 export const projectProblem = (name: string) =>

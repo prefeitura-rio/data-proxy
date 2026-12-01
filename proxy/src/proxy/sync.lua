@@ -1,4 +1,4 @@
--- Table settings from sync.json: the cache time of each table and the paths that are never cached.
+-- Table settings from proxy configuration: the cache time of each table and the paths that are never cached.
 
 local List = require("pl.List") --[[@as pl.ListClass]]
 local cjson = require("cjson.safe")
@@ -8,14 +8,14 @@ local regex = require("proxy.regex")
 local schemas = require("proxy.schemas.main")
 local tablex = require("pl.tablex") --[[@as pl.tablex]]
 
---- Functions that read sync.json.
+--- Functions that read proxy configuration.
 ---@class SyncModule
 local sync = {}
 
---- Turn the text of a sync.json into the table settings that the proxy uses.
+--- Turn the text of a proxy configuration into the table settings that the proxy uses.
 --- The function gives nil and a reason for text that is not valid JSON or does not match
 --- schemas.sync_document. This way the proxy never takes settings that it cannot use.
----@param text string The text of sync.json.
+---@param text string The text of proxy configuration.
 ---@return SyncConfig|nil config nil if the text is not valid.
 ---@return string|nil reason Why the text is not valid.
 function sync.parse(text)
@@ -47,7 +47,7 @@ function sync.parse(text)
 	}
 end
 
---- Give the settings of an empty sync.json, for a worker that has no valid document yet.
+--- Give the settings of an empty proxy configuration, for a worker that has no valid document yet.
 --- The function builds a new table on each call, so no caller shares it.
 ---
 --- ```lua
@@ -56,7 +56,7 @@ end
 ---@return SyncConfig config
 function sync.empty() return { tables = {}, schemas = {}, disabled_endpoints = constants.disabled_endpoints } end
 
---- Read sync.json from a file and return the table settings that the proxy uses.
+--- Read proxy configuration from a file and return the table settings that the proxy uses.
 --- The function raises an error if the file cannot be opened or the text is not valid.
 ---@param path string Path of sync.json, for example /config/sync.json.
 ---@return SyncConfig

@@ -27,10 +27,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 
 	const result = await createGrant(schema, tables, {
 		authorize: (name, table) =>
-			client.get(
-				`/rpc/table_files?schema_name=${encodeURIComponent(name)}&table_name=${encodeURIComponent(table)}`,
-				v.unknown()
-			),
+			client.get(`/rpc/files?schema=${encodeURIComponent(name)}&table=${encodeURIComponent(table)}`, v.unknown()),
 		list: (name, names) => listFiles(settings.catalogUrl, name, names),
 		signerFor: async (dataPath) => {
 			const { iam, keysSecret, catalogUrl, signer } = settings;

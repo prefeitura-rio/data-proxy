@@ -138,8 +138,8 @@ func TestSchemaServedOverProtocol(t *testing.T) {
 
 	wantResources := []string{"data_proxy_grant", "data_proxy_project", "data_proxy_schema", "data_proxy_table"}
 	wantSources := []string{
-		"data_proxy_config_history", "data_proxy_export_config", "data_proxy_permissions", "data_proxy_project",
-		"data_proxy_schema", "data_proxy_schema_health", "data_proxy_sync_config", "data_proxy_table",
+		"data_proxy_audit", "data_proxy_config", "data_proxy_permissions", "data_proxy_project",
+		"data_proxy_schema", "data_proxy_schema_health", "data_proxy_table",
 		"data_proxy_table_sync_state",
 	}
 
@@ -849,7 +849,7 @@ func testAccCleanup(tb testing.TB, table string, filters ...client.Filter) {
 			return
 		}
 
-		err = apiClient.Delete(ctx, client.ConsoleProfile, table, filters, nil)
+		err = apiClient.Delete(ctx, client.ConfigProfile, table, filters, nil)
 		if err != nil {
 			tb.Errorf("clean up %s: %v", table, err)
 		}
@@ -936,7 +936,7 @@ func TestTestAccCleanup(t *testing.T) {
 				{
 					method:         http.MethodDelete,
 					uri:            "/schemas?name=eq.tfaccabc",
-					contentProfile: "console",
+					contentProfile: "config",
 					authorization:  "Bearer jwt-123",
 				},
 			},
@@ -950,7 +950,7 @@ func TestTestAccCleanup(t *testing.T) {
 				{
 					method:         http.MethodDelete,
 					uri:            "/schemas?name=eq.tfaccabc",
-					contentProfile: "console",
+					contentProfile: "config",
 					authorization:  "Bearer jwt-123",
 				},
 			},
@@ -964,7 +964,7 @@ func TestTestAccCleanup(t *testing.T) {
 				{
 					method:         http.MethodDelete,
 					uri:            "/schemas?name=eq.tfaccabc",
-					contentProfile: "console",
+					contentProfile: "config",
 					authorization:  "Bearer jwt-123",
 				},
 			},

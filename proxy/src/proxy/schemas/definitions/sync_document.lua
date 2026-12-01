@@ -1,17 +1,17 @@
--- The fields of the sync_document schema: the parts of sync.json that the proxy reads.
+-- The fields of the sync_document schema: the parts of proxy configuration that the proxy reads.
 
 local types = require("tableshape").types
 
 --- A text that has at least one character.
 local filled_text = types.string:length(1, math.huge)
 
---- The fields of a table in sync.json. The checker keeps the fields that it does not name.
+--- The fields of a table in proxy configuration. The checker keeps the fields that it does not name.
 local sync_table = types.shape({
 	name = filled_text,
 	cache_ttl = types.integer:is_optional(),
 }, { open = true })
 
---- The fields of a schema in sync.json. The checker keeps the fields that it does not name.
+--- The fields of a schema in proxy configuration. The checker keeps the fields that it does not name.
 local sync_schema = types.shape({
 	tables = types.array_of(sync_table):is_optional(),
 }, { open = true })

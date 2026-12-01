@@ -15,8 +15,11 @@ import (
 	"time"
 )
 
-// ConsoleProfile is the schema of the configuration tables.
+// ConsoleProfile is the schema of the runs, the schedules and their controls.
 const ConsoleProfile = "console"
+
+// ConfigProfile is the schema of the configuration tables and functions.
+const ConfigProfile = "config"
 
 // DefaultTimeout limits one request when New gets no HTTP client.
 const DefaultTimeout = 30 * time.Second

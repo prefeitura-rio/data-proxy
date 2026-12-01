@@ -34,13 +34,13 @@ The console talks to PostgREST only. The `console` scenario in `k6/scenarios/con
 
 - Send `Authorization: Bearer <JWT>` with a `role` claim (one role of `rbac.toml`) and a `schemas` claim that lists the schemas of the user. Send `Accept-Profile: console` on reads and `Content-Profile: console` on writes, because PostgREST also serves the schemas of the synced data. The access tab sends the profile `access`.
 - Send `Prefer: return=representation` to get the written row back.
-- Reads are `GET /runs`, `GET /schemas` and the other views. The configuration is `POST`, `PATCH` and `DELETE` on `/schemas`, `/tables` and `/rls`, and `GET /rpc/sync_config` reads the whole document. Queues and schedules are read-only: `GET /queues` and `GET /schedules`. The functions are `POST /rpc/start_sync`, `POST /rpc/import_config`, `POST /rpc/replace_rls` and `GET /rpc/table_files`. `GET /rpc/permissions` tells the console which controls to show.
+- Reads are `GET /runs`, `GET /schemas` and the other views. The configuration is `POST`, `PATCH` and `DELETE` on `/schemas`, `/tables` and `/rls`, and `GET /rpc/config` reads the whole document. Queues and schedules are read-only: `GET /queues` and `GET /schedules`. The RPC resources are `config`, `rules`, `sync`, `schedule` and `files`. See the [RPC reference](../rpc.md). `GET /rpc/permissions` tells the console which controls to show.
 
 | Status | Meaning |
 | --- | --- |
 | 200, 201 | Done, with the row or the value in the body. |
-| 204 | Done, and there is nothing to return. `import_config` answers this way. |
+| 204 | Done, and there is nothing to return. rule replacement answers this way. |
 | 400 | The value is wrong: a rule that the configuration tables enforce, a bad queue limit, a bad cron expression, or an unknown time zone. The body has the reason. |
 | 401 | No token, or an anonymous one. |
-| 409 | The row clashes with another row: a duplicate key, a table in two schemas, or a schema that doesn't exist. `start_sync` also answers 409 for a schema that isn't provisioned yet. |
+| 409 | The row clashes with another row: a duplicate key, a table in two schemas, or a schema that doesn't exist. The start action also answers 409 for a schema that isn't provisioned yet. |
 | 403 | The token lacks the permission, or a row policy refuses the row. |

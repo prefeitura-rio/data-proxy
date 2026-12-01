@@ -16,7 +16,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Permission    | One right in `rbac.toml`, such as `read_sync`. A role has permissions.                                                                              |
 | Provision     | The Kubernetes Job that creates the PostgreSQL schema, the access policy and the grants for each configured schema.                                 |
 | Queue         | A DBOS queue that stores workflows until a worker takes them, such as `sync`, `dump`, `publish` and `control`.                                      |
-| Resume        | Put a cancelled sync run back in its queue. The console action is `resume_run`.                                                                     |
+| Resume        | Put a cancelled sync run back in its queue. Use POST `/rpc/sync` with `action: "resume"`.                                                                     |
 | Role          | One of `dp_api`, `dp_policy`, `dp_console` and `dp_admin`. The database has a role with the same name.                                              |
 | Row policy    | A PostgreSQL row-level security (RLS) policy. It limits which rows of a table a role may read or write. It isn't a row of the access policy.        |
 | Sync run      | One execution of the `run_sync` workflow. A sync run has tasks.                                                                                     |

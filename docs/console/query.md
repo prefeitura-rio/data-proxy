@@ -16,7 +16,7 @@ The grant that the console server builds for one schema has four steps, which th
 {{#include ../diagrams/query-tab-grant.mmd}}
 ```
 
-1. **Authorize.** The server calls `GET /rpc/table_files?schema_name=<schema>&table_name=<source table>` with the token of the user. `console.table_files` needs `read_files` and checks the schemas of the token.
+1. **Authorize.** The server calls `GET /rpc/files?schema=<schema>&table=<source table>` with the token of the user. `console.files` needs `read_files` and checks the schemas of the token.
    - It answers 403 for a schema or a table outside the schemas, for a name that doesn't exist and for a token without the permission.
    - It answers 409 for a schema with encrypted files, because the browser has no key.
 2. **List.** The server connects to the catalog database with the `console_signer` login and runs `SET LOCAL ROLE schema_<name>` for the schema that step 1 authorized. That role reads the metadata of its schema only. The server reads the data files and the delete files of each table at the latest snapshot.
@@ -38,7 +38,7 @@ Three layers scope the links to one schema:
 | Catalog role | The role `schema_<name>` reads the metadata of its schema only. | The console server that lists the files of another schema by mistake. |
 | Signed links | A link works for one object and one signature. A credential limited to the prefix of a schema can't sign a key outside it. | A path that isn't in the list, a changed key, and a link for another file. |
 
-The layers protect against a partial bug, such as a wrong table name or a path that a user supplies. They don't protect against a stolen console server, which stores the catalog login and the signing credentials. Only the application database verifies the token. The server must therefore call `table_files` first, and use the schema that it authorizes for the other two layers.
+The layers protect against a partial bug, such as a wrong table name or a path that a user supplies. They don't protect against a stolen console server, which stores the catalog login and the signing credentials. Only the application database verifies the token. The server must therefore call `files` first, and use the schema that it authorizes for the other two layers.
 
 Row-level security doesn't apply to the files. A user with `read_files` reads every row of the tables of their schemas, and only `dp_admin` has `read_files`.
 

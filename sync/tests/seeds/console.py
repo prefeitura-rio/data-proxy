@@ -212,7 +212,7 @@ with connect(
     )
     connection.execute(
         """
-        INSERT INTO console.config_history (changed_by, action, object, schema_name, key)
+        INSERT INTO config.audit (changed_by, action, object, schema_name, key)
         SELECT 'seed', 'update', 'tables', 'default__test', 'seed.table.' || n FROM generate_series(1, 30) AS n
         UNION ALL
         SELECT 'seed', 'update', 'schemas', 'default__test', 'default__test' FROM generate_series(1, 2)

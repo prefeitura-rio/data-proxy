@@ -59,7 +59,7 @@ type syncStateModel struct {
 	PartitionCount types.Int64  `tfsdk:"partition_count"`
 }
 
-// historyEntryModel is one change in the data source data_proxy_config_history.
+// historyEntryModel is one change in the data source data_proxy_audit.
 type historyEntryModel struct {
 	ChangedAt  types.String `tfsdk:"changed_at"`
 	ChangedBy  types.String `tfsdk:"changed_by"`
@@ -71,7 +71,7 @@ type historyEntryModel struct {
 	NewRow     types.String `tfsdk:"new_row"`
 }
 
-// historyModel is the state of the data source data_proxy_config_history.
+// historyModel is the state of the data source data_proxy_audit.
 type historyModel struct {
 	ID      types.String        `tfsdk:"id"`
 	Schema  types.String        `tfsdk:"schema"`
@@ -261,24 +261,10 @@ func newTableDataSource() datasource.DataSource {
 	}
 }
 
-// newExportConfigDataSource makes the data source data_proxy_export_config.
-func newExportConfigDataSource() datasource.DataSource {
-	return documentSource(
-		"export_config",
-		"Exports the configuration as a JSON document grouped by project, which includes the empty projects.",
-		func(ctx context.Context, apiClient *client.Client) ([]byte, error) {
-			return apiClient.ExportConfig(ctx)
-		},
-	)
-}
-
-// newSyncConfigDataSource makes the data source data_proxy_sync_config.
-func newSyncConfigDataSource() datasource.DataSource {
-	return documentSource(
-		"sync_config",
-		"Reads the flat configuration that the sync engine reads, with the physical schema names as keys.",
-		func(ctx context.Context, apiClient *client.Client) ([]byte, error) { return apiClient.SyncConfig(ctx) },
-	)
+// newConfigDataSource reads the unified configuration resource.
+func newConfigDataSource() datasource.DataSource {
+	return documentSource("config", "Reads the configuration grouped by project, including empty projects.",
+		func(ctx context.Context, apiClient *client.Client) ([]byte, error) { return apiClient.Config(ctx) })
 }
 
 // errMapTable is a row of the API that does not fit the model of the table data source.
@@ -377,11 +363,11 @@ func newTableSyncStateDataSource() datasource.DataSource {
 	}
 }
 
-// newConfigHistoryDataSource makes the data source data_proxy_config_history.
-func newConfigHistoryDataSource() datasource.DataSource {
+// newAuditDataSource makes the data source data_proxy_audit.
+func newAuditDataSource() datasource.DataSource {
 	return &lookup[historyModel]{
-		suffix:      "config_history",
-		description: "Reads the newest changes of the configuration, newest first.",
+		suffix:      "audit",
+		description: "Reads the audit of the configuration: the newest changes first.",
 		permission:  readConfig,
 		attributes: map[string]schema.Attribute{
 			"id": computedString("A fixed name."),
@@ -400,7 +386,7 @@ func newConfigHistoryDataSource() datasource.DataSource {
 					"changed_at":  computedString("When the change happened."),
 					"changed_by":  computedString("Who made the change."),
 					"action":      computedString("`insert`, `update` or `delete`."),
-					"object":      computedString("`schemas`, `tables` or `rls`."),
+					"object":      computedString("`projects`, `schemas`, `tables` or `rls`."),
 					"schema_name": computedString("The schema of the change."),
 					"key":         computedString("The key of the changed row."),
 					"old_row":     computedString("The row before the change, as JSON."),
@@ -419,7 +405,7 @@ func newConfigHistoryDataSource() datasource.DataSource {
 				return fmt.Errorf("read the history of the configuration: %w", err)
 			}
 
-			model.ID = types.StringValue("config_history")
+			model.ID = types.StringValue("audit")
 			model.Entries = make([]historyEntryModel, 0, len(rows))
 
 			for _, row := range rows {

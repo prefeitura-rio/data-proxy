@@ -45,7 +45,7 @@ func TestConfigOperations(t *testing.T) {
 				{
 					method:         "POST",
 					uri:            "/projects",
-					contentProfile: "console",
+					contentProfile: "config",
 					body:           `{"name":"sales"}`,
 					status:         201,
 					response:       "[" + projectRow + "]",
@@ -59,14 +59,14 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "get a project",
 			steps: []step{
-				{method: "GET", uri: "/projects?name=eq.sales", acceptProfile: "console", response: "[" + projectRow + "]"},
+				{method: "GET", uri: "/projects?name=eq.sales", acceptProfile: "config", response: "[" + projectRow + "]"},
 			},
 			run:  func(ctx context.Context, c *client.Client) (any, error) { return c.GetProject(ctx, "sales") },
 			want: wantProject,
 		},
 		{
 			name:  "delete a project",
-			steps: []step{{method: "DELETE", uri: "/projects?name=eq.sales", contentProfile: "console", response: "[]"}},
+			steps: []step{{method: "DELETE", uri: "/projects?name=eq.sales", contentProfile: "config", response: "[]"}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return nil, c.DeleteProject(ctx, "sales")
 			},
@@ -74,7 +74,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "create a schema from a project and a short name",
 			steps: []step{{
-				method: "POST", uri: "/schemas", contentProfile: "console",
+				method: "POST", uri: "/schemas", contentProfile: "config",
 				body:   `{"project":"sales","short_name":"orders","claim":"preferred_username","encrypted":false}`,
 				status: 201, response: "[" + schemaRow + "]",
 			}},
@@ -107,7 +107,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "update a schema and clear its settings",
 			steps: []step{{
-				method: "PATCH", uri: "/schemas?name=eq.sales_orders", contentProfile: "console",
+				method: "PATCH", uri: "/schemas?name=eq.sales_orders", contentProfile: "config",
 				body:     `{"source":"bigquery","settings":null,"claim":"preferred_username","encrypted":false}`,
 				response: "[" + schemaRow + "]",
 			}},
@@ -133,7 +133,7 @@ func TestConfigOperations(t *testing.T) {
 				{
 					method:         "POST",
 					uri:            "/tables",
-					contentProfile: "console",
+					contentProfile: "config",
 					body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
 						`"fallback":false,"cache_ttl":60,"sort":["order_id"]}`,
 					status:   201,
@@ -162,7 +162,7 @@ func TestConfigOperations(t *testing.T) {
 				{
 					method:         "PATCH",
 					uri:            "/tables?name=eq.sales.orders",
-					contentProfile: "console",
+					contentProfile: "config",
 					body: `{"strategy":"partitioned","n":3,"fallback":false,"cache_ttl":null,"partitioning":null,` +
 						`"sort":["order_id"]}`,
 					response: "[" + tableRow + "]",
@@ -187,11 +187,11 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "list the row policies with the conditions of each rule",
 			steps: []step{{
-				method: "POST", uri: "/rpc/rules", contentProfile: "console",
-				response: `[{"table_name":"sales.orders","groups":[` +
+				method: "POST", uri: "/rpc/rules", contentProfile: "config",
+				response: `[{"table":"sales.orders","groups":[` +
 					`{"conditions":[{"column":"area","unit_type":"area"}]},` +
 					`{"conditions":[{"column":"region_id","unit_type":"region"},{"column":"unit_id","unit_type":"unit"}]}]},` +
-					`{"table_name":"other.table","groups":[{"conditions":[{"column":"x","unit_type":"y"}]}]}]`,
+					`{"table":"other.table","groups":[{"conditions":[{"column":"x","unit_type":"y"}]}]}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return c.ListRLS(ctx, "sales.orders")
@@ -207,7 +207,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "a table with no row policy lists none",
 			steps: []step{{
-				method: "POST", uri: "/rpc/rules", contentProfile: "console",
+				method: "POST", uri: "/rpc/rules", contentProfile: "config",
 				response: `[]`,
 			}},
 			run:  func(ctx context.Context, c *client.Client) (any, error) { return c.ListRLS(ctx, "sales.orders") },
@@ -216,8 +216,8 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "replace the row policies in one call, with no number",
 			steps: []step{{
-				method: "POST", uri: "/rpc/replace_rls", contentProfile: "console",
-				body: `{"table_name":"sales.orders","groups":[` +
+				method: "POST", uri: "/rpc/rules", contentProfile: "config",
+				body: `{"table":"sales.orders","groups":[` +
 					`{"conditions":[{"column":"area","unit_type":"area"}]},` +
 					`{"conditions":[{"column":"region_id","unit_type":"region"},{"column":"unit_id","unit_type":"unit"}]}]}`,
 				response: nullJSON,
@@ -235,8 +235,8 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "replace the row policies with none sends an empty list",
 			steps: []step{{
-				method: "POST", uri: "/rpc/replace_rls", contentProfile: "console",
-				body: `{"table_name":"sales.orders","groups":[]}`, response: nullJSON,
+				method: "POST", uri: "/rpc/rules", contentProfile: "config",
+				body: `{"table":"sales.orders","groups":[]}`, response: nullJSON,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return nil, c.ReplaceRLS(ctx, "sales.orders", nil)
@@ -275,7 +275,7 @@ func TestConfigOperations(t *testing.T) {
 			steps: []step{
 				{
 					method: "GET",
-					uri:    "/config_history?order=changed_at.desc&limit=5&schema_name=eq.sales_orders",
+					uri:    "/audit?order=changed_at.desc&limit=5&schema_name=eq.sales_orders",
 					response: `[{"changed_at":"t","changed_by":null,"action":"insert","object":"tables",` +
 						`"schema_name":"sales_orders","key":"sales.orders","old_row":null,"new_row":{"name":"sales.orders"}}]`,
 				},
@@ -290,21 +290,15 @@ func TestConfigOperations(t *testing.T) {
 		},
 		{
 			name:  "list the newest changes of every schema",
-			steps: []step{{method: "GET", uri: "/config_history?order=changed_at.desc&limit=2", response: "[]"}},
+			steps: []step{{method: "GET", uri: "/audit?order=changed_at.desc&limit=2", response: "[]"}},
 			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.ListHistory(ctx, "", 2) },
 			want:  []client.HistoryEntry{},
 		},
 		{
 			name:  "export the configuration",
-			steps: []step{{method: "GET", uri: "/rpc/export_config", acceptProfile: "console", response: `{"projects":{}}`}},
-			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.ExportConfig(ctx) },
+			steps: []step{{method: "GET", uri: "/rpc/config", acceptProfile: "config", response: `{"projects":{}}`}},
+			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.Config(ctx) },
 			want:  json.RawMessage(`{"projects":{}}`),
-		},
-		{
-			name:  "read the sync configuration",
-			steps: []step{{method: "GET", uri: "/rpc/sync_config", acceptProfile: "console", response: `{"schemas":{}}`}},
-			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.SyncConfig(ctx) },
-			want:  json.RawMessage(`{"schemas":{}}`),
 		},
 	}
 
@@ -411,26 +405,15 @@ func TestConfigOperationsReportErrors(t *testing.T) {
 			wantText: "replace the row policies of sales.orders",
 		},
 		{
-			name:  "an export that fails",
+			name:  "a configuration read that fails",
 			steps: []step{{status: 403, response: `{"code":"42501","message":"denied"}`}},
 			run: func(ctx context.Context, c *client.Client) error {
-				_, err := c.ExportConfig(ctx)
+				_, err := c.Config(ctx)
 
 				return wrapErr(err)
 			},
 			wantKind: client.ErrForbidden,
-			wantText: "export the configuration",
-		},
-		{
-			name:  "a sync configuration that fails",
-			steps: []step{{status: 403, response: `{"code":"42501","message":"denied"}`}},
-			run: func(ctx context.Context, c *client.Client) error {
-				_, err := c.SyncConfig(ctx)
-
-				return wrapErr(err)
-			},
-			wantKind: client.ErrForbidden,
-			wantText: "read the sync configuration",
+			wantText: "read the configuration",
 		},
 	}
 

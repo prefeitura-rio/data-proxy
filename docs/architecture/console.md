@@ -9,7 +9,7 @@ The console shows the system to people and changes its configuration. It's a web
 | Console server | Signs people in, keeps the session, and calls PostgREST. It also signs the file links of the query tab. |
 | Notebook site | A static site on its own origin. It runs the notebook of the query tab in the browser. |
 | Identity provider | Signs people in and issues the tokens. |
-| PostgREST | Serves the `console` schema as an API. |
+| PostgREST | Serves the `config` and `console` schemas as an API. |
 | `console` schema | The views, the functions and the configuration tables. The database checks every permission. |
 | Sync worker | Takes the workflows that the console queues. A worker that listens to the `control` queue runs the control actions. |
 | `ducklake` database | The console reads the file lists, and it stores the sealed storage secrets in `signer.keys`. The catalog reader `duckdb` can also read that table. |

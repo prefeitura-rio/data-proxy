@@ -28,13 +28,13 @@ SET search_path = pg_catalog, {{ app_schema }}, pg_temp AS $$
 $$;
 
 CREATE OR REPLACE FUNCTION {{ schema }}.changes(
-  "table" text, start_snapshot bigint, end_snapshot bigint DEFAULT NULL
+  "table" text, "start" bigint, "end" bigint DEFAULT NULL
 ) RETURNS TABLE (
   change_snapshot_id bigint, change_row_id bigint, change_type text, data jsonb
 )
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ app_schema }}, pg_temp AS $$
-  SELECT * FROM {{ app_schema }}.changes({{ schema_literal }}, "table", start_snapshot, end_snapshot)
+  SELECT * FROM {{ app_schema }}.changes({{ schema_literal }}, "table", "start", "end")
 $$;
 
 REVOKE ALL ON FUNCTION

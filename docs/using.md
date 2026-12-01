@@ -10,7 +10,7 @@ curl \
 
 ## Request routing
 
-The proxy reads the first two segments of the path as the project and the schema. It answers 404 when the configuration has no such schema. The segments `access`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` and `v1` never name a project. The proxy replaces any `Accept-Profile` header that the client sends.
+The proxy reads the first two segments of the path as the project and the schema. It answers 404 when the configuration has no such schema. The segments `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` and `v1` never name a project. The proxy replaces any `Accept-Profile` header that the client sends.
 
 The proxy sends every request to the `postgrest` Deployment, which connects through PgDog. PgDog sends a `GET` to a standby and every write to the primary. See [Topology](operations/topology.md).
 
@@ -61,15 +61,15 @@ Use `Prefer: count=exact` to request a total. Read the total from `Content-Range
 
 ## DuckLake change feed
 
-Each schema has a read-only RPC named `changes`. It takes the table in the argument `table`, and it accepts `start_snapshot` and an optional `end_snapshot`. It returns the DuckLake change type, the snapshot ID, the row ID and the row. The row is the object `data`, with one key for each column of the table.
+Each schema has a read-only RPC named `changes`. It takes the table in the argument `table`, and it accepts `start` and an optional `end`. It returns the DuckLake change type, the snapshot ID, the row ID and the row. The row is the object `data`, with one key for each column of the table.
 
 ```bash
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
   --get "${BASE_URL}/my_project/my_schema/rpc/changes" \
   --data-urlencode "table=participants" \
-  --data-urlencode "start_snapshot=12" \
-  --data-urlencode "end_snapshot=15" \
+  --data-urlencode "start=12" \
+  --data-urlencode "end=15" \
   --data-urlencode "select=change_type,cpf:data->>cpf"
 ```
 
@@ -100,6 +100,62 @@ A release renamed three functions of each data schema and one function of the `r
 The internal table `data_proxy.table_meta` is now `data_proxy.meta`, and its column `dl_view` is now `view`. Only the sync and the generic functions read it.
 
 Deploy the migration and the sync first, and the proxy after. Until the sync runs, `changes` and `files` refuse every table.
+
+## The configuration schema
+
+The configuration moved from the schema `console` to the schema `config`. The console and the Terraform provider use the same endpoints now. The schema `console` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
+
+| Object | Old place | New place |
+| --- | --- | --- |
+| tables `projects`, `schemas`, `tables`, `rls` | `console` | `config` |
+| view `catalog` | `console` | `config` |
+| table `config_history` | `console` | `config.audit` |
+| configuration RPC | `console` | `GET /rpc/config` and `POST /rpc/config` |
+| row-rule RPC | `console` | GET and POST `/rpc/rules` |
+| data source `data_proxy_config_history` of the Terraform provider | none | `data_proxy_audit` |
+
+The audit also records the projects now, with an empty schema name. Update the console and the Terraform provider together, because an old client sends the profile `console` and gets 404 for these objects. The project name `config` is reserved.
+
+Deploy the database migrations before the new clients. Coordinate the proxy, sync, console and Terraform provider updates during a maintenance window. Old clients cannot use the moved endpoints.
+
+Before upgrading, check for a project named `config`:
+
+```sql
+SELECT name FROM config.projects WHERE name = 'config';
+```
+
+Before migration 27, query `console.projects` instead.
+
+Migration 28 stops with an error if that project exists, even when it has no schemas. It never renames or deletes project data. Stop the deployment and create backups of the configuration and data. Resolve the conflict through a reviewed migration before retrying. Schema names, claims and storage paths depend on project names, so do not rename a project through an isolated SQL update.
+
+### One configuration resource
+
+Internal PostgREST serves `GET /rpc/config` and `POST /rpc/config` with the `config` profile. The public data proxy refuses this profile.
+
+| Request | Result |
+| --- | --- |
+| GET with no query | Full configuration grouped by project, within the caller's scope. Includes empty projects. |
+| GET with `query={"view":"full","project":"sales","schema":"orders"}` | The same document restricted to the named project and short schema name. |
+| GET with `query={"view":"proxy"}` | Cache settings, policy revision and cache-sharing scopes. No source settings or row rules. |
+| POST with `{"document": {"projects": {}}}` | Import the document in one transaction. |
+
+URL-encode the JSON query:
+
+```bash
+curl --get "${POSTGREST_URL}/rpc/config" \
+  --header 'Accept-Profile: config' \
+  --data-urlencode 'query={"view":"proxy"}'
+```
+
+Queries accept only `view`, `project` and `schema`, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token's scope.
+
+Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Existing project-grouped and legacy `schemas` import documents remain supported. Imports never delete omitted schemas or tables.
+
+`/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/config` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
+
+Migration 29 removes the old `/rpc/sync_config`, `/rpc/export_config` and `/rpc/import_config` endpoints. Those paths return 404. Update all callers during the coordinated deployment.
+
+See the [RPC reference](rpc.md) for resource names, commands, arguments and the migration from the old endpoints.
 
 ## Response source and cache
 

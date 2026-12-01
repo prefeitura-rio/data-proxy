@@ -389,6 +389,8 @@ check("request.asks_for_internal_profile", function(case) return request.asks_fo
 	{ name = "lets a data schema pass", headers = { ["Accept-Profile"] = "alpha" }, expected = false },
 	{ name = "refuses the console profile on a read", headers = { ["Accept-Profile"] = "console" }, expected = true },
 	{ name = "refuses the console profile on a write", headers = { ["Content-Profile"] = "console" }, expected = true },
+	{ name = "refuses the config profile on a read", headers = { ["Accept-Profile"] = "config" }, expected = true },
+	{ name = "refuses the config profile on a write", headers = { ["Content-Profile"] = "config" }, expected = true },
 	{ name = "refuses the access profile on a read", headers = { ["Accept-Profile"] = "access" }, expected = true },
 	{ name = "refuses the access profile on a write", headers = { ["Content-Profile"] = "access" }, expected = true },
 })

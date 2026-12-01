@@ -146,9 +146,9 @@ export const TableName = v.pick(TableRow, ['name', 'schema']);
 
 const Condition = v.object({ column: v.string(), unit_type: v.string() });
 
-/** The rules of one table, as `console.rules()` gives them: each rule holds its conditions, in order, with no number. */
+/** The rules of one table, as `config.rules()` gives them: each rule holds its conditions, in order, with no number. */
 export const RulesRow = v.object({
-	table_name: v.string(),
+	table: v.string(),
 	groups: v.array(v.object({ conditions: v.array(Condition) }))
 });
 

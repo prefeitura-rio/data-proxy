@@ -28,7 +28,7 @@ export const load: PageServerLoad = async ({ locals, parent, params, url, depend
 	const asked = Number(url.searchParams.get('lines') ?? LINES);
 	const lines = Number.isInteger(asked) && asked >= LINES ? Math.min(asked, MAX_LINES) : LINES;
 	const [runs, tasks, steps, logs] = await Promise.all([
-		client.get(`/runs?id=eq.${id}`, v.array(Run)),
+		client.get(`/rpc/sync?id=${id}`, v.array(Run)),
 		client.page(`/tasks?run_id=eq.${id}&order=created_at&${rangeQuery(tasksPage)}`, v.array(Task)),
 		client.page(`/steps?run_id=eq.${id}&order=started_at,function_id&${rangeQuery(stepsPage)}`, v.array(Step)),
 		collectLines(
@@ -68,23 +68,26 @@ export const load: PageServerLoad = async ({ locals, parent, params, url, depend
 };
 
 const control =
-	(name: 'cancel_run' | 'resume_run', done: string): Actions[string] =>
+	(action: 'cancel' | 'resume', done: string): Actions[string] =>
 	async ({ locals, params }) => {
-		const result = await api(locals.session).rpc(name, v.unknown(), { run: params.id });
+		const result = await api(locals.session).rpc('sync', v.unknown(), { action, id: params.id });
 
 		return result.ok ? { toast: done } : fail(result.status, { message: controlMessage(result) ?? result.message });
 	};
 
 export const actions: Actions = {
-	cancel: control('cancel_run', 'Cancel requested. The run stops at its next step.'),
-	resume: control('resume_run', 'Resume requested. The run continues from its last finished step.'),
+	cancel: control('cancel', 'Cancel requested. The run stops at its next step.'),
+	resume: control('resume', 'Resume requested. The run continues from its last finished step.'),
 	retry: async ({ locals, params }) => {
-		const result = await api(locals.session).rpc('retry_run', v.string(), { run: params.id });
+		const result = await api(locals.session).rpc('sync', v.object({ action: v.string(), id: v.string() }), {
+			action: 'retry',
+			id: params.id
+		});
 
 		if (!result.ok) {
 			return fail(result.status, { message: controlMessage(result) ?? result.message });
 		}
 
-		redirect(303, resolve('/sync/runs/[id]', { id: result.data }));
+		redirect(303, resolve('/sync/runs/[id]', { id: result.data.id }));
 	}
 };

@@ -6,14 +6,14 @@ import (
 	"fmt"
 )
 
-// Project is a row of console.projects.
+// Project is a row of config.projects.
 type Project struct {
 	Name      string `json:"name"`
 	UpdatedAt string `json:"updated_at"`
 	UpdatedBy string `json:"updated_by"`
 }
 
-// Schema is a row of console.schemas. Name is the physical name that the database builds from Project and ShortName.
+// Schema is a row of config.schemas. Name is the physical name that the database builds from Project and ShortName.
 type Schema struct {
 	Name      string          `json:"name"`
 	Project   string          `json:"project"`
@@ -45,7 +45,7 @@ type SchemaUpdate struct {
 	Encrypted bool            `json:"encrypted"`
 }
 
-// Table is a row of console.tables.
+// Table is a row of config.tables.
 type Table struct {
 	Name         string          `json:"name"`
 	Schema       string          `json:"schema"`
@@ -93,9 +93,9 @@ type RLSRule struct {
 	Conditions []RLSCondition `json:"conditions"`
 }
 
-// rulesRow is a row of console.rules(): a table and its groups in order.
+// rulesRow is a row of config.rules(): a table and its groups in order.
 type rulesRow struct {
-	TableName string    `json:"table_name"`
+	TableName string    `json:"table"`
 	Groups    []RLSRule `json:"groups"`
 }
 
@@ -115,7 +115,7 @@ type TableSyncState struct {
 	PartitionCount int     `json:"partition_count"`
 }
 
-// HistoryEntry is a row of console.config_history.
+// HistoryEntry is a row of config.audit.
 type HistoryEntry struct {
 	ChangedAt  string          `json:"changed_at"`
 	ChangedBy  *string         `json:"changed_by"`
@@ -142,7 +142,7 @@ func onlyRow[T any](rows []T, table string) (T, error) {
 func (c *Client) CreateProject(ctx context.Context, name string) (Project, error) {
 	var rows []Project
 
-	err := c.Insert(ctx, ConsoleProfile, "projects", map[string]string{"name": name}, &rows)
+	err := c.Insert(ctx, ConfigProfile, "projects", map[string]string{"name": name}, &rows)
 	if err != nil {
 		return Project{}, err
 	}
@@ -154,21 +154,21 @@ func (c *Client) CreateProject(ctx context.Context, name string) (Project, error
 func (c *Client) GetProject(ctx context.Context, name string) (Project, error) {
 	var project Project
 
-	err := c.GetOne(ctx, ConsoleProfile, "projects", []Filter{Eq("name", name)}, &project)
+	err := c.GetOne(ctx, ConfigProfile, "projects", []Filter{Eq("name", name)}, &project)
 
 	return project, err
 }
 
 // DeleteProject removes the project. The database refuses it while the project has schemas.
 func (c *Client) DeleteProject(ctx context.Context, name string) error {
-	return c.Delete(ctx, ConsoleProfile, "projects", []Filter{Eq("name", name)}, nil)
+	return c.Delete(ctx, ConfigProfile, "projects", []Filter{Eq("name", name)}, nil)
 }
 
 // CreateSchema adds the schema and returns its row, with the physical name that the database built.
 func (c *Client) CreateSchema(ctx context.Context, input SchemaInput) (Schema, error) {
 	var rows []Schema
 
-	err := c.Insert(ctx, ConsoleProfile, "schemas", input, &rows)
+	err := c.Insert(ctx, ConfigProfile, "schemas", input, &rows)
 	if err != nil {
 		return Schema{}, err
 	}
@@ -180,7 +180,7 @@ func (c *Client) CreateSchema(ctx context.Context, input SchemaInput) (Schema, e
 func (c *Client) GetSchema(ctx context.Context, name string) (Schema, error) {
 	var schema Schema
 
-	err := c.GetOne(ctx, ConsoleProfile, "schemas", []Filter{Eq("name", name)}, &schema)
+	err := c.GetOne(ctx, ConfigProfile, "schemas", []Filter{Eq("name", name)}, &schema)
 
 	return schema, err
 }
@@ -190,7 +190,7 @@ func (c *Client) GetSchemaByParts(ctx context.Context, project, shortName string
 	var schema Schema
 
 	filters := []Filter{Eq("project", project), Eq("short_name", shortName)}
-	err := c.GetOne(ctx, ConsoleProfile, "schemas", filters, &schema)
+	err := c.GetOne(ctx, ConfigProfile, "schemas", filters, &schema)
 
 	return schema, err
 }
@@ -199,7 +199,7 @@ func (c *Client) GetSchemaByParts(ctx context.Context, project, shortName string
 func (c *Client) UpdateSchema(ctx context.Context, name string, update SchemaUpdate) (Schema, error) {
 	var rows []Schema
 
-	err := c.Patch(ctx, ConsoleProfile, "schemas", []Filter{Eq("name", name)}, update, &rows)
+	err := c.Patch(ctx, ConfigProfile, "schemas", []Filter{Eq("name", name)}, update, &rows)
 	if err != nil {
 		return Schema{}, err
 	}
@@ -209,14 +209,14 @@ func (c *Client) UpdateSchema(ctx context.Context, name string, update SchemaUpd
 
 // DeleteSchema removes the schema. The sync then purges its data, which can take minutes.
 func (c *Client) DeleteSchema(ctx context.Context, name string) error {
-	return c.Delete(ctx, ConsoleProfile, "schemas", []Filter{Eq("name", name)}, nil)
+	return c.Delete(ctx, ConfigProfile, "schemas", []Filter{Eq("name", name)}, nil)
 }
 
 // CreateTable adds the table and returns its row.
 func (c *Client) CreateTable(ctx context.Context, input TableInput) (Table, error) {
 	var rows []Table
 
-	err := c.Insert(ctx, ConsoleProfile, "tables", input, &rows)
+	err := c.Insert(ctx, ConfigProfile, "tables", input, &rows)
 	if err != nil {
 		return Table{}, err
 	}
@@ -228,7 +228,7 @@ func (c *Client) CreateTable(ctx context.Context, input TableInput) (Table, erro
 func (c *Client) GetTable(ctx context.Context, name string) (Table, error) {
 	var table Table
 
-	err := c.GetOne(ctx, ConsoleProfile, "tables", []Filter{Eq("name", name)}, &table)
+	err := c.GetOne(ctx, ConfigProfile, "tables", []Filter{Eq("name", name)}, &table)
 
 	return table, err
 }
@@ -237,7 +237,7 @@ func (c *Client) GetTable(ctx context.Context, name string) (Table, error) {
 func (c *Client) UpdateTable(ctx context.Context, name string, update TableUpdate) (Table, error) {
 	var rows []Table
 
-	err := c.Patch(ctx, ConsoleProfile, "tables", []Filter{Eq("name", name)}, update, &rows)
+	err := c.Patch(ctx, ConfigProfile, "tables", []Filter{Eq("name", name)}, update, &rows)
 	if err != nil {
 		return Table{}, err
 	}
@@ -247,15 +247,15 @@ func (c *Client) UpdateTable(ctx context.Context, name string, update TableUpdat
 
 // DeleteTable removes the table and its row policies. The sync then drops its data.
 func (c *Client) DeleteTable(ctx context.Context, name string) error {
-	return c.Delete(ctx, ConsoleProfile, "tables", []Filter{Eq("name", name)}, nil)
+	return c.Delete(ctx, ConfigProfile, "tables", []Filter{Eq("name", name)}, nil)
 }
 
-// ListRLS returns the row policies of the table in order, read through console.rules(). The token role has no right
+// ListRLS returns the row policies of the table in order, read through config.rules(). The token role has no right
 // on the table of rules, because a flat read would show the conditions of a group as alternatives.
 func (c *Client) ListRLS(ctx context.Context, table string) ([]RLSRule, error) {
 	var rows []rulesRow
 
-	err := c.RPC(ctx, ConsoleProfile, "rules", nil, &rows)
+	err := c.RPC(ctx, ConfigProfile, "rules", nil, &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -276,9 +276,9 @@ func (c *Client) ReplaceRLS(ctx context.Context, table string, rules []RLSRule) 
 		rules = []RLSRule{}
 	}
 
-	args := map[string]any{"table_name": table, "groups": rules}
+	args := map[string]any{"table": table, "groups": rules}
 
-	err := c.RPC(ctx, ConsoleProfile, "replace_rls", args, nil)
+	err := c.RPC(ctx, ConfigProfile, "rules", args, nil)
 	if err != nil {
 		return fmt.Errorf("replace the row policies of %s: %w", table, err)
 	}
@@ -314,7 +314,7 @@ func (c *Client) ListHistory(ctx context.Context, schema string, limit int) ([]H
 
 	var entries []HistoryEntry
 
-	err := c.Get(ctx, ConsoleProfile, "config_history", filters, &entries)
+	err := c.Get(ctx, ConfigProfile, "audit", filters, &entries)
 	if err != nil {
 		return nil, err
 	}
@@ -322,26 +322,12 @@ func (c *Client) ListHistory(ctx context.Context, schema string, limit int) ([]H
 	return entries, nil
 }
 
-// ExportConfig returns the configuration grouped by project, as the JSON document that the console exports.
-func (c *Client) ExportConfig(ctx context.Context) (json.RawMessage, error) {
+// Config returns the caller-scoped configuration grouped by project, including empty projects.
+func (c *Client) Config(ctx context.Context) (json.RawMessage, error) {
 	var document json.RawMessage
-
-	err := c.GetRPC(ctx, ConsoleProfile, "export_config", &document)
+	err := c.GetRPC(ctx, ConfigProfile, "config", &document)
 	if err != nil {
-		return nil, fmt.Errorf("export the configuration: %w", err)
+		return nil, fmt.Errorf("read the configuration: %w", err)
 	}
-
-	return document, nil
-}
-
-// SyncConfig returns the flat configuration that the sync engine reads, with the physical schema names as keys.
-func (c *Client) SyncConfig(ctx context.Context) (json.RawMessage, error) {
-	var document json.RawMessage
-
-	err := c.GetRPC(ctx, ConsoleProfile, "sync_config", &document)
-	if err != nil {
-		return nil, fmt.Errorf("read the sync configuration: %w", err)
-	}
-
 	return document, nil
 }
