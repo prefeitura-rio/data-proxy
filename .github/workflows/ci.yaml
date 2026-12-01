@@ -22,16 +22,13 @@ on:
       - README.md
       - AGENTS.md
       - STYLEGUIDE.md
-      - Containerfile.sync
-      - Containerfile.jobs
-      - Containerfile.pg
-      - Containerfile.proxy
-      - Containerfile.console
+      - Containerfile.*
       - cog.toml
       - .sqlfluff
       - .sqlfluffignore
       - .hadolint.yaml
       - .nu-lint.toml
+      - .prettierignore
       - .taplo.toml
       - devenv.nix
       - devenv.lock
