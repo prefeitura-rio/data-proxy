@@ -47,6 +47,21 @@ Before reconciliation, `provision` renames legacy catalog schemas and reader rol
 
 PostgREST serves a schema that an editor adds within seconds. The job removes obsolete schema files first, then the catalog and its reader role, then the application schema. The application schema marks completed removal, so another run can detect unfinished work. See [Console](../console/configuration.md#remove-a-table-or-a-schema).
 
+### Maintenance and worker startup
+
+Set `sync.replicas: 0` to stop sync workers and recovery pods and pause the sync KEDA ScaledObject at zero. Restore a positive value to resume recovery and normal autoscaling.
+
+Sync and recovery init containers wait for successful `configure-db`, `migrate-db` and `provision` Jobs from the current Helm revision. Successful Jobs from an earlier revision never release a new worker. Native Kubernetes waits have bounded timeouts. Pending or failed Jobs keep workers stopped.
+
+For an incompatible upgrade:
+
+1. Block client writes and let existing workflows finish.
+2. Stop old workers and recovery before applying database changes. On an older chart, explicitly pause KEDA and scale the deployments to zero.
+3. Apply the new chart with `sync.replicas: 0`. Wait for its database Jobs and validate preservation before resuming workers.
+4. Restore the intended positive replica value. Wait for the current-revision startup gates and serving rebuild before restoring traffic.
+
+A startup gate controls new workers only. It never stops workers from an older release. Keep deployment reconciliation from restarting old workers during maintenance.
+
 ### Roll back
 
 The migration Job runs Up parts only. Deploying an older chart does not reverse database migrations or restore the previous API contract.
@@ -77,6 +92,6 @@ kubectl -n data-proxy create job --from=cronjob/<release>-provision provision-by
 kubectl -n data-proxy create job --from=cronjob/<release>-configure-db configure-db-by-hand
 ```
 
-The sync ServiceAccount may read the CronJobs and create Jobs in its namespace, and nothing more.
+The sync ServiceAccount may read CronJobs, create Jobs, and get, list and watch Jobs in its namespace. The startup waits use these read permissions.
 
 The PostgREST Deployment uses an HTTP readiness probe on `/`. It isn't Ready until PostgREST is serving its configured schema.

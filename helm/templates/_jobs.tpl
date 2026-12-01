@@ -1,4 +1,20 @@
 
+{{- /* Keep workers behind the successful database jobs of this Helm revision. Old successful jobs cannot release a new worker. */ -}}
+{{- define "data-proxy.waitForDatabaseJobs" -}}
+- name: wait-for-database-jobs
+  image: {{ .Values.jobs.image | quote }}
+  {{- include "data-proxy.containerSecurity" (dict "root" . "component" "jobs") | nindent 2 }}
+  imagePullPolicy: {{ .Values.sync.imagePullPolicy }}
+  command:
+    - sh
+    - -ec
+    - |
+      for job in {{ include "data-proxy.fullname" . }}-configure-db-{{ .Release.Revision }} {{ include "data-proxy.fullname" . }}-migrate-db-{{ .Release.Revision }} {{ include "data-proxy.fullname" . }}-provision-{{ .Release.Revision }}; do
+        kubectl --namespace {{ .Release.Namespace | quote }} wait --for=create --timeout=15m "job/$job"
+        kubectl --namespace {{ .Release.Namespace | quote }} wait --for=condition=complete --timeout=15m "job/$job"
+      done
+{{- end }}
+
 {{- /* Return the environment of the sync engine: the database, Redis, S3 and DuckLake settings, and the Google credentials. */ -}}
 {{- define "data-proxy.appEnv" -}}
 - name: PASSWORD

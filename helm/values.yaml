@@ -1,10 +1,11 @@
 ## DBOS sync service: runs the scheduled sync workflow, BigQuery extraction,
 ## and DuckLake publication. Scaled by KEDA on the DBOS workflow queue.
 sync:
-  ## Number of sync worker replicas before KEDA scaling. KEDA manages this after startup.
+  ## Initial worker replicas. Zero stops workers and recovery and pauses KEDA for maintenance.
+  ## A positive value restores normal autoscaling.
   replicas: 1
   ## Container image for the DBOS sync workers.
-  image: ghcr.io/prefeitura-rio/data-proxy-sync:79f676a
+  image: ghcr.io/prefeitura-rio/data-proxy-sync:3479f80
   imagePullPolicy: IfNotPresent
   ## Mount the local manifests sync-trigger ConfigMap in sync workers.
   trigger:
@@ -404,7 +405,7 @@ cnpg:
 ## The web console. It signs in people with OIDC, calls PostgREST with their token, and runs the query tab.
 console:
   enabled: false
-  image: ghcr.io/prefeitura-rio/data-proxy-console:301d75f
+  image: ghcr.io/prefeitura-rio/data-proxy-console:6335bbf
   imagePullPolicy: IfNotPresent
   ## One replica is enough. The server keeps no state, so more replicas also work.
   resources:

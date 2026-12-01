@@ -73,7 +73,15 @@ The proxy unit specs run with `nu scripts/lux.nu test`. The Hurl files in `proxy
 
 The k6 suites need the k3d cluster, so CI doesn't run them. Run `cluster k6 e2e` before you merge a change to a permission, a role, an access policy or a view. The headers of `k6/e2e.js` and `k6/load.js` describe the scenarios, the log events, the traffic and the gates.
 
-Upgrade verification waits until old sync pods stop. An old worker could otherwise consume a queued run against the new database schema.
+### Disposable upgrade verification
+
+`nu scripts/cluster.nu upgrade --from 2.20.0` removes the existing local release and PostgreSQL PVCs. Use a disposable cluster only. Never use this command as a live migration procedure.
+
+The runner removes local image overrides from the baseline values and verifies the published image settings and migration state. It discovers the CNPG primary rather than assuming a pod name.
+
+Before applying the new chart, it drains baseline workflows, pauses KEDA and stops sync and recovery pods. It applies the new chart with workers held at zero, compares preservation, then resumes workers and runs the selected E2E scenarios.
+
+Preservation checks compare logical configuration, representative grants, configuration history, legacy access history and sentinels in both PostgreSQL databases. These sentinels verify stored database rows, not complete Parquet preservation. Use a restored-data rehearsal and the complete E2E suite for catalog and Parquet validation.
 
 | Command | Work |
 | --- | --- |

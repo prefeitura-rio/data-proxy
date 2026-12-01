@@ -345,9 +345,10 @@ export def apply-gcp-secret [
 # Run kubectl against the local k3d context.
 @example "List local sync pods" { wrap-kubectl '.kube/config' -n data-proxy get pods }
 export def --wrapped wrap-kubectl [kubecfg: path, ...rest: string]: string -> string, nothing -> string {
-    try {
-        with-env {KUBECONFIG: $kubecfg} { kubectl --context $PROFILE ...$rest }
-    } catch {|err| fail $'kubectl failed: ($err.msg)' }
+    let input = $in
+    with-env {KUBECONFIG: $kubecfg} {
+        $input | checked 'kubectl' kubectl --context $PROFILE ...$rest
+    }
 }
 
 # Run Helmfile against the local k3d kubeconfig and optional image tag.
@@ -357,7 +358,7 @@ export def --wrapped wrap-helmfile [kubecfg: path, --image-tag: string, ...rest:
     | if $image_tag == null { } else { upsert LOCAL_IMAGE_TAG $image_tag }
 
     with-env $helm_env {
-        helmfile --file (git-root | path join k3d helmfile.yaml) ...$rest
+        checked 'helmfile' helmfile --file (git-root | path join k3d helmfile.yaml) ...$rest
     }
 }
 
