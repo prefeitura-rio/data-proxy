@@ -16,16 +16,20 @@ on:
       - migrations/**
       - scripts/**
       - terraform/**
-      - Containerfile.sync
-      - Containerfile.jobs
-      - Containerfile.pg
-      - Containerfile.proxy
-      - Containerfile.console
+      # The repo job lints these files. A push that fixes only them must run it, so the release can follow.
+      - docs/**
+      - llms.txt
+      - README.md
+      - AGENTS.md
+      - STYLEGUIDE.md
+      - Containerfile.*
       - cog.toml
       - .sqlfluff
       - .sqlfluffignore
       - .hadolint.yaml
       - .nu-lint.toml
+      - .prettierignore
+      - .taplo.toml
       - devenv.nix
       - devenv.lock
       - devenv.yaml
