@@ -1,3 +1,4 @@
+/** @import { Kubernetes } from "k6/x/kubernetes" */
 import http from "k6/http";
 import { sleep } from "k6";
 import {
@@ -13,6 +14,8 @@ import {
     PARTITIONED_TABLE,
     proxyGet,
     reloadProxy,
+    runSqlJob,
+    STATE_DATABASE,
     removePolicy,
     readRows,
     scenario,
@@ -142,8 +145,31 @@ function verifyCoalescing(token) {
 
 /**
  * Verifies the proxy cache, its lifetimes, and request coalescing.
+ * @param {Kubernetes} k8s
  */
-export function proxy() {
+export function proxy(k8s) {
+    // The preceding IDP scenario changes policy. Finish its reload before warming cache entries.
+    runSqlJob(k8s, "settle-cache-settings", `DO $$
+DECLARE
+    deadline timestamptz := clock_timestamp() + interval '30 seconds';
+    target pg_lsn;
+BEGIN
+    WHILE EXISTS (
+        SELECT FROM dbos.workflow_status WHERE name = 'reload_proxy'
+        AND status IN ('ENQUEUED', 'PENDING', 'DELAYED')
+    ) LOOP
+        IF clock_timestamp() > deadline THEN
+            RAISE EXCEPTION 'A policy reload is still pending before the cache check';
+        END IF;
+        PERFORM pg_sleep(0.05);
+    END LOOP;
+    target := pg_current_wal_lsn();
+    PERFORM data_proxy.wait_for_standbys(interval '30 seconds');
+    IF EXISTS (SELECT FROM pg_stat_replication WHERE state = 'streaming' AND replay_lsn < target) THEN
+        RAISE EXCEPTION 'A standby still has the previous policy revision';
+    END IF;
+END $$;`, STATE_DATABASE);
+    requirePrecondition("the proxy reads the settled policy revision", reloadProxy().status === 200, {});
     const token = fetchToken();
     const noAccessToken = fetchToken(OIDC_NO_POLICY_CLIENT_ID);
     verifyProxyCache(token, noAccessToken);
@@ -178,6 +204,6 @@ function policyInvalidation() {
 
 /** @type {Step[]} */
 export const steps = [
-    { scenario: "cache", name: "proxy", stage: 250, run: () => proxy() },
+    { scenario: "cache", name: "proxy", stage: 250, run: ({ k8s }) => proxy(k8s) },
     { scenario: "cache", name: "policyInvalidation", stage: 252, run: () => policyInvalidation() },
 ];

@@ -338,7 +338,10 @@ export function checkSql(k8s, label, query, expected, databaseVariable = "PG_DAT
  * @param {Database} [databaseVariable="PG_DATABASE_URL"]
  */
 export function runSqlJob(k8s, label, statement, databaseVariable = "PG_DATABASE_URL") {
-    runCommandJob(k8s, label, `psql "$${databaseVariable}" -v ON_ERROR_STOP=1 -c ${JSON.stringify(statement)}`);
+    runCommandJob(k8s, label, `psql "$${databaseVariable}" -v ON_ERROR_STOP=1 -c "$SQL_STATEMENT"`, {
+        // Kubernetes expands dollars in env values before the shell receives them.
+        env: [{ name: "SQL_STATEMENT", value: statement.replace(/\$/g, () => "$$") }],
+    });
 }
 
 /**

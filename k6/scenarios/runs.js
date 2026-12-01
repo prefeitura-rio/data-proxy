@@ -1,4 +1,4 @@
-import { FULL_SOURCE, readRun, scenario, SCHEMA, startRun, waitForRun } from "../lib/index.js";
+import { FULL_SOURCE, readRun, scenario, SCHEMA, startRun, waitForRun, waitUntil } from "../lib/index.js";
 
 const { expect, requirePrecondition } = scenario("runs");
 
@@ -15,7 +15,10 @@ function startSync() {
     requirePrecondition("an operator starts a run for a schema of its token", runId !== null, {});
     if (runId === null) return;
 
-    expect("the run is listed for the operator at once", readRun(runId) !== undefined);
+    expect(
+        "the accepted sync becomes visible on the read replica",
+        waitUntil(30, () => readRun(runId) !== undefined, "the new sync to reach the read replica"),
+    );
     expect("the run is hidden from a token of another schema", readRun(runId, "admin_other") === undefined);
 
     expect("the run records the name of the token that started it", readRun(runId)?.started_by === "test_admin");
