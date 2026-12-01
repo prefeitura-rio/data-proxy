@@ -336,6 +336,19 @@ async def commit_ducklake_snapshot(
     return result
 
 
+@transient_step
+async def catalog_exists(schema: str) -> bool:
+    """Check for initialized catalog metadata without creating a catalog."""
+    async with Postgres.connect(
+        settings.DUCKLAKE_CATALOG_URL.get_secret_value()
+    ) as pg_conn:
+        rows = await pg_conn.query(
+            "SELECT to_regclass(quote_ident(%s) || '.ducklake_snapshot') IS NOT NULL",
+            params=(schema,),
+        )
+    return bool(rows[0][0])
+
+
 @catalog_step
 async def apply_ducklake_maintenance(schema_name: str, document: str) -> int:
     """Apply DuckLake maintenance to one schema and return its snapshot."""

@@ -58,7 +58,7 @@ These fields describe one table of a schema in `sync.json`. The table says which
 
 ## Pipeline
 
-The scheduled `run_sync` workflow plans the changed tables and partitions, dumps them as scratch Parquet files and publishes each schema to its DuckLake catalog. Publishing runs in parallel across schemas and in sequence within a schema, so each catalog has one writer. After a publication, the workflow expires old snapshots, merges and rewrites files and cleans orphaned files. A maintenance error does not stop the sync run. [Sync layer](architecture/sync.md) lists the workflows and shows the sequence.
+The scheduled `run_sync` workflow plans the changed tables and partitions, dumps them as scratch Parquet files and publishes each schema to its DuckLake catalog. Publishing runs in parallel across schemas and in sequence within a schema, so each catalog has one writer. After a publication, the workflow expires old snapshots, merges and rewrites files and cleans orphaned files. A maintenance error does not stop the sync run. An internal DBOS schedule also queues DuckLake maintenance every 30 minutes, including idle catalogs. [Sync layer](architecture/sync.md) lists the workflows and shows the sequence.
 
 ## DuckLake partitioning and encryption
 
@@ -136,6 +136,8 @@ Application table names are PostgreSQL views over DuckLake functions.
 DuckLake maintenance enforces both a count cap and an age cap for each schema catalog. Defaults are `DUCKLAKE_MAX_SNAPSHOTS=5` and `DUCKLAKE_SNAPSHOT_EXPIRATION=7d`.
 
 Maintenance expires a snapshot when it exceeds either limit, except the current snapshot. Compaction and rewriting run first, so their commits count toward the cap too. Five snapshots means five DuckLake commits, not five sync runs. A busy sync can consume that history window.
+
+Maintenance runs after publication and at minutes 0 and 30 through the internal `ducklake-maintenance` DBOS schedule. Scheduled maintenance shares each schema's publish queue partition, so it cannot overlap publication for that schema. It skips removed schemas and uninitialized catalogs. User-managed sync schedules and the separate PostgreSQL cleanup CronJob remain unchanged.
 
 The cap applies after successful maintenance, not after every individual commit. Existing catalogs can exceed it before maintenance runs. Expiration uses the actual retained snapshot list, not differences between snapshot IDs. Physical-file cleanup keeps its existing age policy, so metadata expiration does not guarantee immediate disk savings.
 

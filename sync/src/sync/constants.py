@@ -35,6 +35,7 @@ SCHEDULES_QUEUE = "schedules"
 SCHEDULE_PREFIX: Final = "sync-"
 # The global schedule of the old design. Remove it after every deployment has run one reconcile.
 LEGACY_SCHEDULE: Final = "sync"
+MAINTENANCE_SCHEDULE: Final = "ducklake-maintenance"
 
 PROJECT_PATH: Final = "/data_proxy/"
 LOCATION_FRAMES: Final = 3

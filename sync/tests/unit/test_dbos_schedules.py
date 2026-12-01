@@ -126,7 +126,7 @@ class TestScheduleWorkflows:
         calls: list[tuple[str, str | dict[str, object]]] = []
 
         async def list_schedules(**_: object) -> list[dict[str, object]]:
-            return stored
+            return [{"schedule_name": "ducklake-maintenance"}, *stored]
 
         async def create_schedule(**fields: object) -> None:
             calls.append(("create", fields))

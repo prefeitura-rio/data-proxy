@@ -1,5 +1,7 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import duckdb as duckdb_module
@@ -7,6 +9,7 @@ import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier, Literal
 
+from sync.dbos import steps, workflows
 from sync.duckdb import DuckDB, limits_sql
 from sync.ducklake import (
     DuckLakePaths,
@@ -20,8 +23,11 @@ from sync.ducklake import (
 from sync.executor import Executor
 from sync.models import (
     FullTable,
+    LoadedConfig,
     PartitionChange,
     PartitionedTablePlan,
+    SchemaConfig,
+    SyncConfig,
     SyncPlan,
 )
 from sync.postgres import Postgres
@@ -29,6 +35,7 @@ from sync.settings import settings
 from sync.state import read_table_signature
 from sync.types import DatabaseRow, DuckDBParams
 from tests.constants import PARQUET
+from tests.helpers.dbos import workflow_body
 from tests.helpers.ducklake import attach_ducklake, write_tagged_rows
 from tests.helpers.state import partition, sync_config
 
@@ -391,3 +398,74 @@ async def test_expiration_keeps_the_current_snapshot_even_when_it_is_old(
         "SELECT snapshot_id FROM dl.snapshots()"
     ).fetchall() == [(current,)]
     assert duckdb.connection.execute("SELECT id FROM dl.items").fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("initialized", [True, False], ids=["idle", "uninitialized"])
+async def test_scheduled_maintenance_preserves_idle_data_without_creating_catalogs(
+    duckdb: DuckDB,
+    maintenance_paths: DuckLakePaths,
+    monkeypatch: pytest.MonkeyPatch,
+    initialized: bool,
+) -> None:
+    """The timer expires idle history but does not create a missing catalog."""
+    schema = maintenance_paths.metadata_schema
+    old = None
+    if initialized:
+        await attach_catalog(duckdb, maintenance_paths, encrypted=False)
+        duckdb.connection.execute("CREATE TABLE dl.items (id INTEGER)")
+        for value in range(8):
+            duckdb.connection.execute("INSERT INTO dl.items VALUES (?)", [value])
+        ids = duckdb.connection.execute(
+            "SELECT snapshot_id FROM dl.snapshots() ORDER BY snapshot_id"
+        ).fetchall()
+        old = ids[-2][0]
+        duckdb.connection.execute("DETACH dl")
+        async with await psycopg.AsyncConnection.connect(
+            settings.DUCKLAKE_CATALOG_URL.get_secret_value(), autocommit=True
+        ) as catalog:
+            await catalog.execute(
+                SQL(
+                    "UPDATE {}.ducklake_snapshot SET snapshot_time = now() - interval '8 days' WHERE snapshot_id = %s"
+                ).format(Identifier(schema)),
+                (old,),
+            )
+
+    @asynccontextmanager
+    async def connect() -> AsyncGenerator[DuckDB]:
+        yield duckdb
+
+    document = SyncConfig(schemas={schema: SchemaConfig()}).model_dump_json()
+    monkeypatch.setattr(
+        workflows,
+        "load_sync_config",
+        AsyncMock(return_value=LoadedConfig(revision="r", document=document)),
+    )
+    monkeypatch.setattr(
+        workflows, "catalog_exists", workflow_body(steps.catalog_exists)
+    )
+    monkeypatch.setattr(
+        workflows,
+        "apply_ducklake_maintenance",
+        workflow_body(steps.apply_ducklake_maintenance),
+    )
+
+    def paths(name: str) -> DuckLakePaths:
+        assert name == schema
+        return maintenance_paths
+
+    monkeypatch.setattr(DuckLakePaths, "for_schema", staticmethod(paths))
+    monkeypatch.setattr(DuckDB, "connect", connect)
+
+    await workflow_body(workflows.maintain_schema)(schema)
+
+    assert await workflow_body(steps.catalog_exists)(schema) is initialized
+    if initialized:
+        retained = duckdb.connection.execute(
+            "SELECT snapshot_id FROM dl.snapshots()"
+        ).fetchall()
+        assert len(retained) <= 5
+        assert (old,) not in retained
+        assert (await current_snapshot_id(duckdb),) in retained
+        assert duckdb.connection.execute(
+            "SELECT id FROM dl.items ORDER BY id"
+        ).fetchall() == [(i,) for i in range(8)]

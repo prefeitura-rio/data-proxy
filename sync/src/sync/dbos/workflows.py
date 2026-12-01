@@ -1,5 +1,6 @@
 """DBOS synchronization workflows."""
 
+from contextlib import suppress
 from datetime import datetime
 
 from dbos import (
@@ -10,7 +11,13 @@ from dbos import (
 )
 from dbos import error as dbos_error
 
-from sync.constants import DUMP_QUEUE, PUBLISH_QUEUE, SYNC_QUEUE
+from sync.constants import (
+    DUMP_QUEUE,
+    MAINTENANCE_SCHEDULE,
+    PUBLISH_QUEUE,
+    SCHEDULES_QUEUE,
+    SYNC_QUEUE,
+)
 from sync.log import SCHEMA, TABLE
 from sync.metrics import observe
 from sync.models import (
@@ -28,6 +35,7 @@ from . import logs
 from .steps import (
     apply_ducklake_maintenance,
     build_sync_work,
+    catalog_exists,
     cleanup_s3_credentials,
     commit_ducklake_snapshot,
     extract_task,
@@ -177,6 +185,36 @@ async def run_sync(
 
 
 @DBOS.workflow()
+async def run_maintenance(scheduled_at: datetime, context: None) -> None:
+    """Queue catalog maintenance even when no source data changes."""
+    loaded = await load_sync_config()
+    schemas = SyncConfig.model_validate_json(loaded.document).schemas
+    for schema in schemas:
+        with (
+            SetEnqueueOptions(
+                queue_partition_key=schema,
+                deduplication_id=f"maintenance:{schema}",
+            ),
+            suppress(dbos_error.DBOSQueueDeduplicatedError),
+        ):
+            await DBOS.enqueue_workflow_async(PUBLISH_QUEUE, maintain_schema, schema)
+
+
+@DBOS.workflow()
+async def maintain_schema(schema: str) -> None:
+    """Maintain one existing catalog under its publish queue partition."""
+    SCHEMA.set(schema)
+    loaded = await load_sync_config()
+    config = SyncConfig.model_validate_json(loaded.document)
+    if schema not in config.schemas or not await catalog_exists(schema):
+        await logs.info("DuckLake maintenance skipped", reason="catalog unavailable")
+        return
+    await apply_ducklake_maintenance(
+        schema, schema_config(loaded.document, schema).model_dump_json()
+    )
+
+
+@DBOS.workflow()
 async def provision_schemas() -> None:
     """Provision the schemas after a change in the console tables, and drop the S3 credentials of removed schemas."""
     await run_provision()
@@ -230,6 +268,15 @@ async def reconcile_schedules() -> None:
     schemas = SyncConfig.model_validate_json(loaded.document).schemas
     stored = await DBOS.list_schedules_async()
     plan = plan_schedules(schemas, [entry["schedule_name"] for entry in stored])
+
+    if not any(entry["schedule_name"] == MAINTENANCE_SCHEDULE for entry in stored):
+        await DBOS.create_schedule_async(
+            schedule_name=MAINTENANCE_SCHEDULE,
+            workflow_fn=run_maintenance,
+            schedule="*/30 * * * *",
+            context=None,
+            queue_name=SCHEDULES_QUEUE,
+        )
 
     for name in plan.delete:
         await DBOS.delete_schedule_async(name)
