@@ -11,6 +11,7 @@ from sync.settings import settings
 from sync.types import (
     DatabaseRow,
     PostgresParams,
+    TemplateValue,
 )
 from tests.constants import (
     PROXY_FILTER_CASES,
@@ -92,7 +93,7 @@ async def install_table_function(
     has_rls: bool,
     fallbacks: list[str],
     rls_type: str = "VARCHAR",
-    rules: list[dict[str, str]] | None = None,
+    rules: list[dict[str, TemplateValue]] | None = None,
 ) -> None:
     """Render the per-table function over the stub source helpers. A table without row rules (`has_rls=False`) has no unit mapping."""
     from sync.views.mappings import function_columns
@@ -110,15 +111,15 @@ async def install_table_function(
             "dl_function": Identifier("t_dl_fn"),
             "dl_view": "dl_t",
             "columns": columns,
-            "claim_setting": "app.claim_sub",
+            "claim_setting": Literal("app.claim_sub"),
             "has_rls": str(has_rls).lower(),
             "rls_mappings": rules
             if rules is not None
             else [
                 {
-                    "column": "unit_id",
-                    "unit_type": "unit",
-                    "duckdb_type": rls_type,
+                    "column": Literal("unit_id"),
+                    "unit_type": Literal("unit"),
+                    "duckdb_type": Literal(rls_type),
                     "group": "",
                 }
             ]
@@ -178,13 +179,13 @@ async def install_aggregate_function(
             "dl_function": Identifier("t_dl_fn"),
             "dl_view": "dl_t",
             "columns": columns,
-            "claim_setting": "app.claim_sub",
+            "claim_setting": Literal("app.claim_sub"),
             "has_rls": str(has_rls).lower(),
             "rls_mappings": [
                 {
-                    "column": "unit_id",
-                    "unit_type": "unit",
-                    "duckdb_type": "VARCHAR",
+                    "column": Literal("unit_id"),
+                    "unit_type": Literal("unit"),
+                    "duckdb_type": Literal("VARCHAR"),
                     "group": "",
                 }
             ]

@@ -40,7 +40,7 @@ fallbacks = [{"name":"bigquery","function":"\"people_bq_fn\"","view":"source_pic
 has_rls = false
 claim_setting = "'app.claim_sub'"
 affected_partitions = "id >= 1"
-rls_mappings = [{"column":"id_unit","unit_type":"unit"}]
+rls_mappings = [{"column":"'id_unit'","unit_type":"'unit'","duckdb_type":"'VARCHAR'","group":""}]
 old_table = people_old
 next_table = people_next
 duckdb_view = bq_fallback_pic_people

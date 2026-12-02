@@ -9,7 +9,7 @@
     "table_name": "SQL literal table name passed to dl.table_changes.",
     "duckdb_view": "DuckDB intermediate view name.",
     "columns": "Structured SQL-safe column metadata.",
-    "claim_setting": "PostgreSQL session setting containing the current claim.",
+    "claim_setting": "SQL literal of the PostgreSQL session setting that holds the current claim.",
     "rls_mappings": "Unit mappings used to build the access-policy predicate.",
     "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
     "data_path": "S3 data path for the DuckLake attachment.",
@@ -44,7 +44,7 @@ BEGIN
 
 {{ ducklake_attach(metadata_schema, data_path) }}
 
-  v_subject := current_setting('{{ claim_setting }}', true);
+  v_subject := current_setting({{ claim_setting }}, true);
 
 {{ rls_where_clause(schema, schema_literal, rls_mappings, true) }}
   IF v_where IS NULL THEN

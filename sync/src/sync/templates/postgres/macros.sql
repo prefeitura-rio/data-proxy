@@ -40,14 +40,14 @@
   "name": "postgres.rls_mapping_values",
   "description": "Render RLS unit mappings as SQL VALUES rows.",
   "inputs": {
-    "rls_mappings": "Mappings with column, unit_type, duckdb_type and group fields."
+    "rls_mappings": "Mappings with the SQL literals column, unit_type and duckdb_type, and a group field."
   },
   "returns": "Comma-separated SQL VALUES rows."
 }
 #}
 {% macro rls_mapping_values(rls_mappings) -%}
 {% for mapping in rls_mappings %}
-('{{ mapping.column }}', '{{ mapping.unit_type }}', '{{ mapping.duckdb_type | replace("'", "''") }}', {{ mapping.group if mapping.group != '' else 'NULL::integer' }}){% if not loop.last %}, {% endif %}
+({{ mapping.column }}, {{ mapping.unit_type }}, {{ mapping.duckdb_type }}, {{ mapping.group if mapping.group != '' else 'NULL::integer' }}){% if not loop.last %}, {% endif %}
 {% else %}
 ('', '', '', NULL::integer)
 {% endfor %}
@@ -122,25 +122,6 @@ A table with no rules is denied by default. Only a token with schema:* or *, or 
 
     v_where := 'WHERE (' || v_where || ')';
   END IF;
-{%- endmacro %}
-
-{#
-{
-  "kind": "macro",
-  "name": "postgres.rls_unit_array_checks",
-  "description": "Render per-column IN checks against access_policy for the scoped policy.",
-  "inputs": {
-    "rls_mappings": "Unit mappings used to build the access-policy predicate.",
-    "claim_setting": "PostgreSQL session setting containing the current claim.",
-    "schema": "PostgreSQL schema that owns access_policy."
-  },
-  "returns": "A SQL predicate over access_policy."
-}
-#}
-{% macro rls_unit_array_checks(rls_mappings, claim_setting, schema) -%}
-{% for mapping in rls_mappings %}
-"{{ mapping.column }}"::text IN (SELECT unit_id FROM {{ schema }}.access_policy WHERE subject = current_setting({{ claim_setting }}, true) AND unit_type = '{{ mapping.unit_type }}'){% if not loop.last %} OR {% endif %}
-{% endfor %}
 {%- endmacro %}
 
 {#

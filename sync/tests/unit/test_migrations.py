@@ -383,10 +383,31 @@ class TestMigrationRun:
                 return (bool(row[0]), bool(row[1]))
 
         assert await parts() == (True, True)
-        assert (await goose("console", app, "down")).returncode == 0
+        assert (await goose("console", app, "down-to", "17")).returncode == 0
         assert await parts() == (False, False)
         assert (await goose("console", app, "up")).returncode == 0
         assert await parts() == (True, True)
+
+    async def test_the_simple_name_migration_goes_down_and_up_again(
+        self, scratch_databases: tuple[str, str]
+    ) -> None:
+        """Drop the checks of the claim and of the unit type on the way down, and bring both back on the way up."""
+        app, _ = scratch_databases
+        await goose("console", app, "up")
+
+        async def checks() -> set[str]:
+            async with await AsyncConnection.connect(scratch_url(app)) as connection:
+                cursor = await connection.execute(
+                    b"SELECT conname FROM pg_constraint WHERE conname IN ('schemas_claim_name', 'rls_unit_type_name')"
+                )
+                return {str(row[0]) for row in await cursor.fetchall()}
+
+        both = {"schemas_claim_name", "rls_unit_type_name"}
+        assert await checks() == both
+        assert (await goose("console", app, "down-to", "18")).returncode == 0
+        assert await checks() == set()
+        assert (await goose("console", app, "up")).returncode == 0
+        assert await checks() == both
 
 
 class TestMigrationFiles:

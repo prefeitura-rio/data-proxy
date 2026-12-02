@@ -1,6 +1,7 @@
 from collections.abc import Mapping, Sequence
 
 import pytest
+from psycopg.sql import Literal
 
 import sync.views.mappings as utils
 from sync.models import FullTable, RlsRule, UnitMapping
@@ -49,9 +50,9 @@ class TestListColumns:
 
         assert mapping["rls_mappings"] == [
             {
-                "column": "area",
-                "unit_type": "area",
-                "duckdb_type": duckdb_type,
+                "column": Literal("area"),
+                "unit_type": Literal("area"),
+                "duckdb_type": Literal(duckdb_type),
                 "group": "",
             }
         ]
@@ -138,7 +139,10 @@ class TestListColumns:
             (entry["column"], entry["unit_type"], entry["group"])
             for entry in entries
             if isinstance(entry, dict)
-        ] == expected
+        ] == [
+            (Literal(column), Literal(unit_type), group)
+            for column, unit_type, group in expected
+        ]
 
     def test_the_same_groups_give_the_same_signature_and_another_order_does_not(
         self,
