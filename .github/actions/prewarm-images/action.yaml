@@ -1,5 +1,5 @@
 name: Prewarm the container images
-description: Prepare content-tagged test images in the background and record their completion status.
+description: Initialize rootless Podman, prepare content-tagged test images in the background and record their completion status.
 inputs:
   keycloak:
     description: Prepare the Keycloak test image too.

@@ -2,12 +2,32 @@
 
 # Start detached test-image preparation.
 
-use lib.nu fail
+use lib.nu [checked fail]
 
 try {
     let state = $env.RUNNER_TEMP | path join data-proxy-prewarm
 
     mkdir $state
+
+    let podman = $state | path join podman
+    mkdir $podman
+    checked 'Protect Podman state' chmod 700 $podman | ignore
+
+    let storage = $podman | path join storage.conf
+    {
+        storage: {
+            driver: overlay
+            graphroot: ($podman | path join storage)
+            runroot: ($podman | path join run)
+        }
+    } | to toml | save --force $storage
+
+    $env.CONTAINERS_STORAGE_CONF = $storage
+
+    let info = checked 'Initialize rootless Podman' podman info --format json | from json
+    if not $info.host.security.rootless { fail 'Test images require rootless Podman' }
+
+    $'CONTAINERS_STORAGE_CONF=($storage)(char nl)' | save --append $env.GITHUB_ENV
 
     for pattern in ['*.status' '*.status.tmp' '*.pid'] {
         for file in (glob ($state | path join $pattern)) { rm --force $file }
