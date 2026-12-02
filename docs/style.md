@@ -115,6 +115,7 @@ Applies to: every test, in `sync/`, `proxy/`, `console/`, `helm/` and `k6/`.
 | Integration | `sync/tests/integration/` | `sync:test:int` | Flows that cross the database, the cache or the storage |
 | Integration | `proxy/tests/integration/` | `proxy:test:int` | The request path: routing, retry, cache, filter pushdown |
 | Unit | `console/ui/src/**/*.test.ts` | `console:test:unit` | One module of `lib/` and `lib/server/` |
+| Unit | `console/notebooks/*.test.ts` | `nb:test:unit` | One module of the notebook server |
 | Integration | `console/ui/tests/` | `console:test:int` | The console as a user sees it |
 | E2E | `k6/e2e.js`, `k6/scenarios/` | `cluster k6 e2e` | The deployed k3d cluster |
 
