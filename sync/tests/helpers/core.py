@@ -13,12 +13,15 @@ from psycopg import AsyncCursor
 from psycopg.sql import SQL, Identifier
 
 from sync.constants import DOLLAR_TAG_DIGITS, SQL_DIR
+from sync.models import PartitionedTable
+from sync.sources.registry import sources
 from sync.templates import jinja_environment, render_template
 from sync.types import (
     DatabaseRow,
     DatabaseValue,
     TemplateValue,
 )
+from sync.views import mappings
 from tests.constants import (
     HELM_SQL,
     POSTGRES_URL,
@@ -211,3 +214,29 @@ def dollar_quote(sql: str, opener: str, name: str = "") -> tuple[str, list[str]]
         raise AssertionError(f"No dollar quote opens after {opener!r}")
     tag = found.group(1)
     return tag, sql.split(tag)
+
+
+def render_quoted_template(template: str, table: PartitionedTable) -> str:
+    """Render one template that puts a name of the table in a dollar quote, with the mapping of the sync."""
+    columns = [("id", "BIGINT")]
+    source = sources.configure("bigquery", None)
+    match template:
+        case "postgres/views/create_function":
+            mapping = mappings.table_function_mapping("app", table, columns, "sub")
+        case "postgres/views/create_aggregate_function":
+            mapping = mappings.aggregate_function_mapping("app", table, columns, "sub")
+        case "postgres/create_table_changes_function":
+            mapping = mappings.table_changes_function_mapping(
+                "app", table, columns, "sub"
+            )
+        case "postgres/views/ducklake":
+            mapping = mappings.ducklake_function_mapping("app", table, columns)
+        case "postgres/views/fallbacks/bigquery":
+            mapping = mappings.source_function_mapping("app", table, columns, source)
+        case "postgres/describe_source":
+            mapping = {"source": source.scan(table.name)}
+        case _:
+            raise AssertionError(f"No mapping for {template!r}")
+    if mapping is None:
+        raise AssertionError(f"The table {table.name!r} has no {template!r}")
+    return render_template(template, mapping)
