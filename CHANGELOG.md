@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v2.20.3 - 2026-12-02
+
+### Fixes
+
+- **console**: answer 416 to a range that the notebook file can't satisfy [DEV-925] (#66) (eecfade)
+
+
+- - -
+
 ## helm-v2.20.2 - 2026-12-01
 
 ### Fixes
