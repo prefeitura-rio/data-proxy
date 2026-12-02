@@ -37,6 +37,21 @@ class TestRenderTemplate:
         (tmp_path / "query.sql").write_text("SELECT 1;\n")
         assert render_template("query", {}, root=tmp_path) == "SELECT 1;\n"
 
+    @pytest.mark.parametrize(
+        ("table", "tag"),
+        [
+            pytest.param("people", "qd29ba2ff8fd565b4", id="one-table"),
+            pytest.param("places", "q0f8ea9d1e8cd671f", id="another-table"),
+        ],
+    )
+    def test_gives_the_template_a_dollar_tag_from_the_digest_of_the_values(
+        self, tmp_path: Path, table: str, tag: str
+    ) -> None:
+        """The same values give the same tag, so the signature of a definition stays the same."""
+        (tmp_path / "query.sql").write_text("AS ${{ dollar_tag }}$ {{ table }}")
+        rendered = render_template("query", {"table": Identifier(table)}, root=tmp_path)
+        assert rendered == f'AS ${tag}$ "{table}"'
+
     def test_rejects_missing_template_value(self, tmp_path: Path) -> None:
         """Reject a template value that is missing from the mapping."""
         (tmp_path / "query.sql").write_text("SELECT {{ missing }};")

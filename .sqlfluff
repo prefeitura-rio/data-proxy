@@ -29,6 +29,7 @@ path = "'s3://bucket/partition.parquet'"
 scratch_path = "'s3://bucket/scratch.parquet'"
 temp = _batch
 predicate = true
+dollar_tag = q0123456789abcdef
 
 app_schema = data_proxy
 dl_function = people_dl_fn

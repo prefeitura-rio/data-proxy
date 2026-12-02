@@ -13,7 +13,8 @@
     "rls_mappings": "Unit mappings used to build the access-policy predicate.",
     "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
     "data_path": "S3 data path for the DuckLake attachment.",
-    "user_role": "Role allowed to execute the function."
+    "user_role": "Role allowed to execute the function.",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
@@ -33,7 +34,7 @@ RETURNS TABLE(
 {% for column in columns %}
   {{ column.name }} {{ column.return_type }}{% if not loop.last %},{% endif %}
 {% endfor %}
-) AS $$
+) AS ${{ dollar_tag }}$
 DECLARE
   v_subject text;
   v_where text;
@@ -81,7 +82,7 @@ BEGIN
     || 'FROM {{ duckdb_view }}'
   ) r;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER
+${{ dollar_tag }}$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 GRANT EXECUTE ON FUNCTION {{ schema }}.{{ function }}(bigint, bigint) TO {{ user_role }};

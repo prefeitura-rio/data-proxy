@@ -169,6 +169,11 @@ export def "test function-problems-names-the-functions-over-60-lines" []: nothin
             expected: [(long-message 1 70)]
         }
         {
+            name: 'a function with the dollar tag of a sync template'
+            text: (function-text 70 --tag '${{ dollar_tag }}$')
+            expected: [(long-message 1 70)]
+        }
+        {
             name: 'a function in single quotes'
             text: "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';"
             expected: []

@@ -9,7 +9,8 @@
     "duckdb_view": "DuckDB intermediate view name.",
     "source": "FROM clause body, e.g. \"dl_<schema>\".table.",
     "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
-    "data_path": "S3 data path for the DuckLake attachment."
+    "data_path": "S3 data path for the DuckLake attachment.",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
@@ -17,7 +18,7 @@
 CREATE OR REPLACE FUNCTION {{ schema }}.{{ function }}(
   p_where text, p_arg text, p_validate_snapshot boolean, p_columns text[], p_tail text
 )
-RETURNS void AS $$
+RETURNS void AS ${{ dollar_tag }}$
 DECLARE
   v_snapshot bigint;
 BEGIN
@@ -40,7 +41,7 @@ BEGIN
     coalesce(p_tail, '')
   );
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER
+${{ dollar_tag }}$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 REVOKE ALL ON FUNCTION {{ schema }}.{{ function }}(

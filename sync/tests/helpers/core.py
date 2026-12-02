@@ -12,7 +12,7 @@ import pytest
 from psycopg import AsyncCursor
 from psycopg.sql import SQL, Identifier
 
-from sync.constants import SQL_DIR
+from sync.constants import DOLLAR_TAG_DIGITS, SQL_DIR
 from sync.templates import jinja_environment, render_template
 from sync.types import (
     DatabaseRow,
@@ -198,3 +198,16 @@ def render_macro(expression: str, **values: object) -> str:
 def exactly(message: str) -> str:
     """Return a `match` pattern that accepts only this whole message."""
     return f"^{re.escape(message)}$"
+
+
+def dollar_quote(sql: str, opener: str, name: str = "") -> tuple[str, list[str]]:
+    """Return the tag of the dollar quote that opens after `opener`, and the SQL split at each copy of the tag.
+
+    PostgreSQL ends the quote at the first copy, so a quote that a value doesn't end gives three parts.
+    """
+    pattern = f"{re.escape(opener)}(\\${name}q[0-9a-f]{{{DOLLAR_TAG_DIGITS}}}\\$)"
+    found = re.search(pattern, sql)
+    if found is None:
+        raise AssertionError(f"No dollar quote opens after {opener!r}")
+    tag = found.group(1)
+    return tag, sql.split(tag)

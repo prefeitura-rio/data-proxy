@@ -45,4 +45,6 @@ PUBLISH_QUEUE: Final = "publish"
 CACHE_GENERATION_PREFIX: Final = "cache:generation:"
 
 MAX_IDENTIFIER_BYTES: Final = 63
+# The hex digits of the digest in the tag of a dollar quote, enough that no value can hold it.
+DOLLAR_TAG_DIGITS: Final = 16
 AGGREGATE_FUNCTION_SUFFIX: Final = "_aggregate"

@@ -244,6 +244,7 @@ export def input-problems [file: string, text: string]: nothing -> list<string> 
 
 # Return the index of the line where the function that starts at the line `start` ends. A body in dollar quotes ends
 # with the line that closes the quote, and any other function ends with its first line that ends in a semicolon.
+# A sync template writes the tag of its quotes as `${{ dollar_tag }}$`.
 def function-end [lines: list<string>, start: int]: nothing -> int {
     mut index = $start
     mut tag = ''
@@ -253,7 +254,7 @@ def function-end [lines: list<string>, start: int]: nothing -> int {
         let line = $lines | skip $index | first
 
         if $tag == '' {
-            let opened = $line | parse --regex '(?<tag>\$[A-Za-z_]*\$)'
+            let opened = $line | parse --regex '(?<tag>\$[A-Za-z_]*(?:\{\{ dollar_tag \}\})?\$)'
 
             if ($opened | is-not-empty) {
                 $tag = ($opened | first | get tag)

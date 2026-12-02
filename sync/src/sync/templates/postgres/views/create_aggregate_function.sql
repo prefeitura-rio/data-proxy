@@ -15,7 +15,8 @@
     "source_table": "SQL literal name of the source table, as stored in state.",
     "fallbacks": "Ordered list of {name} records for configured fallback sources.",
     "user_role": "Role that reads the table view and so must run this function.",
-    "max_rows": "The most rows that the function gives for one request. When the function cuts the answer, it asks for the status 206 and a Content-Range, as PostgREST does."
+    "max_rows": "The most rows that the function gives for one request. When the function cuts the answer, it asks for the status 206 and a Content-Range, as PostgREST does.",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
@@ -34,7 +35,7 @@ The function checks RLS, plans the sources, and runs the GROUP BY on the DuckLak
   + columns | selectattr('pg_type', 'equalto', 'date') | list
 %}
 CREATE OR REPLACE FUNCTION {{ schema }}.{{ function }}()
-RETURNS json AS $$
+RETURNS json AS ${{ dollar_tag }}$
 DECLARE
   v_subject text;
   v_where text;
@@ -128,7 +129,7 @@ BEGIN
     {{ max_rows }}
   )::json;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER
+${{ dollar_tag }}$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 REVOKE ALL ON FUNCTION {{ schema }}.{{ function }}() FROM public;

@@ -17,10 +17,11 @@ from sync.models import (
     UnitMapping,
 )
 from sync.settings import settings
+from sync.sources.registry import sources
 from sync.templates import render_template
 from sync.types import TemplateValue
 from sync.views import stages
-from tests.helpers.core import exactly
+from tests.helpers.core import dollar_quote, exactly
 
 
 class TestSourceMappings:
@@ -583,3 +584,154 @@ class TestReconciliationChange:
         await context.reconcile()
 
         assert context.postgrest_reload_required is True
+
+
+DOLLAR_COLUMNS: Final = [("id", "BIGINT")]
+BODY_END: Final = " LANGUAGE plpgsql STABLE SECURITY DEFINER"
+type QuotedMapping = Callable[[PartitionedTable], dict[str, TemplateValue] | None]
+
+
+def bigquery_scan(table: PartitionedTable) -> dict[str, TemplateValue]:
+    """Map the description of the source table, as the reconcile does."""
+    return {"source": sources.configure("bigquery", None).scan(table.name)}
+
+
+def bigquery_fallback(table: PartitionedTable) -> dict[str, TemplateValue]:
+    """Map the BigQuery fallback helper of the table."""
+    source = sources.configure("bigquery", None)
+    return utils.source_function_mapping("app", table, DOLLAR_COLUMNS, source)
+
+
+QUOTED_TEMPLATES: Final = [
+    pytest.param(
+        "postgres/views/create_function",
+        lambda table: utils.table_function_mapping("app", table, DOLLAR_COLUMNS, "sub"),
+        "AS ",
+        "",
+        BODY_END,
+        id="table-function",
+    ),
+    pytest.param(
+        "postgres/views/create_function",
+        lambda table: utils.table_function_mapping("app", table, DOLLAR_COLUMNS, "sub"),
+        "EXECUTE ",
+        "ducklake_",
+        ";",
+        id="ducklake-query-of-the-table-function",
+    ),
+    pytest.param(
+        "postgres/views/create_function",
+        lambda table: utils.table_function_mapping("app", table, DOLLAR_COLUMNS, "sub"),
+        "EXECUTE ",
+        "fallback_",
+        ";",
+        id="fallback-query-of-the-table-function",
+    ),
+    pytest.param(
+        "postgres/views/create_aggregate_function",
+        lambda table: utils.aggregate_function_mapping(
+            "app", table, DOLLAR_COLUMNS, "sub"
+        ),
+        "AS ",
+        "",
+        BODY_END,
+        id="aggregate-function",
+    ),
+    pytest.param(
+        "postgres/create_table_changes_function",
+        lambda table: utils.table_changes_function_mapping(
+            "app", table, DOLLAR_COLUMNS, "sub"
+        ),
+        "AS ",
+        "",
+        BODY_END,
+        id="change-feed-function",
+    ),
+    pytest.param(
+        "postgres/views/ducklake",
+        lambda table: utils.ducklake_function_mapping("app", table, DOLLAR_COLUMNS),
+        "AS ",
+        "",
+        BODY_END,
+        id="ducklake-helper",
+    ),
+    pytest.param(
+        "postgres/views/fallbacks/bigquery",
+        bigquery_fallback,
+        "AS ",
+        "",
+        BODY_END,
+        id="bigquery-fallback-helper",
+    ),
+    pytest.param(
+        "postgres/describe_source",
+        bigquery_scan,
+        "duckdb.query(\n    ",
+        "",
+        "",
+        id="source-description",
+    ),
+]
+
+
+class TestDollarQuotes:
+    """A name of the config never ends a dollar quote of a template, because the tag comes from the values."""
+
+    @pytest.mark.parametrize(
+        ("template", "mapping", "opener", "name", "after"), QUOTED_TEMPLATES
+    )
+    @pytest.mark.parametrize(
+        "table_name",
+        [
+            pytest.param("p.d.a$$", id="two-dollar-signs"),
+            pytest.param("p.d.a$q0123456789abcdef$", id="a-name-shaped-as-a-tag"),
+            pytest.param("p.d.a$ducklake_query$", id="the-old-tag-of-a-query"),
+        ],
+    )
+    def test_keeps_a_name_with_dollar_signs_inside_the_quote(
+        self,
+        template: str,
+        mapping: QuotedMapping,
+        opener: str,
+        name: str,
+        after: str,
+        table_name: str,
+    ) -> None:
+        """The quote ends only where the template ends it, and the name stays inside."""
+        table = PartitionedTable(
+            name=table_name, resolved_source="bigquery", fallback=True
+        )
+        values = mapping(table)
+        assert values is not None
+
+        _, parts = dollar_quote(render_template(template, values), opener, name)
+
+        assert len(parts) == 3
+        assert table.table_name in parts[1]
+        assert parts[2].splitlines()[0] == after
+
+    def test_keeps_a_name_that_holds_the_tag_of_another_name_inside_the_quote(
+        self,
+    ) -> None:
+        """A name that copies the tag of the function of another table gets a function with another tag."""
+        plain = PartitionedTable(name="p.d.a", resolved_source="bigquery")
+        tag, _ = dollar_quote(
+            render_template(
+                "postgres/views/create_function",
+                utils.table_function_mapping("app", plain, DOLLAR_COLUMNS, "sub"),
+            ),
+            "AS ",
+        )
+        hostile = PartitionedTable(name=f"p.d.a{tag}", resolved_source="bigquery")
+
+        other, parts = dollar_quote(
+            render_template(
+                "postgres/views/create_function",
+                utils.table_function_mapping("app", hostile, DOLLAR_COLUMNS, "sub"),
+            ),
+            "AS ",
+        )
+
+        assert other != tag
+        assert len(parts) == 3
+        assert parts[2].splitlines()[0] == BODY_END
