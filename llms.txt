@@ -1833,6 +1833,8 @@ Use the same names in Python mappings and template variables. Keep identifier, l
 
 Keep SQLFluff context values close to the template family that uses them. Each value must be a valid example for that family.
 
+Write a dollar quote of a sync template with the tag `dollar_tag`, as `${{ dollar_tag }}$` or `$ducklake_{{ dollar_tag }}$`. Never write `$$` or a fixed tag. A name of the config can hold `$$` or any fixed tag, and that copy would end the quote. `render_template` makes the tag from the digest of the values, so no value holds it.
+
 ### Macros and helpers
 
 Use `macros.*` for Jinja and minijinja macro files. Keep Helm helpers in the `_*.tpl` files. Don't generate metadata at runtime. Don't document ordinary functions with macro metadata. Render a list with `sql_array` for SQL literals and with `name_array` for plain names.
