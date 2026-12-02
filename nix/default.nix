@@ -37,7 +37,6 @@
 
       packages = with pkgs; [
         nushell
-        podman
         sqlite
       ];
     };
