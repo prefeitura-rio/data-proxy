@@ -2876,6 +2876,7 @@ Each component has two test tasks. `<component>:test:unit` needs no service. `<c
 | `sync` | `pytest tests/unit -m "not postgres"` | `pytest tests/integration` and `pytest tests/unit -m postgres`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
 | `console` | Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
+| `nb` | The web server of the notebooks, with `node --test` | None |
 | `chart`, `nu` | The Helm chart tests and the Nushell tests | None |
 
 ### Run the suites

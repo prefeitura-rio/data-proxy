@@ -4,6 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"test": "node --test serve.test.ts",
 		"check": "tsc",
 		"lint": "eslint . && prettier --ignore-path ../../.prettierignore --check .",
 		"format": "prettier --ignore-path ../../.prettierignore --write ."

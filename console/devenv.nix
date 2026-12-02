@@ -36,6 +36,16 @@ in
                 "feature"
               ];
 
+              notebookTestInputs = [
+                "console/notebooks/*.ts"
+                "console/notebooks/package.json"
+                "console/notebooks/pnpm-lock.yaml"
+              ]
+              ++ utils.mkGlobs "console/notebooks/src" [
+                "css"
+                "ts"
+              ];
+
               installTask =
                 dir:
                 utils.nuTask {
@@ -114,6 +124,9 @@ in
                 "console:test:unit" =
                   pnpmTask "Run the unit tests of the console app." "console/ui" "console:install:ui" "pnpm test"
                     consoleInputs;
+                "nb:test:unit" =
+                  pnpmTask "Run the unit tests of the notebook server." "console/notebooks" "nb:install:deps" "pnpm test"
+                    notebookTestInputs;
               };
 
             }
