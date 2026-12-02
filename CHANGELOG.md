@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v2.20.5 - 2026-12-02
+
+### Fixes
+
+- **sync**: refuse a nulls placement other than first or last in the DuckLake order [DEV-934] (#68) (b162407)
+
+
+- - -
+
 ## helm-v2.20.4 - 2026-12-02
 
 ### Fixes
