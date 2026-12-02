@@ -66,7 +66,7 @@ function spanOf(header: string | undefined, size: number): Span | null | undefin
 
 /**
  * Serve one file of a folder, with Range requests, because DuckDB-WASM reads Parquet files by range. A range that the
- * file can't satisfy gets 416, and a path that doesn't decode gets 400, so no request can stop the server.
+ * file can't satisfy gets 416, and an address that doesn't parse or decode gets 400, because a throw stops the server.
  */
 export function serveFile(
 	root: string,
@@ -74,8 +74,8 @@ export function serveFile(
 	response: ServerResponse,
 	headers: Record<string, string> = {}
 ): void {
-	const url = new URL(request.url ?? '/', 'http://localhost');
-	const name = decodedOrNull(url.pathname);
+	const url = URL.parse(request.url ?? '/', 'http://localhost');
+	const name = url === null ? null : decodedOrNull(url.pathname);
 
 	if (name === null) {
 		response.writeHead(400, headers).end();

@@ -115,7 +115,7 @@ Applies to: every test, in `sync/`, `proxy/`, `console/`, `helm/` and `k6/`.
 | Integration | `sync/tests/integration/` | `sync:test:int` | Flows that cross the database, the cache or the storage |
 | Integration | `proxy/tests/integration/` | `proxy:test:int` | The request path: routing, retry, cache, filter pushdown |
 | Unit | `console/ui/src/**/*.test.ts` | `console:test:unit` | One module of `lib/` and `lib/server/` |
-| Unit | `console/notebooks/*.test.ts` | `nb:test:unit` | One module of the notebook server |
+| Unit | `console/notebooks/serve.test.ts` | `nb:test:unit` | The answers of the web server of the notebooks |
 | Integration | `console/ui/tests/` | `console:test:int` | The console as a user sees it |
 | E2E | `k6/e2e.js`, `k6/scenarios/` | `cluster k6 e2e` | The deployed k3d cluster |
 
@@ -676,7 +676,7 @@ The console is a SvelteKit app in `console/ui/`. The sources of the rules are th
 - **TS-19** Wait for "Saved." with `saved()`, or wait for the row that the action creates. A toast that an earlier step left on screen matches a later wait for the same text. [must, review]
 - **TS-20** Wait for a condition, never for a time. Use a web-first assertion (`expect(...).toBeVisible()`), `expect.poll` or the `hydrated` helper. [must, review]
 - **TS-21** Wait a fixed time only to check that something doesn't happen. [must, review]
-- **TS-22** Write no test for the notebooks (`console/notebooks/`): no unit test, no browser test and no scenario that opens the notebook. [must, review]
+- **TS-22** Write no test for the notebooks (`console/notebooks/`): no unit test, no browser test and no scenario that opens the notebook. Only the web server has tests, in `serve.test.ts`. [must, review]
 - **TS-23** Hand state from one step to the next through the typed `world` fixture in `console/ui/tests/fixtures.ts`. Don't attach it to `page`. [must, review]
 
 ## Svelte

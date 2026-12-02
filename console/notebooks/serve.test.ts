@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { serveFile } from './serve.ts';
+import { servePage } from './src/page.ts';
 
 type Case = {
 	id: string;
@@ -63,19 +63,19 @@ const CASES: Case[] = [
 	},
 	{ id: 'a missing file', path: '/missing.txt', status: 404, body: '' },
 	{ id: 'a folder', path: '/folder', status: 404, body: '' },
-	{ id: 'a path that does not decode', path: '/%E0%A4%A', status: 400, body: '' }
+	{ id: 'a path that does not decode', path: '/%E0%A4%A', status: 400, body: '' },
+	{ id: 'an address that does not parse', path: '//', status: 400, body: '' }
 ];
 
-void describe('serveFile', () => {
+void describe('servePage', () => {
 	const root = mkdtempSync(join(tmpdir(), 'notebooks-'));
-	// A throw of serveFile stops the server process. Here it closes the connection, so the case fails at once.
+	// server.ts calls servePage, and a throw stops its process. Here the throw closes the connection, so the case fails
+	// at once.
 	const server: Server = createServer((request, response) => {
-		try {
-			serveFile(root, request, response);
-		} catch (error) {
+		servePage(root, request, response).catch((error: unknown) => {
 			console.error(error);
 			response.destroy();
-		}
+		});
 	});
 	let origin = '';
 
