@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v2.20.6 - 2026-12-02
+
+### Fixes
+
+- **sync**: quote the claim and the unit type of the generated functions [DEV-933] (#69) (a9551c8)
+
+
+- - -
+
 ## helm-v2.20.5 - 2026-12-02
 
 ### Fixes
