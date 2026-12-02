@@ -39,23 +39,40 @@ function decodedOrNull(text: string): string | null {
 
 type Span = { start: number; end: number };
 
+/** One range of the `bytes` unit: `first-last`, `first-` or `-length`. */
+const RANGE = /^(?:(\d+)-(\d*)|-(\d+))$/;
+
 /**
  * Read the bytes that a Range header asks for in a file of `size` bytes. The result is undefined when the server ignores
- * the header: no header, another unit or several ranges. It's null when the file can't satisfy the range, such as a start
- * after the end or past the file. `bytes=-N` asks for the last N bytes.
+ * the header: no header, another unit or several valid ranges. It's null when the header is malformed, such as
+ * `bytes=-1-10`, or when the file can't satisfy the range, such as a start after the end or past the file. `bytes=-N`
+ * asks for the last N bytes.
  */
 function spanOf(header: string | undefined, size: number): Span | null | undefined {
-	const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
-
-	if (match === null) {
+	if (!header?.startsWith('bytes=')) {
 		return undefined;
 	}
 
-	const [, first = '', last = ''] = match;
+	const [match, ...others] = header
+		.slice('bytes='.length)
+		.split(',')
+		.map((range) => range.trim())
+		.filter((range) => range !== '')
+		.map((range) => RANGE.exec(range));
 
-	if (first === '') {
-		const length = Number(last);
-		return last === '' || length === 0 || size === 0 ? null : { start: Math.max(size - length, 0), end: size - 1 };
+	if (match === undefined || match === null || others.includes(null)) {
+		return null;
+	}
+
+	if (others.length > 0) {
+		return undefined;
+	}
+
+	const [, first, last = '', suffix] = match;
+
+	if (first === undefined) {
+		const length = Number(suffix);
+		return length === 0 || size === 0 ? null : { start: Math.max(size - length, 0), end: size - 1 };
 	}
 
 	const start = Number(first);

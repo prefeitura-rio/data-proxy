@@ -42,6 +42,17 @@ const CASES: Case[] = [
 	},
 	{ id: 'an empty suffix', range: 'bytes=-0', status: 416, body: '', contentRange: 'bytes */10' },
 	{ id: 'no position', range: 'bytes=-', status: 416, body: '', contentRange: 'bytes */10' },
+	{ id: 'an empty list of ranges', range: 'bytes=', status: 416, body: '', contentRange: 'bytes */10' },
+	{ id: 'a negative start', range: 'bytes=-1-10', status: 416, body: '', contentRange: 'bytes */10' },
+	{ id: 'three positions', range: 'bytes=1-2-3', status: 416, body: '', contentRange: 'bytes */10' },
+	{ id: 'a position that is not a number', range: 'bytes=a-5', status: 416, body: '', contentRange: 'bytes */10' },
+	{
+		id: 'several ranges with a malformed one',
+		range: 'bytes=0-1,x',
+		status: 416,
+		body: '',
+		contentRange: 'bytes */10'
+	},
 	{
 		id: 'an invalid range by HEAD',
 		method: 'HEAD',
