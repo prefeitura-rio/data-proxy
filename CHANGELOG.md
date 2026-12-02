@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v2.20.4 - 2026-12-02
+
+### Fixes
+
+- **console**: answer 416 to a malformed byte range of a notebook file [DEV-930] (#67) (31212ba)
+
+
+- - -
+
 ## helm-v2.20.3 - 2026-12-02
 
 ### Fixes
