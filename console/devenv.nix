@@ -40,6 +40,10 @@ in
                 "console/notebooks/*.ts"
                 "console/notebooks/package.json"
                 "console/notebooks/pnpm-lock.yaml"
+              ]
+              ++ utils.mkGlobs "console/notebooks/src" [
+                "css"
+                "ts"
               ];
 
               installTask =
