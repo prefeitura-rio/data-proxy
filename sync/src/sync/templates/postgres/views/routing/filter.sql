@@ -221,6 +221,15 @@ BEGIN
   END IF;
 
   IF p_filter ? 'order' THEN
+    -- The text of the order comes from constants only, never from the request.
+    IF EXISTS (
+      SELECT FROM jsonb_array_elements(p_filter -> 'order') AS item(entry)
+      WHERE (item.entry ->> 'nulls') NOT IN ('first', 'last')
+    ) THEN
+      RAISE EXCEPTION 'filter order nulls must be first or last'
+        USING ERRCODE = 'PT400';
+    END IF;
+
     IF EXISTS (
       SELECT FROM jsonb_array_elements(p_filter -> 'order') AS item(entry)
       WHERE NOT (item.entry ->> 'column') = ANY(p_sortable)
@@ -231,11 +240,14 @@ BEGIN
     SELECT 'ORDER BY ' || string_agg(
       {{ schema }}.quote_column(item.entry ->> 'column') || ' '
       || CASE WHEN (item.entry ->> 'descending')::boolean THEN 'DESC' ELSE 'ASC' END
-      || ' NULLS '
-      || upper(coalesce(
-        item.entry ->> 'nulls',
-        CASE WHEN (item.entry ->> 'descending')::boolean THEN 'first' ELSE 'last' END
-      )),
+      || CASE item.entry ->> 'nulls'
+        WHEN 'first' THEN ' NULLS FIRST'
+        WHEN 'last' THEN ' NULLS LAST'
+        ELSE CASE WHEN (item.entry ->> 'descending')::boolean
+          THEN ' NULLS FIRST'
+          ELSE ' NULLS LAST'
+        END
+      END,
       ', ' ORDER BY item.position
     ) || ' '
     INTO v_order
