@@ -4,7 +4,7 @@ from typing import Final
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from psycopg.sql import Identifier
+from psycopg.sql import Identifier, Literal
 
 import sync.views.mappings as utils
 import sync.views.reconcile as views_module
@@ -151,9 +151,11 @@ class TestSourceMappings:
         ] == fallback_names
         rls_value = mapping["rls_mappings"]
         assert isinstance(rls_value, list)
-        assert [m["column"] for m in rls_value if isinstance(m, dict)] == rls_columns
+        assert [m["column"] for m in rls_value if isinstance(m, dict)] == [
+            Literal(column) for column in rls_columns
+        ]
         assert "has_rls" not in mapping
-        assert mapping["claim_setting"] == "app.claim_sub"
+        assert mapping["claim_setting"] == Literal("app.claim_sub")
 
     def test_keeps_the_same_signature_for_equal_serving_definitions(self) -> None:
         """Do not recreate a view when generated serving SQL is unchanged."""
@@ -434,6 +436,60 @@ class TestAggregateFunction:
             if isinstance(aggregate, Identifier)
             else aggregate
         ) == expected
+
+
+QUOTED_NAME: Final = "sub', true); PERFORM pg_sleep(60); --"
+
+
+class TestQuotedConfigValues:
+    """The claim and the unit type reach the SQL as literals, so a quote in them stays inside the string."""
+
+    @pytest.mark.parametrize(
+        ("template", "mapping_function"),
+        [
+            pytest.param(
+                "postgres/views/create_function",
+                utils.table_function_mapping,
+                id="table-function",
+            ),
+            pytest.param(
+                "postgres/views/create_aggregate_function",
+                utils.aggregate_function_mapping,
+                id="aggregate",
+            ),
+            pytest.param(
+                "postgres/create_table_changes_function",
+                utils.table_changes_function_mapping,
+                id="change-feed",
+            ),
+        ],
+    )
+    def test_quotes_the_claim_and_the_unit_type(
+        self,
+        template: str,
+        mapping_function: Callable[..., dict[str, TemplateValue] | None],
+    ) -> None:
+        """The config refuses both values, so this builds the condition past the model, as an old row of the database would."""
+        condition = UnitMapping.model_construct(column="unit_id", unit_type=QUOTED_NAME)
+        table = FullTable(
+            name="p.d.people",
+            resolved_source="bigquery",
+            rls=[RlsRule(conditions=[condition])],
+        )
+        mapping = mapping_function(
+            "app", table, [("unit_id", "VARCHAR"), ("qty", "BIGINT")], QUOTED_NAME
+        )
+        assert mapping is not None
+
+        sql = render_template(template, mapping)
+
+        claim = Literal(f"app.claim_{QUOTED_NAME}").as_string(None)
+        unit_type = Literal(QUOTED_NAME).as_string(None)
+
+        assert f"current_setting({claim}, true)" in sql
+        assert f"('unit_id', {unit_type}, 'VARCHAR', NULL::integer)" in sql
+        assert "current_setting('app.claim_sub', true); PERFORM" not in sql
+        assert f"'{QUOTED_NAME}'" not in sql
 
 
 class TestCreateTableViews:

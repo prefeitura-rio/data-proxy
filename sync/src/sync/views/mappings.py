@@ -60,6 +60,7 @@ def rls_mapping_entries(
     """Return the rls mappings with the DuckDB type of each column, which the macro uses to choose the predicate.
 
     A list column matches a grant when one of its values equals the unit id, so only a list of text can work.
+    The column, the unit type and the type are SQL literals, so no value of the config can end the string.
     """
     types = dict(columns)
     entries: list[dict[str, TemplateValue]] = []
@@ -79,9 +80,9 @@ def rls_mapping_entries(
 
         entries.append(
             {
-                "column": mapping.column,
-                "unit_type": mapping.unit_type,
-                "duckdb_type": duckdb_type.upper(),
+                "column": Literal(mapping.column),
+                "unit_type": Literal(mapping.unit_type),
+                "duckdb_type": Literal(duckdb_type.upper()),
                 "group": group,
             }
         )
@@ -371,7 +372,7 @@ def table_function_mapping(
         "dl_function": Identifier(f"{table_name}_dl_fn"),
         "dl_view": f"dl_{schema}_{table_name}",
         "columns": function_columns(columns, raw_json=True),
-        "claim_setting": f"app.claim_{claim_name}",
+        "claim_setting": Literal(f"app.claim_{claim_name}"),
         "rls_mappings": rls_mapping_entries(rls, columns),
         "source_table": Literal(table.name),
         "fallbacks": fallback,
@@ -411,7 +412,7 @@ def table_changes_function_mapping(
         "table_name": table.table_name,
         "duckdb_view": f"dl_changes_{schema}_{table.table_name}",
         "columns": function_columns(columns, raw_json=True),
-        "claim_setting": f"app.claim_{claim_name}",
+        "claim_setting": Literal(f"app.claim_{claim_name}"),
         "rls_mappings": rls_mapping_entries(rls, columns),
         "metadata_schema": schema,
         "data_path": f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{schema}",

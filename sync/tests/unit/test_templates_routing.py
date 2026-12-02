@@ -7,7 +7,7 @@ from typing import Final
 import duckdb
 import psycopg
 import pytest
-from psycopg.sql import SQL, Identifier
+from psycopg.sql import SQL, Identifier, Literal
 
 from sync.conditions import selection_condition
 from sync.models import (
@@ -31,6 +31,7 @@ from sync.state import (
     emit_error,
     write_table_states,
 )
+from sync.types import TemplateValue
 from tests.constants import (
     ROUTED_TABLE,
 )
@@ -736,11 +737,11 @@ class TestTableFunction:
         expected: list[int],
     ) -> None:
         """A group needs a grant for every rule in it, and groups are alternatives. A group with a missing grant never widens the filter."""
-        mappings: list[dict[str, str]] = [
+        mappings: list[dict[str, TemplateValue]] = [
             {
-                "column": column,
-                "unit_type": unit_type,
-                "duckdb_type": "VARCHAR",
+                "column": Literal(column),
+                "unit_type": Literal(unit_type),
+                "duckdb_type": Literal("VARCHAR"),
                 "group": "" if group is None else str(group),
             }
             for column, unit_type, group in rules

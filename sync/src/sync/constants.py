@@ -15,6 +15,10 @@ BIGQUERY_TABLE_REFERENCE_PATTERN = (
     r"\.(?P<table>[A-Za-z0-9_$-]+)$"
 )
 
+# A claim name or a unit type is a plain word. Migration 00019 checks the same pattern, and
+# `data_proxy.pre_request()` keeps only a claim whose name matches it.
+SIMPLE_NAME_PATTERN: Final = r"^[A-Za-z_][A-Za-z0-9_]*$"
+
 TIME_GRANULARITY_SPECS = MappingProxyType(
     {
         "HOUR": ("YYYYMMDDhh", "", "hours", "YYYY-MM-DD hh:mm:ss"),

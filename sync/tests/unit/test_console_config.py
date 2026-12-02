@@ -776,6 +776,79 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
         assert state == CHECK_VIOLATION
 
 
+HOSTILE_CLAIM = (
+    "sub', true); END; $$ LANGUAGE plpgsql; "
+    "CREATE TABLE IF NOT EXISTS public.poc01_marker AS SELECT current_user AS who; "
+    "SET LOCAL check_function_bodies = off; "
+    "CREATE OR REPLACE FUNCTION pg_temp.poc01_swallow() RETURNS SETOF record AS $$ "
+    "BEGIN PERFORM current_setting('x"
+)
+
+
+@pytest.mark.postgres
+class TestSimpleNames:
+    """The database keeps a claim and a unit type that are plain words, because the sync writes both into SQL."""
+
+    async def test_refuses_the_claim_of_the_report(self, console_api: Postgres) -> None:
+        """The report wrote this claim with a PATCH of console.schemas, and the next sync ran its SQL as a superuser."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "UPDATE console.schemas SET claim = %s WHERE name = 'sales'",
+            HOSTILE_CLAIM,
+        )
+
+        assert state == CHECK_VIOLATION
+        assert (
+            await scalar(console_api, "SELECT to_regclass('public.poc01_marker')")
+            is None
+        )
+
+    async def test_refuses_a_unit_type_with_a_quote(
+        self, console_api: Postgres
+    ) -> None:
+        """The unit type went into the same function, so it takes the same check."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        state = await refusal(
+            console_api,
+            "SELECT console.replace_rls(%s, %s)",
+            "p.d.orders",
+            Jsonb([{"column": "cpf", "unit_type": "cpf'); SELECT pg_sleep(60); --"}]),
+        )
+
+        assert state == CHECK_VIOLATION
+
+    async def test_keeps_a_plain_claim_and_a_plain_unit_type(
+        self, console_api: Postgres
+    ) -> None:
+        """A claim that data_proxy.pre_request() turns into a setting still saves."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        await console_api.connection.execute(
+            b"UPDATE console.schemas SET claim = 'preferred_username' WHERE name = 'sales'"
+        )
+        await console_api.connection.execute(
+            b"SELECT console.replace_rls(%s, %s)",
+            ("p.d.orders", Jsonb([{"column": "cpf", "unit_type": "tax_id"}])),
+        )
+
+        assert (
+            await scalar(
+                console_api, "SELECT claim FROM console.schemas WHERE name = 'sales'"
+            )
+            == "preferred_username"
+        )
+        assert await scalar(
+            console_api,
+            "SELECT groups FROM console.rules() WHERE table_name = 'p.d.orders'",
+        ) == [{"conditions": [{"column": "cpf", "unit_type": "tax_id"}]}]
+
+
 @pytest.mark.postgres
 class TestProjectDocument:
     """The document has a projects form, and the old schemas form belongs to the project default."""

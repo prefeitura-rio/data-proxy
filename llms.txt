@@ -2150,6 +2150,8 @@ A rule needs a grant for each of its conditions. A reader who lacks one grant ge
 
 The short form `{"column": "area", "unit_type": "area"}` means a rule of one condition. The database stores and returns the full form. Nobody writes a number for a group, and no API shows one.
 
+A `unit_type` and the `claim` of a schema are plain words: letters, digits and underscores, with no digit first. The database refuses any other value, because the sync writes both into the SQL of the table functions.
+
 #### A table with no rules
 
 The default is to deny. A table with no `rls` rules has no unit column to match, so it returns no row to a token that lists the schema. Only two cases read it: a token with `*` or `<schema>:*`, and a subject with the grant `*` and `*`. To give a user the rows, grant `*` and `*`, or add `rls` rules to the table and grant its units.
