@@ -20,13 +20,10 @@ let
       ''}";
 in
 {
-  tasks."kc:build:image" = utils.nuTask {
+  tasks."kc:build:image" = {
     description = "Build the Keycloak test image, with the server build done once. The tag is the hash of the Containerfile, so an existing image is current.";
-    exec = ''
-      if (podman image exists ${image} | complete).exit_code != 0 {
-          podman build --file ${containerfile} --tag ${image} ${pkgs.emptyDirectory}
-      }
-    '';
+    status = "podman image exists ${image}";
+    exec = "podman build --file ${containerfile} --tag ${image} ${pkgs.emptyDirectory}";
     before = [ (utils.processTask "kc") ];
   };
 

@@ -11,6 +11,8 @@ let
   port = toString (data.port "s3" "main");
 in
 {
+  packages = [ pkgs.seaweedfs ];
+
   env = {
     TEST_S3_ENDPOINT = "127.0.0.1:${port}";
     TEST_S3_ACCESS_KEY = storage.admin.accessKey;
@@ -38,15 +40,17 @@ in
     };
   };
 
-  tasks."s3:clean:data" = utils.nuTask {
+  tasks."s3:clean:data" = {
     description = "Empty the data folder of the object store.";
-    exec = "rm --recursive --force ${dataDir}; mkdir ${dataDir}";
+    exec = ''
+      rm --recursive --force -- ${lib.escapeShellArg dataDir}
+      mkdir --parents -- ${lib.escapeShellArg dataDir}
+    '';
     before = [ (utils.processTask "s3") ];
   };
 
   processes.s3 =
     utils.mkProcess {
-      packages = with pkgs; [ seaweedfs ];
       command = [
         "weed"
         "server"

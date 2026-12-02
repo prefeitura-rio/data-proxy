@@ -14,19 +14,22 @@ let
   port = toString (data.port "pg" "main");
 in
 {
+  packages = with pkgs; [
+    goose
+    minijinja
+    postgresql_18.out
+  ];
+
   env = {
     TEST_POSTGRES_PORT = port;
     TEST_POSTGRES_CONTAINER = container;
   };
 
-  tasks."pg:build:image" = utils.nuTask {
+  tasks."pg:build:image" = {
     description = "Build the content-tagged PostgreSQL test image when it is absent.";
     before = [ (utils.processTask "pg") ];
-    exec = ''
-      if (podman image exists ${image} | complete).exit_code != 0 {
-          podman build --file ${containerfile} --tag ${image} ${pkgs.emptyDirectory}
-      }
-    '';
+    status = "podman image exists ${image}";
+    exec = "podman build --file ${containerfile} --tag ${image} ${pkgs.emptyDirectory}";
   };
 
   processes.pg =

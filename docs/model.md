@@ -4,7 +4,7 @@ This page shows the tables that Data Proxy owns. Each diagram has every column o
 
 A line is a foreign key or an additional relationship from the `application` section of `docs/.tbls.yaml`. The diagrams show no views and no functions. See [Database Schema](database.md) for those.
 
-`docs:build:model` writes two database diagrams to `docs/diagrams/`. This page includes those files through mdBook, without a second copy of their source. The generator leaves this page unchanged. Run it after a migration. See [Development](dev/index.md).
+`devenv --profile console tasks run docs:diagrams` writes two database diagrams to `docs/diagrams/` from the running local console databases. This page includes those files through mdBook, without a second copy of their source. The generator leaves this page unchanged. Run it after a migration. See [Development](dev/index.md).
 
 ## Application database
 

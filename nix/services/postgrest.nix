@@ -1,4 +1,5 @@
 {
+  lib,
   pkgs,
   data,
   utils,
@@ -9,28 +10,25 @@ let
   jwks = utils.stateFile "jwks.json";
 in
 {
-  tasks."pgrest:fetch:jwks" =
-    utils.mkTask {
-      packages = with pkgs; [ curl ];
-      command = [
-        "curl"
-        "--fail"
-        "--silent"
-        "--create-dirs"
-        "--output"
-        jwks
-        "${data.urls.issuer}/protocol/openid-connect/certs"
-      ];
-    }
-    // {
-      description = "Download the signing keys of the test Keycloak.";
-      after = [ (utils.processTask "kc") ];
-      before = [ (utils.processTask "pgrest") ];
-    };
+  packages = [ pkgs.postgrest ];
+
+  tasks."pgrest:fetch:jwks" = {
+    exec = lib.escapeShellArgs [
+      "curl"
+      "--fail"
+      "--silent"
+      "--create-dirs"
+      "--output"
+      jwks
+      "${data.urls.issuer}/protocol/openid-connect/certs"
+    ];
+    description = "Download the signing keys of the test Keycloak.";
+    after = [ (utils.processTask "kc") ];
+    before = [ (utils.processTask "pgrest") ];
+  };
 
   processes.pgrest =
     utils.mkProcess {
-      packages = with pkgs; [ postgrest ];
       command = [ "postgrest" ];
       env = {
         PGRST_DB_URI = utils.postgresUrl {

@@ -12,7 +12,7 @@
         ...
       }:
       let
-        sources = utils.mkInputs [
+        sources = [
           "provider/go.mod"
           "provider/go.sum"
           "provider/.golangci.yaml"
@@ -77,28 +77,32 @@
             description = "Validate the provider release configuration.";
             exec = "goreleaser check --config provider/.goreleaser.yaml";
           };
-          "tf:lint:go" = utils.nuTask {
+          "tf:lint:go" = {
+            exec = "golangci-lint run ./...";
             description = "Lint the Terraform provider.";
             cwd = "provider";
-            exec = "golangci-lint run ./...";
             execIfModified = sources;
           };
-          "tf:lint:fmt" = utils.nuTask {
+          "tf:lint:fmt" = {
             description = "Check the format of the Terraform provider.";
             cwd = "provider";
             exec = ''
-              let diff = golangci-lint fmt --diff ./... | complete
-              if $diff.exit_code != 0 or ($diff.stdout | str trim | is-not-empty) {
-                  print $diff.stdout $diff.stderr
-                  error make --unspanned { msg: "Unformatted files. Run golangci-lint fmt ./... in provider." }
-              }
+              if ! diff=$(golangci-lint fmt --diff ./...); then
+                printf '%s\n' "$diff" >&2
+                exit 1
+              fi
+
+              if [[ "$diff" =~ [^[:space:]] ]]; then
+                printf '%s\n' "$diff"
+                printf 'Unformatted files. Run golangci-lint fmt ./... in provider.\n' >&2
+                exit 1
+              fi
             '';
             execIfModified = sources;
           };
         };
 
         enterTest = lib.mkForce ''
-          set -e
           cd provider
           env -u TF_ACC go test ./...
           go test -count=1 -v -run '^TestAcc[A-Z]' ./...

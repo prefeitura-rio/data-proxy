@@ -11,9 +11,12 @@ in
       { utils, ... }:
       {
         packages = with pkgs; [
+          actionlint
           cocogitto
+          diffutils
+          hadolint
           nu-lint
-          vale
+          shellcheck
         ];
 
         git-hooks.hooks = {
@@ -26,9 +29,33 @@ in
         };
 
         tasks = {
-          "tools:lint:code" = utils.nuTask {
-            description = "Check repository integrity and release metadata.";
-            exec = "nu ($env.DEVENV_ROOT | path join scripts rules.nu)";
+          "tools:lint:migrations" = {
+            description = "Check migration checksums and manifest coverage.";
+            exec = ''
+              sha256sum --check --strict migrations/SHA256SUMS
+              expected=$(sort migrations/SHA256SUMS)
+              actual=$(sha256sum migrations/*/*.sql)
+              actual=$(sort <<< "$actual")
+              diff --unified <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
+            '';
+            execIfModified = [
+              "migrations/*/*.sql"
+              "migrations/SHA256SUMS"
+            ];
+          };
+          "tools:lint:commits" = {
+            description = "Check recent commit syntax with Cocogitto.";
+            exec = ''
+              revisions=$(git rev-list --max-count=50 HEAD)
+              readarray -t commits <<< "$revisions"
+              range=()
+
+              if [ "''${#commits[@]}" -eq 50 ]; then
+                range=("''${commits[49]}..HEAD")
+              fi
+
+              cog check --ignore-merge-commits "''${range[@]}"
+            '';
           };
           "tools:lint" = {
             description = "Run every tools lint task.";
@@ -36,31 +63,24 @@ in
               "tools:lint:wf"
               "tools:lint:nu"
               "tools:lint:ctr"
-              "tools:lint:code"
+              "tools:lint:migrations"
+              "tools:lint:commits"
             ];
           };
-          "tools:lint:wf" = utils.nuTask {
+          "tools:lint:wf" = {
             description = "Lint the GitHub workflows.";
-            packages = with pkgs; [
-              actionlint
-              shellcheck
-            ];
             exec = "actionlint .github/workflows/*.yaml";
-            execIfModified = utils.mkInputs (
-              utils.mkGlobs ".github/workflows" [
-                "yaml"
-                "nu"
-              ]
-              ++ utils.mkGlobs ".github/actions" [ "yaml" ]
-            );
+            execIfModified = [
+              ".github/workflows/**/*.yaml"
+              ".github/workflows/**/*.nu"
+              ".github/actions/**/*.yaml"
+            ];
           };
-          "tools:lint:nu" = utils.nuTask {
+          "tools:lint:nu" = {
+            exec = "nu-lint --format compact --config .nu-lint.toml .github/workflows/scripts helm/files scripts k3d/manifests/files console/notebooks";
             description = "Lint the Nushell scripts.";
-            exec = builtins.readFile ../../scripts/nu-lint.nu;
-            execIfModified = utils.mkInputs [
+            execIfModified = [
               ".github/workflows/scripts/**/*.nu"
-              ".github/workflows/*.yaml"
-              ".github/actions/**/action.yaml"
               "helm/files/**/*.nu"
               "k3d/manifests/files/**/*.nu"
               "console/notebooks/**/*.nu"
@@ -68,11 +88,12 @@ in
               ".nu-lint.toml"
             ];
           };
-          "tools:lint:ctr" = utils.nuTask {
+          "tools:lint:ctr" = {
             description = "Lint the Containerfiles.";
-            packages = with pkgs; [ hadolint ];
-            exec = lib.concatMapStringsSep "\n" (name: "hadolint ${name}") containerfiles;
-            execIfModified = utils.mkInputs ([ ".hadolint.yaml" ] ++ containerfiles);
+            exec = ''
+              ${lib.concatMapStringsSep "\n" (name: "hadolint ${name}") containerfiles}
+            '';
+            execIfModified = [ ".hadolint.yaml" ] ++ containerfiles;
           };
         };
 

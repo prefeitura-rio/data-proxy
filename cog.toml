@@ -20,7 +20,6 @@ template = "scripts/changelog.tera"
 package_template = "scripts/changelog.tera"
 
 # Only a feature, a fix and a breaking change reach the changelog.
-# Repository checks also use this table as the allowed commit types.
 [commit_types]
 chore = { omit_from_changelog = true }
 docs = { omit_from_changelog = true }

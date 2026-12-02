@@ -4,7 +4,7 @@
 # tests/integration covers the request path against a real nginx, Redis and a mock PostgREST.
 #
 # Install the rocks with `devenv --profile proxy tasks run proxy:install:rocks`. The task installs into the ignored
-# .lux/ tree and fails when lux.lock changes. Change a version with `lx add` or `lx update`, and commit the lock file.
+# .lux/ tree and can update lux.lock. Review lock changes before committing them. Change a version with `lx add` or `lx update`.
 # Add a test library with `lx add --test`. OpenResty bundles resty.redis, resty.string, resty.lock and cjson, so only
 # lua-resty-http is a runtime rock. Containerfile.proxy runs `lx build --only-deps`, so the image has no test rocks.
 #
@@ -49,4 +49,3 @@ flags = [
 
 [test_dependencies]
 lua-cjson = "2.1.0.10-1"
-luacov = "0.17.0-1"

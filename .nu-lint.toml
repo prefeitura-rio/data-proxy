@@ -12,7 +12,7 @@ annotate-types = "hint"
 remove-dead-code = "hint"
 
 [rules]
-nu_parse_error = "off"              # Native Nu checks syntax.
+nu_parse_error = "error"            # Reject invalid Nu syntax.
 check_complete_exit_code = "error"  # Preserve command failures.
 fragile_last_exit_code = "error"    # Preserve exit status.
 dangerous_file_operations = "error" # Protect stored data.

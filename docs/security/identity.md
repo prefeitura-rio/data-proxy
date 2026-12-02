@@ -29,7 +29,7 @@ Add a second mapper for the `schemas` claim (a user attribute with several value
 
 A user who needs two roles takes a role that inherits both in `rbac.toml`, because a token has one.
 
-An older Keycloak writes the single client role as the text `[dp_admin]`, even when *Multi-valued* is off. PostgREST then finds no role. In that case replace the mapper with a *User Attribute* mapper: the user attribute `role`, the claim name `role` and the type String. Then give each user the attribute `role` with the name of one role. `nu scripts/kc.nu check` reports this case.
+An older Keycloak writes the single client role as the text `[dp_admin]`, even when *Multi-valued* is off. PostgREST then finds no role. In that case replace the mapper with a *User Attribute* mapper: the user attribute `role`, the claim name `role` and the type String. Then give each user the attribute `role` with the name of one role.
 
 The `k3d` test realm has one client, `idp`, that's set up like this recipe:
 
@@ -57,24 +57,6 @@ curl --request POST \
 
 The access policy subject must equal the configured identity claim in the end-user JSON Web Token (JWT).
 
-## Create the console client
-
-`scripts/kc.nu` generates the console client from `rbac.toml` and checks token claims.
-
-1. Generate the partial import document:
-
-   ```nu
-   nu scripts/kc.nu client --host $env.API_HOST o> console-client.json
-   ```
-
-2. Open **Realm settings → Action → Partial import** and import that file. It creates `data-proxy-console-web`, its client roles and the claim mappers.
-3. Open **Clients → data-proxy-console-web → Credentials** and copy the client secret to the console configuration.
-4. Give each user one client role and the `schemas` or `projects` attribute. For a realm with a declarative user profile, run `nu scripts/kc.nu user-profile-attribute`. Add those definitions under `attributes` in **Realm settings → User profile → JSON editor**.
-5. If you rename the client, update the **Client ID** of its role mapper in the dedicated client scope.
-6. To test a password login, temporarily enable **Direct access grants** for the client. Request a token with `nu scripts/token.nu`, using its issuer, client ID, secret, username and password flags. Use the returned `access_token` with `nu scripts/kc.nu check <access_token> --issuer <issuer>`. Disable **Direct access grants** after the check.
-
-The check validates the issuer, audience, role, access claims and username against the expected configuration. It inspects claims, not the signature. Use `--audience` when the gateway expects an audience other than `data-proxy`.
-
 ## Use another identity provider
 
 Use a provider that issues JWTs and publishes a JWKS. Configure role and scope claims, plus the identity claim that the schema selects. Set these values, and then give each client the claims:
@@ -94,7 +76,7 @@ Use a provider that issues JWTs and publishes a JWKS. Configure role and scope c
 
 The schema configuration selects the identity claim. No automatic fallback changes a schema from `preferred_username` to `sub`. See [Required JWT claims](claims.md).
 
-The token must also carry the audience that the gateway expects. Get a token with `nu scripts/token.nu --issuer <issuer> --client-id <client> --client-secret <secret>`, and decode its payload. Check `role`, the scope claims and the identity claim that the schema configures. Check that `aud` and `iss` match your values. Then call `/<project>/<schema>/<table>?limit=1`. A token with an unknown role gets 400 or 403, and a token without a role reads nothing.
+The token must also carry the audience that the gateway expects. Use the [token request examples](../using.md#try-it-locally), then decode the token payload. Check `role`, the scope claims and the identity claim that the schema configures. Check that `aud` and `iss` match your values. Then call `/<project>/<schema>/<table>?limit=1`. A token with an unknown role gets 400 or 403, and a token without a role reads nothing.
 
 A claim that names a role that isn't in `rbac.toml` never gains rights. PostgREST can switch only to the roles that the serving login is a member of. `verify-rbac` makes sure that this list is the list of the file.
 

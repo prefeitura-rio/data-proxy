@@ -10,6 +10,7 @@ use lib.nu [
     local-image-tag
     local-kubeconfig
     NAMESPACE
+    PROFILE
     poll
     wrap-helmfile
     wait-for
@@ -41,15 +42,21 @@ def wait-for-topology [kubecfg: path]: nothing -> nothing {
     ] | wait-for deployment $kubecfg
 }
 
-# Return completion and failure flags for one k6 runner Job set.
-def test-phase [kubecfg: path, label: string]: nothing -> record<complete: bool, failed: bool> {
-    let conditions = try {
-        wrap-kubectl $kubecfg -n $NAMESPACE get jobs -l $label -o json
-        | from json
-        | get items
-        | each {|job| $job.status.conditions? | default [] }
-        | flatten
-    } catch {|err| fail $'Could not read the k6 runner Jobs: ($err.msg)' }
+# Return runner completion and failure flags within the execution deadline.
+def test-phase [kubecfg: path, label: string, deadline: datetime]: nothing -> record<complete: bool, failed: bool> {
+    let remaining = $deadline - (date now)
+
+    if $remaining <= 0sec { return {complete: false, failed: false} }
+
+    let result = timeout --foreground --kill-after=1s ($remaining / 1sec | into string) kubectl --kubeconfig $kubecfg --context $PROFILE -n $NAMESPACE --request-timeout $'($remaining / 1sec)s' get jobs -l $label -o json | complete
+
+    if $result.exit_code != 0 {
+        if (date now) >= $deadline { return {complete: false, failed: false} }
+
+        fail $'Could not read the k6 runner Jobs: ($result.stderr | str trim)'
+    }
+
+    let conditions = $result.stdout | from json | get items | each {|job| $job.status.conditions? | default [] } | flatten
 
     {
         complete: (
@@ -69,11 +76,21 @@ const RUNNER_RUN_WAIT = 60min
 const APPEAR_INTERVAL = 1sec
 const RUN_INTERVAL = 2sec
 
-# Wait until the runner Jobs complete or fail, and return their last phase.
-def await-test [kubecfg: path, label: string, attempts: int]: nothing -> record<complete: bool, failed: bool> {
-    poll {|| let phase = test-phase $kubecfg $label; $phase.complete or $phase.failed } {interval: $RUN_INTERVAL, max_attempts: $attempts} | ignore
+# Wait for runner completion or failure without extending the execution deadline.
+def await-test [kubecfg: path, label: string, deadline: datetime]: nothing -> record<complete: bool, failed: bool> {
+    mut phase = {complete: false, failed: false}
 
-    test-phase $kubecfg $label
+    while (date now) < $deadline {
+        $phase = test-phase $kubecfg $label $deadline
+
+        if $phase.complete or $phase.failed { return $phase }
+
+        let remaining = $deadline - (date now)
+
+        if $remaining > 0sec { sleep ([$RUN_INTERVAL $remaining] | math min) }
+    }
+
+    $phase
 }
 
 # Run one Job from a Helm-managed suspended CronJob and wait for completion.
@@ -96,28 +113,23 @@ def run-cronjob [kubecfg: path, cronjob: string, description: string]: nothing -
     }
 }
 
-# Stream pod logs after startup and return whether streaming succeeds.
-def stream-log [kubecfg: path, pod: string]: nothing -> bool {
-    let started = poll {||
-        try {
-            wrap-kubectl $kubecfg -n $NAMESPACE logs $pod --tail=1 | ignore
-            true
-        } catch {
-            false
-        }
-    } {interval: 2sec, max_attempts: 150}
+# Stream runner output immediately and stop following logs at the execution deadline.
+def stream-log [kubecfg: path, pod: string, deadline: datetime]: nothing -> bool {
+    let remaining = $deadline - (date now)
 
-    if not $started { return false }
+    if $remaining <= 0sec { return false }
 
-    try {
-        for line in (wrap-kubectl $kubecfg -n $NAMESPACE logs --follow $pod | lines) {
-            print $line
-        }
+    let startup = [
+        $remaining
+        5min
+    ] | math min
+    let result = timeout --foreground --kill-after=1s ($remaining / 1sec | into string) kubectl --kubeconfig $kubecfg --context $PROFILE -n $NAMESPACE --request-timeout $'($remaining / 1sec)s' logs --follow $pod --pod-running-timeout $'($startup / 1sec)s'
+    | tee { lines | each {|line| print $line } | ignore }
+    | complete
 
-        true
-    } catch {
-        false
-    }
+    if $result.exit_code != 0 and ($result.stderr | is-not-empty) { log warning $result.stderr }
+
+    $result.exit_code == 0
 }
 
 # Return the TestRun manifest from its file, with a new name, the image of this run, and the settings in its environment.
@@ -196,15 +208,21 @@ def k6-run [
         fail $"k6 runner Job didn't appear within ($RUNNER_APPEAR_WAIT) (TestRun stage=($stage))"
     }
 
-    let pod = wrap-kubectl $kubecfg -n $NAMESPACE get pods -l $label -o 'jsonpath={.items[0].metadata.name}'
+    let deadline = (date now) + $RUNNER_RUN_WAIT
+    let remaining = $deadline - (date now)
+    let runner = timeout --foreground --kill-after=1s ($remaining / 1sec | into string) kubectl --kubeconfig $kubecfg --context $PROFILE -n $NAMESPACE --request-timeout $'($remaining / 1sec)s' get pods -l $label -o 'jsonpath={.items[0].metadata.name}' | complete
+
+    if $runner.exit_code != 0 { fail $'Could not find the k6 runner Pod: ($runner.stderr | str trim)' }
+
+    let pod = $runner.stdout | str trim
     log info $'Streaming the log of the runner ($pod)...'
-    let streamed = stream-log $kubecfg $pod
+    let streamed = stream-log $kubecfg $pod $deadline
 
     log info 'Waiting for the test to complete...'
-    let phase = await-test $kubecfg $label ($RUNNER_RUN_WAIT // $RUN_INTERVAL)
+    let phase = await-test $kubecfg $label $deadline
 
-    if not $streamed {
-        print (wrap-kubectl $kubecfg -n $NAMESPACE logs $pod | to text)
+    if not $streamed and (date now) < $deadline {
+        if not (stream-log $kubecfg $pod $deadline) { fail 'Could not retrieve the remaining k6 runner logs' }
     }
 
     if $phase.failed {

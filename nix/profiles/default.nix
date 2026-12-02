@@ -43,20 +43,12 @@
         ))
       ];
 
-      scripts = {
-        cluster = {
-          description = "Run the commands of the local cluster.";
-          package = pkgs.nushell;
-          binary = "nu";
-          exec = ../../scripts/cluster.nu;
-          packages = with pkgs; [ helmfile ];
-        };
-        token = {
-          description = "Fetch an access token from a Keycloak realm.";
-          package = pkgs.nushell;
-          binary = "nu";
-          exec = ../../scripts/token.nu;
-        };
+      scripts.cluster = {
+        description = "Run the commands of the local cluster.";
+        package = pkgs.nushell;
+        binary = "nu";
+        exec = ../../scripts/cluster.nu;
+        packages = with pkgs; [ helmfile ];
       };
     };
   };

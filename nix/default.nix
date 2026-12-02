@@ -22,7 +22,7 @@
           key = "data-proxy-utils";
           config._module.args = {
             data = import ./data.nix { inherit config; };
-            utils = import ./utils { inherit lib pkgs config; };
+            utils = import ./lib.nix { inherit lib config; };
           };
         }
       ];
@@ -36,15 +36,8 @@
       cachix.pull = [ "data-proxy" ];
 
       packages = with pkgs; [
-        (lib.getBin curl)
-        (lib.getBin goose)
-        (lib.getBin minijinja)
-        coreutils
-        git
         nushell
         podman
-        (lib.getBin util-linux)
-        postgresql_18.out
         sqlite
       ];
     };

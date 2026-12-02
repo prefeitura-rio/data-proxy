@@ -384,16 +384,11 @@ export def wait-for [kind: string, kubecfg: path]: list<string> -> nothing {
 # Render one SQL template with minijinja-cli and a JSON context, and return the SQL.
 @example "Render a test SQL template" { render-template 'sync/tests/templates/postgres/create_ducklake_catalog_secret.sql' {host: localhost, port: 5432, database: ducklake, user: test, password: test} }
 export def render-template [template: path, context: record = {}]: nothing -> string {
-    let file = mktemp --tmpdir --suffix .json
-
-    try {
-        $context | to json | write-text $file --force
-        minijinja-cli --strict --autoescape none --format json $template $file
-        | complete
-        | check-result $'Rendering of ($template)'
-    } finally {
-        rm --force $file
-    }
+    $context
+    | to json
+    | minijinja-cli --strict --autoescape none --format json $template -
+    | complete
+    | check-result $'Rendering of ($template)'
 }
 
 # Return the address of one database of the PostgreSQL test server.

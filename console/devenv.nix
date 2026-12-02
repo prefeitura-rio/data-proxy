@@ -38,7 +38,7 @@
           OIDC_CLIENT_SECRET = "test-secret";
           OIDC_ISSUER = urls.issuer;
           ORIGIN = urls.console;
-          PORT = appPort;
+          PORT = toString appPort;
           POSTGREST_URL = urls.pgrest;
           PROTOCOL_HEADER = "x-forwarded-proto";
           S3_ACCESS_KEY = storage.reader.accessKey;
@@ -55,39 +55,6 @@
           };
         };
 
-        build = {
-          "console:build:ui" =
-            utils.mkTask {
-              command = [
-                "pnpm"
-                "build"
-              ];
-              env = consoleEnv;
-            }
-            // {
-              description = "Build the console server.";
-              cwd = "${config.devenv.root}/console/ui";
-              after = [ "console:install:ui" ];
-              before = [ (utils.processTask "console") ];
-              execIfModified = utils.mkInputs (
-                [
-                  "console/ui/package.json"
-                  "console/ui/pnpm-lock.yaml"
-                  "console/ui/.npmrc"
-                  "console/ui/tsconfig.json"
-                  "console/ui/vite.config.ts"
-                ]
-                ++ utils.mkGlobs "console/ui/src" [
-                  "ts"
-                  "svelte"
-                  "svg"
-                  "html"
-                  "css"
-                ]
-                ++ utils.mkGlobs "console/ui/static" [ "txt" ]
-              );
-            };
-        };
         setupEnv = {
           AUTH_ANON_ROLE = postgres.roles.anon;
           AUTH_SERVING_ROLE = postgres.roles.serving;
@@ -136,10 +103,8 @@
           "console/notebooks/pnpm-workspace.yaml"
           "console/notebooks/.oxlintrc.json"
           "console/notebooks/.oxfmtrc.json"
-        ]
-        ++ utils.mkGlobs "console/notebooks/src" [
-          "css"
-          "ts"
+          "console/notebooks/src/**/*.css"
+          "console/notebooks/src/**/*.ts"
         ];
 
         consoleInputs = [
@@ -152,39 +117,25 @@
           "console/ui/.oxlintrc.json"
           "console/ui/.oxfmtrc.json"
           "console/ui/.npmrc"
-        ]
-        ++ utils.mkGlobs "console/ui/src" [
-          "ts"
-          "svelte"
-          "svg"
-          "html"
-          "css"
-        ]
-        ++ utils.mkGlobs "console/ui/tests" [
-          "ts"
-          "feature"
+          "console/ui/src/**/*.ts"
+          "console/ui/src/**/*.svelte"
+          "console/ui/src/**/*.svg"
+          "console/ui/src/**/*.html"
+          "console/ui/src/**/*.css"
+          "console/ui/tests/**/*.ts"
+          "console/ui/tests/**/*.feature"
         ];
-
-        installTask =
-          dir:
-          utils.nuTask {
-            description = "Install the locked dependencies of ${dir}.";
-            cwd = dir;
-            exec = "pnpm install --frozen-lockfile";
-          };
-
-        pnpmTask =
-          description: dir: install: script: files:
-          utils.nuTask {
-            inherit description;
-            cwd = dir;
-            after = [ install ];
-            exec = script;
-            execIfModified = utils.mkInputs files;
-          };
       in
       {
         key = "data-proxy-console";
+
+        packages =
+          with pkgs;
+          [
+            rclone
+            tbls
+          ]
+          ++ lib.optionals stdenv.hostPlatform.isLinux [ xdg-utils ];
         imports = [
           ../nix/services/keycloak.nix
           ../nix/services/postgres.nix
@@ -227,23 +178,54 @@
             };
 
             tasks = {
-              "console:install:ui" = installTask "console/ui";
-              "nb:install:deps" = installTask "console/notebooks";
-              "console:lint:ui" =
-                pnpmTask "Check and lint the console app." "console/ui" "console:install:ui" "pnpm check\npnpm lint"
-                  consoleInputs;
-              "console:lint:fmt" =
-                pnpmTask "Check the format of the console app." "console/ui" "console:install:ui"
-                  "pnpm format:check"
-                  consoleInputs;
-              "nb:lint:ts" =
-                pnpmTask "Check and lint the notebooks." "console/notebooks" "nb:install:deps"
-                  "pnpm check\npnpm lint"
-                  notebookInputs;
-              "nb:lint:fmt" =
-                pnpmTask "Check the format of the notebooks." "console/notebooks" "nb:install:deps"
-                  "pnpm format:check"
-                  notebookInputs;
+              "console:install:ui" = {
+                exec = "pnpm install --frozen-lockfile";
+                description = "Install the locked dependencies of console/ui.";
+                cwd = "console/ui";
+              };
+              "nb:install:deps" = {
+                exec = "pnpm install --frozen-lockfile";
+                description = "Install the locked dependencies of console/notebooks.";
+                cwd = "console/notebooks";
+              };
+              "console:lint:ui" = {
+                description = "Check and lint the console app.";
+                cwd = "console/ui";
+                after = [ "console:install:ui" ];
+                exec = ''
+                  pnpm check
+                  pnpm lint
+                '';
+                execIfModified = consoleInputs;
+              };
+              "console:lint:fmt" = {
+                description = "Check the format of the console app.";
+                cwd = "console/ui";
+                after = [ "console:install:ui" ];
+                exec = ''
+                  pnpm format:check
+                '';
+                execIfModified = consoleInputs;
+              };
+              "nb:lint:ts" = {
+                description = "Check and lint the notebooks.";
+                cwd = "console/notebooks";
+                after = [ "nb:install:deps" ];
+                exec = ''
+                  pnpm check
+                  pnpm lint
+                '';
+                execIfModified = notebookInputs;
+              };
+              "nb:lint:fmt" = {
+                description = "Check the format of the notebooks.";
+                cwd = "console/notebooks";
+                after = [ "nb:install:deps" ];
+                exec = ''
+                  pnpm format:check
+                '';
+                execIfModified = notebookInputs;
+              };
             };
           }
           {
@@ -257,12 +239,41 @@
               '';
             };
 
-            tasks = build // {
-              "console:setup:stack" = utils.nuTask {
+            tasks = {
+              "console:build:ui" = {
+                exec = "pnpm build";
+                env = consoleEnv;
+                description = "Build the console server.";
+                cwd = "${config.devenv.root}/console/ui";
+                after = [ "console:install:ui" ];
+                before = [ (utils.processTask "console") ];
+                execIfModified = [
+                  "console/ui/package.json"
+                  "console/ui/pnpm-lock.yaml"
+                  "console/ui/.npmrc"
+                  "console/ui/tsconfig.json"
+                  "console/ui/vite.config.ts"
+                  "console/ui/src/**/*.ts"
+                  "console/ui/src/**/*.svelte"
+                  "console/ui/src/**/*.svg"
+                  "console/ui/src/**/*.html"
+                  "console/ui/src/**/*.css"
+                  "console/ui/static/**/*.txt"
+                ];
+              };
+              "docs:diagrams" = {
+                exec = "nu --no-config-file scripts/diagrams.nu";
+                env = {
+                  TBLS_APP_DSN = "${utils.postgresUrl { database = appDatabase; }}?sslmode=disable";
+                  TBLS_CATALOG_DSN = "${utils.postgresUrl { database = catalogDatabase; }}?sslmode=disable";
+                };
+                description = "Generate the owned-table diagrams from the local databases.";
+                cwd = config.devenv.root;
+              };
+              "console:setup:stack" = {
                 description = "Initialize console databases, storage, roles, migrations and test fixtures.";
                 cwd = config.devenv.root;
-                env = utils.toStrings setupEnv;
-                packages = with pkgs; [ rclone ];
+                env = lib.mapAttrs (_: toString) setupEnv;
                 after = [
                   "devenv:files"
                   (utils.processTask "pg")
@@ -273,30 +284,25 @@
                   (utils.processTask "pgrest")
                 ];
                 exec = ''
-                  psql --no-psqlrc --set=ON_ERROR_STOP=1 --dbname=postgres --file=${utils.stateFile "init.sql"}
+                  psql --no-psqlrc --set=ON_ERROR_STOP=1 --dbname=postgres --file=${lib.escapeShellArg (utils.stateFile "init.sql")}
                   nu helm/files/scripts/ensure-s3-bucket.nu --create
                   nu helm/files/scripts/configure-db.nu roles
-                  ${lib.concatStringsSep " " uv} dbos migrate --sys-db-url $env.DBOS_SYSTEM_DATABASE_URL --schema dbos
-                  goose -dir migrations/console postgres $env.PG_DATABASE_URL up
-                  goose -dir migrations/ducklake postgres $env.DUCKLAKE_ADMIN_URL up
+                  ${lib.concatStringsSep " " uv} dbos migrate --sys-db-url "''${DBOS_SYSTEM_DATABASE_URL:?}" --schema dbos
+                  goose -dir migrations/console postgres "''${PG_DATABASE_URL:?}" up
+                  goose -dir migrations/ducklake postgres "''${DUCKLAKE_ADMIN_URL:?}" up
                   nu helm/files/scripts/configure-db.nu rules
                   nu helm/files/scripts/provision.nu
                   ${lib.concatStringsSep " " uv} python sync/tests/seeds/console.py
                 '';
               };
-              "console:open:browser" = lib.mkIf (!config.devenv.isTesting) (
-                utils.mkTask {
-                  command = [
-                    (if pkgs.stdenv.hostPlatform.isDarwin then "open" else "xdg-open")
-                    "${urls.console}/console"
-                  ];
-                  packages = lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [ xdg-utils ]);
-                }
-                // {
-                  description = "Open the console in the browser. Run it with `devenv tasks run console:open:browser`.";
-                  after = [ (utils.processTask "gateway") ];
-                }
-              );
+              "console:open:browser" = lib.mkIf (!config.devenv.isTesting) ({
+                exec = lib.escapeShellArgs [
+                  (if pkgs.stdenv.hostPlatform.isDarwin then "open" else "xdg-open")
+                  "${urls.console}/console"
+                ];
+                description = "Open the console in the browser. Run it with `devenv tasks run console:open:browser`.";
+                after = [ (utils.processTask "gateway") ];
+              });
             };
 
             processes = {
@@ -370,37 +376,25 @@
           }
           {
             tasks = lib.mkIf (!config.devenv.isTesting) {
-              "nb:build:site" =
-                utils.mkTask {
-                  command = [
-                    "nu"
-                    "build.nu"
-                    "notebooks/query.py"
-                    "site"
-                  ];
-                }
-                // {
-                  description = "Build the notebook site.";
-                  cwd = "${config.devenv.root}/console/notebooks";
-                  before = [ (utils.processTask "nb") ];
-                  execIfModified = utils.mkInputs (
-                    [
-                      "console/notebooks/build.nu"
-                      "console/notebooks/bundle.ts"
-                      "console/notebooks/tsconfig.json"
-                      "console/notebooks/package.json"
-                      "console/notebooks/pnpm-lock.yaml"
-                      "console/notebooks/pnpm-workspace.yaml"
-                      "console/notebooks/pyproject.toml"
-                      "console/notebooks/uv.lock"
-                    ]
-                    ++ utils.mkGlobs "console/notebooks/src" [
-                      "css"
-                      "ts"
-                    ]
-                    ++ utils.mkGlobs "console/notebooks/notebooks" [ "py" ]
-                  );
-                };
+              "nb:build:site" = {
+                exec = "nu build.nu notebooks/query.py site";
+                description = "Build the notebook site.";
+                cwd = "${config.devenv.root}/console/notebooks";
+                before = [ (utils.processTask "nb") ];
+                execIfModified = [
+                  "console/notebooks/build.nu"
+                  "console/notebooks/bundle.ts"
+                  "console/notebooks/tsconfig.json"
+                  "console/notebooks/package.json"
+                  "console/notebooks/pnpm-lock.yaml"
+                  "console/notebooks/pnpm-workspace.yaml"
+                  "console/notebooks/pyproject.toml"
+                  "console/notebooks/uv.lock"
+                  "console/notebooks/src/**/*.css"
+                  "console/notebooks/src/**/*.ts"
+                  "console/notebooks/notebooks/**/*.py"
+                ];
+              };
             };
 
             processes = lib.mkIf (!config.devenv.isTesting) {
@@ -442,7 +436,6 @@
             };
 
             enterTest = ''
-                set -e
               pnpm --dir console/ui test
               pnpm --dir console/ui exec bddgen
                 pnpm --dir console/ui exec playwright test ''${PLAYWRIGHT_ARGS:-}
@@ -452,25 +445,4 @@
       };
   };
 
-  profiles.model = {
-    extends = [ "console" ];
-    module =
-      {
-        lib,
-        data,
-        pkgs,
-        utils,
-        ...
-      }:
-      {
-        packages = [ pkgs.tbls ];
-
-        env = {
-          TBLS_APP_DSN = "${utils.postgresUrl { database = data.databases.app; }}?sslmode=disable";
-          TBLS_CATALOG_DSN = "${utils.postgresUrl { database = data.databases.catalog; }}?sslmode=disable";
-        };
-
-        enterTest = lib.mkForce "nu scripts/db.nu diagrams";
-      };
-  };
 }

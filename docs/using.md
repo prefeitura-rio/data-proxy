@@ -194,22 +194,56 @@ See [Security](security/index.md) for token and access-policy setup.
 
 ## Try it locally
 
-Add this entry to `/etc/hosts`, forward the gateway port and ask Keycloak for a token:
+Add this entry to `/etc/hosts`:
 
 ```text
 127.0.0.1 data-proxy.local
 ```
 
-```bash
-kubectl -n istio-ingress port-forward svc/istio-ingressgateway 3111:80
-token
-```
-
-`token` prints a table with the token, its type, lifetime, scope, client and realm. In Nushell, `token | get token` gives only the token. Without options, it asks the Keycloak of the local cluster for a `user` token. Use `--issuer` to ask another realm:
+Run each port-forward command in a separate terminal. Select the local kubeconfig and context explicitly:
 
 ```bash
-token --issuer https://sso.example.com/realms/prod --client-id my-client --client-secret "$SECRET"
-token --issuer https://sso.example.com/realms/prod --client-id my-client --username alice --password "$PASSWORD"
+kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n istio-ingress port-forward svc/istio-ingressgateway 3111:80
+kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n keycloak port-forward svc/keycloak 8180:8080
 ```
 
-The client secret can also come from `KEYCLOAK_CLIENT_SECRET`. `--username` and `--password` switch to the password grant, and `--scope` adds scopes.
+Request a token in Nushell. The Host header preserves the issuer that the local gateway expects. The credentials below belong only to the test realm:
+
+```nu
+let url = "http://127.0.0.1:8180/realms/dev/protocol/openid-connect/token"
+$env.TOKEN = (http post
+    --content-type application/x-www-form-urlencoded
+    --headers {Host: "keycloak.keycloak.svc.cluster.local:8080"}
+    $url
+    {grant_type: client_credentials, client_id: api, client_secret: test-secret}
+    | get access_token)
+```
+
+Use the token to query the local API:
+
+```nu
+http get --headers {Host: "data-proxy.local", Authorization: $"Bearer ($env.TOKEN)"} "http://data-proxy.local:3111/default/test/full_table?limit=1"
+```
+
+For another realm, supply `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` through your environment. Use HTTPS outside the local test realm. Native HTTP requests keep credentials out of process and Pod arguments:
+
+```nu
+let url = $"($env.OIDC_ISSUER | str trim --right --char /)/protocol/openid-connect/token"
+let form = {
+    grant_type: client_credentials
+    client_id: $env.OIDC_CLIENT_ID
+    client_secret: $env.OIDC_CLIENT_SECRET
+}
+$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $form | get access_token)
+```
+
+Add a `scope` field to request specific scopes. For a public client, omit `client_secret` from the form. If the client permits password grants, supply `OIDC_USERNAME` and `OIDC_PASSWORD` through your environment. Replace the previous token request with:
+
+```nu
+let password_form = ($form | merge {
+    grant_type: password
+    username: $env.OIDC_USERNAME
+    password: $env.OIDC_PASSWORD
+})
+$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $password_form | get access_token)
+```

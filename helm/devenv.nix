@@ -5,25 +5,25 @@
     module =
       { utils, ... }:
       let
-        chartFiles = utils.mkGlobs "helm" [
-          "yaml"
-          "sql"
-          "nu"
-          "tpl"
-          "toml"
-          "nix"
-          "lock"
-          "json"
-          "conf"
+        chartFiles = [
+          "helm/**/*.yaml"
+          "helm/**/*.sql"
+          "helm/**/*.nu"
+          "helm/**/*.tpl"
+          "helm/**/*.toml"
+          "helm/**/*.nix"
+          "helm/**/*.lock"
+          "helm/**/*.json"
+          "helm/**/*.conf"
         ];
       in
       {
 
         packages = with pkgs; [
           cocogitto
-          git
           go-containerregistry
           kubeconform
+          taplo
         ];
 
         languages.helm = {
@@ -48,19 +48,18 @@
         enterTest = "nu scripts/helm.nu";
 
         tasks = {
-          "chart:lint:helm" = utils.nuTask {
-            description = "Lint the Helm chart.";
+          "chart:lint:helm" = {
             exec = "helm lint helm/ --strict -f helm/ci/test-values.yaml";
-            execIfModified = utils.mkInputs chartFiles;
+            description = "Lint the Helm chart.";
+            execIfModified = chartFiles;
           };
-          "chart:lint:toml" = utils.nuTask {
+          "chart:lint:toml" = {
             description = "Lint the RBAC rules file.";
-            packages = with pkgs; [ taplo ];
             exec = ''
               taplo lint helm/files/config/rbac.toml
               taplo fmt --check helm/files/config/rbac.toml
             '';
-            execIfModified = utils.mkInputs [
+            execIfModified = [
               "helm/files/config/rbac.toml"
               "helm/files/config/rbac.schema.json"
               ".taplo.toml"

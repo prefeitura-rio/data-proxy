@@ -10,7 +10,6 @@
         config,
         data,
         lib,
-        pkgs,
         utils,
         ...
       }:
@@ -68,34 +67,29 @@
           };
         };
 
+        languages.helm = {
+          enable = true;
+          lsp.enable = lib.mkDefault false;
+        };
+
         tasks = {
-          "sync:setup:db" =
-            utils.mkTask {
-              command = [
-                "nu"
-                "scripts/db.nu"
-              ];
-              packages = with pkgs; [
-                kubernetes-helm
-                uv
-              ];
-            }
-            // {
-              description = "Create the databases of the sync tests.";
-              after = [ (utils.processTask "pg") ];
-              wantedBy = [ (utils.processTask "pg") ];
-            };
-          "sync:lint:fmt" = utils.nuTask {
+          "sync:setup:db" = {
+            exec = "nu scripts/db.nu";
+            description = "Create the databases of the sync tests.";
+            after = [ (utils.processTask "pg") ];
+            wantedBy = [ (utils.processTask "pg") ];
+          };
+          "sync:lint:fmt" = {
+            exec = "uv run --frozen ruff format --check src tests";
             description = "Check the format of the sync code.";
             cwd = "sync";
-            exec = "uv run --frozen ruff format --check src tests";
-            execIfModified = utils.mkInputs [
+            execIfModified = [
               "sync/**/*.py"
               "sync/pyproject.toml"
               "sync/uv.lock"
             ];
           };
-          "sync:lint:py" = utils.nuTask {
+          "sync:lint:py" = {
             description = "Lint and type check the sync code.";
             cwd = "sync";
             exec = ''
@@ -103,13 +97,13 @@
               uv run --frozen pyrefly check
               uv run --frozen vulture --min-confidence 60 src tests
             '';
-            execIfModified = utils.mkInputs [
+            execIfModified = [
               "sync/**/*.py"
               "sync/pyproject.toml"
               "sync/uv.lock"
             ];
           };
-          "sync:lint:sql" = utils.nuTask {
+          "sync:lint:sql" = {
             description = "Lint the SQL templates and the migrations.";
             exec = ''
               uv run --frozen --project sync sqlfluff lint --dialect postgres sync/src/sync/templates/postgres helm/files/templates sync/tests/templates/postgres migrations
@@ -118,7 +112,7 @@
               uv run --frozen --project sync sqlfluff lint --dialect duckdb sync/src/sync/templates/duckdb sync/tests/templates/duckdb sync/tests/templates/bigquery
               uv run --frozen --project sync sqlfluff lint --dialect bigquery sync/src/sync/templates/bigquery
             '';
-            execIfModified = utils.mkInputs [
+            execIfModified = [
               ".sqlfluff"
               ".sqlfluffignore"
               "sync/pyproject.toml"
@@ -138,7 +132,6 @@
         };
 
         enterTest = ''
-          set -e
           uv run --directory sync --frozen pytest tests/unit
           uv run --directory sync --frozen pytest tests/database --numprocesses auto --maxprocesses 4
           uv run --directory sync --frozen pytest tests/integration --numprocesses auto --maxprocesses 4

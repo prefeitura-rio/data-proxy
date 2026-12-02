@@ -116,19 +116,15 @@
 
         setupTasks = lib.mapAttrs' (
           name: _:
-          lib.nameValuePair "proxy:setup:${name}" (
-            utils.mkTask {
-              command = [
-                "mkdir"
-                "--parents"
-                (utils.stateFile name)
-              ];
-            }
-            // {
-              description = "Create the run folder of ${name}.";
-              before = [ (utils.processTask name) ];
-            }
-          )
+          lib.nameValuePair "proxy:setup:${name}" ({
+            exec = lib.escapeShellArgs [
+              "mkdir"
+              "--parents"
+              (utils.stateFile name)
+            ];
+            description = "Create the run folder of ${name}.";
+            before = [ (utils.processTask name) ];
+          })
         ) instances;
       in
       {
@@ -190,78 +186,49 @@
         };
 
         tasks = setupTasks // {
-          "proxy:install:rocks" =
-            utils.mkTask {
-              command = [
-                "nu"
-                "scripts/lux.nu"
-              ];
-            }
-            // {
-              description = "Install the locked Lua rocks of the proxy.";
-              before = [ "devenv:enterShell" ];
-              execIfModified = utils.mkInputs [
-                "proxy/lux.toml"
-                "proxy/lux.lock"
-                "scripts/lux.nu"
-              ];
-            };
-          "proxy:lint:fmt" =
-            utils.mkTask {
-              command = [
-                "stylua"
-                "--check"
-                "src"
-                "tests"
-              ];
-              packages = [ pkgs.stylua ];
-            }
-            // {
-              description = "Check Lua formatting with StyLua.";
-              cwd = "${config.devenv.root}/proxy";
-              execIfModified = utils.mkInputs [
-                "proxy/**/*.lua"
-                "proxy/.stylua.toml"
-              ];
-            };
-          "proxy:lint:lua" =
-            utils.mkTask {
-              command = [
-                "selene"
-                "src"
-                "tests"
-              ];
-              packages = [ pkgs.selene ];
-            }
-            // {
-              description = "Lint Lua with Selene.";
-              cwd = "${config.devenv.root}/proxy";
-              execIfModified = utils.mkInputs [
-                "proxy/src/**/*.lua"
-                "proxy/tests/**/*.lua"
-                "proxy/selene.toml"
-                "proxy/openresty.yaml"
-              ];
-            };
-          "proxy:lint:types" =
-            utils.mkTask {
-              command = [
-                "lua-language-server"
-                "--check=."
-              ];
-              packages = [ pkgs.lua-language-server ];
-            }
-            // {
-              description = "Check Lua types with LuaLS.";
-              cwd = "${config.devenv.root}/proxy";
-              execIfModified = utils.mkInputs [
-                "proxy/**/*.lua"
-                "proxy/.luarc.json"
-                "proxy/devenv.nix"
-                "devenv.yaml"
-                "devenv.lock"
-              ];
-            };
+          "proxy:install:rocks" = {
+            exec = "lx --no-luarc --no-prompt true --lua-version jit sync";
+            description = "Synchronize the Lua dependencies of the proxy.";
+            cwd = "${config.devenv.root}/proxy";
+            before = [ "devenv:enterShell" ];
+            execIfModified = [
+              "proxy/lux.toml"
+              "proxy/lux.lock"
+              "proxy/devenv.nix"
+            ];
+          };
+          "proxy:lint:fmt" = {
+            exec = "stylua --check src tests";
+            description = "Check Lua formatting with StyLua.";
+            cwd = "${config.devenv.root}/proxy";
+            execIfModified = [
+              "proxy/**/*.lua"
+              "proxy/.stylua.toml"
+            ];
+          };
+          "proxy:lint:lua" = {
+            exec = "selene src tests";
+            description = "Lint Lua with Selene.";
+            cwd = "${config.devenv.root}/proxy";
+            execIfModified = [
+              "proxy/src/**/*.lua"
+              "proxy/tests/**/*.lua"
+              "proxy/selene.toml"
+              "proxy/openresty.yaml"
+            ];
+          };
+          "proxy:lint:types" = {
+            exec = "lua-language-server --check=.";
+            description = "Check Lua types with LuaLS.";
+            cwd = "${config.devenv.root}/proxy";
+            execIfModified = [
+              "proxy/**/*.lua"
+              "proxy/.luarc.json"
+              "proxy/devenv.nix"
+              "devenv.yaml"
+              "devenv.lock"
+            ];
+          };
         };
 
         files = lib.mergeAttrsList (
@@ -273,8 +240,10 @@
         processes = lib.mapAttrs mkNginx instances;
 
         enterTest = ''
-          set -e
-          nu scripts/lux.nu test
+          (
+            cd proxy
+            lx --no-luarc --lua-version jit test
+          )
           ${lib.getExe pkgs.hurl} --test --max-time 30 proxy/tests/integration/*.hurl
         '';
       };

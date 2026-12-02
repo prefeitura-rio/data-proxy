@@ -19,7 +19,7 @@ devenv --profile sync test
 
 Run one suite at a time on one machine. The suites share `.devenv/test-state`, and two runs can pick the same port. CI runs each suite on its own runner.
 
-devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in `sync/src` runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use `devenv --profile <profile> tasks run --refresh-task-cache <task>` to force cached checks. Every input is a file or a glob over files, because devenv compares a folder by its metadata, and a fresh checkout changes every folder. `utils.mkInputs` throws for a folder, and `utils.mkGlobs` throws for a file with an unlisted extension.
+devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in `sync/src` runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use `devenv --profile <profile> tasks run --refresh-task-cache <task>` to force cached checks. Use file paths or file globs in `execIfModified`. Update the input patterns when new file types affect a check.
 
 ## The test stack
 
@@ -28,7 +28,7 @@ devenv skips a task when none of its input files changed since the last green ru
 | Profile | Processes |
 | --- | --- |
 | `sync` | PostgreSQL in Podman (the image of `Containerfile.postgres`), SeaweedFS |
-| `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another, because each `lx exec` rewrites `proxy/lux.lock`. |
+| `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another. Each `lx exec` uses the shared Lux installation tree. |
 | `console` | The `sync` processes, Keycloak (the test image of `Containerfile.kc`), PostgREST, the console with its gateway, and a worker for the `control` queue |
 
 Every process asks devenv for its port with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
@@ -63,7 +63,7 @@ The notebook site needs a Chromium for the export of marimo. The notebooks pin t
 
 Proxy checks use Selene for linting, StyLua for formatting and LuaLS for typechecking. Run their direct commands from `proxy/`, as [Development](index.md#lua-dependencies-and-types) describes.
 
-The proxy unit specs run with `nu scripts/lux.nu test`. The Hurl files in `proxy/tests/integration/` run through `devenv --profile proxy test` against the four proxies.
+From `proxy/` in the proxy shell, run `lx --no-luarc --lua-version jit test` for the unit specs. The Hurl files in `proxy/tests/integration/` run through `devenv --profile proxy test` against the four proxies.
 
 ## End-to-end and load tests
 
@@ -74,13 +74,3 @@ The k6 suites need the k3d cluster, so CI doesn't run them. Run `cluster k6 e2e`
 | `cluster k6 e2e` | Validates the deployed release. `--build` builds fresh images first, and `--scenarios a,b` runs a subset. |
 | `cluster k6 smoke` | One virtual user for 40 seconds. |
 | `cluster k6 load` | Ramps to `K6_PEAK_RATE` and has it. `--capacity` widens the gates. |
-
-## Coverage
-
-Each suite prints the lines that no test runs. There is no minimum. Read the report to find a branch of your own code that no test reaches.
-
-| Suite | Command |
-| --- | --- |
-| `sync` | `PYTEST_ADDOPTS='--cov=sync --cov-branch --cov-report=term-missing:skip-covered' devenv --profile sync test` |
-| Console | `pnpm --dir console/ui coverage` |
-| Proxy | `nu scripts/lux.nu coverage` |
