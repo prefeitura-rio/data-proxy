@@ -25,7 +25,6 @@ Constraints replace a validation step:
 - `n` and `fallback` need the `partitioned` strategy, and `n` must be positive.
 - A table needs a schema that exists, and an `rls` rule needs a schema with a `claim`.
 - A schema can't lose its `claim` while one of its tables has a rule.
-- A `claim` and the `unit_type` of a rule are plain words: letters, digits and underscores, with no digit first. The sync writes both into the SQL of the functions of a table.
 
 The engine checks the rules of a source, such as the form of a table name, when a sync run starts.
 
