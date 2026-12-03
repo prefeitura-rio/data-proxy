@@ -370,7 +370,7 @@ class TestSourceMappings:
             )
         ] == rls_columns
         assert "has_rls" not in mapping
-        assert mapping["claim_setting"] == "app.claim_sub"
+        assert mapping["claim_setting"] == Literal("app.claim_sub")
 
 
 class TestAggregateFunction:
@@ -505,3 +505,26 @@ class TestAggregateFunction:
         call = re.search(r"rls_where\((?P<arguments>.+?)\n\s*\);", sql, re.DOTALL)
         assert call is not None
         assert call.group("arguments").rstrip().endswith(str(as_list).lower())
+
+
+@pytest.mark.parametrize("claim", ["sub'", "sub', true); PERFORM pg_sleep(60); --"])
+def test_quotes_legacy_claims_without_quoting_json_values(claim: str) -> None:
+    """Quoted legacy values remain SQL data, and the JSON mappings keep their original strings."""
+    unit_type = "unit'legacy"
+    condition = UnitMapping.model_construct(column="unit_id", unit_type=unit_type)
+    table = FullTable(
+        name="p.d.people",
+        resolved_source="bigquery",
+        rls=[RlsRule(conditions=[condition])],
+    )
+    mapping = utils.table_function_mapping(
+        "app", table, [("unit_id", "VARCHAR")], claim
+    )
+
+    rendered = render_template("postgres/views/create_function", mapping)
+
+    literal = Literal(f"app.claim_{claim}").as_string(None)
+    assert f"current_setting({literal}, true)" in rendered
+    assert decoded_mappings(mapping) == [
+        {"col": "unit_id", "ut": unit_type, "ty": "VARCHAR", "grp": None}
+    ]

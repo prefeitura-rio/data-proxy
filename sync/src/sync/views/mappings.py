@@ -438,7 +438,7 @@ def table_function_mapping(
         "dl_function": Identifier(f"{table_name}_dl_fn"),
         "duckdb_view": f"dl_{schema}_{table_name}",
         "columns": function_columns(columns, raw_json=True),
-        "claim_setting": f"app.claim_{claim_name}",
+        "claim_setting": Literal(f"app.claim_{claim_name}"),
         "rls_mappings": Literal(
             json.dumps(rls_mappings_json(rls_mapping_entries(rls, columns)))
         ),

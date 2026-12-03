@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from typing import ClassVar
+from typing import ClassVar, Final
 
 import pytest
 from hypothesis import given
@@ -501,3 +501,49 @@ class TestRlsConfiguration:
             FullTable.model_validate(
                 {"name": "p.d.people", "resolved_source": "bigquery", "rls": [rule]}
             )
+
+
+HOSTILE_NAME: Final = (
+    "sub', true); END; $$ LANGUAGE plpgsql; "
+    "CREATE TABLE IF NOT EXISTS public.poc01_marker AS SELECT current_user AS who; "
+    "CREATE OR REPLACE FUNCTION pg_temp.poc01_swallow() RETURNS SETOF record AS $$ "
+    "BEGIN PERFORM current_setting('x"
+)
+
+
+class TestSimpleNames:
+    """The claim of a schema and the unit type of a row rule are plain words, because the sync writes both into SQL."""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("sub", id="lower-case"),
+            pytest.param("preferred_username", id="underscore"),
+            pytest.param("_cpf2", id="leading-underscore-and-digit"),
+            pytest.param("Unit", id="upper-case"),
+        ],
+    )
+    def test_accepts_a_plain_word(self, name: str) -> None:
+        """Keep every name that data_proxy.pre_request() turns into a setting."""
+        assert SchemaConfig(claim=name).claim == name
+        assert UnitMapping(column="c", unit_type=name).unit_type == name
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param(HOSTILE_NAME, id="the-payload-of-the-report"),
+            pytest.param("a'b", id="quote"),
+            pytest.param("allowed-origins", id="hyphen"),
+            pytest.param("a.b", id="dot"),
+            pytest.param("a b", id="space"),
+            pytest.param("1st", id="leading-digit"),
+            pytest.param("", id="empty"),
+            pytest.param("sub\n", id="trailing-newline"),
+        ],
+    )
+    def test_refuses_any_other_text(self, name: str) -> None:
+        """A quote in either value ended the string of the generated function, which runs as a superuser."""
+        with pytest.raises(ValidationError, match="should match pattern"):
+            SchemaConfig(claim=name)
+        with pytest.raises(ValidationError, match="should match pattern"):
+            UnitMapping(column="c", unit_type=name)

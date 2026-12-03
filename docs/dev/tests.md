@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
-| `console` | Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
+| `console` | Notebook HTTP server tests with `node --test`, then Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
 | `chart` | The Helm chart tests | None |
 | `tools` | Lint, format and repository integrity checks only | None |
 
@@ -57,7 +57,9 @@ Database tests verify SQL permissions and scope. The e2e suite additionally veri
 
 ## Browser and proxy tests
 
-`devenv --profile console test` runs the `playwright-bdd` features in `console/ui/tests/features/` against the local test stack. The header of `console/ui/playwright.config.ts` explains the projects and the tags. Set `PLAYWRIGHT_GREP` to run some scenarios.
+`devenv --profile console test` runs the notebook HTTP server tests and console unit tests before the browser suite. The server tests exercise HTTP responses, not notebook execution. Run them alone with `pnpm --dir console/notebooks test` in the console shell.
+
+The browser suite runs the `playwright-bdd` features in `console/ui/tests/features/` against the local test stack. The header of `console/ui/playwright.config.ts` explains the projects and the tags. Set `PLAYWRIGHT_GREP` to run some scenarios.
 
 The notebook site needs a Chromium for the export of marimo. The notebooks pin the same Playwright version as the console, so the `console` shell has the matching headless shell, and `nu console/notebooks/build.nu notebooks/query.py site` works in it. `Containerfile.console` uses the Playwright image of the same version. marimo starts Chromium without a path option, so a Chromium of your system needs a link in the folder layout that Playwright expects under `PLAYWRIGHT_BROWSERS_PATH`. Keep that link outside the repository.
 

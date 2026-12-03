@@ -11,7 +11,7 @@
     "dl_function": "Private DuckLake helper function.",
     "duckdb_view": "DuckDB view name prepared by the DuckLake helper.",
     "columns": "Structured SQL-safe column metadata. A column with sortable set has a type that DuckDB and PostgreSQL sort the same way.",
-    "claim_setting": "PostgreSQL session setting containing the current claim.",
+    "claim_setting": "SQL literal of the PostgreSQL session setting containing the current claim.",
     "rls_mappings": "SQL literal of the JSON list of unit mappings that rls_where reads.",
     "source_table": "SQL literal name of the source table, as stored in state.",
     "fallbacks": "Ordered list of {name, function, view} records for configured fallback sources.",
@@ -49,7 +49,7 @@ BEGIN
 {{ require_permission('read_api') }}
 {{ require_scope(schema_literal) }}
 
-  v_subject := current_setting('{{ claim_setting }}', true);
+  v_subject := current_setting({{ claim_setting }}, true);
 
   v_where := {{ app_schema }}.rls_where(
     {{ schema_literal }}, {{ scope_path }}, v_subject, {{ rls_mappings }}::jsonb, {{ 'true' if fallbacks | length == 0 else 'false' }}

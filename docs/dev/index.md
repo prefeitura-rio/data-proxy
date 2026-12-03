@@ -189,7 +189,7 @@ Append only the new migration's checksum after the existing checksums pass. Repl
 
 ```bash
 sha256sum --check --strict migrations/SHA256SUMS &&
-  sha256sum migrations/console/00032_example.sql >> migrations/SHA256SUMS
+  sha256sum migrations/console/00033_example.sql >> migrations/SHA256SUMS
 ```
 
 Goose substitutes role names between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`. Quote each role name and keep `$$` function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS migrations, Goose migrations, then rules and schema provisioning. See [Initialization](../operations/initialization.md).

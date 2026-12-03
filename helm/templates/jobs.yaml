@@ -74,9 +74,9 @@ spec:
           workingDir: /scripts
           env:
             - name: PROBE_NAME
-              value: the request roles
+              value: the request roles and branch-compatible migration history
             - name: PROBE
-              value: {{ printf "SELECT count(*) = 3 FROM pg_roles WHERE rolname IN (%s, %s, %s)" (squote .Values.auth.anonRole) (squote .Values.auth.userRole) (squote .Values.auth.signerRole) | quote }}
+              value: {{ printf "SELECT count(*) = 3 AND (NOT EXISTS (SELECT FROM pg_constraint WHERE connamespace = to_regnamespace('console') AND conname IN ('schemas_claim_name', 'rls_unit_type_name')) OR to_regclass('console.catalog') IS NOT NULL OR to_regclass('config.catalog') IS NOT NULL) FROM pg_roles WHERE rolname IN (%s, %s, %s)" (squote .Values.auth.anonRole) (squote .Values.auth.userRole) (squote .Values.auth.signerRole) | quote }}
             {{- include "data-proxy.pgEnv" . | nindent 12 }}
           volumeMounts:
             - name: scripts

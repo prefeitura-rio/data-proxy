@@ -436,6 +436,7 @@
             };
 
             enterTest = ''
+              pnpm --dir console/notebooks test
               pnpm --dir console/ui test
               pnpm --dir console/ui exec bddgen
                 pnpm --dir console/ui exec playwright test ''${PLAYWRIGHT_ARGS:-}

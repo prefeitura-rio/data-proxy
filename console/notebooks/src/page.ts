@@ -52,7 +52,12 @@ export async function servePage(
 	response: ServerResponse,
 	headers: Record<string, string> = {}
 ): Promise<void> {
-	const url = new URL(request.url ?? '/', 'http://localhost');
+	const url = URL.parse(request.url ?? '/', 'http://localhost');
+
+	if (url === null) {
+		response.writeHead(400, headers).end();
+		return;
+	}
 
 	if (url.pathname !== '/' && url.pathname !== '/index.html') {
 		serveFile(root, request, response, headers);

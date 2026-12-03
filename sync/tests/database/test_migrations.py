@@ -1,3 +1,9 @@
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
 from typing import ClassVar
 
 import psycopg
@@ -6,6 +12,7 @@ from psycopg import AsyncConnection
 
 from tests.helpers.migrations import (
     GOOSE,
+    MIGRATIONS,
     ROLES,
     goose,
     migration_files,
@@ -616,3 +623,142 @@ class TestRenameFunctionsMigration:
 
 
 pytestmark = pytest.mark.postgres
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(GOOSE is None, reason="goose is not installed")
+class TestMigrationLineage:
+    @pytest.mark.parametrize(
+        ("history", "allowed"),
+        [
+            pytest.param("empty", True, id="empty-database"),
+            pytest.param(
+                "released-main-19", False, id="conflicting-released-version-19"
+            ),
+            pytest.param("branch-31", True, id="authoritative-branch-history"),
+        ],
+    )
+    async def test_startup_gate_checks_the_migration_identity(
+        self,
+        scratch_databases: tuple[str, str],
+        tmp_path: Path,
+        history: str,
+        allowed: bool,
+    ) -> None:
+        """A database with the other version 19 cannot start the branch migration job."""
+        app, _ = scratch_databases
+        if history == "released-main-19":
+            for file in migration_files("console"):
+                if int(file.name[:5]) <= 18:
+                    shutil.copyfile(file, tmp_path / file.name)
+            legacy = migration_files("legacy-console")[0]
+            shutil.copyfile(legacy, tmp_path / legacy.name)
+            assert (await goose(str(tmp_path), app, "up")).returncode == 0
+        elif history == "branch-31":
+            assert (await goose("console", app, "up-to", "31")).returncode == 0
+
+        rendered = await asyncio.to_thread(
+            subprocess.run,
+            [
+                "helm",
+                "template",
+                "migration-test",
+                str(MIGRATIONS.parent / "helm"),
+                "-f",
+                str(MIGRATIONS.parent / "helm/ci/test-values.yaml"),
+                "--show-only",
+                "templates/jobs.yaml",
+                "--set",
+                "auth.anonRole=anon,auth.userRole=dp_api,auth.signerRole=migration_signer",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        match = re.search(r"- name: PROBE\n\s+value: (.+)", rendered.stdout)
+        assert match is not None
+        probe = json.loads(match[1])
+        assert isinstance(probe, str)
+        async with await AsyncConnection.connect(scratch_url(app)) as connection:
+            cursor = await connection.execute(probe.encode())
+            assert await cursor.fetchone() == (allowed,)
+
+    async def test_name_checks_go_down_and_up_without_changing_branch_history(
+        self, scratch_databases: tuple[str, str]
+    ) -> None:
+        """Version 32 adds validation without replacing version 19 or changing existing objects."""
+        app, _ = scratch_databases
+        assert (await goose("console", app, "up-to", "31")).returncode == 0
+        async with await AsyncConnection.connect(scratch_url(app)) as connection:
+            await connection.execute(
+                b"INSERT INTO config.schemas (project, short_name, claim) VALUES ('default','retained','sub');"
+                b"INSERT INTO config.tables (name, schema) VALUES ('p.d.retained','default__retained');"
+                b"INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.retained','unit_id','unit')"
+            )
+            cursor = await connection.execute(
+                b"SELECT id, version_id, is_applied, tstamp FROM public.goose_db_version ORDER BY id"
+            )
+            before = await cursor.fetchall()
+        assert (await goose("console", app, "up")).returncode == 0
+        async with await AsyncConnection.connect(scratch_url(app)) as connection:
+            cursor = await connection.execute(
+                b"SELECT conname FROM pg_constraint WHERE conname IN ('schemas_claim_name','rls_unit_type_name')"
+            )
+            assert {row[0] for row in await cursor.fetchall()} == {
+                "schemas_claim_name",
+                "rls_unit_type_name",
+            }
+            cursor = await connection.execute(
+                b"SELECT id, version_id, is_applied, tstamp FROM public.goose_db_version WHERE version_id <= 31 ORDER BY id"
+            )
+            assert await cursor.fetchall() == before
+            cursor = await connection.execute(
+                b"SELECT s.name,s.claim,r.unit_type FROM config.schemas s "
+                b"JOIN config.tables t ON t.schema=s.name JOIN config.rls r ON r.table_name=t.name"
+            )
+            assert await cursor.fetchall() == [("default__retained", "sub", "unit")]
+        assert (await goose("console", app, "down")).returncode == 0
+        assert (await goose("console", app, "up")).returncode == 0
+
+    async def test_rehearses_the_released_19_transition_in_a_scratch_database(
+        self, scratch_databases: tuple[str, str], tmp_path: Path
+    ) -> None:
+        """The original legacy Down and branch Up preserve rows without manual ledger changes."""
+        app, _ = scratch_databases
+        for file in migration_files("console"):
+            if int(file.name[:5]) <= 18:
+                shutil.copyfile(file, tmp_path / file.name)
+        legacy = migration_files("legacy-console")[0]
+        shutil.copyfile(legacy, tmp_path / legacy.name)
+        assert (await goose(str(tmp_path), app, "up")).returncode == 0
+        async with await AsyncConnection.connect(scratch_url(app)) as connection:
+            await connection.execute(
+                b"INSERT INTO console.projects (name) VALUES ('sales');"
+                b"INSERT INTO console.schemas (project,short_name) VALUES ('sales','orders');"
+                b"INSERT INTO console.tables (name,schema) VALUES ('p.d.t','sales_orders');"
+                b"CREATE SCHEMA sales_orders; CREATE TABLE sales_orders.t (id int);"
+                b"INSERT INTO sales_orders.t VALUES (7);"
+                b"CREATE TABLE sales_orders.access_policy (subject text,unit_type text,unit_id text);"
+                b"INSERT INTO sales_orders.access_policy VALUES ('ana','unit','42')"
+            )
+            cursor = await connection.execute(b"SELECT id FROM console.config_history")
+            audit_ids = {row[0] for row in await cursor.fetchall()}
+            assert len(audit_ids) > 0
+        assert (await goose(str(tmp_path), app, "down-to", "18")).returncode == 0
+        assert (await goose("console", app, "up")).returncode == 0
+        async with await AsyncConnection.connect(scratch_url(app)) as connection:
+            cursor = await connection.execute(b"SELECT id FROM sales__orders.t")
+            assert await cursor.fetchall() == [(7,)]
+            cursor = await connection.execute(
+                b"SELECT subject,scope::text,unit_type,unit_id FROM access.policy"
+            )
+            assert ("ana", "sales.orders", "unit", "42") in await cursor.fetchall()
+            cursor = await connection.execute(b"SELECT id FROM config.audit")
+            assert audit_ids <= {row[0] for row in await cursor.fetchall()}
+            cursor = await connection.execute(
+                b"SELECT conname FROM pg_constraint WHERE conname IN ('schemas_claim_name','rls_unit_type_name')"
+            )
+            assert {row[0] for row in await cursor.fetchall()} == {
+                "schemas_claim_name",
+                "rls_unit_type_name",
+            }

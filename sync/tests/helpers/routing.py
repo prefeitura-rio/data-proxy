@@ -100,7 +100,7 @@ async def install_table_function(
             "dl_function": Identifier("t_dl_fn"),
             "duckdb_view": "dl_t",
             "columns": columns,
-            "claim_setting": "app.claim_sub",
+            "claim_setting": Literal("app.claim_sub"),
             "has_rls": str(has_rls).lower(),
             "rls_mappings": Literal(
                 json.dumps(
@@ -170,7 +170,7 @@ async def install_view_over_stub(
             "dl_function": Identifier("t_dl_fn"),
             "duckdb_view": "dl_t",
             "columns": function_columns(STUB_COLUMNS, raw_json=True),
-            "claim_setting": "app.claim_sub",
+            "claim_setting": Literal("app.claim_sub"),
             "rls_mappings": Literal(json.dumps([] if mappings is None else mappings)),
             "source_table": Literal(ROUTED_TABLE),
             "fallbacks": [],

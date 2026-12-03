@@ -17,7 +17,7 @@ from pydantic import (
 from .constants import DEFAULT_SOURCE
 from .sources.partitions import PhysicalPartition, TaskSelection
 from .sources.registry import sources
-from .types import NonEmptyString
+from .types import ClaimName, NonEmptyString, UnitType
 from .utils import destination_name, sha256_hex
 
 
@@ -34,7 +34,7 @@ class UnitMapping(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
     column: NonEmptyString
-    unit_type: NonEmptyString
+    unit_type: UnitType
 
 
 class RlsRule(BaseModel):
@@ -242,7 +242,7 @@ class SchemaConfig(BaseModel):
     """A PostgreSQL schema, its ingestion source, and its synced tables."""
 
     source: SourceConfig = Field(default_factory=SourceConfig)
-    claim: NonEmptyString | None = None
+    claim: ClaimName | None = None
     ducklake: DuckLakeSchemaConfig = Field(default_factory=DuckLakeSchemaConfig)
     tables: list[TableConfig] = Field(default_factory=list)
 

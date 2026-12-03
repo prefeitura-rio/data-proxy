@@ -34,6 +34,16 @@ The migrations make what changes only with the code:
 
 Goose records each migration in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
 
+### Migration 19 lineage
+
+This branch keeps migrations 1–31 unchanged. Its migration 19 installs `ltree` and the catalog view. Released chart 2.20.6 uses a different migration 19 for claim and unit-type validation.
+
+The released SQL remains unchanged in `migrations/legacy-console/00019_simple_names.sql`. Normal startup never applies that folder. Migration 32 adds its validation to this branch’s `config.schemas` and `config.rls`. Databases with this branch’s migration 31 can apply migration 32 directly.
+
+The migration Job also checks the schema lineage while it waits for request roles. It blocks a database with the released name checks but without this branch’s catalog view, before DBOS or Goose runs. Do not rename applied migrations or edit the migration ledger to bypass this gate.
+
+A database with the released migration 19 needs a separately approved maintenance transition. Stop writers and workers, verify backups, then use the matching released files for migration 19 Down before applying this branch’s migrations. That Down removes the two name checks, not configuration rows. Rehearse this sequence against a restored copy before changing staging or production.
+
 `provision` also exists as a suspended CronJob, `<release>-provision`, that a Job comes from when a schema changes (see [Run a Job on demand](initialization.md#run-a-job-on-demand)). On install and upgrade, it does these steps:
 
 - It fills an empty configuration once from `sync.config`. Afterward the console controls the configuration.

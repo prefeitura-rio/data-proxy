@@ -4,6 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"test": "node --test serve.test.ts",
 		"check": "node node_modules/@typescript/native/bin/tsc",
 		"lint": "oxlint",
 		"format:check": "oxfmt --check",

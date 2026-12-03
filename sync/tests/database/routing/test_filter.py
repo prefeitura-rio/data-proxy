@@ -23,6 +23,7 @@ from tests.helpers.routing import (
     call_table_function,
     comparison,
     grant_everything,
+    grant_unit,
     group,
     install_table_function,
     proxy_filter_cases,
@@ -31,6 +32,7 @@ from tests.helpers.routing import (
 from tests.helpers.state import put_state
 
 FULL: Final = TableState(strategy=Strategy.FULL, signature="s")
+INJECTED_NULLS: Final = "last; CREATE OR REPLACE VIEW dl_t AS SELECT 1 AS source; --"
 
 
 PARSED_FILTERS: Final = [
@@ -319,6 +321,25 @@ class TestFilterFunctions:
                 id="several-columns-with-nulls",
             ),
             pytest.param(
+                {
+                    "limit": 3,
+                    "order": [
+                        {"column": "id", "descending": False, "nulls": "last"},
+                        {"column": "day", "descending": True, "nulls": "first"},
+                    ],
+                },
+                'ORDER BY "id" ASC NULLS LAST, "day" DESC NULLS FIRST LIMIT 3',
+                id="nulls-that-match-the-default",
+            ),
+            pytest.param(
+                {
+                    "limit": 5,
+                    "order": [{"column": "id", "descending": True, "nulls": None}],
+                },
+                'ORDER BY "id" DESC NULLS FIRST LIMIT 5',
+                id="null-nulls-keeps-the-default",
+            ),
+            pytest.param(
                 {"limit": 5, "order": [{"column": "name", "descending": False}]},
                 None,
                 id="text-order-is-not-pushed",
@@ -372,6 +393,36 @@ class TestFilterFunctions:
                 postgres,
                 "SELECT data_proxy.render_dl_tail(%s::jsonb, ARRAY['id']::text[])",
                 json.dumps({"limit": -1}),
+            )
+
+        assert error.value.sqlstate == "PT400"
+
+    @pytest.mark.parametrize(
+        ("column", "nulls"),
+        [
+            pytest.param("id", INJECTED_NULLS, id="statement-after-the-order"),
+            pytest.param("name", INJECTED_NULLS, id="statement-on-a-text-column"),
+            pytest.param("id", "middle", id="unknown-placement"),
+            pytest.param("id", "LAST", id="upper-case"),
+            pytest.param("id", "", id="empty"),
+            pytest.param("id", 1, id="not-a-string"),
+        ],
+    )
+    async def test_filter_rejects_a_nulls_placement_that_is_not_first_or_last(
+        self, postgres: Postgres, column: str, nulls: object
+    ) -> None:
+        """Refuses any other nulls with the status 400 of PostgREST, so its text never reaches DuckDB."""
+        await self._install_filter(postgres)
+        document = {
+            "limit": 5,
+            "order": [{"column": column, "descending": False, "nulls": nulls}],
+        }
+
+        with pytest.raises(psycopg.Error) as error:
+            await scalar(
+                postgres,
+                "SELECT data_proxy.render_dl_tail(%s::jsonb, ARRAY['id']::text[])",
+                json.dumps(document),
             )
 
         assert error.value.sqlstate == "PT400"
@@ -469,6 +520,17 @@ class TestFilterFunctions:
                 "<none>",
                 id="a-text-order-stops-the-limit",
             ),
+            pytest.param(
+                {
+                    "limit": 3,
+                    "order": [
+                        {"column": "source", "descending": True, "nulls": "last"}
+                    ],
+                },
+                "<all>",
+                "<none>",
+                id="a-text-order-with-nulls-stops-the-limit",
+            ),
         ],
     )
     async def test_view_function_passes_the_columns_and_the_tail_to_the_ducklake_helper(
@@ -495,6 +557,26 @@ class TestFilterFunctions:
             ),
             await scalar(table_function, "SELECT current_setting('test.tail', true)"),
         ] == [columns, tail]
+
+    async def test_view_function_refuses_a_statement_in_the_nulls_of_the_header(
+        self, table_function: Postgres
+    ) -> None:
+        """Refuses the header before the DuckLake helper runs, so the view keeps the row rules."""
+        await install_table_function(table_function, has_rls=True, fallbacks=[])
+        await put_state(table_function, ROUTED_TABLE, FULL)
+        await grant_unit(table_function, "u")
+        document = {
+            "limit": 1000,
+            "order": [{"column": "source", "nulls": INJECTED_NULLS}],
+        }
+        await set_request_headers(
+            table_function, {"x-ducklake-filter": json.dumps(document)}
+        )
+
+        with pytest.raises(psycopg.Error) as error:
+            await call_table_function(table_function)
+
+        assert error.value.sqlstate == "PT400"
 
 
 COLUMNS: Final = ["id", "name", 'a"b']

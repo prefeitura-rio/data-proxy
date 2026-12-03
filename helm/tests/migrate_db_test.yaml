@@ -30,7 +30,7 @@ tests:
           value: migrate-db
         template: jobs.yaml
 
-  - it: waits for the request roles before it runs the migrations, which grant to them
+  - it: waits for the request roles and compatible migration history
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].name
@@ -50,7 +50,7 @@ tests:
           path: spec.template.spec.initContainers[0].env
           content:
             name: PROBE
-            value: "SELECT count(*) = 3 FROM pg_roles WHERE rolname IN ('anon', 'dp_api', 'console_signer')"
+            value: "SELECT count(*) = 3 AND (NOT EXISTS (SELECT FROM pg_constraint WHERE connamespace = to_regnamespace('console') AND conname IN ('schemas_claim_name', 'rls_unit_type_name')) OR to_regclass('console.catalog') IS NOT NULL OR to_regclass('config.catalog') IS NOT NULL) FROM pg_roles WHERE rolname IN ('anon', 'dp_api', 'console_signer')"
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: migrate-db

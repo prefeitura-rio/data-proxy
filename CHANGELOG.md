@@ -2,6 +2,42 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v2.20.6 - 2026-12-02
+
+### Fixes
+
+- **sync**: quote the claim and the unit type of the generated functions [DEV-933] (#69) (a9551c8)
+
+
+- - -
+
+## helm-v2.20.5 - 2026-12-02
+
+### Fixes
+
+- **sync**: refuse a nulls placement other than first or last in the DuckLake order [DEV-934] (#68) (b162407)
+
+
+- - -
+
+## helm-v2.20.4 - 2026-12-02
+
+### Fixes
+
+- **console**: answer 416 to a malformed byte range of a notebook file [DEV-930] (#67) (31212ba)
+
+
+- - -
+
+## helm-v2.20.3 - 2026-12-02
+
+### Fixes
+
+- **console**: answer 416 to a range that the notebook file can't satisfy [DEV-925] (#66) (eecfade)
+
+
+- - -
+
 ## helm-v2.20.2 - 2026-12-01
 
 ### Fixes
