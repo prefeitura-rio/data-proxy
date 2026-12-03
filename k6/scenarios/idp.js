@@ -36,13 +36,13 @@ export function idp() {
     const viewerClaims = decodeClaims(viewer);
     const operatorClaims = decodeClaims(operator);
     expect("the viewer token carries its client role as one text", viewerClaims.role === "dp_api");
-    expect("the viewer token lists the schemas of its attribute", stable(viewerClaims.schemas) === stable([SCHEMA.replace("__", ".")]));
+    expect("the viewer token lists the schemas of its attribute", stable(viewerClaims.schemas) === stable([SCHEMA.split("__")[1]]));
     expect("the viewer token names the user", viewerClaims.preferred_username === VIEWER);
     expect("the console user token carries its client role as one text", operatorClaims.role === "dp_console");
 
     expect(
         "the console user token lists every value of its attribute",
-        stable(operatorClaims.schemas) === stable([SCHEMA.replace("__", "."), "default.console_probe"]),
+        stable(operatorClaims.schemas) === stable([SCHEMA.split("__")[1], "console_probe"]),
     );
 
     expectEach(
@@ -52,7 +52,7 @@ export function idp() {
     );
 
     const policy = postgrestCall("access", "POST", "/policy", "admin", {
-        scope: SCHEMA.replace("__", "."),
+        scope: SCHEMA.split("__")[1],
         subject: VIEWER,
         unit_type: "unit",
         unit_id: "unit_1",

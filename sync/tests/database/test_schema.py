@@ -14,7 +14,6 @@ from tests.helpers.core import (
     helm_sql,
     scalar,
 )
-from tests.helpers.migrations import migration_sql
 
 
 @pytest.mark.postgres
@@ -45,24 +44,6 @@ class TestReloadAndTriggers:
 @pytest.mark.postgres
 class TestSchemaLifecycle:
     """The templates that create and remove the schemas and the state tables."""
-
-    async def test_the_state_migration_makes_the_state_error_and_scope_tables(
-        self, postgres: Postgres
-    ) -> None:
-        """The migration makes the three tables of the engine, and running it again changes nothing."""
-        statement = migration_sql("console", "00002_state.sql").encode()
-
-        await postgres.connection.execute(statement)
-        await postgres.connection.execute(statement)
-
-        assert (
-            await scalar(
-                postgres,
-                "SELECT count(*) FROM information_schema.tables WHERE table_schema = %s AND table_name IN ('state', 'errors', 'scope')",
-                settings.DBOS_APP_SCHEMA,
-            )
-            == 3
-        )
 
     async def test_create_schema_makes_the_schema_once_and_lets_the_request_role_use_it(
         self, postgres: Postgres
@@ -115,7 +96,7 @@ class TestSchemaLifecycle:
                     ('table_blocked', '{{"table": "p.d.people"}}'),
                     ('table_blocked', '{{"table": "p.d.other"}}');
                 INSERT INTO access.policy VALUES
-                    ('ana', {name}::ltree, 'unit', '1'),
+                    ('ana', {path}::ltree, 'unit', '1'),
                     ('ana', {table}::ltree, 'unit', '1'),
                     ('ana', {kept}::ltree, 'unit', '1')
                 """
@@ -123,8 +104,9 @@ class TestSchemaLifecycle:
                 gone=Identifier(name),
                 app=app,
                 name=Literal(name),
-                table=Literal(f"{name}.people"),
-                kept=Literal(f"{name}_other"),
+                path=Literal(name.replace("__", ".", 1)),
+                table=Literal(f"{name.replace('__', '.', 1)}.people"),
+                kept=Literal(f"{name.replace('__', '.', 1)}_other"),
             )
         )
         statement = helm_sql(
@@ -155,7 +137,9 @@ class TestSchemaLifecycle:
             ).format(app=app)
         )
         assert await cursor.fetchone() == (["p.d.other"], ["kept"], ["p.d.other"])
-        assert await names_of_scopes(postgres, name) == [f"{name}_other"]
+        assert await names_of_scopes(postgres, name.replace("__", ".", 1)) == [
+            f"{name.replace('__', '.', 1)}_other"
+        ]
 
     async def test_drop_catalog_schema_drops_the_metadata_schema_and_is_repeatable(
         self, postgres: Postgres

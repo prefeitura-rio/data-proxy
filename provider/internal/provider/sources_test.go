@@ -358,14 +358,15 @@ func TestDataSourceWithoutAClientFails(t *testing.T) {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccDataSources(t *testing.T) {
-	project := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	project := testAccBoundProject
 	table := "p.d." + testAccName()
 
 	testAccCleanup(t, "projects", client.Eq("name", project))
 	testAccCleanup(t, "schemas", client.Eq("project", project))
 	testAccCleanup(t, "tables", client.Eq("name", table))
 
-	config := tableAccConfig(project, table, 30, [2]string{"unit_id", "unit"}) + fmt.Sprintf(`
+	config := tableAccConfig(project, table, 30, [2]string{"unit_id", "unit"}) + `
 data "data_proxy_project" "this" {
   provider = data-proxy
   name     = data_proxy_project.this.name
@@ -396,11 +397,7 @@ data "data_proxy_audit" "this" {
   depends_on = [data_proxy_table.this]
 }
 
-data "data_proxy_schema_health" "provisioned" {
-  provider = data-proxy
-  name     = %q
-}
-`, testAccProvisionedSchema)
+`
 
 	acc.Test(t, acc.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -414,7 +411,6 @@ data "data_proxy_schema_health" "provisioned" {
 					acc.TestCheckResourceAttr("data.data_proxy_schema.by_parts", "claim", "preferred_username"),
 					acc.TestCheckResourceAttr("data.data_proxy_table.this", "cache_ttl", "30"),
 					acc.TestCheckResourceAttr("data.data_proxy_table.this", "rls.0.unit_type", "unit"),
-					acc.TestCheckResourceAttr("data.data_proxy_schema_health.provisioned", "schema_exists", "true"),
 					acc.TestCheckResourceAttrWith("data.data_proxy_audit.this", "entries.#", func(value string) error {
 						if value == "0" {
 							return fmt.Errorf("%w: the history of %s", errNoEntry, project)
@@ -441,5 +437,22 @@ data "data_proxy_schema_health" "provisioned" {
 				),
 			},
 		},
+	})
+}
+
+//nolint:paralleltest // Acceptance tests share one OpenTofu run.
+func TestAccSchemaHealthInTheBoundProject(t *testing.T) {
+	acc.Test(t, acc.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProviderFactories(),
+		Steps: []acc.TestStep{{
+			Config: fmt.Sprintf(`
+data "data_proxy_schema_health" "this" {
+  provider = data-proxy
+  name = %q
+}
+`, testAccProvisionedSchema),
+			Check: acc.TestCheckResourceAttr("data.data_proxy_schema_health.this", "schema_exists", "true"),
+		}},
 	})
 }

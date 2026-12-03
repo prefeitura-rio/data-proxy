@@ -4,6 +4,8 @@ import (
 	"context"
 	"data-proxy/internal/client"
 	"data-proxy/internal/provider"
+	"errors"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -314,7 +316,8 @@ func TestProjectUpdateNeverRuns(t *testing.T) {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccProjectResource(t *testing.T) {
-	name := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	name := testAccBoundProject
 	testAccCleanup(t, "projects", client.Eq("name", name))
 
 	acc.Test(t, acc.TestCase{
@@ -346,7 +349,8 @@ func TestAccProjectResourceRefusesTheDefaultName(t *testing.T) {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccProjectResourceRefusesToDeleteAProjectWithSchemas(t *testing.T) {
-	name := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	name := testAccBoundProject
 	testAccCleanup(t, "projects", client.Eq("name", name))
 	testAccCleanup(t, "schemas", client.Eq("project", name))
 
@@ -389,4 +393,29 @@ func TestAccProjectResourceRefusesToDeleteAProjectWithSchemas(t *testing.T) {
 			},
 		},
 	})
+}
+
+//nolint:paralleltest // Acceptance tests share one OpenTofu run.
+func TestAccSchemaHealthCannotCrossTheTokenProject(t *testing.T) {
+	if os.Getenv(acc.EnvTfAcc) == "" {
+		t.Skip("Acceptance tests require TF_ACC")
+	}
+	testAccPreCheck(t)
+	own, err := testAccClient()
+	if err != nil {
+		t.Fatalf("testAccClient: %v", err)
+	}
+	health, err := own.GetHealth(context.Background(), testAccProvisionedSchema)
+	if err != nil || !health.SchemaExists {
+		t.Fatalf("own project health: %+v, %v", health, err)
+	}
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	other, err := testAccClient()
+	if err != nil {
+		t.Fatalf("testAccClient: %v", err)
+	}
+	_, err = other.GetHealth(context.Background(), testAccProvisionedSchema)
+	if !errors.Is(err, client.ErrNoRow) {
+		t.Fatalf("another project's administrator can read schema health: %v", err)
+	}
 }

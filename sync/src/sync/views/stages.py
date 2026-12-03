@@ -163,6 +163,7 @@ async def create_snapshot(pg_conn: Postgres, schema: str) -> None:
         "postgres/create_snapshot",
         mapping={
             "schema": Identifier(schema),
+            "schema_literal": Literal(schema),
             "function": Identifier("snapshot"),
             "metadata_schema": schema,
             "data_path": data_path(schema),

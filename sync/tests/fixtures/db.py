@@ -1,6 +1,7 @@
 import secrets
 from asyncio import to_thread
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from pydantic import SecretStr
 from sqlalchemy import create_engine
 
 from sync.duckdb import DuckDB
-from sync.ducklake import DuckLakePaths
+from sync.ducklake import DuckLakePaths, data_path
 from sync.models import (
     FullTable,
     SchemaConfig,
@@ -47,7 +48,6 @@ from tests.fixtures.types import (
 )
 from tests.helpers.core import clone_database, one_worker_at_a_time
 from tests.helpers.ducklake import publish_people_catalog
-from tests.helpers.migrations import scratch_url
 from tests.helpers.routing import act_as_token, grant_everything
 from tests.helpers.state import initialize_schemas
 
@@ -75,7 +75,7 @@ def dbos_database(tmp_path_factory: pytest.TempPathFactory) -> str:
 @pytest.fixture
 async def postgres(storage: Storage, database: str) -> AsyncIterator[Postgres]:
     """Own one schema and restore connection settings on every exit path."""
-    namespace = PostgresTestNamespace(f"test_{secrets.token_hex(8)}")
+    namespace = PostgresTestNamespace(f"default__test_{secrets.token_hex(8)}")
     dsn = f"{POSTGRES_URL}/{database}"
 
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as owner:
@@ -164,7 +164,7 @@ async def ducklake_catalog(postgres: Postgres) -> Postgres:
     schema = postgres.namespace.schema
     publish_people_catalog(
         schema,
-        f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{schema}",
+        data_path(schema),
     )
     writer = await psycopg.AsyncConnection.connect(postgres.dsn, autocommit=True)
     try:
@@ -246,26 +246,43 @@ def psql(database: str) -> Psql:
     return Psql(database=database)
 
 
-@pytest.fixture
-async def scratch_databases() -> AsyncIterator[tuple[str, str]]:
-    """Give two empty databases, with the DBOS tables in the first, for a run of the whole set of migrations."""
-    app, catalog = f"mig_app_{uuid4().hex[:8]}", f"mig_cat_{uuid4().hex[:8]}"
-    async with await AsyncConnection.connect(
-        f"{POSTGRES_URL}/postgres", autocommit=True
-    ) as admin:
-        for name in (app, catalog):
-            await admin.execute(SQL("CREATE DATABASE {}").format(Identifier(name)))
+@asynccontextmanager
+async def _prepared_postgres(
+    factory: pytest.TempPathFactory, template: str, schema: str
+) -> AsyncGenerator[Postgres]:
+    name = f"runtime_{uuid4().hex[:8]}"
+    await to_thread(clone_database, factory, template, name, DUCKDB_DATABASE_SETTINGS)
+    dsn = f"{POSTGRES_URL}/{name}"
+    try:
+        async with await AsyncConnection.connect(dsn) as connection:
+            try:
+                yield Postgres(connection, dsn, PostgresTestNamespace(schema))
+            finally:
+                await connection.rollback()
+    finally:
+        async with await AsyncConnection.connect(
+            f"{POSTGRES_URL}/postgres", autocommit=True
+        ) as admin:
+            await admin.execute(
+                SQL("DROP DATABASE {} WITH (FORCE)").format(Identifier(name))
+            )
 
-        engine = create_engine(
-            scratch_url(app).replace("postgresql://", "postgresql+psycopg://", 1)
-        )
-        try:
-            ensure_dbos_schema(engine, "dbos")
-            run_dbos_migrations(engine, "dbos", use_listen_notify=True)
-            yield app, catalog
-        finally:
-            engine.dispose()
-            for name in (app, catalog):
-                await admin.execute(
-                    SQL("DROP DATABASE {} WITH (FORCE)").format(Identifier(name))
-                )
+
+@pytest.fixture
+async def isolated_postgres(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> AsyncIterator[Postgres]:
+    """Provide committed-session isolation over the prepared application schema."""
+    async with _prepared_postgres(
+        tmp_path_factory, "test_template", "data_proxy"
+    ) as pg:
+        yield pg
+
+
+@pytest.fixture
+async def catalog_postgres(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> AsyncIterator[Postgres]:
+    """Provide the prepared catalog schema without sharing rows with other tests."""
+    async with _prepared_postgres(tmp_path_factory, "catalog_template", "signer") as pg:
+        yield pg

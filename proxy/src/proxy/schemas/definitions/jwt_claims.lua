@@ -1,11 +1,14 @@
--- The fields of the jwt_claims schema: the claims that the proxy reads. Other claims are allowed.
+-- Scope claims belong to one project. Standard JWT claims remain allowed.
 
 local types = (require("tableshape") --[[@as tableshape]]).types
+
+local schema = types.one_of({ "*" }) + types.pattern("^[a-z][a-z0-9_]*$") + types.pattern("^[a-z][a-z0-9_]*:%*$")
 
 return {
 	sub = types.string:is_optional(),
 	preferred_username = types.string:is_optional(),
-	schemas = (types.string + types.array_of(types.string)):is_optional(),
-	projects = (types.string + types.array_of(types.string)):is_optional(),
+	project = types.pattern("^[a-z][a-z0-9]*$"),
+	schemas = types.array_of(schema),
+	projects = types.null,
 	role = types.string:is_optional(),
 }

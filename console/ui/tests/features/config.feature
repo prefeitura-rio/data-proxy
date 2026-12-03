@@ -43,7 +43,7 @@ Feature: The Config tab
     Then I see the alert "The file is not valid JSON."
 
   Scenario: The history filters project changes
-    Given I sign in as "web_admin"
+    Given I sign in as "web_history"
     When I open the "Config" tab
     And I add the project "history"
     And I set "Object" to "projects" in the form "Filter the history" and submit it

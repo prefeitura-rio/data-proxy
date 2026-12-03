@@ -33,8 +33,8 @@ edit = "Change it"
 delete = "Delete a rule"
 
 [permissions.all]
-description = "Every project and schema, whatever the claims say"
-grant = "Reach all of them"
+description = "Every schema inside the token project"
+grant = "Reach every schema of that project"
 
 [[roles]]
 name = "dp_api"

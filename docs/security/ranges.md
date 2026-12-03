@@ -1,6 +1,6 @@
 # Range grants
 
-An exact grant matches a unit ID. A range grant compares a scalar column with numeric or temporal endpoints. Both use the existing column and unit-type mappings. The subject identifies a person through the configured claim of the schema.
+An exact grant matches a unit ID. A range grant compares a scalar column with numeric or temporal endpoints. Both use the existing column and unit-type mappings. Unit types are non-empty data labels, not SQL identifiers. The subject identifies a person through the configured claim of the schema.
 
 For example, map `account_id` to unit type `account` in the table's row rules. Then add this row to `access.policy` through the `access` profile:
 
@@ -36,6 +36,8 @@ Set exactly one of `unit_id` and `range`. Exact grants keep their existing shape
 Numbers remain strings in JSON to preserve large integers and decimal precision. Endpoints must be finite decimal values within 38 decimal digits. The comparison preserves supported integer and decimal precision. FLOAT and DOUBLE follow native floating-point comparison semantics. Use DECIMAL columns when exact monetary comparisons matter.
 
 Dates use `YYYY-MM-DD`. Timestamps use ISO date and time, with seconds and at most six fractional digits. `timestamp` endpoints have no timezone offset. `timestamptz` endpoints require `Z` or an explicit offset, such as `-03:00`. The comparison uses instants, not the text order of timezone offsets.
+
+PostgreSQL parses endpoints before storage. Endpoint spelling stays unchanged, so grant identities remain stable. Routing emits canonical temporal literals for DuckDB and uses UTC for timezone-aware values.
 
 Range grants apply only to compatible numeric or temporal scalar columns. They do not convert numeric-looking text into numbers. Arrays, text ordering and boolean ranges are unsupported. NULL and non-finite values do not match a range. An unsupported precision comparison fails rather than rounding an endpoint.
 

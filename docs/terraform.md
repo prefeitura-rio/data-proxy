@@ -43,6 +43,9 @@ provider "data-proxy" {
 
 Every resource of the provider needs `provider = data-proxy`. A refused write names the permission that it needed, such as `create_config`.
 
+
+A provider credential belongs to one project. Resource project fields must match its JWT `project`. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical `project__schema` names.
+
 ### `data_proxy_project`
 
 A project groups schemas. The project `default` exists already, so the resource refuses that name.
@@ -144,7 +147,7 @@ resource "data_proxy_grant" "reader" {
 }
 ```
 
-The scope is `*` for every project, or `project`, `project.schema` or `project.schema.table`. A grant covers its scope and what's below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
+The scope is `project`, `project.schema` or `project.schema.table`, inside the credential’s bound project. JWT credentials cannot manage the legacy global scope. A grant covers its scope and what's below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
 
 Manage static grants only, such as the grants of service accounts. An application that registers its own grants would delete rows that it didn't write.
 
@@ -258,7 +261,7 @@ An acceptance test runs the provider through Terraform against a real API. It's 
 devenv --profile provider test
 ```
 
-That profile starts the console stack: PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console. It sets `TF_ACC=1` and the `DATA_PROXY_*` variables. The provider calls the local PostgREST. It gets its token from the local Keycloak with the test client `terraform`. That client has the role `dp_admin` and the `schemas` claim `*`. The stack needs Podman, as the [tests page](dev/tests.md#the-test-stack) says.
+That profile starts the console stack: PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console. It sets `TF_ACC=1` and the `DATA_PROXY_*` variables. The provider calls the local PostgREST. It gets its token from the local Keycloak with the test client `terraform`. That client has `role: "dp_admin"`, `project: "default"` and `schemas: ["*"]`. The stack needs Podman, as the [tests page](dev/tests.md#the-test-stack) says.
 
 To run one test, start the console stack and set the variables yourself. PostgREST listens on port 13000 and Keycloak on port 18180 when the ports are free. Run `go test` in the `provider` shell, because the tests call OpenTofu.
 
@@ -272,7 +275,7 @@ devenv --profile provider shell -- go -C provider test -count=1 -run TestAccPerm
 
 A new acceptance test uses the helpers in `provider_test.go`. Give `testAccPreCheck` to `PreCheck` and `testAccProviderFactories` to `ProtoV6ProviderFactories`. Name each object with `testAccName`, which returns `tfacc` and 10 random letters and digits. Register `testAccCleanup` for each object, so a failed step leaves no row behind. Register a parent before its children, because the cleanups run in reverse order.
 
-The client `terraform` has the `schemas` claim `*`, so a test can add projects and schemas. The stack runs no sync worker, so a schema never gets provisioned. Set `timeouts { create = "0s" }` on a schema to skip the wait. The schema `test` is provisioned at start, so use it for an access policy.
+The client `terraform` manages the default project. Tests that create their own project use `terraform_project`, bound to `tfaccproject`. The stack runs no sync worker, so a schema never gets provisioned. Set `timeouts { create = "0s" }` on a schema to skip the wait. The schema `test` is provisioned at start, so use it for an access policy.
 
 ## Releases
 

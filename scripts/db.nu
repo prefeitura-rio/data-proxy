@@ -18,7 +18,7 @@ def main []: nothing -> nothing {
     let port = $env.TEST_POSTGRES_PORT
     let templates = $env.DEVENV_ROOT | path join sync tests templates postgres
 
-    let databases = [test_template test]
+    let databases = [test_template test dbos_system]
     | each {|database|
         $DUCKDB_SETTINGS | each {|name| $"ALTER DATABASE ($database) SET ($name) = 'on';" }
     }
@@ -27,6 +27,7 @@ def main []: nothing -> nothing {
         'CREATE DATABASE test_template;'
         'CREATE DATABASE dbos_system;'
         'CREATE DATABASE ducklake;'
+        'CREATE DATABASE catalog_template;'
     ]
     | str join (char nl)
     $databases | run-sql (test-url postgres $port)
@@ -46,7 +47,7 @@ def main []: nothing -> nothing {
         source_hash: ($rules_text | hash sha256)
     }
 
-    for database in [test_template test] {
+    for database in [test_template test dbos_system] {
         let url = test-url $database $port
         dbos-migrate $url
         goose-up console $url
@@ -54,7 +55,9 @@ def main []: nothing -> nothing {
         'DELETE FROM dbos.workflow_status;' | run-sql $url
     }
 
-    goose-up ducklake (test-url ducklake $port)
+    for database in [ducklake catalog_template] {
+        goose-up ducklake (test-url $database $port)
+    }
 
     render-template ($templates | path join create_ducklake_catalog_secret.sql) {
         host: localhost

@@ -1044,6 +1044,9 @@ func TestTestAccCleanup(t *testing.T) {
 // testAccProvisionedSchema is a schema that the console stack provisions at start, so its access policy table exists.
 const testAccProvisionedSchema = "default__test"
 
+// testAccBoundProject matches the project-specific Keycloak credential.
+const testAccBoundProject = "tfaccproject"
+
 // projectConfig returns the configuration of a project.
 func projectConfig(name string) string {
 	return fmt.Sprintf(`

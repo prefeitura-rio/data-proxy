@@ -4,6 +4,7 @@
   "description": "Render a read-only DuckLake current-snapshot function.",
   "inputs": {
     "schema": "PostgreSQL schema that owns the function.",
+    "schema_literal": "SQL literal of the schema for the token project check.",
     "function": "PostgreSQL function being created or called.",
     "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
     "data_path": "S3 data path for the DuckLake attachment.",
@@ -15,6 +16,8 @@
 CREATE OR REPLACE FUNCTION {{ schema }}.{{ function }}()
 RETURNS bigint AS $$
 BEGIN
+  -- Project token boundary.
+  IF NOT rbac.mine({{ schema_literal }}) THEN RETURN NULL; END IF;
 {{ ducklake_attach(metadata_schema, data_path) }}
 
   RETURN (

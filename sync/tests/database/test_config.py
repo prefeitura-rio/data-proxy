@@ -19,7 +19,6 @@ from tests.fixtures.console import (
     as_token,
     refusal,
     seed,
-    use_database_role,
 )
 from tests.fixtures.types import Postgres
 from tests.helpers.console import (
@@ -44,11 +43,6 @@ from tests.helpers.core import (
     scalar,
     set_request_headers,
     set_setting,
-)
-from tests.helpers.migrations import (
-    GOOSE,
-    goose,
-    scratch_url,
 )
 from tests.helpers.rbac import (
     RBAC,
@@ -198,208 +192,182 @@ class TestProjectNames:
 
 @pytest.mark.postgres
 @pytest.mark.usefixtures("claim_seed")
-class TestProjectClaim:
-    """A token with the projects claim reaches every schema of its projects, also a schema that comes later."""
-
+class TestProjectClaims:
     @pytest.mark.parametrize(
-        ("schemas", "projects", "expected"),
+        ("schemas", "project", "expected"),
         [
-            pytest.param("", "", "", id="no-claim"),
             pytest.param(
-                "default.legacy", "", ",default__legacy,", id="schemas-claim-only"
-            ),
-            pytest.param("", "sales", ",sales__crm,sales__orders,", id="a-project"),
-            pytest.param(
-                "",
-                "sales:*",
-                ",sales__crm:*,sales__orders:*,",
-                id="all-rows-of-a-project",
+                "orders,crm", "sales", ",sales__crm,sales__orders,", id="short-names"
             ),
             pytest.param(
-                "",
-                "sales,hr",
-                ",hr__staff,sales__crm,sales__orders,",
-                id="two-projects",
+                "orders:*", "sales", ",sales__orders:*,", id="schema-row-wildcard"
             ),
+            pytest.param("*", "hr", ",*,", id="project-bound-wildcard"),
             pytest.param(
-                "default.legacy",
-                "hr",
-                ",default__legacy,hr__staff,",
-                id="schemas-and-projects",
+                "legacy", "default", ",default__legacy,", id="default-project"
             ),
-            pytest.param("", "default", ",default__legacy,", id="the-default-project"),
-            pytest.param("", "missing", "", id="an-unknown-project"),
-            pytest.param("", "*", ",*,", id="every-project"),
-            pytest.param("", "sale", "", id="a-prefix-is-not-a-project"),
+            pytest.param("future", "missing", ",missing__future,", id="future-schema"),
+            pytest.param("", "sales", "", id="project-alone-grants-no-schema"),
         ],
     )
-    async def test_the_projects_claim_expands_into_schemas(
-        self, console_api: Postgres, schemas: str, projects: str, expected: str
+    async def test_short_schema_names_are_qualified_with_one_project(
+        self, console_api: Postgres, schemas: str, project: str, expected: str
     ) -> None:
-        """Let `rbac.mine` and every view read one list, whatever claim gave the schemas."""
+        """The project sets the namespace, not an independent grant to all its schemas."""
         assert (
-            await load_claims(console_api, schemas=schemas, projects=projects)
-            == expected
+            await load_claims(console_api, schemas=schemas, project=project) == expected
         )
 
-    async def test_a_schema_that_comes_later_is_in_the_next_expansion(
+    async def test_a_wildcard_covers_future_schemas_only_in_its_project(
         self, console_api: Postgres
     ) -> None:
-        """Give the project a new schema and read it with the same claim."""
-        before = await load_claims(console_api, projects="hr")
+        """A wildcard remains bound to the project when configuration changes."""
+        await load_claims(console_api, project="hr", schemas="*")
         await add_schemas(console_api, ("hr", "payroll"))
-
-        assert before == ",hr__staff,"
-        assert (
-            await load_claims(console_api, projects="hr") == ",hr__payroll,hr__staff,"
-        )
+        assert await scalar(console_api, "SELECT rbac.mine('hr__payroll')") is True
+        assert await scalar(console_api, "SELECT rbac.mine('sales__orders')") is False
 
     @pytest.mark.parametrize(
-        ("claim", "reads"),
+        ("project", "schemas", "reads"),
         [
-            pytest.param("sales", ["sales__crm", "sales__orders"], id="its-project"),
-            pytest.param("hr", ["hr__staff"], id="another-project"),
-            pytest.param("sales:*", ["sales__crm", "sales__orders"], id="all-rows"),
-            pytest.param("none", [], id="no-project"),
+            pytest.param(
+                "sales",
+                ["crm", "orders"],
+                ["sales__crm", "sales__orders"],
+                id="listed-schemas",
+            ),
+            pytest.param("hr", ["staff"], ["hr__staff"], id="another-bound-project"),
+            pytest.param(
+                "sales",
+                ["*"],
+                ["sales__crm", "sales__orders"],
+                id="wildcard-stays-in-project",
+            ),
+            pytest.param("sales", [], [], id="no-schema-grant"),
         ],
     )
-    async def test_a_project_token_reads_the_schemas_of_the_project_only(
-        self, console_api: Postgres, claim: str, reads: list[str]
+    async def test_a_project_token_reads_only_its_schemas(
+        self, console_api: Postgres, project: str, schemas: list[str], reads: list[str]
     ) -> None:
-        """Run the row policies of the console tables on the expanded claim."""
-        await load_claims(console_api, projects=claim)
-        await use_database_role(console_api)
-
+        await as_token(
+            console_api, "dp_console", schemas, project=project, database_role=True
+        )
         assert (
             await names(console_api, "SELECT name FROM config.schemas ORDER BY name")
             == reads
         )
 
     @pytest.mark.parametrize(
-        ("role", "projects", "project", "state"),
+        ("role", "schemas", "target", "state"),
         [
             pytest.param(
-                "dp_console",
-                ["sales"],
-                "sales",
-                None,
-                id="a-schema-that-does-not-exist-yet",
+                "dp_console", ["ledger"], "sales", None, id="listed-future-schema"
             ),
             pytest.param(
-                "dp_console", ["sales"], "hr", INSUFFICIENT, id="another-project"
+                "dp_console", ["ledger"], "hr", INSUFFICIENT, id="another-project"
             ),
+            pytest.param("dp_console", ["*"], "sales", None, id="wildcard-in-project"),
+            pytest.param("dp_console", [], "sales", INSUFFICIENT, id="no-schema-grant"),
             pytest.param(
-                "dp_console", ["sales:*"], "sales", None, id="all-rows-of-the-project"
+                "dp_api", ["ledger"], "sales", INSUFFICIENT, id="no-create-permission"
             ),
-            pytest.param("dp_console", ["*"], "hr", None, id="every-project"),
+            pytest.param("dp_admin", [], "sales", None, id="admin-in-project"),
             pytest.param(
-                "dp_api",
-                ["sales"],
-                "sales",
-                INSUFFICIENT,
-                id="no-create-permission",
+                "dp_admin", [], "hr", INSUFFICIENT, id="admin-cannot-cross-project"
             ),
-            pytest.param("dp_console", [], "sales", INSUFFICIENT, id="no-claim"),
-            pytest.param("dp_admin", [], "hr", None, id="grant_all-needs-no-claim"),
         ],
     )
-    async def test_a_token_adds_a_schema_in_the_projects_of_its_claim(
+    async def test_schema_creation_stays_in_the_bound_project(
         self,
         console_api: Postgres,
         role: str,
-        projects: list[str],
-        project: str,
+        schemas: list[str],
+        target: str,
         state: str | None,
     ) -> None:
-        """Let the row policy of `schemas` ask for the project of the new row."""
-        await as_token(console_api, role, [], projects=projects, database_role=True)
-
-        assert await refusal(console_api, ADD_SCHEMA, project, "ledger") == state
+        await as_token(console_api, role, schemas, project="sales", database_role=True)
+        assert await refusal(console_api, ADD_SCHEMA, target, "ledger") == state
 
 
 @pytest.mark.postgres
 @pytest.mark.usefixtures("rows_seed")
 class TestProjectRows:
-    """A token sees and changes the project rows of its claim."""
-
     @pytest.mark.parametrize(
-        ("schemas", "projects", "reads"),
+        ("project", "schemas", "reads"),
         [
-            pytest.param([], ["sales"], ["sales"], id="by-the-project-claim"),
-            pytest.param(["hr__staff"], [], ["hr"], id="by-a-schema-of-the-project"),
-            pytest.param([], [], [], id="no-claim"),
+            pytest.param("sales", ["*"], ["sales"], id="whole-bound-project"),
+            pytest.param("hr", ["staff"], ["hr"], id="one-schema"),
             pytest.param(
-                [], ["*"], ["default", "empty", "hr", "sales"], id="every-project"
+                "sales", [], ["sales"], id="bound-project-metadata-without-schemas"
             ),
         ],
     )
-    async def test_a_token_reads_a_project_by_its_claim_or_by_one_of_its_schemas(
-        self,
-        console_api: Postgres,
-        schemas: list[str],
-        projects: list[str],
-        reads: list[str],
+    async def test_projects_are_visible_only_within_the_token_project(
+        self, console_api: Postgres, project: str, schemas: list[str], reads: list[str]
     ) -> None:
-        """Show a user the project of every schema that the user reaches."""
         await as_token(
-            console_api, "dp_console", schemas, projects=projects, database_role=True
+            console_api, "dp_console", schemas, project=project, database_role=True
         )
-
         assert (
             await names(console_api, "SELECT name FROM config.projects ORDER BY name")
             == reads
         )
 
     @pytest.mark.parametrize(
-        ("role", "projects", "state"),
+        ("role", "project", "schemas", "state"),
         [
-            pytest.param("dp_console", ["new"], None, id="a-project-of-the-claim"),
+            pytest.param("dp_console", "new", ["*"], None, id="own-future-project"),
             pytest.param(
-                "dp_console", ["other"], INSUFFICIENT, id="a-project-outside-the-claim"
+                "dp_console", "other", ["*"], INSUFFICIENT, id="another-project"
             ),
-            pytest.param("dp_console", ["*"], None, id="every-project"),
-            pytest.param("dp_api", ["new"], INSUFFICIENT, id="no-create-permission"),
-            pytest.param("dp_admin", [], None, id="grant_all-needs-no-claim"),
+            pytest.param(
+                "dp_api", "new", ["*"], INSUFFICIENT, id="no-create-permission"
+            ),
+            pytest.param("dp_admin", "new", [], None, id="administrator-in-project"),
+            pytest.param(
+                "dp_admin",
+                "other",
+                [],
+                INSUFFICIENT,
+                id="administrator-cannot-cross-project",
+            ),
         ],
     )
-    async def test_a_token_adds_a_project_only_inside_its_claim(
-        self, console_api: Postgres, role: str, projects: list[str], state: str | None
-    ) -> None:
-        """Let the claim name a project that does not exist yet, as it does for a schema."""
-        await as_token(console_api, role, [], projects=projects, database_role=True)
-
-        assert await refusal(console_api, ADD_PROJECT, "new") == state
-
-    async def test_the_global_wildcard_of_the_schemas_claim_adds_a_project(
-        self, console_api: Postgres
-    ) -> None:
-        """Keep a token that reaches every schema able to add a project, as it was able to add a schema."""
-        await as_token(console_api, "dp_console", ["*"], database_role=True)
-
-        assert await refusal(console_api, ADD_PROJECT, "new") is None
-
-    @pytest.mark.parametrize(
-        ("role", "projects", "deleted"),
-        [
-            pytest.param("dp_console", ["empty"], 1, id="a-project-of-the-claim"),
-            pytest.param("dp_console", ["hr"], 0, id="a-project-outside-the-claim"),
-            pytest.param("dp_api", ["empty"], 0, id="no-delete-permission"),
-        ],
-    )
-    async def test_a_token_deletes_a_project_of_its_claim_with_permission(
+    async def test_project_creation_cannot_escape_token_binding(
         self,
         console_api: Postgres,
         role: str,
-        projects: list[str],
-        deleted: int,
+        project: str,
+        schemas: list[str],
+        state: str | None,
     ) -> None:
-        """A row policy that hides the row removes nothing, and the answer is not an error."""
-        await as_token(console_api, role, [], projects=projects, database_role=True)
+        await as_token(console_api, role, schemas, project=project, database_role=True)
+        assert await refusal(console_api, ADD_PROJECT, "new") == state
 
+    async def test_schema_wildcard_does_not_create_another_project(
+        self, console_api: Postgres
+    ) -> None:
+        await as_token(
+            console_api, "dp_console", ["*"], project="sales", database_role=True
+        )
+        assert await refusal(console_api, ADD_PROJECT, "new") == INSUFFICIENT
+
+    @pytest.mark.parametrize(
+        ("role", "project", "deleted"),
+        [
+            pytest.param("dp_console", "empty", 1, id="own-project"),
+            pytest.param("dp_console", "hr", 0, id="another-project"),
+            pytest.param("dp_api", "empty", 0, id="no-delete-permission"),
+            pytest.param("dp_admin", "hr", 0, id="admin-cannot-delete-another-project"),
+        ],
+    )
+    async def test_project_deletion_stays_in_the_token_project(
+        self, console_api: Postgres, role: str, project: str, deleted: int
+    ) -> None:
+        await as_token(console_api, role, ["*"], project=project, database_role=True)
         cursor = await console_api.connection.execute(
             b"DELETE FROM config.projects WHERE name = 'empty'"
         )
-
         assert cursor.rowcount == deleted
 
 
@@ -419,7 +387,7 @@ class TestDefaultProject:
     ) -> None:
         """A row policy that hides the row removes nothing, also for the role with grant_all."""
         await add_projects(console_api, "empty")
-        await as_token(console_api, "dp_admin", [], database_role=True)
+        await as_token(console_api, "dp_admin", [], project=project, database_role=True)
 
         cursor = await console_api.connection.execute(
             b"DELETE FROM config.projects WHERE name = %s", (project,)
@@ -465,22 +433,16 @@ class TestCatalog:
         assert await cursor.fetchall() == [(None, False), ("odd$name", True)]
 
     @pytest.mark.parametrize(
-        ("role", "schemas", "projects", "seen"),
+        ("role", "schemas", "project", "seen"),
         [
             pytest.param(
-                "dp_console",
-                ["sales__orders"],
-                [],
-                ["sales__orders"],
-                id="a-schema-of-the-claim",
+                "dp_console", ["orders"], "sales", ["sales__orders"], id="listed-schema"
             ),
+            pytest.param("dp_console", ["*"], "hr", ["hr__staff"], id="bound-project"),
+            pytest.param("dp_api", ["orders"], "sales", [], id="no-read-config"),
+            pytest.param("dp_console", [], "sales", [], id="no-schema-grant"),
             pytest.param(
-                "dp_console", [], ["hr"], ["hr__staff"], id="a-project-of-the-claim"
-            ),
-            pytest.param("dp_api", ["sales__orders"], [], [], id="no-read-config"),
-            pytest.param("dp_console", [], [], [], id="no-claim"),
-            pytest.param(
-                "dp_admin", [], [], ["hr__staff", "sales__orders"], id="grant-all"
+                "dp_admin", [], "sales", ["sales__orders"], id="admin-stays-in-project"
             ),
         ],
     )
@@ -489,20 +451,16 @@ class TestCatalog:
         console_api: Postgres,
         role: str,
         schemas: list[str],
-        projects: list[str],
+        project: str,
         seen: list[str],
     ) -> None:
-        """The view runs with the rights of the caller, so the row policies of the tables decide."""
+        """Catalog visibility combines schema grants with the token's fixed project."""
         await add_projects(console_api, "sales", "hr")
         await add_schemas(console_api, ("sales", "orders"), ("hr", "staff"))
-        await as_token(
-            console_api, role, schemas, projects=projects, database_role=True
-        )
-
+        await as_token(console_api, role, schemas, project=project, database_role=True)
         cursor = await console_api.connection.execute(
             b"SELECT DISTINCT physical_schema FROM config.catalog ORDER BY 1"
         )
-
         assert [row[0] for row in await cursor.fetchall()] == seen
 
 
@@ -515,7 +473,9 @@ class TestResourceRPCs:
         self, console_api: Postgres, preview: bool
     ) -> None:
         """Preview and apply report the same change, but only apply stores the project and audit."""
-        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await as_token(
+            console_api, "dp_admin", ["*"], project="fresh", database_role=True
+        )
         audit_before = await scalar(console_api, "SELECT count(*) FROM config.audit")
         assert isinstance(audit_before, int)
         workflows_before = await scalar(
@@ -570,16 +530,13 @@ class TestResourceRPCs:
         assert columns is not None
         assert [column.name for column in columns] == ["table", "groups"]
 
-    @pytest.mark.skipif(GOOSE is None, reason="goose is not installed")
     async def test_preview_reports_only_its_own_changes_during_another_commit(
-        self, scratch_databases: tuple[str, str]
+        self, isolated_postgres: Postgres
     ) -> None:
         """An advisory-lock handshake lets another editor commit between preview start and its first insert."""
-        app, _ = scratch_databases
-        assert (await goose("console", app, "up")).returncode == 0
         async with (
-            await AsyncConnection.connect(scratch_url(app)) as editor,
-            await AsyncConnection.connect(scratch_url(app)) as preview,
+            await AsyncConnection.connect(isolated_postgres.dsn) as editor,
+            await AsyncConnection.connect(isolated_postgres.dsn) as preview,
         ):
             await editor.execute(
                 helm_sql(
@@ -657,7 +614,7 @@ class TestResourceRPCs:
     async def test_import_cannot_create_a_reserved_project(
         self, console_api: Postgres
     ) -> None:
-        """The database enforces reserved routing names for imports, not just browser forms."""
+        """A valid project token cannot create a reserved project outside its scope."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         assert (
             await refusal(
@@ -665,7 +622,7 @@ class TestResourceRPCs:
                 "SELECT config.config(document => %s)",
                 Jsonb({"projects": {"config": {"schemas": {}}}}),
             )
-            == "23514"
+            == "42501"
         )
 
 
@@ -1450,7 +1407,9 @@ class TestProjectDocument:
         self, console_api: Postgres
     ) -> None:
         """Make `sales/orders` the schema `sales__orders`, and keep its table under that name."""
-        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await as_token(
+            console_api, "dp_admin", ["*"], project="sales", database_role=True
+        )
 
         await console_api.connection.execute(
             b"SELECT config.config(document => %s)",
@@ -1472,7 +1431,7 @@ class TestProjectDocument:
                     b"SELECT name FROM config.projects ORDER BY name"
                 )
             ).fetchall()
-        ] == ["default", "empty", "sales"]
+        ] == ["sales"]
 
     async def test_the_schemas_form_belongs_to_default(
         self, console_api: Postgres
@@ -1494,16 +1453,12 @@ class TestProjectDocument:
         self, console_api: Postgres
     ) -> None:
         """Make `export_config` and `import_config` the two halves of one round trip, empty projects too."""
-        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await as_token(
+            console_api, "dp_admin", ["*"], project="sales", database_role=True
+        )
         await console_api.connection.execute(
             b"SELECT config.config(document => %s)",
-            (
-                Jsonb(
-                    projects_document(
-                        ("sales", "orders"), ("sales", "crm"), ("hr", "staff")
-                    )
-                ),
-            ),
+            (Jsonb(projects_document(("sales", "orders"), ("sales", "crm"))),),
         )
 
         document = await export_config(console_api)
@@ -1511,9 +1466,6 @@ class TestProjectDocument:
 
         assert set(document) == {"projects"}
         assert document["projects"] == {
-            "default": {"schemas": {}},
-            "empty": {"schemas": {}},
-            "hr": {"schemas": {"staff": member("hr", "staff")}},
             "sales": {
                 "schemas": {
                     "crm": member("sales", "crm"),
@@ -1527,7 +1479,9 @@ class TestProjectDocument:
         self, console_api: Postgres
     ) -> None:
         """Give the engine one name for each schema, with no project in it."""
-        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await as_token(
+            console_api, "dp_admin", ["*"], project="sales", database_role=True
+        )
         await console_api.connection.execute(
             b"SELECT config.config(document => %s)",
             (Jsonb(projects_document(("sales", "orders"))),),
@@ -1552,7 +1506,7 @@ class TestProjectDocument:
             b"INSERT INTO config.projects (name) VALUES ('sales'), ('hr')"
         )
         await as_token(
-            console_api, "dp_console", [], projects=["sales"], database_role=True
+            console_api, "dp_console", ["ledger"], project="sales", database_role=True
         )
 
         assert (
@@ -1877,10 +1831,10 @@ class TestWorkerContract:
 BLOCKED_SECONDS = 0.5
 
 
-ADD_RULE = "INSERT INTO console.rls (table_name, column_name, unit_type) VALUES ('p.d.t', 'id', 'cpf')"
+ADD_RULE = "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.t', 'id', 'cpf')"
 
 
-CLEAR_CLAIM = "UPDATE console.schemas SET claim = NULL WHERE name = 's'"
+CLEAR_CLAIM = "UPDATE config.schemas SET claim = NULL WHERE name = 'default__s'"
 
 
 @pytest.mark.postgres
@@ -1929,11 +1883,11 @@ class TestConfigEndpoint:
         await console_api.connection.execute(
             "INSERT INTO config.projects (name) VALUES ('empty')"
         )
-        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await as_token(
+            console_api, "dp_admin", ["*"], project="empty", database_role=True
+        )
         document = await scalar(console_api, "SELECT config.config()")
-        assert document == {
-            "projects": {"default": {"schemas": {}}, "empty": {"schemas": {}}}
-        }
+        assert document == {"projects": {"empty": {"schemas": {}}}}
 
     async def test_full_export_and_filters_keep_the_token_scope(
         self, console_api: Postgres
@@ -2003,15 +1957,15 @@ class TestConfigEndpoint:
 
     async def test_import_and_export_round_trip(self, console_api: Postgres) -> None:
         """An empty project survives a JSON import and export."""
-        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await as_token(
+            console_api, "dp_admin", ["*"], project="empty", database_role=True
+        )
         document: Document = {"projects": {"empty": {"schemas": {}}}}
         await console_api.connection.execute(
             "SELECT config.config(document => %s)", (Jsonb(document),)
         )
         result = await scalar(console_api, "SELECT config.config()")
-        assert result == {
-            "projects": {"default": {"schemas": {}}, "empty": {"schemas": {}}}
-        }
+        assert result == {"projects": {"empty": {"schemas": {}}}}
 
     async def test_import_refuses_queries_and_proxy_metadata(
         self, console_api: Postgres
@@ -2022,7 +1976,7 @@ class TestConfigEndpoint:
             await refusal(
                 console_api,
                 "SELECT config.config(document => %s, query => %s)",
-                Jsonb({"projects": {}}),
+                json.dumps({"projects": {}}),
                 json.dumps({"view": "proxy"}),
             )
             == "42883"
@@ -2057,18 +2011,28 @@ class TestPreRequest:
         ("claims", "expected"),
         [
             pytest.param(
-                {"sub": "u1", "schemas": ["a", "b"]},
+                {"sub": "u1", "schemas": ["a", "b"], "project": "default"},
                 {"app.claim_sub": "u1", "app.claim_schemas": "a,b"},
                 id="string-and-array-claims",
             ),
             pytest.param(
-                {"preferred_username": "test_user_1", "level": 5},
+                {
+                    "preferred_username": "test_user_1",
+                    "level": 5,
+                    "project": "default",
+                    "schemas": [],
+                },
                 {"app.claim_preferred_username": "test_user_1", "app.claim_level": "5"},
                 id="string-and-number-claims",
             ),
             pytest.param(None, {"app.claim_sub": None}, id="no-claims"),
             pytest.param(
-                {"sub": "u1", "allowed-origins": ["http://console.localhost"]},
+                {
+                    "sub": "u1",
+                    "allowed-origins": ["http://console.localhost"],
+                    "project": "default",
+                    "schemas": [],
+                },
                 {"app.claim_sub": "u1"},
                 id="claim-whose-name-is-not-a-setting-name",
             ),
@@ -2096,35 +2060,35 @@ class TestPreRequest:
         ("claims", "can_read_sync", "can_start_sync", "mine_pic"),
         [
             pytest.param(
-                {"role": "dp_console", "schemas": ["pic"]},
+                {"role": "dp_console", "schemas": ["pic"], "project": "default"},
                 True,
                 True,
                 True,
                 id="console-of-one-schema",
             ),
             pytest.param(
-                {"role": "dp_admin", "schemas": ["pic", "brt"]},
+                {"role": "dp_admin", "schemas": ["pic", "brt"], "project": "default"},
                 True,
                 True,
                 True,
                 id="admin-of-two-schemas",
             ),
             pytest.param(
-                {"role": "dp_admin", "schemas": ["brt"]},
+                {"role": "dp_admin", "schemas": ["brt"], "project": "default"},
                 True,
                 True,
                 True,
                 id="admin-of-another-schema",
             ),
             pytest.param(
-                {"role": "dp_console", "schemas": ["brt"]},
+                {"role": "dp_console", "schemas": ["brt"], "project": "default"},
                 True,
                 True,
                 False,
                 id="console-of-another-schema",
             ),
             pytest.param(
-                {"role": "dp_ghost", "schemas": ["pic"]},
+                {"role": "dp_ghost", "schemas": ["pic"], "project": "default"},
                 False,
                 False,
                 True,
@@ -2150,7 +2114,7 @@ class TestPreRequest:
         assert [
             await scalar(rbac, "SELECT rbac.can('read_sync')"),
             await scalar(rbac, "SELECT rbac.can('start_sync')"),
-            await scalar(rbac, "SELECT rbac.mine('pic')"),
+            await scalar(rbac, "SELECT rbac.mine('default__pic')"),
         ] == [can_read_sync, can_start_sync, mine_pic]
 
     @pytest.mark.parametrize(
@@ -2169,7 +2133,7 @@ class TestPreRequest:
         await set_setting(
             rbac,
             "request.jwt.claims",
-            json.dumps({"role": role, "schemas": ["pic"]}),
+            json.dumps({"role": role, "schemas": ["pic"], "project": "default"}),
         )
 
         await rbac.connection.execute("SELECT data_proxy.pre_request()")
@@ -2424,21 +2388,25 @@ class TestSimpleNames:
             is None
         )
 
-    async def test_refuses_a_unit_type_with_a_quote(
+    async def test_a_quoted_unit_type_remains_literal_data(
         self, console_api: Postgres
     ) -> None:
-        """The unit type went into the same function, so it takes the same check."""
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
-
-        state = await refusal(
-            console_api,
-            "SELECT config.rules(%s, %s)",
-            "p.d.orders",
-            Jsonb([{"column": "cpf", "unit_type": "cpf'); SELECT pg_sleep(60); --"}]),
+        label = "cpf'); SELECT pg_sleep(60); --"
+        assert (
+            await refusal(
+                console_api,
+                "SELECT config.rules(%s,%s)",
+                "p.d.orders",
+                Jsonb([{"column": "cpf", "unit_type": label}]),
+            )
+            is None
         )
-
-        assert state == CHECK_VIOLATION
+        assert await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\"='p.d.orders'",
+        ) == [{"conditions": [{"column": "cpf", "unit_type": label}]}]
 
     async def test_keeps_a_plain_claim_and_a_plain_unit_type(
         self, console_api: Postgres
@@ -2466,3 +2434,260 @@ class TestSimpleNames:
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
         ) == [{"conditions": [{"column": "cpf", "unit_type": "tax_id"}]}]
+
+
+class TestProjectBoundTokens:
+    @pytest.mark.parametrize(
+        ("role", "hidden"),
+        [
+            pytest.param("dp_api", False, id="reader"),
+            pytest.param("dp_admin", True, id="administrator"),
+        ],
+    )
+    async def test_project_is_a_hard_boundary(
+        self, rbac: Postgres, role: str, hidden: bool
+    ) -> None:
+        """Even grant_all stays inside the token project, without lifting row filters."""
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps(
+                {
+                    "sub": "ana",
+                    "role": role,
+                    "project": "alpha",
+                    "schemas": ["orders"],
+                }
+            ),
+        )
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        assert [
+            await scalar(rbac, "SELECT rbac.mine('alpha__orders')"),
+            await scalar(rbac, "SELECT rbac.mine('alpha__hidden')"),
+            await scalar(rbac, "SELECT rbac.mine('beta__orders')"),
+            await scalar(rbac, "SELECT rbac.whole('beta__orders')"),
+        ] == [True, hidden, False, False]
+
+    @pytest.mark.parametrize(
+        "scope",
+        [
+            pytest.param({"schemas": ["orders"]}, id="missing-project"),
+            pytest.param({"project": "", "schemas": ["orders"]}, id="empty-project"),
+            pytest.param(
+                {"project": ["alpha"], "schemas": ["orders"]}, id="project-array"
+            ),
+            pytest.param({"project": "*", "schemas": ["orders"]}, id="global-project"),
+            pytest.param({"project": "alpha", "schemas": "orders"}, id="schema-string"),
+            pytest.param(
+                {"project": "alpha", "schemas": ["beta.orders"]}, id="qualified-schema"
+            ),
+            pytest.param(
+                {"project": "alpha", "schemas": ["orders"], "projects": ["beta"]},
+                id="legacy-projects",
+            ),
+        ],
+    )
+    async def test_refuses_legacy_and_malformed_scope(
+        self, rbac: Postgres, scope: dict[str, JsonValue]
+    ) -> None:
+        """Invalid scope cannot fall back to the URL, a default project or a previous request."""
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps({"sub": "ana", "role": "dp_admin", **scope}),
+        )
+        with pytest.raises(psycopg.Error) as error:
+            await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        assert error.value.sqlstate == "PT403"
+
+    async def test_reused_connection_replaces_project_scope(
+        self, rbac: Postgres
+    ) -> None:
+        """A second request cannot inherit the first request's namespace or administrator role."""
+        for project in ["alpha", "beta"]:
+            await set_setting(
+                rbac,
+                "request.jwt.claims",
+                json.dumps(
+                    {
+                        "role": "dp_api",
+                        "sub": "ana",
+                        "project": project,
+                        "schemas": ["orders"],
+                    }
+                ),
+            )
+            await rbac.connection.execute("SELECT data_proxy.pre_request()")
+            assert (
+                await scalar(rbac, "SELECT rbac.mine(%s)", f"{project}__orders") is True
+            )
+            other = "beta" if project == "alpha" else "alpha"
+            assert (
+                await scalar(rbac, "SELECT rbac.mine(%s)", f"{other}__orders") is False
+            )
+        await set_setting(rbac, "request.jwt.claims", json.dumps({"role": "anon"}))
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is False
+        assert await scalar(rbac, "SELECT current_setting('rbac.project')") == ""
+
+    async def test_anonymous_projection_still_works_after_pre_request(
+        self, console_api: Postgres
+    ) -> None:
+        """An anonymous routing projection is not a project-scoped data token."""
+        await add_schema(console_api, "default__public_fixture", claim="sub")
+        await set_setting(
+            console_api, "request.jwt.claims", json.dumps({"role": "anon"})
+        )
+        await console_api.connection.execute("SET LOCAL ROLE anon")
+        await console_api.connection.execute("SELECT data_proxy.pre_request()")
+        projection = await scalar(
+            console_api,
+            "SELECT config.config(query => %s)",
+            json.dumps({"view": "proxy"}),
+        )
+        assert isinstance(projection, dict)
+        assert "default__public_fixture" in projection["schemas"]
+        assert await refusal(console_api, "SELECT config.config()") == INSUFFICIENT
+
+
+@pytest.mark.postgres
+class TestSqlSimplificationRegressions:
+    async def test_null_rule_array_preserves_rules_and_audit(
+        self, console_api: Postgres
+    ) -> None:
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        before = await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
+        )
+        audit = await scalar(console_api, "SELECT count(*) FROM config.audit")
+        assert (
+            await refusal(console_api, "SELECT config.rules('p.d.orders', NULL::jsonb)")
+            == "22023"
+        )
+        assert (
+            await scalar(
+                console_api,
+                "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
+            )
+            == before
+        )
+        assert await scalar(console_api, "SELECT count(*) FROM config.audit") == audit
+
+    @pytest.mark.parametrize(
+        "value",
+        ['ana"west', r"ana\west", "João 🐈"],
+        ids=["quote", "backslash", "unicode"],
+    )
+    async def test_string_claims_keep_their_decoded_value(
+        self, rbac: Postgres, value: str
+    ) -> None:
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps(
+                {
+                    "role": "dp_api",
+                    "project": "alpha",
+                    "schemas": ["orders"],
+                    "subject_key": value,
+                }
+            ),
+        )
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        assert (
+            await scalar(rbac, "SELECT current_setting('app.claim_subject_key')")
+            == value
+        )
+        assert await scalar(rbac, "SELECT rbac.mine('alpha__orders')") is True
+        assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is False
+
+    async def test_non_string_claims_keep_existing_serialization(
+        self, rbac: Postgres
+    ) -> None:
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps(
+                {
+                    "role": "dp_api",
+                    "project": "alpha",
+                    "schemas": [],
+                    "counter": 42,
+                    "enabled": True,
+                    "absent": None,
+                    "units": ["a", "b"],
+                }
+            ),
+        )
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        for name, value in [
+            ("counter", "42"),
+            ("enabled", "true"),
+            ("absent", "null"),
+            ("units", "a,b"),
+        ]:
+            assert (
+                await scalar(rbac, "SELECT current_setting(%s)", f"app.claim_{name}")
+                == value
+            )
+
+    @pytest.mark.parametrize("preview_mode", [True, False], ids=["preview", "apply"])
+    async def test_import_restores_outer_capture(
+        self, console_api: Postgres, preview_mode: bool
+    ) -> None:
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await set_setting(console_api, "config.capture", "[41]")
+        assert await scalar(
+            console_api,
+            "SELECT config.config(document => %s, preview => %s)",
+            json.dumps({"projects": {}}),
+            preview_mode,
+        ) == {"preview": preview_mode, "changes": []}
+        assert (
+            await scalar(console_api, "SELECT current_setting('config.capture')")
+            == "[41]"
+        )
+
+
+@pytest.mark.postgres
+class TestParseFirst:
+    @pytest.mark.parametrize(
+        "table,path",
+        [("ação", "default.legacy.ação"), ("x" * 1001, None)],
+        ids=["native-unicode-label", "native-label-limit"],
+    )
+    async def test_catalog_uses_native_ltree_parsing(
+        self, console_api: Postgres, table: str, path: str | None
+    ) -> None:
+        await add_schemas(console_api, ("default", "legacy"))
+        await add_table(console_api, "p.d." + table, "default__legacy")
+        assert (
+            await scalar(
+                console_api,
+                "SELECT path::text FROM config.catalog WHERE table_name=%s",
+                table,
+            )
+            == path
+        )
+
+    @pytest.mark.parametrize(
+        "label",
+        ["geo-zone", "área responsável", "tax'id"],
+        ids=["hyphen", "unicode", "quote"],
+    )
+    async def test_unit_type_is_literal_data(
+        self, console_api: Postgres, label: str
+    ) -> None:
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await console_api.connection.execute(
+            "SELECT config.rules(%s,%s)",
+            ("p.d.orders", Jsonb([{"column": "cpf", "unit_type": label}])),
+        )
+        assert await scalar(
+            console_api,
+            "SELECT groups FROM config.rules() WHERE \"table\"='p.d.orders'",
+        ) == [{"conditions": [{"column": "cpf", "unit_type": label}]}]
+        SyncConfig.model_validate_json(await read_sync_config(console_api.backend))

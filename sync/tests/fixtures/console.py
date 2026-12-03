@@ -1,7 +1,6 @@
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
-from uuid import uuid4
 
 import psycopg
 import pytest
@@ -10,11 +9,10 @@ from psycopg.sql import SQL, Identifier
 
 from sync.settings import settings
 from sync.templates import render_template
-from tests.constants import POSTGRES_URL, TEST_SQL_DIR
+from tests.constants import TEST_SQL_DIR
 from tests.fixtures.types import Postgres
 from tests.helpers.console import add_projects, add_schemas
 from tests.helpers.core import scalar
-from tests.helpers.migrations import console_section
 from tests.helpers.routing import act_as_token
 
 
@@ -66,26 +64,28 @@ async def as_token(
     role: str,
     schemas: list[str],
     *,
-    projects: Sequence[str] = (),
+    project: str | None = None,
     user: str = "ana",
     database_role: bool = False,
 ) -> None:
-    """Act as a token: the role, the schemas and the projects that rbac reads, and the user name of the claims.
+    """Set one project, short schema claims and the subject for a request.
 
-    The settings are the ones that `rbac.load()` makes, so the projects here don't expand into schemas.
-
-    With `database_role`, the connection also switches to the database role of the requests, so
-    the row policies of the console tables apply, as they do for PostgREST.
+    With database_role, use the request role so PostgreSQL applies row policies.
     """
-    await act_as_token(pg, role, ",".join(schemas))
-    claim = ",".join(projects)
-    await pg.connection.execute(
-        "SELECT set_config('rbac.projects', %s, false), set_config('app.claim_projects', %s, false)",
-        (f",{claim}," if len(projects) > 0 else "", claim),
-    )
+    await act_as_token(pg, role, ",".join(schemas), project=project)
+    bound = str(await scalar(pg, "SELECT current_setting('rbac.project')"))
     await pg.connection.execute(
         "SELECT set_config('request.jwt.claims', %s, false)",
-        (json.dumps({"preferred_username": user}),),
+        (
+            json.dumps(
+                {
+                    "preferred_username": user,
+                    "role": role,
+                    "project": bound,
+                    "schemas": [name.removeprefix(f"{bound}__") for name in schemas],
+                }
+            ),
+        ),
     )
 
     if database_role:
@@ -118,40 +118,21 @@ async def refusal(pg: Postgres, sql: str, *params: object) -> str | None:
 
 
 @pytest.fixture
-async def claim_database() -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
-    """Give two committed connections to a scratch database that has the console tables, with one schema and one table.
-
-    A test of a lock needs committed rows and two sessions, and the test transaction of the other fixtures gives neither.
-    The tables and the claim checks come from the sections of the console schema migration that make them.
-    """
-    name = f"claim_{uuid4().hex[:8]}"
-    async with await AsyncConnection.connect(
-        f"{POSTGRES_URL}/postgres", autocommit=True
-    ) as admin:
-        await admin.execute(SQL("CREATE DATABASE {}").format(Identifier(name)))
-
-        try:
-            async with AsyncExitStack() as stack:
-                first, second = [
-                    await stack.enter_async_context(
-                        await AsyncConnection.connect(
-                            f"{POSTGRES_URL}/{name}", autocommit=True
-                        )
-                    )
-                    for _ in range(2)
-                ]
-                await first.execute(b"CREATE SCHEMA console")
-                for number in (2, 3, 11):
-                    await first.execute(console_section(number).encode())
-                await first.execute(
-                    render_template("postgres/claim_fixture", {}, root=TEST_SQL_DIR)
-                )
-
-                yield first, second
-        finally:
-            await admin.execute(
-                SQL("DROP DATABASE {} WITH (FORCE)").format(Identifier(name))
+async def claim_database(
+    isolated_postgres: Postgres,
+) -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
+    """Provide two committed sessions over current claim checks and seeded configuration."""
+    async with AsyncExitStack() as stack:
+        first, second = [
+            await stack.enter_async_context(
+                await AsyncConnection.connect(isolated_postgres.dsn, autocommit=True)
             )
+            for _ in range(2)
+        ]
+        await first.execute(
+            render_template("postgres/claim_fixture", {}, root=TEST_SQL_DIR)
+        )
+        yield first, second
 
 
 async def two_schemas(pg: Postgres) -> None:

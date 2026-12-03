@@ -10,7 +10,7 @@ curl \
 
 ## Request routing
 
-The proxy reads the first two segments of the path as the project and the schema. It answers 404 when the configuration has no such schema. The segments `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` and `v1` never name a project. The proxy replaces any `Accept-Profile` header that the client sends.
+The proxy reads the first two segments of the path as the project and the schema. The project must match the token’s single `project` claim, even for administrators. The `schemas` claim contains short names, not qualified paths. It answers 404 when the configuration has no such schema. The segments `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` and `v1` never name a project. The proxy replaces any `Accept-Profile` header that the client sends.
 
 The proxy sends every request to the `postgrest` Deployment, which connects through PgDog. PgDog sends a `GET` to a standby and every write to the primary. See [Topology](operations/topology.md).
 
@@ -124,9 +124,9 @@ Before upgrading, check for a project named `config`:
 SELECT name FROM config.projects WHERE name = 'config';
 ```
 
-Before migration 27, query `console.projects` instead.
+Before migration 20, query `console.projects` instead.
 
-Migration 28 stops with an error if that project exists, even when it has no schemas. It never renames or deletes project data. Stop the deployment and create backups of the configuration and data. Resolve the conflict through a reviewed migration before retrying. Schema names, claims and storage paths depend on project names, so do not rename a project through an isolated SQL update.
+Migration 23 stops with an error if that project exists, even when it has no schemas. It never renames or deletes project data. Stop the deployment and create backups of the configuration and data. Resolve the conflict through a reviewed migration before retrying. Schema names, claims and storage paths depend on project names, so do not rename a project through an isolated SQL update.
 
 ### One configuration resource
 
@@ -153,7 +153,7 @@ Full reads require `read_config`. Anonymous requests must explicitly select the 
 
 `/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/config` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
 
-Migration 29 removes the old `/rpc/sync_config`, `/rpc/export_config` and `/rpc/import_config` endpoints. Those paths return 404. Update all callers during the coordinated deployment.
+The migration chain removes the old `/rpc/sync_config`, `/rpc/export_config` and `/rpc/import_config` endpoints. Those paths return 404. Update all callers during the coordinated deployment.
 
 See the [RPC reference](rpc.md) for resource names, commands, arguments and the migration from the old endpoints.
 

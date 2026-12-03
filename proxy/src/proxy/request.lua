@@ -9,6 +9,9 @@ local schemas = require("proxy.schemas.main")
 local stringx = require("pl.stringx") --[[@as pl.stringx]]
 local sync = require("proxy.sync")
 local tablex = require("pl.tablex") --[[@as Tablex]]
+
+local jwt_json = cjson.new()
+jwt_json.decode_array_with_array_mt(true)
 local utils = require("proxy.utils")
 
 --- Functions that build the request context and the cache key.
@@ -50,8 +53,8 @@ local function decode_jwt_claims(header)
 	if not payload then return nil end
 
 	local decoded = utils.decode_base64url(payload)
-	local payload_claims = decoded and cjson.decode(decoded)
-	if not payload_claims then return nil end
+	local payload_claims = decoded and jwt_json.decode(decoded)
+	if type(payload_claims) ~= "table" or getmetatable(payload_claims.schemas) ~= jwt_json.array_mt then return nil end
 	return (schemas.jwt_claims:validate(payload_claims))
 end
 
@@ -280,37 +283,27 @@ function request.route(uri, known)
 	return { profile = profile, path = path }
 end
 
---- Join a claim that is a text or a list of texts, with commas.
----@param claim string|string[]|nil
----@return string
-local function join_claim(claim)
-	if type(claim) ~= "table" then return claim or "" end
-
-	return List(claim):join(",")
-end
-
---- Get the identity from the Authorization header: the user, the schemas, the projects, and the role.
---- The role decides what PostgREST answers, and so do the schemas and the projects, because the database expands a
---- project into its schemas. Two tokens that differ only in one of them get different keys.
+--- Get the identity from the Authorization header: the user, the schemas, the project, and the role.
+--- Project and schema claims scope the role. The database authorizes requests, and each project gets separate cache keys.
 --- The anonymous identity is used if the header is not a valid token.
 ---
 --- ```lua
 --- request.jwt_identity("Bearer h.eyJzdWIiOiJhbGljZSJ9.s")
----   --> { sub = "alice", schemas = "", projects = "", role = "" }
+---   --> { sub = "alice", schemas = "", project = "", role = "" }
 --- request.jwt_identity(nil)
----   --> { sub = "anon", schemas = "", projects = "", role = "" }
+---   --> { sub = "anon", schemas = "", project = "", role = "" }
 --- ```
 ---@param header string|nil Value of the Authorization header.
 ---@return JwtIdentity identity The anonymous identity if there is no valid token.
 function request.jwt_identity(header)
 	local claims = decode_jwt_claims(header)
-	if not claims then return { sub = constants.jwt.anonymous_sub, schemas = "", projects = "", role = "" } end
+	if not claims then return { sub = constants.jwt.anonymous_sub, schemas = "", project = "", role = "" } end
 
 	local sub = claims.preferred_username or claims.sub or constants.jwt.anonymous_sub
 	return {
 		sub = sub,
-		schemas = join_claim(claims.schemas),
-		projects = join_claim(claims.projects),
+		schemas = table.concat(claims.schemas, ","),
+		project = claims.project,
 		role = claims.role or "",
 	}
 end
@@ -341,7 +334,7 @@ function request.cache_identity(parts)
 		parts.args,
 		subject_part(parts),
 		parts.schemas,
-		parts.projects,
+		parts.project,
 		parts.profile,
 		parts.headers.Range or "",
 		parts.headers.Prefer or "",
@@ -399,7 +392,7 @@ function request.make_context(input, deps)
 		sub = identity.sub,
 		scope = find_scope(deps.config, identity.sub),
 		schemas = identity.schemas,
-		projects = identity.projects,
+		project = identity.project,
 		role = identity.role,
 		profile = input.headers_in["Accept-Profile"] or "",
 		generation = input.generation,

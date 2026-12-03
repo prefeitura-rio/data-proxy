@@ -70,8 +70,8 @@
 {#if data.scope}
 	<Section title="Access policy">
 		<p class="text-sm text-base-content/70">
-			A grant covers its scope and what is below it. The scope * covers every project. Updates queue a proxy reload that
-			invalidates cached answers.
+			A grant covers its scope and what is below it. Every managed scope stays inside the token project. Updates queue a
+			proxy reload that invalidates cached answers.
 		</p>
 		<FilterForm
 			action={resolve('/access')}

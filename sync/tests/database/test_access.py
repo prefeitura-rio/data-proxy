@@ -45,7 +45,7 @@ class TestRangeGrants:
         assert (
             await refusal(
                 console_api,
-                "INSERT INTO access.policy (subject, scope, unit_type, \"range\") VALUES ('u', '', 'account', %s)",
+                "INSERT INTO access.policy (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
                 Jsonb(grant),
             )
             == "23514"
@@ -57,7 +57,7 @@ class TestRangeGrants:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         grant = {"type": "number", "lower": "1", "upper": "1000", "bounds": "[)"}
         await console_api.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, \"range\") VALUES ('u', '', 'account', %s)",
+            "INSERT INTO access.policy (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
             (Jsonb(grant),),
         )
         assert (
@@ -83,16 +83,18 @@ UNIQUE_VIOLATION = "23505"
 SCOPES = ["", "sales", "sales.orders", "sales.orders.items", "hr.staff"]
 
 
-TOKENS: dict[str, tuple[str, list[str], list[str]]] = {
-    "admin": ("dp_admin", [], []),
-    "project": ("dp_policy", [], ["sales"]),
-    "schema": ("dp_policy", ["sales__orders"], []),
-    "no-permission": ("dp_api", ["sales__orders"], ["sales"]),
+TOKENS: dict[str, tuple[str, list[str], str]] = {
+    "admin": ("dp_admin", [], "sales"),
+    "other-admin": ("dp_admin", [], "hr"),
+    "project": ("dp_policy", ["*"], "sales"),
+    "schema": ("dp_policy", ["orders"], "sales"),
+    "no-permission": ("dp_api", ["orders"], "sales"),
 }
 
 
 REACH = {
-    "admin": set(SCOPES),
+    "admin": {"sales", "sales.orders", "sales.orders.items"},
+    "other-admin": {"hr.staff"},
     "project": {"sales", "sales.orders", "sales.orders.items"},
     "schema": {"sales.orders", "sales.orders.items"},
     "no-permission": set(),
@@ -413,7 +415,7 @@ class TestAppendOnlyTables:
         await console_api.connection.execute(
             "INSERT INTO config.projects (name) VALUES ('auditproject')"
         )
-        await act_as(console_api, "dp_api", [], ["auditproject"])
+        await act_as(console_api, "dp_api", [], "auditproject")
 
         assert await scalar(console_api, "SELECT count(*) FROM config.audit") == 0
 

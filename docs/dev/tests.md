@@ -39,10 +39,10 @@ Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first 
 
 ## Sync tests
 
-The suite runs with `pytest-xdist` on up to four workers. Each worker clones its own database from `test_template`. A setup that every worker runs takes a file lock (`one_worker_at_a_time` in `sync/tests/helpers/core.py`). A new test uses only its own schema, so it runs on any worker.
+The suite runs with `pytest-xdist` on up to four workers. Each worker clones its own database from `test_template`. Tests that need committed sessions use isolated application or catalog clones. A setup that every worker runs takes a file lock (`one_worker_at_a_time` in `sync/tests/helpers/core.py`). A new test uses only its own schema, so it runs on any worker.
 
 - **Unit tests** mirror Python owners under `sync/tests/unit/`. For example, `dbos/test_workflows.py` owns workflow decisions and `views/test_mappings.py` owns view mappings. They connect to no service.
-- **Database tests** live under `sync/tests/database/`. They exercise owned SQL behavior with PostgreSQL or DuckDB. Subdirectories follow SQL owners, including `routing`, `postgres`, `duckdb` and `views`. Configuration, access and migration infrastructure have named owner modules. RBAC property tests use 300 examples by default (`RBAC_EXAMPLES` changes the count).
+- **Database tests** live under `sync/tests/database/`. They exercise owned SQL behavior with PostgreSQL or DuckDB. Subdirectories follow SQL owners, including `routing`, `postgres`, `duckdb` and `views`. Configuration and access behavior have named owner modules. RBAC property tests use 300 examples by default (`RBAC_EXAMPLES` changes the count).
 - **Integration tests** live under `sync/tests/integration/`. They exercise cross-component pipeline, catalog, storage, worker shutdown and PostgreSQL/DuckDB aggregate compatibility.
 
 `devenv --profile sync test` runs unit, database and integration suites in that order. Run a focused case with `uv run --directory sync --frozen pytest tests/<level>/<owner>/test_<module>.py`. Database and integration cases need the relevant test services.
@@ -51,7 +51,7 @@ Put a new case in its existing owner file. Mirror Python package boundaries rath
 
 Prefer observable results, permissions, state changes and cleanup guarantees over constructor echoes or scans of incidental names. Preserve important stored-format golden cases and real-engine comparisons. Remove a case only when it adds no distinct contract or duplicates stronger coverage.
 
-The fixture `console_api` builds the configuration and console SQL from migrations. `proxy/tests/unit/fixtures/console_config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
+The fixture `console_api` uses the application schema that native test setup prepares. `proxy/tests/unit/fixtures/console_config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
 
 Database tests verify SQL permissions and scope. The e2e suite additionally verifies HTTP profile exposure and signed-token behavior.
 

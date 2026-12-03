@@ -512,7 +512,7 @@ HOSTILE_NAME: Final = (
 
 
 class TestSimpleNames:
-    """The claim of a schema and the unit type of a row rule are plain words, because the sync writes both into SQL."""
+    """Configured claim names must fit the request setting mechanism."""
 
     @pytest.mark.parametrize(
         "name",
@@ -542,8 +542,16 @@ class TestSimpleNames:
         ],
     )
     def test_refuses_any_other_text(self, name: str) -> None:
-        """A quote in either value ended the string of the generated function, which runs as a superuser."""
+        """Reject claim keys that the request setting filter cannot export."""
         with pytest.raises(ValidationError, match="should match pattern"):
             SchemaConfig(claim=name)
-        with pytest.raises(ValidationError, match="should match pattern"):
-            UnitMapping(column="c", unit_type=name)
+
+
+@pytest.mark.parametrize("label", ["geo-zone", "área responsável", "tax'id"])
+def test_unit_type_is_nonempty_data(label: str) -> None:
+    assert UnitMapping(column="cpf", unit_type=label).unit_type == label
+
+
+def test_unit_type_cannot_be_empty() -> None:
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        UnitMapping(column="cpf", unit_type="")

@@ -116,7 +116,7 @@
 
         setupTasks = lib.mapAttrs' (
           name: _:
-          lib.nameValuePair "proxy:setup:${name}" ({
+          lib.nameValuePair "proxy:setup:${name}" {
             exec = lib.escapeShellArgs [
               "mkdir"
               "--parents"
@@ -124,7 +124,7 @@
             ];
             description = "Create the run folder of ${name}.";
             before = [ (utils.processTask name) ];
-          })
+          }
         ) instances;
       in
       {

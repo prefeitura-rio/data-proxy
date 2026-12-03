@@ -284,12 +284,31 @@ async def call_aggregate_function(
     return answer, await response_headers(pg)
 
 
-async def act_as_token(pg: Postgres, role: str, schemas: str) -> None:
+async def act_as_token(
+    pg: Postgres, role: str, schemas: str, *, project: str | None = None
+) -> None:
     """Give the connection the permissions of one role and the schemas claim of a token.
 
     The settings last for the whole session, so they survive a commit. rbac.load()
     sets them for one transaction, as the pre-request function does for a request.
     """
+    entries: list[str] = schemas.split(",") if schemas != "" else []
+    project = (
+        project
+        if project is not None
+        else next(
+            (name.partition("__")[0] for name in entries if "__" in name), "default"
+        )
+    )
+    short_entries = [name.removeprefix(f"{project}__") for name in entries]
+    short = ",".join(short_entries)
+    physical = ",".join(
+        name if name == "*" else f"{project}__{name}" for name in short_entries
+    )
+    await pg.connection.execute(
+        "SELECT set_config('rbac.project', %s, false), set_config('app.claim_project', %s, false)",
+        (project, project),
+    )
     await pg.connection.execute(
         """
         SELECT
@@ -302,7 +321,7 @@ async def act_as_token(pg: Postgres, role: str, schemas: str) -> None:
             set_config('app.claim_role', %s, false),
             set_config('app.claim_schemas', %s, false)
         """,
-        (role, schemas, role, schemas),
+        (role, physical, role, short),
     )
 
 

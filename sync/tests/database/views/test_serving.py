@@ -2,8 +2,9 @@ import json
 
 import psycopg
 import pytest
-from psycopg.sql import Identifier
+from psycopg.sql import Identifier, Literal
 
+from sync.ducklake import data_path
 from sync.settings import settings
 from sync.templates import render_template
 from tests.fixtures.types import Postgres
@@ -27,6 +28,27 @@ SELECT count(*) FROM duckdb.query(
 @pytest.mark.postgres
 class TestServingFunctions:
     """The functions that read the DuckLake catalog for the requests."""
+
+    @pytest.mark.parametrize("role", ["dp_api", "dp_admin"])
+    async def test_data_does_not_cross_the_token_project(
+        self, ducklake_view: Postgres, role: str
+    ) -> None:
+        await act_as_token(ducklake_view, role, "*", project="default")
+        query = f'SELECT count(*) FROM "{ducklake_view.namespace.schema}".people'
+        assert await scalar(ducklake_view, query) == 20
+        await act_as_token(ducklake_view, role, "*", project="other")
+        assert await scalar(ducklake_view, query) == 0
+
+    async def test_snapshot_does_not_cross_the_token_project(
+        self, ducklake_view: Postgres
+    ) -> None:
+        """Snapshot metadata remains project-scoped even through direct PostgREST schema selection."""
+        await act_as_token(ducklake_view, "dp_admin", "*", project="other")
+        snapshot = await scalar(
+            ducklake_view,
+            f"SELECT {ducklake_view.namespace.schema}.snapshot()",
+        )
+        assert snapshot is None
 
     @pytest.mark.parametrize(
         ("pinned", "rows", "snapshot"),
@@ -261,7 +283,8 @@ class TestServingFunctions:
 
         assert len(files) > 0
         assert all(
-            str(path).endswith(".parquet") and "/" + schema + "/" in str(path)
+            str(path).endswith(".parquet")
+            and str(path).startswith(data_path(schema) + "/")
             for path, _, _ in files
         )
         assert all(isinstance(size, int) and size > 0 for _, size, _ in files)
@@ -301,6 +324,7 @@ class TestServingFunctions:
                 "postgres/create_snapshot",
                 {
                     "schema": ducklake_view.namespace.identifier,
+                    "schema_literal": Literal(schema),
                     "function": Identifier("snapshot_other"),
                     "metadata_schema": other,
                     "data_path": f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{other}",
@@ -309,6 +333,7 @@ class TestServingFunctions:
             ).encode()
         )
 
+        await act_as_token(ducklake_view, "dp_admin", "*", project="default")
         await scalar(ducklake_view, f'SELECT "{schema}".snapshot()')
         await scalar(ducklake_view, f'SELECT "{schema}".snapshot_other()')
 

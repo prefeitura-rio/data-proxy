@@ -14,11 +14,11 @@
       languages = {
         go = {
           enable = true;
+          delve.enable = true;
           lsp = {
             enable = true;
             package = pkgs.gopls;
           };
-          delve.enable = true;
         };
         python.lsp = {
           enable = true;

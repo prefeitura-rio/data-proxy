@@ -13,7 +13,12 @@
 	import { DEFAULT_PROJECT } from '#lib/projects.js';
 	import type { ProjectRow, SchemaRow } from '#lib/types.js';
 
-	let { projects, schemas, can }: { projects: ProjectRow[]; schemas: SchemaRow[]; can: Can } = $props();
+	let {
+		projects,
+		schemas,
+		can,
+		boundProject
+	}: { projects: ProjectRow[]; schemas: SchemaRow[]; can: Can; boundProject: string | null } = $props();
 
 	let removing = $state<ProjectRow | null>(null);
 	const gone = new SvelteSet<string>();
@@ -51,9 +56,9 @@
 		{/each}
 	</Table>
 
-	{#if can.create}
+	{#if can.create && boundProject !== null && !rows.some((row) => row.name === boundProject)}
 		<form method="POST" action="?/createProject" use:enhance={create.submit} class="toolbar">
-			<Field label="Name" name="name" placeholder="letters and digits" pattern="[a-z][a-z0-9]*" required />
+			<Field label="Name" name="name" value={boundProject} readonly required />
 			<SubmitButton class="btn-primary btn-sm" pending={create.pending}><Plus size={14} /> Add project</SubmitButton>
 		</form>
 	{/if}

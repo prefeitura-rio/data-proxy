@@ -15,14 +15,10 @@ const LOG_PAGE = 20;
 const ACTIONS = ['insert', 'update', 'delete'];
 const ACCESS = 'access';
 
-/** The scope that stands for every project and every schema: the empty ltree path. */
-const ALL = '*';
-
-const toPath = (scope: string) => (scope === ALL ? '' : scope);
 const ProjectName = v.pick(ProjectRow, ['name']);
 
 export const load: PageServerLoad = async ({ locals, parent, url }) => {
-	const { permissions } = await parent();
+	const { permissions, identity } = await parent();
 
 	if (!can(permissions, 'read_policy')) {
 		error(403, "You aren't allowed to do this.");
@@ -34,8 +30,7 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 		client.get('/catalog?select=path&path=not.is.null&order=path', v.array(CatalogPath), CONFIG)
 	]);
 	const scopes = [
-		...(can(permissions, 'grant_all') ? [ALL] : []),
-		...need(projects).map((row) => row.name),
+		...(can(permissions, 'grant_all') || identity?.schemas.includes('*') ? need(projects).map((row) => row.name) : []),
 		...need(catalog).map((row) => row.path)
 	];
 	const scope = url.searchParams.get('scope') ?? scopes[0] ?? null;
@@ -58,7 +53,7 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 	const logPage = parsePage(url.searchParams, LOG_PAGE, 'log_page');
 	const action = url.searchParams.get('action') ?? '';
 	const actionFilter = ACTIONS.includes(action) ? `&action=eq.${action}` : '';
-	const scopeFilter = `&scope=eq.${encodeURIComponent(toPath(scope))}`;
+	const scopeFilter = `&scope=eq.${encodeURIComponent(scope)}`;
 	const [policy, log] = await Promise.all([
 		client.page(
 			`/policy?order=subject,unit_type,unit_id&${rangeQuery(policyPage)}${scopeFilter}${containsFilter(['subject', 'unit_id', 'range->>lower', 'range->>upper'], url.searchParams.get('q') ?? '')}`,
@@ -128,7 +123,7 @@ export const actions: Actions = {
 			return fail(400, { message: units.message });
 		}
 
-		const scope = toPath(text(form, 'scope'));
+		const scope = text(form, 'scope');
 		const subject = text(form, 'subject');
 		const result = await api(locals.session).post(
 			'/policy',

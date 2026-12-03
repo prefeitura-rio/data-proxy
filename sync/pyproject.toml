@@ -21,7 +21,6 @@ dependencies = [
   "opentelemetry-exporter-otlp-proto-http>=1.44.0",
   "uvloop>=0.23.0",
   "lightkube>=1.0.1",
-  "croniter>=6.2.4",
 ]
 
 [dependency-groups]
@@ -35,7 +34,6 @@ dev = [
   "ruff>=0.9.3",
   "types-aiobotocore[s3,iam]>=3.9.0",
   "vulture>=2.16",
-  "types-croniter>=6.2.4.20261006",
   "pytest-xdist>=3.6",
   "sqlfluff>=4.5.0",
 ]

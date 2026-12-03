@@ -49,7 +49,9 @@ export function console() {
         (path) => consoleRows(path, "admin_other") === 0,
     );
 
-    const claim = tokenClaims("console").schemas;
+    const claims = tokenClaims("console");
+    const claim = claims.schemas;
+    expect("the console token belongs to default", claims.project === "default");
 
     const seen = readRows(consoleCall("GET", "/schemas?select=name", "console")).map((row) => String(row.name));
 
@@ -57,7 +59,7 @@ export function console() {
 
     expect(
         "the console client sees only the schemas of its claim",
-        Array.isArray(claim) && seen.every((name) => claim.includes(name.replace("__", "."))),
+        Array.isArray(claim) && seen.every((name) => claim.includes(name.split("__")[1])),
     );
 
     expect(

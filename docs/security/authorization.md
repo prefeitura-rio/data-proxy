@@ -8,10 +8,11 @@ Authorization has two independent conditions. The diagram shows the order of the
 
 ## Schema condition
 
-The token must list the requested schema as `project.schema`:
+The token must name the project and list the short schema name:
 
 ```json
-"schemas": ["default.test"]
+"project": "default",
+"schemas": ["test"]
 ```
 
 The client names the same project and schema in the path:
@@ -20,16 +21,18 @@ The client names the same project and schema in the path:
 GET /default/test/participants
 ```
 
-The entry `*` stands for every schema. Use it only for a debugging account in staging. The token then reads and changes every schema, and it also reads every row, as the next section describes.
+The entry `*` stands for every schema inside the token project. Use it only for a debugging account in staging. The token then reaches every schema inside that project, and it also reads every row, as the next section describes.
 
 ```json
+"project": "default",
 "schemas": ["*"]
 ```
 
-The element `<project>.<schema>:*` reaches one schema and reads every row of it. A token with it needs no grant for that schema, and it reaches no other schema.
+The element `<schema>:*` reaches one schema and reads every row of it inside the token project. A token with it needs no grant for that schema, and it reaches no other schema.
 
 ```json
-"schemas": ["default.test:*"]
+"project": "default",
+"schemas": ["test:*"]
 ```
 
 ## Row condition
@@ -51,9 +54,9 @@ AND unit_type matches the condition
 AND (unit_id matches the row OR a compatible range contains its value)
 ```
 
-A token whose `schemas` claim has `*`, or `<project>.<schema>:*` for the schema of the table, skips this condition and reads every row.
+A project-bound token whose `schemas` claim has `*`, or `<schema>:*` for the schema of the table, skips this condition and reads every row.
 
-A subject with the grant `unit_type = '*'` and `unit_id = '*'` in `access.policy` reads every row of the tables that the scope of the grant covers. The scope is `*`, a project, a schema or a table. Revoking the grant deletes the row, like any other grant.
+A subject with the grant `unit_type = '*'` and `unit_id = '*'` in `access.policy` reads every row of the tables that the scope of the grant covers. The scope is a project, a schema or a table inside the token project. Existing global scopes require database-operator maintenance. Revoking the grant deletes the row, like any other grant.
 
 ### A list column
 
@@ -79,11 +82,11 @@ A rule needs a grant for each of its conditions. A reader who lacks one grant ge
 
 The short form `{"column": "area", "unit_type": "area"}` means a rule of one condition. The database stores and returns the full form. Nobody writes a number for a group, and no API shows one.
 
-A `unit_type` and the `claim` of a schema are plain words: letters, digits and underscores, with no digit first. The database refuses any other value, because the sync writes both into the SQL of the table functions.
+A schema `claim` uses letters, digits and underscores, with no digit first, so it can select a request setting. A `unit_type` is a non-empty data label. SQL quoting preserves labels with hyphens, Unicode or quotes.
 
 ### A table with no rules
 
-The default is to deny. A table with no `rls` rules has no unit column to match, so it returns no row to a token that lists the schema. Only two cases read it: a token with `*` or `<project>.<schema>:*`, and a subject with the grant `*` and `*`. To give a user the rows, grant `*` and `*`, or add `rls` rules to the table and grant its units.
+The default is to deny. A table with no `rls` rules has no unit column to match, so it returns no row to a token that lists the schema. Only two cases read it: a token with `*` or `<schema>:*`, and a subject with the grant `*` and `*`. To give a user the rows, grant `*` and `*`, or add `rls` rules to the table and grant its units.
 
 The same rule applies to the table function, the aggregate function and the change feed of the table.
 
@@ -96,7 +99,8 @@ Create one confidential client for the service that manages the access policy, a
 ```json
 {
   "role": "dp_policy",
-  "schemas": ["default.test"],
+  "project": "default",
+  "schemas": ["test"],
   "preferred_username": "test_policy"
 }
 ```

@@ -5,6 +5,7 @@ import { containsFilter, parsePage, rangeQuery } from '#lib/list.js';
 import { projectProblem, schemaPayload, schemaProblem } from '#lib/projects.js';
 import { parseRules } from '#lib/rules.js';
 import { can } from '#lib/permissions.js';
+import { decodeIdentity } from '#lib/identity.js';
 import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
 import { CONFIG, type Result } from '#lib/server/postgrest.js';
@@ -27,7 +28,7 @@ const OBJECTS = ['projects', 'schemas', 'tables', 'rls'];
 
 export const load: PageServerLoad = async ({ locals, parent, url, depends }) => {
 	depends('app:config');
-	const { permissions } = await parent();
+	const { permissions, identity } = await parent();
 
 	if (!can(permissions, 'read_config')) {
 		error(403, "You aren't allowed to do this.");
@@ -78,6 +79,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 				);
 
 	return {
+		boundProject: identity?.project ?? null,
 		projects: need(projects),
 		schemas: schemaRows,
 		tables: shown.rows,
@@ -126,6 +128,9 @@ function parseJson(text: string): unknown {
 export const actions: Actions = {
 	createProject: async ({ locals, request }) => {
 		const name = text(await request.formData(), 'name');
+		if (name !== decodeIdentity(locals.session.accessToken)?.project) {
+			return fail(403, { message: 'The project must match the token.' });
+		}
 		const problem = projectProblem(name);
 
 		return problem
@@ -133,12 +138,19 @@ export const actions: Actions = {
 			: done(await api(locals.session).post('/projects', { name }, CONFIG));
 	},
 	deleteProject: async ({ locals, request }) => {
-		const name = encodeURIComponent(text(await request.formData(), 'name'));
+		const raw = text(await request.formData(), 'name');
+		if (raw !== decodeIdentity(locals.session.accessToken)?.project) {
+			return fail(403, { message: 'The project must match the token.' });
+		}
+		const name = encodeURIComponent(raw);
 
 		return done(await api(locals.session).delete(`/projects?name=eq.${name}`, CONFIG));
 	},
 	createSchema: async ({ locals, request }) => {
 		const payload = schemaPayload(await request.formData());
+		if (payload.project !== decodeIdentity(locals.session.accessToken)?.project) {
+			return fail(403, { message: 'The project must match the token.' });
+		}
 		const problem = schemaProblem(payload.project, payload.short_name);
 
 		return problem

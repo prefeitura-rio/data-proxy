@@ -708,7 +708,8 @@ resource "data_proxy_table" "this" {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccTableResource(t *testing.T) {
-	project := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	project := testAccBoundProject
 	table := "p.d." + testAccName()
 
 	testAccCleanup(t, "projects", client.Eq("name", project))
@@ -759,7 +760,8 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 
 	testAccPreCheck(t)
 
-	project := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	project := testAccBoundProject
 	table := "p.d." + testAccName()
 
 	testAccCleanup(t, "projects", client.Eq("name", project))
@@ -830,7 +832,8 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccTableResourceKeepsAGroupOfConditionsInOneBlock(t *testing.T) {
-	project := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	project := testAccBoundProject
 	table := "p.d." + testAccName()
 
 	testAccCleanup(t, "projects", client.Eq("name", project))
@@ -881,7 +884,8 @@ resource "data_proxy_table" "this" {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccTableResourceRefusesARowPolicyWithoutAClaim(t *testing.T) {
-	project := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	project := testAccBoundProject
 	table := "p.d." + testAccName()
 
 	testAccCleanup(t, "projects", client.Eq("name", project))

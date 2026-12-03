@@ -1,6 +1,6 @@
 # A read miss crosses to PostgREST, forwards the allowlisted header, and stores the answer.
 GET http://{{host}}/default/test/people?case=miss
-Authorization: Bearer t
+Authorization: Bearer h.eyJzdWIiOiJmb3J3YXJkIiwicHJvamVjdCI6ImRlZmF1bHQiLCJzY2hlbWFzIjpbInRlc3QiXX0.s
 
 HTTP 200
 X-Cache: MISS
@@ -8,7 +8,7 @@ X-Source: ducklake
 [Asserts]
 jsonpath "$.upstream" == "postgrest"
 jsonpath "$.n" == 1
-jsonpath "$.auth" == "Bearer t"
+jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJmb3J3YXJkIiwicHJvamVjdCI6ImRlZmF1bHQiLCJzY2hlbWFzIjpbInRlc3QiXX0.s"
 
 # Repeated list headers remain valid, including the filter and cache path.
 GET http://{{host}}/default/test/people?case=repeated-accept&limit=2
@@ -48,34 +48,34 @@ jsonpath "$.error" == "Repeated singleton header"
 
 # A refused authorization array must not change either user's cached answer.
 GET http://{{host}}/default/test/people?case=repeated-auth-isolation
-Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s
 
 HTTP 200
 X-Cache: MISS
 [Asserts]
-jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s"
+jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s"
 jsonpath "$.n" == 1
 
 GET http://{{host}}/default/test/people?case=repeated-auth-isolation
-Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s
-Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIn0.s
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIiwicHJvamVjdCI6ImRlZmF1bHQiLCJzY2hlbWFzIjpbXX0.s
 
 HTTP 400
 
 GET http://{{host}}/default/test/people?case=repeated-auth-isolation
-Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIn0.s
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIiwicHJvamVjdCI6ImRlZmF1bHQiLCJzY2hlbWFzIjpbXX0.s
 
 HTTP 200
 X-Cache: MISS
 [Asserts]
-jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIn0.s"
+jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYm9iIiwicHJvamVjdCI6ImRlZmF1bHQiLCJzY2hlbWFzIjpbXX0.s"
 jsonpath "$.n" == 2
 
 GET http://{{host}}/default/test/people?case=repeated-auth-isolation
-Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s
+Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s
 
 HTTP 200
 X-Cache: HIT
 [Asserts]
-jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UifQ.s"
+jsonpath "$.auth" == "Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s"
 jsonpath "$.n" == 1

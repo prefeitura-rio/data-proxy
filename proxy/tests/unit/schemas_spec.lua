@@ -96,18 +96,38 @@ check("schemas.sync_document", function(case) return schemas.sync_document:valid
 
 check("schemas.jwt_claims", function(case) return schemas.jwt_claims:validate(case.value) end, {
 	{
-		name = "accepts the claims that the proxy reads",
+		name = "accepts project-bound scope",
 		valid = true,
-		value = { sub = "id", preferred_username = "ana", schemas = { "sales", "hr" } },
+		value = { project = "sales", schemas = { "orders" }, sub = "id", preferred_username = "ana" },
 	},
-	{ name = "accepts schemas as a text", valid = true, value = { schemas = "sales,hr" } },
-	{ name = "accepts projects as a list", valid = true, value = { projects = { "sales", "hr:*" } } },
-	{ name = "accepts projects as a text", valid = true, value = { projects = "sales" } },
-	{ name = "accepts a claim that the schema does not name", valid = true, value = { iss = "keycloak" } },
-	{ name = "rejects a sub that is not a text", value = { sub = 1 }, reason = 'field "sub"' },
-	{ name = "rejects schemas that are a number", value = { schemas = 1 }, reason = 'field "schemas"' },
-	{ name = "rejects a list with a number", value = { schemas = { "a", 1 } }, reason = 'field "schemas"' },
-	{ name = "rejects projects that are a number", value = { projects = 1 }, reason = 'field "projects"' },
+	{ name = "accepts an empty schema list", valid = true, value = { project = "sales", schemas = {} } },
+	{
+		name = "accepts standard JWT claims",
+		valid = true,
+		value = { project = "sales", schemas = { "*" }, iss = "keycloak" },
+	},
+	{ name = "accepts scoped row wildcards", valid = true, value = { project = "sales", schemas = { "orders:*" } } },
+	{ name = "rejects missing project", value = { schemas = { "orders" } }, reason = 'field "project"' },
+	{ name = "rejects an empty project", value = { project = "", schemas = {} }, reason = 'field "project"' },
+	{ name = "rejects a project array", value = { project = { "sales" }, schemas = {} }, reason = 'field "project"' },
+	{
+		name = "rejects legacy projects",
+		value = { project = "sales", schemas = {}, projects = { "sales" } },
+		reason = 'field "projects"',
+	},
+	{ name = "rejects project wildcard", value = { project = "*", schemas = {} }, reason = 'field "project"' },
+	{ name = "rejects schemas as text", value = { project = "sales", schemas = "orders" }, reason = 'field "schemas"' },
+	{
+		name = "rejects qualified schemas",
+		value = { project = "sales", schemas = { "other.orders" } },
+		reason = 'field "schemas"',
+	},
+	{ name = "rejects a numeric schema", value = { project = "sales", schemas = { 1 } }, reason = 'field "schemas"' },
+	{
+		name = "rejects a numeric subject",
+		value = { project = "sales", schemas = {}, sub = 1 },
+		reason = 'field "sub"',
+	},
 })
 
 check("schemas.config rejects", function(case) return schemas.config:validate(configure_variables(case.changes)) end, {

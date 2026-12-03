@@ -93,7 +93,7 @@ Feature: Scenarios that add, change and delete a schema of their own
     And the schema "default__other_claim" still has the claim "cpf"
 
   Scenario: A schema in a project takes the name of the project
-    Given I sign in as "web_root"
+    Given I sign in as "web_project"
     When I open the "Config" tab
     And I add the project "e2eproj"
     And I add the schema "orders" to the project "e2eproj"

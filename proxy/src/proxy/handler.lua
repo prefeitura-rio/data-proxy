@@ -87,6 +87,15 @@ function handler.handle(loaded_config, config)
 		return ngx_request:respond(ngx.HTTP_NOT_FOUND, constants.http.unknown_schema_body)
 	end
 
+	local identity = request.jwt_identity(ngx_request.headers_in.Authorization)
+	if
+		ngx_request.headers_in.Authorization
+		and routed.profile:sub(1, #identity.project + 2) ~= identity.project .. "__"
+	then
+		ngx.header["Content-Type"] = constants.http.json_type
+		return ngx_request:respond(ngx.HTTP_FORBIDDEN, constants.http.forbidden_body)
+	end
+
 	ngx_request.uri = routed.path
 	ngx_request.headers_in["Accept-Profile"] = routed.profile
 	ngx_request.headers_in["Content-Profile"] = routed.profile

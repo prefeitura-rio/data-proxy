@@ -471,7 +471,7 @@ class TestStartSync:
         await as_token(console_api, "dp_admin", ["*"])
 
         state = await refusal(
-            console_api, "SELECT data_proxy.start_sync(%s, '{}')", ["ghost"]
+            console_api, "SELECT data_proxy.start_sync(%s, '{}')", ["default__ghost"]
         )
 
         assert state == BAD_REQUEST
@@ -573,7 +573,9 @@ class TestRunControl:
         await as_token(console_api, role, schemas)
 
         assert (
-            await refusal(console_api, "SELECT data_proxy.cancel_run(%s)", run)
+            await refusal(
+                console_api, "SELECT console.sync(action => 'cancel', id => %s)", run
+            )
             == expected
         )
 
@@ -585,7 +587,9 @@ class TestRunControl:
         await as_token(console_api, "dp_admin", ["default__sales"])
 
         assert (
-            await refusal(console_api, "SELECT data_proxy.cancel_run('ghost')")
+            await refusal(
+                console_api, "SELECT console.sync(action => 'cancel', id => 'ghost')"
+            )
             == NOT_FOUND
         )
 
@@ -641,37 +645,24 @@ class TestScheduleControl:
     """A schedule serves one schema, so a token needs that schema to see and control it."""
 
     @pytest.mark.parametrize(
-        ("function", "arguments", "action"),
+        ("operation", "cron", "action"),
         [
-            pytest.param(
-                "pause_schedule", "'sync-default__sales'", "pause_schedule", id="pause"
-            ),
-            pytest.param(
-                "resume_schedule",
-                "'sync-default__sales'",
-                "resume_schedule",
-                id="resume",
-            ),
-            pytest.param(
-                "set_schedule",
-                "'sync-default__sales', '30 3 * * 1'",
-                "set_schedule",
-                id="change-the-cron",
-            ),
+            pytest.param("pause", None, "pause_schedule", id="pause"),
+            pytest.param("resume", None, "resume_schedule", id="resume"),
+            pytest.param("set", "30 3 * * 1", "set_schedule", id="change-the-cron"),
         ],
     )
     async def test_queues_the_action_for_a_token_that_reaches_the_schema(
-        self, console_api: Postgres, function: str, arguments: str, action: str
+        self, console_api: Postgres, operation: str, cron: str | None, action: str
     ) -> None:
         """Hand the action to the control queue."""
         await two_schemas(console_api)
         await add_schedule(console_api, "sync-default__sales")
         await as_token(console_api, "dp_admin", ["default__sales"])
-
         await console_api.connection.execute(
-            f"SELECT data_proxy.{function}({arguments})".encode()
+            "SELECT console.schedule(action => %s, name => %s, cron => %s)",
+            (operation, "sync-default__sales", cron),
         )
-
         assert await values(
             console_api,
             "SELECT queue_name FROM dbos.workflow_status WHERE name = %s",
@@ -697,7 +688,7 @@ class TestScheduleControl:
     @pytest.mark.parametrize(
         "statement",
         [
-            "SELECT data_proxy.pause_schedule('sync-default__sales')",
+            "SELECT console.schedule(action => 'pause', name => 'sync-default__sales')",
             "SELECT data_proxy.set_schedule('sync-default__sales', '30 3 * * 1')",
         ],
     )
@@ -734,39 +725,55 @@ class TestScheduleControl:
         await as_token(console_api, "dp_admin", ["*"])
 
         assert (
-            await refusal(console_api, "SELECT data_proxy.pause_schedule(%s)", name)
+            await refusal(
+                console_api,
+                "SELECT console.schedule(action => 'pause', name => %s)",
+                name,
+            )
             == NOT_FOUND
         )
 
     @pytest.mark.parametrize(
         "cron",
-        [
-            pytest.param("30 3 *", id="three-fields"),
-            pytest.param("30 3 * * 1 1 1 1", id="eight-fields"),
-            pytest.param("", id="empty"),
-            pytest.param("30 3 * * ;", id="a-bad-character"),
-        ],
+        ["@daily", "30 3 *", "30 3 * * 1 1 1 1", "30 3 * * ;"],
+        ids=["native-alias", "three-fields", "eight-fields", "bad-character"],
     )
-    async def test_refuses_a_cron_that_is_not_a_cron(
+    async def test_delegates_cron_parsing_to_the_workflow(
         self, console_api: Postgres, cron: str
     ) -> None:
-        """Answer a bad request, and queue nothing."""
         await two_schemas(console_api)
         await add_schedule(console_api, "sync-default__sales")
         await as_token(console_api, "dp_admin", ["default__sales"])
-
         assert (
             await refusal(
                 console_api,
-                "SELECT data_proxy.set_schedule('sync-default__sales', %s)",
+                "SELECT console.schedule(action=>'set',name=>'sync-default__sales',cron=>%s)",
                 cron,
+            )
+            is None
+        )
+        assert await values(
+            console_api,
+            "SELECT queue_name FROM dbos.workflow_status WHERE name='set_schedule'",
+        ) == ["control"]
+
+    async def test_empty_cron_is_not_a_schedule_command(
+        self, console_api: Postgres
+    ) -> None:
+        await two_schemas(console_api)
+        await add_schedule(console_api, "sync-default__sales")
+        await as_token(console_api, "dp_admin", ["default__sales"])
+        assert (
+            await refusal(
+                console_api,
+                "SELECT console.schedule(action=>'set',name=>'sync-default__sales',cron=>'')",
             )
             == BAD_REQUEST
         )
         assert (
             await values(
                 console_api,
-                "SELECT queue_name FROM dbos.workflow_status WHERE name = 'set_schedule'",
+                "SELECT queue_name FROM dbos.workflow_status WHERE name='set_schedule'",
             )
             == []
         )
@@ -856,3 +863,55 @@ class TestTableFiles:
 
 
 pytestmark = pytest.mark.postgres
+
+
+@pytest.mark.postgres
+class TestBoundProjectConsole:
+    @pytest.mark.parametrize("role", ["dp_api", "dp_policy", "dp_console", "dp_admin"])
+    async def test_same_schema_and_subject_do_not_cross_projects(
+        self, console_api: Postgres, role: str
+    ) -> None:
+        await two_schemas(console_api)
+        await console_api.connection.execute(
+            "INSERT INTO config.projects(name) VALUES ('other')"
+        )
+        await add_schema(console_api, "other__sales", claim="cpf")
+        run = await start(console_api, ["default__sales"])
+        await add_schedule(console_api, "sync-default__sales")
+        await add_files_function(console_api, "default__sales")
+        await console_api.connection.execute(
+            'INSERT INTO dbos.streams(workflow_uuid,key,"offset",value,serialization) '
+            "VALUES (%s,'logs',0,%s,'portable_json')",
+            (
+                run,
+                '{"time":"2026-01-01T00:00:00Z","level":"INFO","message":"private","schema":"default__sales"}',
+            ),
+        )
+        assert await scalar(console_api, "SELECT count(*) FROM console.logs") == 1
+        await as_token(
+            console_api, role, ["*"], project="other", user="ana", database_role=True
+        )
+        for relation in ["config.schemas", "console.health"]:
+            assert (
+                await scalar(
+                    console_api,
+                    f"SELECT count(*) FROM {relation} WHERE name = 'default__sales'",
+                )
+                == 0
+            )
+        for relation in ["console.runs", "console.logs", "console.schedules"]:
+            assert await scalar(console_api, f"SELECT count(*) FROM {relation}") == 0
+        assert (
+            await refusal(
+                console_api,
+                "SELECT console.sync(action => 'start', schemas => ARRAY['default__sales'])",
+            )
+            == INSUFFICIENT
+        )
+        assert (
+            await refusal(
+                console_api,
+                "SELECT * FROM console.files('default__sales','p.d.orders')",
+            )
+            == INSUFFICIENT
+        )

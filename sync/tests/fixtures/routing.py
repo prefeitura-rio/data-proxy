@@ -54,6 +54,9 @@ async def aggregate_function(routing: Postgres) -> Postgres:
 async def rbac(postgres: Postgres) -> Postgres:
     """Install the rbac schema from the real rules file in the test transaction."""
     await install_rbac(postgres)
+    await postgres.connection.execute(
+        "SELECT set_config('app.claim_project', 'default', false)"
+    )
     return postgres
 
 

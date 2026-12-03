@@ -19,7 +19,6 @@ from tests.constants import (
 from tests.fixtures.console import as_token
 from tests.fixtures.types import Postgres
 from tests.helpers.core import helm_sql, scalar
-from tests.helpers.migrations import ROLES, migration_sql
 
 
 class RbacRole(BaseModel):
@@ -260,15 +259,6 @@ async def relations_with(
     return {name for (name,) in await cursor.fetchall()}
 
 
-def signer_keys() -> str:
-    """Return the migration that makes the table of sealed keys, for the signer login of the tests."""
-    return migration_sql(
-        "ducklake",
-        "00002_signer_keys.sql",
-        env={**ROLES, "AUTH_SIGNER_ROLE": SIGNER},
-    )
-
-
 async def seed_grants(pg: Postgres, scopes: list[str]) -> None:
     """Give the subject ana one grant of the unit cpf 1 at each scope, as the owner of the table."""
     for scope in scopes:
@@ -277,8 +267,6 @@ async def seed_grants(pg: Postgres, scopes: list[str]) -> None:
         )
 
 
-async def act_as(
-    pg: Postgres, role: str, schemas: list[str], projects: list[str]
-) -> None:
+async def act_as(pg: Postgres, role: str, schemas: list[str], project: str) -> None:
     """Act as a token with the database role of the requests, so that the row policies apply."""
-    await as_token(pg, role, schemas, projects=projects, database_role=True)
+    await as_token(pg, role, schemas, project=project, database_role=True)

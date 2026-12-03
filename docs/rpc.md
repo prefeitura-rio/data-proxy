@@ -18,7 +18,7 @@ Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data pr
 | `console`        | POST   | `/rpc/sync`        | `action: "resume"`, `id`                        | `{action, id}` acknowledging continuation of the existing execution.                |
 | `console`        | POST   | `/rpc/sync`        | `action: "retry"`, `id`                         | `{action, id}` with a new sync ID and the old execution's scope.                    |
 | `console`        | GET    | `/rpc/schedule`    | Optional `name`, native result filters          | Scoped schedule rows. An exact name still returns a list.                           |
-| `console`        | POST   | `/rpc/schedule`    | `action: "set"`, `name`, `cron`                 | `{action, name}` acknowledging the cron change.                                     |
+| `console`        | POST   | `/rpc/schedule`    | `action: "set"`, `name`, `cron`                 | `{action, name}` acknowledging the queued cron change.                                     |
 | `console`        | POST   | `/rpc/schedule`    | `action: "pause"`, `name`                       | `{action, name}` acknowledging the pause.                                           |
 | `console`        | POST   | `/rpc/schedule`    | `action: "resume"`, `name`                      | `{action, name}` acknowledging continuation.                                        |
 | `console`        | GET    | `/rpc/permissions` | None                                            | The caller's permission names.                                                      |
@@ -77,7 +77,7 @@ Existing `/runs` and `/schedules` views remain read-only. Their internal row sha
 
 ## Migration
 
-Migration 30 removes the command RPC names `start_sync`, `cancel_run`, `resume_run`, `retry_run`, `pause_schedule`, `resume_schedule` and `set_schedule`. It also removes `import_preview`, `replace_rls` and `table_files`. Their old HTTP paths return 404.
+The migration chain removes the command RPC names `start_sync`, `cancel_run`, `resume_run`, `retry_run`, `pause_schedule`, `resume_schedule` and `set_schedule`. It also removes `import_preview`, `replace_rls` and `table_files`. Their old HTTP paths return 404.
 
 Update configuration preview callers to POST `/rpc/config` with `preview: true`. Applied imports now return JSON with status 200, rather than an empty 204. Rule-list rows use `table` instead of `table_name`. The file-list arguments are `schema` and `table`. The change-feed arguments are `start` and `end`.
 

@@ -1,6 +1,6 @@
 # Identity provider
 
-This page shows how to set up the `role` and `schemas` claims in your identity provider. It also says what another provider needs, and how to check the roles when you deploy.
+This page shows how to set up the `role`, `project` and `schemas` claims in your identity provider. It also says what another provider needs, and how to check the roles when you deploy.
 
 The diagram shows what happens to a token on its way to the data.
 
@@ -25,7 +25,9 @@ In Keycloak, do these steps:
 | Several values | Off |
 | Add to access token | On |
 
-Add a second mapper for the `schemas` claim (a user attribute with several values) and a third for `preferred_username`. With another provider, use role and scope claims plus the identity claim that the schema configures.
+Add a required single-valued `project` mapper from a fixed client setting or an administrator-controlled attribute. Users must not edit this value.
+
+Add a multivalued mapper for `schemas` and another mapper for `preferred_username`. With another provider, use role and scope claims plus the identity claim that the schema configures.
 
 A user who needs two roles takes a role that inherits both in `rbac.toml`, because a token has one.
 
@@ -70,8 +72,8 @@ Use a provider that issues JWTs and publishes a JWKS. Configure role and scope c
 | Claim | Value | How to add it |
 | --- | --- | --- |
 | `role` | One role of `rbac.toml`, as text. | Keycloak: a mapper that sets a fixed claim on a service client, or a *User Client Role* mapper for users. Auth0: an Action that sets a custom claim. `Entra ID`: an app role, with a claims mapping policy that renames it. |
-| `schemas` | A list of schemas as `project.schema`, or one as text. | A user attribute with several values, or a fixed list on a service client. An empty list reads nothing. The entry `*` stands for every schema and every row. Give it only to a debugging account. The element `project.schema:*` names one schema and reads every row of it. A name without a dot reaches no schema. |
-| `projects` | Optional. A list of project names, or one name as text. | The same ways as `schemas`. The name `sales` gives every schema of the project, and `sales:*` also every row of them. The name `*` stands for every project and every row, so give it only to a debugging account. |
+| `schemas` | Required array of short schema names. | Use a multivalued attribute or fixed JSON array. An empty list grants no schema to ordinary readers. `schema:*` and `*` lift row filters only inside the token project. |
+| `project` | Required string naming one project. | Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and the legacy `projects` claim are invalid. |
 | `preferred_username` | The subject of the access policy. | The usual identity claim. To use `sub` instead, set the schema configuration `claim` to `sub` and match policy subjects to that value. |
 
 The schema configuration selects the identity claim. No automatic fallback changes a schema from `preferred_username` to `sub`. See [Required JWT claims](claims.md).

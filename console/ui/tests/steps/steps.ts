@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import * as v from 'valibot';
 import { Grant } from '../../src/lib/types';
-import { BASE, Given, hydrated, saved, scenario, Then, When, type World } from '../fixtures';
+import { BASE, Given, hydrated, saved, Then, When, type World } from '../fixtures';
 import { PASSWORD, sessionFile } from '../session';
 
 /** Read the first bytes of a link. The link is signed for its own host, so the request keeps that host. */
@@ -450,26 +450,23 @@ When('I add the schema {name}', async ({ page, world }, name: string) => {
 	await expect(listOf(page, 'Encrypted').rows.getByRole('cell', { name, exact: true })).toBeVisible();
 });
 
-/** The name of a project in a scenario. It has no underscore, so the suffix of the scenario joins it as it is. */
-const projectName = (project: string) => `${project}${scenario.suffix}`;
-
 /** The physical name of a schema of a project: the project, two underscores, and the short name. */
-const physicalName = (project: string, schema: string) => `${projectName(project)}__${schema}`;
+const physicalName = (project: string, schema: string) => `${project}__${schema}`;
 
 const projectRows = (page: Page) => page.getByRole('table', { name: 'Projects' }).locator('tbody tr');
 
 When('I add the project {string}', async ({ page, world }, project: string) => {
-	const name = projectName(project);
+	const name = project;
 
 	world.projects.push(name);
-	await page.getByPlaceholder('letters and digits').fill(name);
+	await expect(page.locator('form[action="?/createProject"] input[name=name]')).toHaveValue(name);
 	await page.getByRole('button', { name: 'Add project' }).click();
 	await expect(projectRows(page).getByRole('cell', { name, exact: true })).toBeVisible();
 });
 
 When('I add the schema {name} to the project {string}', async ({ page, world }, schema: string, project: string) => {
 	world.schemas.push(physicalName(project, schema));
-	await page.locator('form[action="?/createSchema"] select[name=project]').selectOption(projectName(project));
+	await page.locator('form[action="?/createSchema"] select[name=project]').selectOption(project);
 	await page.getByPlaceholder('short name', { exact: true }).first().fill(schema);
 	await page.getByRole('button', { name: 'Add schema' }).click();
 });
@@ -480,7 +477,7 @@ Then('the schema {name} is listed in the project {string}', async ({ page }, sch
 	});
 
 	await expect(named).toHaveCount(1);
-	await expect(named.getByRole('cell', { name: projectName(project), exact: true })).toBeVisible();
+	await expect(named.getByRole('cell', { name: project, exact: true })).toBeVisible();
 });
 
 When(
@@ -500,7 +497,7 @@ When(
 );
 
 When('I delete the project {string}', async ({ page }, project: string) => {
-	const name = projectName(project);
+	const name = project;
 
 	await projectRows(page)
 		.filter({ has: page.getByRole('cell', { name, exact: true }) })
@@ -510,7 +507,7 @@ When('I delete the project {string}', async ({ page }, project: string) => {
 });
 
 Then('I see no project {string}', async ({ page }, project: string) => {
-	await expect(projectRows(page).getByRole('cell', { name: projectName(project), exact: true })).toHaveCount(0);
+	await expect(projectRows(page).getByRole('cell', { name: project, exact: true })).toHaveCount(0);
 });
 
 When(

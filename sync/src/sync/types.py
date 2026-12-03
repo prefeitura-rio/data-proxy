@@ -23,7 +23,7 @@ type DuckDBValue = DatabaseValue | Sequence[str | int]
 type DuckDBParams = Sequence[DuckDBValue]
 type NonEmptyString = Annotated[str, Field(min_length=1)]
 type ClaimName = Annotated[str, Field(pattern=SIMPLE_NAME_PATTERN)]
-type UnitType = Annotated[str, Field(pattern=SIMPLE_NAME_PATTERN)]
+type UnitType = NonEmptyString
 type RunStatus = Literal["success", "failure"]
 type StatusRecorder = Callable[[RunStatus], Awaitable[None]]
 type TemplateValue = (

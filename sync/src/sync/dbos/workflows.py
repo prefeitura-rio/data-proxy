@@ -28,7 +28,7 @@ from sync.models import (
     SyncPlan,
     SyncScope,
 )
-from sync.schedules import is_cron, plan_schedules, schedule_name
+from sync.schedules import plan_schedules, schedule_name
 from sync.settings import settings
 
 from . import logs
@@ -303,9 +303,6 @@ def set_schedule(name: str, cron: str) -> None:
 
     The schedule keeps its context, its queue and its paused state. If DBOS refuses the new cron, the old schedule comes back.
     """
-    if not is_cron(cron):
-        raise ValueError(f"Not a cron expression: {cron}")
-
     current = DBOS.get_schedule(name)
 
     if current is None:

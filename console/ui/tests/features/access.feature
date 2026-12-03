@@ -111,12 +111,14 @@ Feature: Who manages the access policy
     Given I sign in as "web_policy"
     When I open the "Access" tab
     Then the scope list has "default.test"
+    And the scope list has no "default"
     And the scope list has no "*"
 
-  Scenario: An admin grants a policy for every project and removes it
+  Scenario: An admin grants a policy inside the token project and removes it
     Given I sign in as "web_admin"
-    When I open the Access tab of the scope "*"
-    Then the scope list has "*"
+    When I open the Access tab of the scope "default"
+    Then the scope list has "default"
+    And the scope list has no "*"
     When I add the policy "bdd-everyone" for "cpf" "999"
     Then I see the policy "bdd-everyone" with unit id "999"
     When I remove the policy "bdd-everyone"

@@ -63,7 +63,7 @@
           sync-lint-sql = utils.mkHook {
             profile = "sync";
             task = "sync:lint:sql";
-            files = "^(sync|helm/files/templates|migrations)/.*\\.sql$";
+            files = "^((sync|helm/files/templates|migrations)/.*\\.sql|migrations/\\.sqlfluff)$";
           };
         };
 
@@ -120,6 +120,7 @@
               "helm/files/templates/**/*.sql"
               "sync/**/*.sql"
               "migrations/*/*.sql"
+              "migrations/.sqlfluff"
             ];
           };
         };

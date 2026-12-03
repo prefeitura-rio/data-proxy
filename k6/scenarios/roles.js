@@ -313,13 +313,12 @@ function escalation() {
 }
 
 /**
- * Verifies that a `schemas` claim that is a plain text works like a list, and that an empty list reads nothing.
+ * Verifies that text-valued schema claims fail and an empty array grants no schema.
  */
 function claimShapes() {
     const path = `/${FULL_TABLE}?select=unit_id&limit=5`;
     const text = proxyGet(path, clientToken("schemas_text"));
-    expect("a schemas claim that is a plain text is served", text.status === 200);
-    expect("a schemas claim that is a plain text reads the rows of its schema", readRows(text).length > 0);
+    expect("a text-valued schemas claim is refused", text.status === 403);
     const empty = proxyGet(path, clientToken("schemas_empty"));
     expect("a token with an empty schemas claim is served", empty.status === 200);
     expect("a token with an empty schemas claim reads no row", readRows(empty).length === 0);
@@ -337,10 +336,8 @@ function removeProjects() {
 }
 
 /**
- * Verifies the `projects` claim. `project_user` is a dp_console client with `e2eprojecta:*` and no schema in its claim, and
- * `project_other` is one with `e2eprojectb`. The first token reads every schema of its project, also one that it adds after
- * it got the token. The second token reads none of them and adds none. `project_policy` is a dp_policy client with
- * `e2eprojecta:*`, for the access policy of the schemas of the project.
+ * Verifies single-project tokens. Schema wildcards stay inside that project, including future schemas.
+ * The administrator of project B cannot read or change project A.
  */
 function projectClaim() {
     removeProjects();

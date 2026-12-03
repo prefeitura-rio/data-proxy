@@ -11,6 +11,11 @@ local check = helpers.check(describe, it)
 ---@param claims table
 ---@return string
 local function bearer(claims)
+	if claims.project == nil and claims.projects == nil then claims.project = "default" end
+	if claims.schemas == nil then claims.schemas = cjson.empty_array end
+	if type(claims.schemas) == "table" and next(claims.schemas) == nil then
+		setmetatable(claims.schemas, cjson.array_mt)
+	end
 	local payload = helpers.encode_url(assert(cjson.encode(claims)))
 	return "Bearer header." .. payload .. ".signature"
 end
@@ -448,67 +453,67 @@ check("request.jwt_identity", function(case) return request.jwt_identity(case.he
 	{
 		name = "uses preferred_username first",
 		header = bearer({ preferred_username = "alice", sub = "x" }),
-		expected = { sub = "alice", schemas = "", projects = "", role = "" },
+		expected = { sub = "alice", schemas = "", project = "default", role = "" },
 	},
 	{
 		name = "uses sub when there is no preferred_username",
 		header = bearer({ sub = "bob" }),
-		expected = { sub = "bob", schemas = "", projects = "", role = "" },
+		expected = { sub = "bob", schemas = "", project = "default", role = "" },
 	},
 	{
 		name = "joins a schemas array with commas",
 		header = bearer({ sub = "bob", schemas = { "a", "b" } }),
-		expected = { sub = "bob", schemas = "a,b", projects = "", role = "" },
+		expected = { sub = "bob", schemas = "a,b", project = "default", role = "" },
 	},
 	{
-		name = "joins a projects array with commas",
-		header = bearer({ sub = "bob", projects = { "sales:*", "hr" } }),
-		expected = { sub = "bob", schemas = "", projects = "sales:*,hr", role = "" },
+		name = "rejects a project array",
+		header = bearer({ sub = "bob", project = { "sales:*", "hr" } }),
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
-		name = "keeps a projects text",
-		header = bearer({ sub = "bob", projects = "sales" }),
-		expected = { sub = "bob", schemas = "", projects = "sales", role = "" },
+		name = "keeps a project text",
+		header = bearer({ sub = "bob", project = "sales" }),
+		expected = { sub = "bob", schemas = "", project = "sales", role = "" },
 	},
 	{
-		name = "keeps a schemas text",
+		name = "rejects a schemas text",
 		header = bearer({ sub = "bob", schemas = "a" }),
-		expected = { sub = "bob", schemas = "a", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "keeps the role claim",
 		header = bearer({ sub = "bob", role = "dp_admin" }),
-		expected = { sub = "bob", schemas = "", projects = "", role = "dp_admin" },
+		expected = { sub = "bob", schemas = "", project = "default", role = "dp_admin" },
 	},
 	{
 		name = "ignores a claim that it does not read",
 		header = bearer({ sub = "bob", role = "dp_api", permissions = { "read_api" } }),
-		expected = { sub = "bob", schemas = "", projects = "", role = "dp_api" },
+		expected = { sub = "bob", schemas = "", project = "default", role = "dp_api" },
 	},
 	{
 		name = "is anonymous if sub is not a text",
 		header = bearer({ sub = 5 }),
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous without a header",
 		header = nil,
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous for a header that is not a bearer token",
 		header = "Basic abc",
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous when the payload is not JSON",
 		header = "Bearer header.not-json.signature",
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous when the payload is JSON but not an object",
 		header = "Bearer header.5.signature",
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 })
 
@@ -640,7 +645,7 @@ local function key_parts()
 		args = "id=eq.1",
 		sub = "user",
 		schemas = "test",
-		projects = "sales",
+		project = "sales",
 		role = "dp_api",
 		profile = "test",
 		generation = 0,
@@ -753,7 +758,7 @@ describe("request.cache_identity", function()
 		{ name = "the user", change = function(parts) parts.sub = "other" end, not_expected = base },
 		{ name = "the scope", change = function(parts) parts.scope = "9e1c" end, not_expected = base },
 		{ name = "the schemas", change = function(parts) parts.schemas = "other" end, not_expected = base },
-		{ name = "the projects", change = function(parts) parts.projects = "other" end, not_expected = base },
+		{ name = "the project", change = function(parts) parts.project = "other" end, not_expected = base },
 		{
 			name = "the role",
 			change = function(parts) parts.role = "dp_admin" end,
@@ -872,3 +877,27 @@ check("request.route", function(case) return request.route(case.uri, case.known 
 		expected = helpers.NULL,
 	},
 })
+
+describe("project-bound token identity", function()
+	for _, case in ipairs({
+		{ name = "accepts an empty schema array", schemas = "[]", project = "alpha" },
+		{ name = "rejects an empty schema object", schemas = "{}", project = "" },
+	}) do
+		it(case.name, function()
+			local payload = string.format('{"role":"dp_admin","project":"alpha","schemas":%s}', case.schemas)
+			local identity = request.jwt_identity("Bearer header." .. helpers.encode_url(payload) .. ".signature")
+			assert.same(case.project, identity.project)
+		end)
+	end
+	it("keeps the project and short schemas", function()
+		local identity =
+			request.jwt_identity(bearer({ project = "alpha", schemas = { "orders" }, sub = "ana", role = "dp_api" }))
+		assert.same("alpha", identity.project)
+		assert.same("orders", identity.schemas)
+	end)
+	it("separates project in cache identity", function()
+		local one = helpers.context({ project = "alpha" })
+		local two = helpers.context({ project = "beta" })
+		assert.is_not.same(request.cache_identity(one), request.cache_identity(two))
+	end)
+end)

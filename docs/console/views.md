@@ -45,7 +45,7 @@ The console talks to PostgREST only. The `console` scenario in `k6/scenarios/con
 | --- | --- |
 | 200, 201 | Done, with the row or the value in the body. |
 | 204 | Done, and there is nothing to return. Rule replacement answers this way. |
-| 400 | The value is wrong: a rule that the configuration tables enforce, a bad queue limit, a bad cron expression, or an unknown time zone. The body has the reason. |
+| 400 | The value is wrong: a rule that the configuration tables enforce, a bad queue limit, or an unknown time zone. The body has the reason. |
 | 401 | No token, or an anonymous one. |
 | 409 | The row clashes with another row: a duplicate key, a table in two schemas, or a schema that doesn't exist. The start action also answers 409 for a schema that isn't provisioned yet. |
 | 403 | The token lacks the permission, or a row policy refuses the row. |

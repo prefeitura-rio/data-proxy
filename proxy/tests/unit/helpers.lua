@@ -153,7 +153,7 @@ function helpers.context(changes)
 		args = "",
 		sub = "anon",
 		schemas = "",
-		projects = "",
+		project = "",
 		role = "",
 		profile = "",
 		generation = 0,

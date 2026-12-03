@@ -1,6 +1,6 @@
 # Permissions
 
-A token has one `role` claim and a `schemas` claim. The rules live in `helm/files/config/rbac.toml`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
+A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `helm/files/config/rbac.toml`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
 
 The `configure-db` job loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.mine('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file doesn't list raises an error, so a typo in the code fails loudly.
 
@@ -17,7 +17,7 @@ The `configure-db` job loads the file into the `rbac` schema. The pre-request fu
 | `read_files` | `console.files()`, the Parquet files for the query tab. |
 | `read_api` | The synced views of the data API. |
 | `read_ducklake` | The table change-feed RPC, `changes`. |
-| `grant_all` | Every project and schema, regardless of scope claims. It does not bypass row authorization. |
+| `grant_all` | Every schema inside the token project. It never grants another project or bypasses row authorization. |
 | `read_policy` | Read `access.policy` and `access.log`, in the scopes that the claims reach. |
 | `create_policy`, `edit_policy`, `delete_policy` | Insert, update, and delete in `access.policy`, in the scopes that the claims reach. |
 
@@ -33,7 +33,11 @@ The database checks a permission with a row policy or with a check at the start 
 
 A delete that the row policy hides removes nothing and answers 200 with an empty list.
 
-Every role except `dp_admin` sees only the schemas in the `schemas` claim and in the `projects` claim, and a token without them sees nothing. `dp_admin` has `grant_all` and reaches every schema and project, whatever the claims say, but the access policy still decides its rows. The `projects` claim names projects. When a request starts, `rbac.load()` expands each entry into the schemas that the project has: `<schema>` for `<project>`, and `<schema>:*` for `<project>:*`. A token with a project can add a schema in it, even though the schema doesn't exist yet. The wildcard `*` names every project and every row, as it does in `schemas`. The database enforces this, not the console:
+Every role stays inside the token project. Ordinary roles reach only the short names in `schemas`. `dp_admin` has `grant_all` and reaches every schema inside that project, but row policies still apply. A project claim alone grants no schema to an ordinary reader. Scope wildcards never escape the bound project.
+
+Project metadata remains visible with `read_config`, including before the project has schemas. Policy management permits only the token project's schema and table scopes. A project-wide policy scope requires `grant_all` or the schema wildcard. No JWT can manage the empty global policy scope. Existing global grants and their history remain unchanged, and require database-operator maintenance rather than the project console.
+
+The database enforces these boundaries, not the console:
 
 - Row-level security filters configuration rows by project and schema scope. Rule RPCs enforce the same scope and permission checks. Direct HTTP access to `config.rls` is unavailable. A claim can name a schema before it exists.
 - The views `tasks`, `logs`, `errors`, `health`, `synced` and `overview` show the rows of the schemas in the claim. A log line without a schema is hidden.
@@ -51,8 +55,9 @@ This table lists what a client sees and why. A status can come from the gateway,
 
 | Status | Cause | Source |
 | --- | --- | --- |
-| `200 []` | The token has no `schemas` claim, no enabled access policy row matches its subject, or a row policy hides every row. A delete that a row policy hides also returns it. | Database |
+| `200 []` | An ordinary token has an empty schema list, no enabled access policy row matches its subject, or a row policy hides every row. A delete that a row policy hides also returns it. | Database |
 | `400` | The claim names an unknown schema, a function gets an unknown action, or the token has an unknown role. | Database or PostgREST |
+| `403` | A token has missing or malformed project scope, or requests another project. | Proxy or database |
 | `401` | The signature, issuer, audience or expiry of the token isn't valid. | Gateway |
 | `403` with `RBAC: access denied` | The request has no token. See [Expected results](./requests.md#expected-results). | Gateway |
 | `403` | The role lacks the permission, a row policy refuses a write, or the schema or table is outside the claim (or doesn't exist). | Database |

@@ -720,28 +720,58 @@ class TestScheduleWorkflows:
         ] == ["30 3 * * 1", "0 2 * * *"]
 
     @pytest.mark.parametrize(
-        ("name", "cron", "reason"),
+        "cron,accepted",
         [
-            pytest.param(
-                "sync-hr", "30 3 *", "Not a cron expression: 30 3 *", id="bad-cron"
-            ),
-            pytest.param(
-                "sync-gone",
-                "30 3 * * 1",
-                "No such schedule: sync-gone",
-                id="no-schedule",
-            ),
+            ("0 2 * * *", True),
+            ("*/30 0 2 * * *", True),
+            ("0 2 * * mon", True),
+            ("0 2 * *", False),
+            ("61 2 * * *", False),
+            ("0 2 * * ;", False),
+            ("", False),
+            ("@daily", True),
+        ],
+        ids=[
+            "five-fields",
+            "seconds-first",
+            "day-name",
+            "four-fields",
+            "minute-out-of-range",
+            "bad-character",
+            "empty",
+            "native-alias",
         ],
     )
-    def test_set_schedule_refuses_before_it_deletes(
-        self, monkeypatch: pytest.MonkeyPatch, name: str, cron: str, reason: str
+    def test_set_schedule_delegates_parser_decisions(
+        self, monkeypatch: pytest.MonkeyPatch, cron: str, accepted: bool
     ) -> None:
-        """A refusal leaves the stored schedule alone, because the workflow checks first."""
+        calls = self.stub_dbos(
+            monkeypatch,
+            [stored_schedule("sync-hr", status="PAUSED")],
+            refused_cron=None if accepted else cron,
+        )
+        if accepted:
+            workflow_body(workflows.set_schedule)("sync-hr", cron)
+            assert [kind for kind, _ in calls] == ["delete", "create", "pause"]
+        else:
+            with pytest.raises(dbos_error.DBOSException, match="refused"):
+                workflow_body(workflows.set_schedule)("sync-hr", cron)
+            assert [
+                fields["schedule"] for _, fields in calls if isinstance(fields, dict)
+            ] == [cron, "0 2 * * *"]
+            assert [kind for kind, _ in calls] == [
+                "delete",
+                "create",
+                "create",
+                "pause",
+            ]
+
+    def test_set_schedule_refuses_a_missing_schedule_before_deletion(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         calls = self.stub_dbos(monkeypatch, [stored_schedule("sync-hr")])
-
-        with pytest.raises(ValueError, match=exactly(reason)):
-            workflow_body(workflows.set_schedule)(name, cron)
-
+        with pytest.raises(ValueError, match=exactly("No such schedule: sync-gone")):
+            workflow_body(workflows.set_schedule)("sync-gone", "30 3 * * 1")
         assert calls == []
 
 

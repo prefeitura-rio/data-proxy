@@ -1,3 +1,4 @@
+import json
 import operator
 import re
 from collections.abc import Callable
@@ -29,7 +30,6 @@ from tests.helpers.rbac import (
     install_rbac_sync,
     make_serving_login,
     revision,
-    signer_keys,
     stored_roles,
     stored_roles_sync,
     verify_rbac,
@@ -269,13 +269,13 @@ class TestSchemaReaderTemplates:
         assert await cursor.fetchall() == [("schema_hr",)]
 
     async def test_signer_keys_are_the_only_table_that_the_signer_writes(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """The signer stores and reads the sealed keys of its identities, and it can't delete them or read anything else."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
-        await postgres.connection.execute(signer_keys().encode())
         await postgres.connection.execute(
-            SQL("SET LOCAL ROLE {}").format(Identifier(SIGNER))
+            SQL("SET LOCAL ROLE {}").format(Identifier("migration_signer"))
         )
 
         await postgres.connection.execute(
@@ -286,30 +286,25 @@ class TestSchemaReaderTemplates:
         )
         assert await cursor.fetchall() == [("AKIA", "sealed")]
 
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            await postgres.connection.execute(b"DELETE FROM signer.keys")
-
-    async def test_signer_keys_run_again_without_an_error(
-        self, postgres: Postgres
-    ) -> None:
-        """The template creates nothing twice, and it keeps the rows."""
-        await self.prepare(postgres)
-        template = signer_keys().encode()
-        await postgres.connection.execute(template)
         await postgres.connection.execute(
-            b"INSERT INTO signer.keys (schema_name, access_key, secret_sealed) VALUES ('sales', 'AKIA', 'sealed')"
+            b"UPDATE signer.keys SET access_key='UPDATED' WHERE schema_name='sales'"
         )
-
-        await postgres.connection.execute(template)
-
-        assert await scalar(postgres, "SELECT count(*) FROM signer.keys") == 1
+        assert await scalar(postgres, "SELECT access_key FROM signer.keys") == "UPDATED"
+        for statement in [
+            "DELETE FROM signer.keys",
+            "SELECT * FROM sales.files",
+            "INSERT INTO sales.files VALUES ('x')",
+        ]:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                async with postgres.connection.transaction():
+                    await postgres.connection.execute(statement.encode())
 
     async def test_drop_forgets_the_keys_of_the_schema(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """A removed schema leaves no sealed key behind, and the other schema keeps its own."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
-        await postgres.connection.execute(signer_keys().encode())
         await postgres.connection.execute(
             b"INSERT INTO signer.keys (schema_name, access_key, secret_sealed) VALUES ('sales', 'A', 's'), ('hr', 'B', 's')"
         )
@@ -432,7 +427,14 @@ class TestRbacTemplate:
         await set_setting(rbac, "app.claim_schemas", claim)
         await rbac.connection.execute(b"SELECT rbac.load()")
 
-        assert await scalar(rbac, "SELECT rbac.mine(%s)", schema) is expected
+        assert (
+            await scalar(
+                rbac,
+                "SELECT rbac.mine(%s)",
+                f"default__{schema}" if schema != "" else "",
+            )
+            is expected
+        )
 
     async def test_mine_denies_every_schema_without_a_schemas_claim(
         self, rbac: Postgres
@@ -440,7 +442,7 @@ class TestRbacTemplate:
         """A request without the claim reaches no schema."""
         await rbac.connection.execute(b"SELECT rbac.load()")
 
-        assert await scalar(rbac, "SELECT rbac.mine(%s)", "s1") is False
+        assert await scalar(rbac, "SELECT rbac.mine(%s)", "default__s1") is False
 
     @pytest.mark.parametrize(
         ("role", "claim", "schema", "expected"),
@@ -467,16 +469,21 @@ class TestRbacTemplate:
         await set_setting(rbac, "app.claim_schemas", claim)
         await rbac.connection.execute(b"SELECT rbac.load()")
 
-        assert await scalar(rbac, "SELECT rbac.mine(%s)", schema) is expected
+        assert (
+            await scalar(
+                rbac,
+                "SELECT rbac.mine(%s)",
+                f"default__{schema}" if schema != "" else "",
+            )
+            is expected
+        )
 
     @pytest.mark.parametrize(
         ("role", "project", "expected"),
         [
             pytest.param("dp_admin", "p1", True, id="grant_all-reaches-a-project"),
             pytest.param("dp_admin", "", False, id="grant_all-still-needs-a-project"),
-            pytest.param(
-                "dp_console", "p1", False, id="console-needs-a-projects-claim"
-            ),
+            pytest.param("dp_console", "p1", True, id="console-bound-project-metadata"),
         ],
     )
     async def test_mine_follows_grant_all_for_a_project_without_a_schema(
@@ -484,6 +491,7 @@ class TestRbacTemplate:
     ) -> None:
         """The check of a new row passes its project, and grant_all reaches that project too."""
         await set_setting(rbac, "app.claim_role", role)
+        await set_setting(rbac, "app.claim_project", "p1")
         await rbac.connection.execute(b"SELECT rbac.load()")
 
         assert await scalar(rbac, "SELECT rbac.mine(NULL, %s)", project) is expected
@@ -493,7 +501,7 @@ class TestRbacTemplate:
         await set_setting(rbac, "app.claim_role", "dp_admin")
         await rbac.connection.execute(b"SELECT rbac.load()")
 
-        assert await scalar(rbac, "SELECT rbac.whole(%s)", "s1") is False
+        assert await scalar(rbac, "SELECT rbac.whole(%s)", "default__s1") is False
 
     @pytest.mark.parametrize(
         ("claim", "schema", "expected"),
@@ -521,7 +529,14 @@ class TestRbacTemplate:
         await set_setting(rbac, "app.claim_schemas", claim)
         await rbac.connection.execute(b"SELECT rbac.load()")
 
-        assert await scalar(rbac, "SELECT rbac.whole(%s)", schema) is expected
+        assert (
+            await scalar(
+                rbac,
+                "SELECT rbac.whole(%s)",
+                f"default__{schema}" if schema != "" else "",
+            )
+            is expected
+        )
 
     async def test_whole_is_open_to_the_request_role_and_the_anonymous_role(
         self, rbac: Postgres
@@ -659,7 +674,7 @@ class TestRbacTemplate:
         )
         mine = await query_plan(
             rbac,
-            "SELECT 1 FROM generate_series(1, 3) AS g WHERE rbac.mine('s' || g)",
+            "SELECT 1 FROM generate_series(1, 3) AS g WHERE rbac.mine('default__s' || g)",
         )
 
         assert ("rbac.can(" in can, "strpos(" in can) == (False, True)
@@ -893,24 +908,39 @@ class TestRbacProperties:
     def test_mine_is_true_only_for_one_whole_element_of_the_claim(
         self, rbac_connection: psycopg.Connection[TupleRow], case: tuple[str, str]
     ) -> None:
-        """Any text for the claim and for the schema: only a non-empty exact element matches."""
+        """Reject malformed claims at the request boundary, then match complete scope elements."""
         claim, schema = case
+        entries: list[str] = claim.split(",") if claim != "" else []
+        valid = all(
+            re.fullmatch(r"\*|[a-z][a-z0-9_]{0,55}(:\*)?", entry) is not None
+            for entry in entries
+        )
         with rbac_connection.transaction(force_rollback=True):
             install_rbac_sync(rbac_connection, RBAC)
             rbac_connection.execute(
-                "SELECT set_config('app.claim_schemas', %s, true)", (claim,)
+                "SELECT set_config('request.jwt.claims', %s, true)",
+                (
+                    json.dumps(
+                        {"role": "dp_console", "project": "default", "schemas": entries}
+                    ),
+                ),
             )
-            rbac_connection.execute(b"SELECT rbac.load()")
-
+            if not valid:
+                with (
+                    pytest.raises(psycopg.Error) as error,
+                    rbac_connection.transaction(),
+                ):
+                    rbac_connection.execute(b"SELECT data_proxy.pre_request()")
+                assert error.value.sqlstate == "PT403"
+                return
+            rbac_connection.execute(b"SELECT data_proxy.pre_request()")
             answer = rbac_connection.execute(
-                "SELECT rbac.mine(%s)", (schema,)
+                "SELECT rbac.mine(%s)", (f"default__{schema}" if schema != "" else "",)
             ).fetchone()
-
-        elements = claim.split(",")
         assert answer == (
             bool(schema)
             and "," not in schema
-            and (schema in elements or "*" in elements or f"{schema}:*" in elements),
+            and (schema in entries or "*" in entries or f"{schema}:*" in entries),
         )
 
     @PROPERTIES

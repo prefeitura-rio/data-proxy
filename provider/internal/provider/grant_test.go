@@ -398,32 +398,40 @@ func TestRangeGrantCreate(t *testing.T) {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccRangeGrantResource(t *testing.T) {
-	subject := testAccName() + "@example.org"
-	scope := strings.Replace(testAccProvisionedSchema, "__", ".", 1)
-	config := fmt.Sprintf(`
+	for _, tc := range []struct{ name, kind, lower, upper string }{
+		{"large-integers", "number", "9007199254740993", "9007199254740994"},
+		{"timezone-identity", "timestamptz", "2026-01-01T01:00:00+01:00", "2026-01-01T02:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			subject := testAccName() + "@example.org"
+			scope := strings.Replace(testAccProvisionedSchema, "__", ".", 1)
+			config := fmt.Sprintf(`
 resource "data_proxy_grant" "this" {
   provider = data-proxy
   scope = %q
   subject = %q
   unit_type = "account"
   range = {
-    type = "number"
-    lower = "9007199254740993"
-    upper = "9007199254740994"
+    type = %q
+    lower = %q
+    upper = %q
     bounds = "[)"
   }
 }
-`, scope, subject)
-	acc.Test(t, acc.TestCase{
-		PreCheck:                 func() { testAccPreCheck(t) },
-		ProtoV6ProviderFactories: testAccProviderFactories(),
-		Steps: []acc.TestStep{
-			{Config: config, Check: acc.ComposeTestCheckFunc(
-				acc.TestCheckResourceAttr("data_proxy_grant.this", "range.lower", "9007199254740993"),
-				acc.TestCheckResourceAttr("data_proxy_grant.this", "range.upper", "9007199254740994"),
-				acc.TestCheckResourceAttr("data_proxy_grant.this", "range.bounds", "[)"),
-			)},
-			{ResourceName: "data_proxy_grant.this", ImportState: true, ImportStateVerify: true},
-		},
-	})
+`, scope, subject, tc.kind, tc.lower, tc.upper)
+			acc.Test(t, acc.TestCase{
+				PreCheck:                 func() { testAccPreCheck(t) },
+				ProtoV6ProviderFactories: testAccProviderFactories(),
+				Steps: []acc.TestStep{
+					{Config: config, Check: acc.ComposeTestCheckFunc(
+						acc.TestCheckResourceAttr("data_proxy_grant.this", "range.lower", tc.lower),
+						acc.TestCheckResourceAttr("data_proxy_grant.this", "range.upper", tc.upper),
+						acc.TestCheckResourceAttr("data_proxy_grant.this", "range.bounds", "[)"),
+					)},
+					{ResourceName: "data_proxy_grant.this", ImportState: true, ImportStateVerify: true},
+					{Config: config, PlanOnly: true},
+				},
+			})
+		})
+	}
 }

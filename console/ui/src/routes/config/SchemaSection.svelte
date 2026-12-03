@@ -15,7 +15,13 @@
 	import { DEFAULT_PROJECT, groupByProject, physicalName } from '#lib/projects.js';
 	import type { Health, ProjectRow, SchemaRow } from '#lib/types.js';
 
-	let { projects, schemas, health, can }: { projects: ProjectRow[]; schemas: SchemaRow[]; health: Health[]; can: Can } =
+	let {
+		projects,
+		schemas,
+		health,
+		can,
+		boundProject
+	}: { projects: ProjectRow[]; schemas: SchemaRow[]; health: Health[]; can: Can; boundProject: string | null } =
 		$props();
 
 	let editing = $state<SchemaRow | null>(null);
@@ -25,7 +31,7 @@
 
 	const rows = $derived(schemas.filter((schema) => !gone.has(schema.name)));
 	const groups = $derived(groupByProject(projects, rows));
-	let project = $state(DEFAULT_PROJECT);
+	const project = $derived(boundProject ?? DEFAULT_PROJECT);
 	let shortName = $state('');
 	const name = $derived(physicalName(project, shortName.trim()));
 	const create = new Submission();
@@ -107,7 +113,7 @@
 		<form method="POST" action="?/createSchema" use:enhance={create.submit} class="toolbar">
 			<label class="flex flex-col gap-1 text-sm">
 				<span class="text-base-content/70">Project</span>
-				<select class="select select-sm" name="project" bind:value={project}>
+				<select class="select select-sm" name="project" value={project}>
 					{#each projects as item (item.name)}<option>{item.name}</option>{/each}
 				</select>
 			</label>

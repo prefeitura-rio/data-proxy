@@ -147,8 +147,8 @@ def member(project: str, short_name: str) -> Document:
 
 
 def projects_document(*schemas: tuple[str, str]) -> Document:
-    """Build a document of the projects form from (project, short name) pairs, with an empty project `empty`."""
-    projects: dict[str, dict[str, JsonValue]] = {"empty": {}}
+    """Build a document of the projects form from (project, short name) pairs, without adding unrelated projects."""
+    projects: dict[str, dict[str, JsonValue]] = {}
     for project, short_name in schemas:
         projects.setdefault(project, {})[short_name] = {
             "claim": "cpf",
@@ -177,7 +177,11 @@ async def add_schemas(pg: Postgres, *schemas: tuple[str, str]) -> None:
 
 
 async def load_claims(
-    pg: Postgres, *, schemas: str = "", projects: str = "", role: str = "dp_console"
+    pg: Postgres,
+    *,
+    schemas: str = "",
+    project: str = "default",
+    role: str = "dp_console",
 ) -> str:
     """Give the connection the claims of a token, run `rbac.load()` as the pre-request function does, and return the schemas that it sets."""
     await pg.connection.execute(
@@ -185,10 +189,10 @@ async def load_claims(
         SELECT
             set_config('app.claim_role', %s, true),
             set_config('app.claim_schemas', %s, true),
-            set_config('app.claim_projects', %s, true),
+            set_config('app.claim_project', %s, true),
             set_config('request.jwt.claims', '{"preferred_username": "ana"}', true)
         """,
-        (role, schemas, projects),
+        (role, schemas, project),
     )
     await pg.connection.execute(b"SELECT rbac.load()")
 

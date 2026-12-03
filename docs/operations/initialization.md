@@ -34,15 +34,30 @@ The migrations make what changes only with the code:
 
 Goose records each migration in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
 
-### Migration 19 lineage
+### Released migration history
 
-This branch keeps migrations 1–31 unchanged. Its migration 19 installs `ltree` and the catalog view. Released chart 2.20.6 uses a different migration 19 for claim and unit-type validation.
+Migrations 1–19 remain byte-identical to the released files. Migration 19 validates claim names and unit types.
+Both released versions 18 and 19 upgrade directly through the canonical migration chain. No preliminary rollback or ledger edits are necessary.
+Seventeen unreleased migrations follow:
 
-The released SQL remains unchanged in `migrations/legacy-console/00019_simple_names.sql`. Normal startup never applies that folder. Migration 32 adds its validation to this branch’s `config.schemas` and `config.rls`. Databases with this branch’s migration 31 can apply migration 32 directly.
+| Versions | Concern |
+| --- | --- |
+| 20–21 | Configuration namespace and trigger helpers |
+| 22–24 | Physical names, validation and catalog |
+| 25–28 | Access storage, typed ranges, policy scopes and audit protections |
+| 29–31 | Configuration exports, imports, preview and row rules |
+| 32–35 | Sync control, schedules, file access and serving metadata |
+| 36 | Project-bound tokens |
 
-The migration Job also checks the schema lineage while it waits for request roles. It blocks a database with the released name checks but without this branch’s catalog view, before DBOS or Goose runs. Do not rename applied migrations or edit the migration ledger to bypass this gate.
+Migration 23 retains claim-name validation and removes the old identifier restriction on unit types.
+Its Down restores that restriction and rejects incompatible labels without changing them.
+Each unreleased migration restores its own predecessor. Full rollback restores the version-19 or version-18 catalog when the data supports that history.
 
-A database with the released migration 19 needs a separately approved maintenance transition. Stop writers and workers, verify backups, then use the matching released files for migration 19 Down before applying this branch’s migrations. That Down removes the two name checks, not configuration rows. Rehearse this sequence against a restored copy before changing staging or production.
+Recreate local databases from earlier branch builds. Their migration versions do not identify the current files.
+Never edit the ledger to reuse an old branch database. Released migrations never change.
+
+The migration Job waits for request roles before DBOS and Goose run. Workers and recovery wait for this release's database jobs.
+Normal release maintenance still requires backups and coordinated client and worker updates. This repository change does not modify existing deployments.
 
 `provision` also exists as a suspended CronJob, `<release>-provision`, that a Job comes from when a schema changes (see [Run a Job on demand](initialization.md#run-a-job-on-demand)). On install and upgrade, it does these steps:
 
@@ -72,6 +87,10 @@ For an incompatible upgrade:
 
 A startup gate controls new workers only. It never stops workers from an older release. Keep deployment reconciliation from restarting old workers during maintenance.
 
+### Project-bound tokens
+
+Migration 36 requires one `project` string and a `schemas` array of short names on authenticated tokens. It does not rewrite grants or audit history. Update issuer mappers and refresh sessions during the same maintenance window. Administrators remain inside their token project. See [Required JWT claims](../security/claims.md).
+
 ### Roll back
 
 The migration Job runs Up parts only. Deploying an older chart does not reverse database migrations or restore the previous API contract.
@@ -80,7 +99,7 @@ Before an upgrade, verify database backups and review compatibility between migr
 
 Before a rollback, stop incompatible writers and select a version-specific recovery plan. Test the plan against a restored copy before changing the live database. Use Down migrations only when their data and compatibility requirements allow them.
 
-Migration 31 refuses a downgrade while range grants or range audit history exist. Do not delete grants or audit history to force it. Use a compatible release or a reviewed database restore that preserves the required history.
+Migration 25 refuses a downgrade after grant changes. Migration 26 protects range grants and range audit history. Migration 28 refuses rollback when project audit rows exist. Do not delete grants or audit history to force it. Use a compatible release or a reviewed database restore that preserves the required history.
 
 ## Run a Job on demand
 

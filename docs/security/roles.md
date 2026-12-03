@@ -14,7 +14,7 @@ The configuration below defines the permissions, roles and inheritance. mdBook i
 
 `dp_policy` manages access policies and reads configuration within its claimed scopes. `dp_console` reads data, controls sync runs and schedules, and edits or imports configuration within its claimed scopes.
 
-`dp_admin` inherits both roles and adds `grant_all`, `read_files` and `read_ducklake`. `grant_all` reaches every project and schema regardless of claims. It does not bypass row authorization. Wildcard schema claims or matching wildcard grants can allow every row.
+`dp_admin` inherits both roles and adds `grant_all`, `read_files` and `read_ducklake`. `grant_all` reaches every schema inside the token project, never another project. It does not bypass row authorization. Wildcard schema claims or matching wildcard grants can allow every row.
 
 A user has one role. Use `dp_admin` only when the user needs its unrestricted scope and operator permissions.
 

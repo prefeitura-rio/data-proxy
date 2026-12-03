@@ -183,13 +183,13 @@ Run `migrate up`, `migrate status` or `migrate down` in the console shell with `
 
 Goose reads application migrations from `migrations/console/` and catalog migrations from `migrations/ducklake/`. It records applied versions in `public.goose_db_version` in each database. Migrations define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, `rbac.toml`, console schemas or a sync run stays in the chart and templates.
 
-Create a migration with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a migration that a shared database already applied. Add a migration instead. `sync:lint:sql` checks SQLFluff rules and `goose validate`.
+Create a migration with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a migration that a shared database already applied. Add a migration instead. Unreleased branch migrations can merge before release if developers recreate their local databases. `sync:lint:sql` checks SQLFluff rules and `goose validate`.
 
 Append only the new migration's checksum after the existing checksums pass. Replace the example path with the new migration path:
 
 ```bash
 sha256sum --check --strict migrations/SHA256SUMS &&
-  sha256sum migrations/console/00033_example.sql >> migrations/SHA256SUMS
+  sha256sum migrations/console/00037_example.sql >> migrations/SHA256SUMS
 ```
 
 Goose substitutes role names between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`. Quote each role name and keep `$$` function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS migrations, Goose migrations, then rules and schema provisioning. See [Initialization](../operations/initialization.md).

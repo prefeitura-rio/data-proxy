@@ -24,7 +24,6 @@ from tests.constants import (
 )
 from tests.fixtures.types import BigQueryQueryResult, Storage
 from tests.helpers.core import one_worker_at_a_time
-from tests.helpers.migrations import migration_sql
 from tests.models import BigQueryMetadataRow, BigQueryPartitionRow
 from tests.protocols import BigQueryQueryConfig
 
@@ -37,7 +36,6 @@ async def dbos_conn(
     url = f"{POSTGRES_URL}/{dbos_database}"
     monkeypatch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(url))
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
-        await conn.execute(migration_sql("console", "00002_state.sql").encode())
         await conn.execute(
             SQL("TRUNCATE {}.state, {}.errors").format(
                 Identifier(settings.DBOS_APP_SCHEMA),

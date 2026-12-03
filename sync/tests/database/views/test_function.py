@@ -101,7 +101,7 @@ class TestTableFunction:
         """A token sees a workflow when its queue partition or one of its recorded schemas is in the claim."""
         await postgres.connection.execute(
             SQL(
-                "INSERT INTO {}.scope (workflow_id, run_id, schema_name) VALUES ('w1', 'r1', 's1')"
+                "INSERT INTO {}.scope (workflow_id, run_id, schema_name) VALUES ('w1', 'r1', 'default__s1')"
             ).format(Identifier(settings.DBOS_APP_SCHEMA))
         )
         await act_as_token(postgres, "dp_console", claim)
@@ -113,7 +113,7 @@ class TestTableFunction:
                 .format(Identifier(settings.DBOS_APP_SCHEMA))
                 .as_string(),
                 workflow,
-                partition,
+                None if partition is None else f"default__{partition}",
             )
             is expected
         )

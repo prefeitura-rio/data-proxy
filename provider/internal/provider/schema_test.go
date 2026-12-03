@@ -370,7 +370,8 @@ func TestSchemaImportKeepsDeletionProtection(t *testing.T) {
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccSchemaResource(t *testing.T) {
-	project := testAccName()
+	t.Setenv(provider.EnvClientID, "terraform_project")
+	project := testAccBoundProject
 	testAccCleanup(t, "projects", client.Eq("name", project))
 	testAccCleanup(t, "schemas", client.Eq("project", project))
 

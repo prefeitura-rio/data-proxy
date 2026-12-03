@@ -20,7 +20,7 @@ jsonpath "$.n" == 1
 # Each identity has its own cache entry, so one user never gets the cached answer of another.
 # The identity is the subject and the schemas claim. A request without a token is anonymous.
 GET http://{{host}}/default/test/people?case=identity
-Authorization: Bearer h.eyJzdWIiOiJhbGljZSJ9.s
+Authorization: Bearer h.eyJzdWIiOiJhbGljZSIsInByb2plY3QiOiJkZWZhdWx0Iiwic2NoZW1hcyI6W119.s
 
 HTTP 200
 X-Cache: MISS
@@ -28,7 +28,7 @@ X-Cache: MISS
 jsonpath "$.n" == 1
 
 GET http://{{host}}/default/test/people?case=identity
-Authorization: Bearer h.eyJzdWIiOiJhbGljZSJ9.s
+Authorization: Bearer h.eyJzdWIiOiJhbGljZSIsInByb2plY3QiOiJkZWZhdWx0Iiwic2NoZW1hcyI6W119.s
 
 HTTP 200
 X-Cache: HIT
@@ -36,7 +36,7 @@ X-Cache: HIT
 jsonpath "$.n" == 1
 
 GET http://{{host}}/default/test/people?case=identity
-Authorization: Bearer h.eyJzdWIiOiJib2IifQ.s
+Authorization: Bearer h.eyJzdWIiOiJib2IiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s
 
 HTTP 200
 X-Cache: MISS
@@ -44,7 +44,7 @@ X-Cache: MISS
 jsonpath "$.n" == 2
 
 GET http://{{host}}/default/test/people?case=identity
-Authorization: Bearer h.eyJzdWIiOiJhbGljZSJ9.s
+Authorization: Bearer h.eyJzdWIiOiJhbGljZSIsInByb2plY3QiOiJkZWZhdWx0Iiwic2NoZW1hcyI6W119.s
 
 HTTP 200
 X-Cache: HIT
@@ -52,7 +52,7 @@ X-Cache: HIT
 jsonpath "$.n" == 1
 
 GET http://{{host}}/default/test/people?case=identity
-Authorization: Bearer h.eyJzdWIiOiJib2IifQ.s
+Authorization: Bearer h.eyJzdWIiOiJib2IiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s
 
 HTTP 200
 X-Cache: HIT
@@ -60,7 +60,7 @@ X-Cache: HIT
 jsonpath "$.n" == 2
 
 GET http://{{host}}/default/test/people?case=identity
-Authorization: Bearer h.eyJzdWIiOiJhbGljZSIsInNjaGVtYXMiOlsicGljIl19.s
+Authorization: Bearer h.eyJzdWIiOiJhbGljZSIsInNjaGVtYXMiOlsicGljIl0sInByb2plY3QiOiJkZWZhdWx0In0.s
 
 HTTP 200
 X-Cache: MISS
@@ -68,7 +68,7 @@ X-Cache: MISS
 jsonpath "$.n" == 3
 
 GET http://{{host}}/default/test/people?case=identity
-Authorization: Bearer h.eyJzdWIiOiJhbGljZSIsInNjaGVtYXMiOlsicGljIl19.s
+Authorization: Bearer h.eyJzdWIiOiJhbGljZSIsInNjaGVtYXMiOlsicGljIl0sInByb2plY3QiOiJkZWZhdWx0In0.s
 
 HTTP 200
 X-Cache: HIT
@@ -280,3 +280,34 @@ HTTP 200
 X-Cache: MISS
 [Asserts]
 jsonpath "$.n" == 4
+
+# A project mismatch never consumes or populates the data cache, including for administrators.
+GET http://{{host}}/default/test/people?case=project-bound-token
+Authorization: Bearer h.eyJzdWIiOiJhbmEiLCJyb2xlIjoiZHBfYWRtaW4iLCJwcm9qZWN0Ijoib3RoZXIiLCJzY2hlbWFzIjpbIioiXX0.s
+
+HTTP 403
+[Asserts]
+header "X-Cache" not exists
+
+GET http://{{host}}/default/test/people?case=project-bound-token
+Authorization: Bearer h.eyJzdWIiOiJhbmEiLCJyb2xlIjoiZHBfYWRtaW4iLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOlsiKiJdfQ.s
+
+HTTP 200
+X-Cache: MISS
+[Asserts]
+jsonpath "$.n" == 1
+
+GET http://{{host}}/default/test/people?case=project-bound-token
+Authorization: Bearer h.eyJzdWIiOiJhbmEiLCJyb2xlIjoiZHBfYWRtaW4iLCJwcm9qZWN0Ijoib3RoZXIiLCJzY2hlbWFzIjpbIioiXX0.s
+
+HTTP 403
+[Asserts]
+header "X-Cache" not exists
+
+GET http://{{host}}/default/test/people?case=project-bound-token
+Authorization: Bearer h.eyJzdWIiOiJhbmEiLCJyb2xlIjoiZHBfYWRtaW4iLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOlsiKiJdfQ.s
+
+HTTP 200
+X-Cache: HIT
+[Asserts]
+jsonpath "$.n" == 1
