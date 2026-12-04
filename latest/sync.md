@@ -39,7 +39,7 @@ The tables of the `config` schema contain the configuration ([Console](console/c
 
 The schema key is its short name inside a project. The engine resolves `sales.orders` to the physical schema `sales__orders`. Do not add a schema field to a table entry.
 
-The console export, Terraform and the engine read this same project-grouped document through `config.config()`. Empty projects remain in exports. Imports also accept the legacy top-level `schemas` object, where keys identify physical schemas. A legacy key without a project prefix belongs to `default`.
+The console export, Terraform and the engine read this same project-grouped document through `config.config()`. Empty projects remain in exports. Imports also accept a top-level `schemas` object, where keys identify physical schemas. A key without a project prefix belongs to `default`.
 
 ## Table fields
 
@@ -124,7 +124,7 @@ A `full` table creates one dump task. A partitioned table creates one extraction
 
 ## Schema initialization
 
-The provision job creates the role that reads the metadata of each configured schema, and then the schema. The migrations create `access.policy`, `access.log`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
+The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policy`, `access.log`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
 
 Application table names are PostgreSQL views over DuckLake functions.
 

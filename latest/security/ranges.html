@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-489f8eed.js";
+            window.path_to_searchindex_js = "../searchindex-25cd42b2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -222,12 +222,11 @@
 <p>The same row predicate protects ordinary reads, fallback reads, aggregates, HLL estimates and change-feed preimages. Privileged raw-file access through <code>read_files</code> does not apply row filters. Do not grant raw-file access to users who must remain range-restricted.</p>
 <h2 id="management-history-and-caches"><a class="header" href="#management-history-and-caches">Management, history and caches</a></h2>
 <p>The Access tab supports range creation, edits and deletion. Keep exact-value bulk entry for lists of unit IDs. Searches include range endpoints. Rule explanations display the available intervals without reading or counting data rows.</p>
-<p><code>access.log</code> records each grant’s range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. Old history has a null range field. Backups include the new field.</p>
+<p><code>access.log</code> records each grant’s range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. A grant without a range has a null range field. Backups include the new field.</p>
 <p>Cache-sharing identities include the grant kind, type, endpoints and boundary flags. A canonical structured SHA-256 digest distinguishes exact grants from ranges. Different intervals cannot reuse another subject’s authorized cached answer. Grant changes also advance the policy revision and queue the existing proxy reload workflow.</p>
 <p>For Terraform, use the optional <code>range</code> object instead of <code>unit_id</code>. See <a href="../terraform.html">the provider reference</a>. Existing exact-grant IDs and imports remain unchanged. Range IDs use the separate <code>range:</code> namespace.</p>
-<h2 id="deployment"><a class="header" href="#deployment">Deployment</a></h2>
-<p>Apply the new migration and update clients together. Refresh PostgREST’s schema cache after the migration commits with <code>SELECT data_proxy.reload_postgrest();</code> as the database owner.</p>
-<p>Rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.</p>
+<h2 id="rollback"><a class="header" href="#rollback">Rollback</a></h2>
+<p>A rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.</p>
 
                     </main>
 

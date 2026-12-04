@@ -88,7 +88,7 @@ Use a provider that issues JWTs and publishes a JWKS. Configure role and scope c
 | --- | --- | --- |
 | `role` | One role of `rbac.toml`, as text. | Keycloak: a mapper that sets a fixed claim on a service client, or a *User Client Role* mapper for users. Auth0: an Action that sets a custom claim. `Entra ID`: an app role, with a claims mapping policy that renames it. |
 | `schemas` | Required array of short schema names. | Use a multivalued attribute or fixed JSON array. An empty list grants no schema to ordinary readers. `schema:*` and `*` lift row filters only inside the token project. |
-| `project` | Required string naming one project. | Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and the legacy `projects` claim are invalid. |
+| `project` | Required string naming one project. | Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and a `projects` claim are invalid. |
 | `preferred_username` | The subject of the access policy. | The usual identity claim. To use `sub` instead, set the schema configuration `claim` to `sub` and match policy subjects to that value. |
 
 The schema configuration selects the identity claim. No automatic fallback changes a schema from `preferred_username` to `sub`. See [Required JWT claims](claims.md).

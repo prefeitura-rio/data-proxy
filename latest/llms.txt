@@ -656,7 +656,7 @@ This page lists the configuration tables that the console edits. It also says wh
 
 ## Configuration tables
 
-The sync configuration is data in four tables of the `config` schema. The migrations create them, and the end-to-end suite tests the rules.
+The sync configuration is data in four tables of the `config` schema. The end-to-end suite tests the rules.
 
 | Table | Contains |
 | --- | --- |
@@ -670,7 +670,7 @@ Every row records `updated_at` and `updated_by`. The database sets both. The nam
 Constraints replace a validation step:
 
 - A project name uses lowercase letters and digits. The project `default` always exists. A project with schemas can't be deleted. A new name follows [the name rules](../terraform.md#names).
-- A schema has one project. Its `name` is the physical name that the sync, the proxy and the roles use: `<project>__<short_name>`, also in `default`. The files of a schema in S3 keep the folder of its old name.
+- A schema has one project. Its `name` is the physical name that the sync, the proxy and the roles use: `<project>__<short_name>`, also in `default`.
 - A physical name uses lowercase letters, digits and underscores, and it starts with a letter. It has at most 56 characters, so that the role name `schema_<name>` fits in 63. Two schemas can't share one.
 - A schema can't change its project or its short name. Delete it and add it again to rename it.
 - A table name is unique in the whole configuration, and unique in its schema by its last part.
@@ -725,7 +725,7 @@ The console is the admin web app of Data Proxy. People use it to watch sync runs
 | Access | Read and change the access policy, and read its access log. |
 | Query | Query the synced data in a notebook in the browser. |
 
-The application code is in `console/`: `ui/` is the SvelteKit app and `notebooks/` builds the notebook site of the Query tab. Repository-root `migrations/console/` contains application database migrations, including the `config`, `console` and `access` schemas.
+The application code is in `console/`: `ui/` is the SvelteKit app and `notebooks/` builds the notebook site of the Query tab.
 
 ## Pages
 
@@ -827,7 +827,7 @@ Every link is a `GET`. A `HEAD` request on a link signed for `GET` answers 403, 
 
 - `provision` creates the role `schema_<name>` with the schema and drops it with the schema. The role has no login. It reads the metadata schema of its schema, now and for the tables that DuckLake creates later.
 - `configure-db` creates the `console_signer` login without inheritance, with its password in the Secret `<release>-signer`. The login is a member of every `schema_<name>` role and must switch into one.
-- A migration of the catalog database creates `signer.keys`. Only that login reads and writes it, and the drop of a schema deletes its row.
+- Goose creates `signer.keys` in the catalog database. Only that login reads and writes it, and the drop of a schema deletes its row.
 - The step `cleanup_s3_credentials` deletes the identity `sig_<schema>` of a schema that left the configuration. It runs in `provision_schemas` and `cleanup_tables`, only when `S3_IDENTITIES` is `true`. The chart sets that with `console.storage.perSchemaIdentities`.
 
 ## Storage setup
@@ -905,7 +905,7 @@ The console reads the database through views and a few functions. This page list
 
 ## Views
 
-The `console` schema contains the views that the console reads through PostgREST. The migrations create and replace them. The `console` scenario of the end-to-end suite (`k6/scenarios/console.js`) tests them.
+The `console` schema contains the views that the console reads through PostgREST. The `console` scenario of the end-to-end suite (`k6/scenarios/console.js`) tests them.
 
 | View | Content |
 | --- | --- |
@@ -964,9 +964,8 @@ This section helps you set up the repository, run the checks and find your way i
 %% Code map
 flowchart LR
   proxy["<b>proxy/</b><br/>OpenResty and Lua.<br/>The request path."] ~~~ sync["<b>sync/</b><br/>Python and DBOS.<br/>Source to DuckLake."] ~~~ console["<b>console/</b><br/>SvelteKit app<br/>and notebook site."]
-  helm["<b>helm/</b><br/>The chart, the job scripts<br/>and the SQL templates."] ~~~ k6["<b>k6/</b><br/>Load and end-to-end tests."] ~~~ nix["<b>nix/ and */devenv.nix</b><br/>Profiles, processes<br/>and tasks."]
-  scripts["<b>scripts/</b><br/>Nushell commands for<br/>developers and CI."] ~~~ k3d["<b>k3d/</b><br/>The local cluster."] ~~~ docs["<b>docs/</b><br/>This wiki."]
-  migrations["<b>migrations/</b><br/>Application and catalog<br/>SQL migrations."] ~~~ terraform["<b>provider/</b><br/>Go. The Terraform<br/>provider of Data Proxy."]
+  chart["<b>chart/</b><br/>The chart, the job scripts<br/>and the SQL templates."] ~~~ k6["<b>k6/</b><br/>Load and end-to-end tests."] ~~~ nix["<b>nix/ and */devenv.nix</b><br/>Profiles, processes<br/>and tasks."]
+  scripts["<b>scripts/</b><br/>Nushell commands for<br/>developers and CI."] ~~~ k3d["<b>k3d/</b><br/>The local cluster."] ~~~ docs["<b>docs/</b><br/>This wiki."] ~~~ terraform["<b>provider/</b><br/>Go. The Terraform<br/>provider of Data Proxy."]
 ```
 
 ## Set up the local cluster
@@ -992,17 +991,19 @@ cluster up
 
 ## How devenv sets up the repository
 
-The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `helm/`, `docs/` and `provider/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
+The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/` and `provider/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
 
 | Profile                                | Use                                                                                                                                                                                                                                                                                                                  |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `default`                              | Everything that a developer needs: the three stacks, the docs and the cluster scripts.                                                                                                                                                                                                                               |
 | `sync`, `proxy`, `console`, `provider` | One component: its lint tasks, its unit task and its services, in the `devenv.nix` of its folder. `devenv --profile <component> test` runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. `devenv up` starts the services. |
 | `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
-| `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files, migration checksums and recent commit syntax.                                                                                                                                                                                                       |
+| `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                       |
 | `base`, `python`                       | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`.                                                                                                                                                                                                                         |
 
-The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.
+The `backend` profile in `nix/profiles/backend.nix` supplies shared database, storage, authentication and API test services to `console` and `provider`. It contains no frontend tasks or processes.
+
+The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `backend`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.
 
 The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks. The services live in `nix/services/`, and component profiles remain in their own folders.
 
@@ -1015,9 +1016,13 @@ Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` 
 
 The CI pushes the paths that a public cache doesn't have to the cache `data-proxy` on Cachix. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/lib.nix` and the ports, addresses and test logins in `nix/data.nix`.
 
-Every check is a task, and every task has a git hook made with `utils.mkHook`. The hook runs the task. At commit time, prek runs the hooks of the files that you changed. In `devenv test`, devenv runs `prek run -a` before `enterTest`, so every hook runs at the same time and `enterTest` starts only when all of them pass. `enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. A check never changes a file, so a failed hook tells you what to fix, and you run the formatter by hand. A task that follows the service setup would make devenv start the service twice, so no test is a task.
+The chart, sync, console, proxy and provider profiles run checks as native task prerequisites of `devenv:enterTest`. Independent linters, format checks and type checks run concurrently. A failed check blocks the test suites. These profiles do not run checks again through the Git hook runner.
 
-A source check skips its work when its inputs match the last green run. Artifact builds run each time, because task-state caches omit generated files. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use `devenv --profile <profile> tasks run --refresh-task-cache <task>`.
+Pre-commit hooks select the same tasks or task groups for the files that you change. A check never changes a file. Run the formatter explicitly when a format check fails.
+
+`enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. Tests are not tasks, so executing a check group never starts the suites.
+
+A source check can skip unchanged inputs through local devenv task state. CI does not restore this state across runs. Artifact builds run each time. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use `devenv --profile <profile> tasks run --refresh-task-cache <task>`.
 
 ## Run the checks
 
@@ -1031,15 +1036,18 @@ devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 ```
 
+Product CI runs chart, sync, proxy and console checks. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
+
+Docs-only and provider-only changes use their independent workflows. Changes limited to `scripts/`, `.github/actions/` and `.github/workflows/` start no automatic workflow. Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
+
 | Task                                                               | Checks                                                                                                                                           |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `sync:lint:py`, `sync:lint:sql`, `sync:lint:fmt`                   | Python and SQL: `ruff`, `pyrefly`, `vulture`, `sqlfluff`, `goose validate` and `ruff format --check`.                                            |
 | `proxy:lint:lua`, `proxy:lint:types`, `proxy:lint:fmt`             | Lua: Selene, LuaLS typechecking and `stylua --check`.                                                                                            |
 | `console:lint:ui`, `console:lint:fmt`, `nb:lint:ts`, `nb:lint:fmt` | The app and the notebooks: `svelte-check --tsgo`, Oxlint, ESLint for `.svelte` files and `oxfmt --check`.                                        |
-| `chart:lint:helm`, `chart:lint:toml`                               | The chart and `rbac.toml`.                                                                                                                       |
+| `chart:lint:templates`, `chart:lint:toml`                               | The chart and `rbac.toml`.                                                                                                                       |
 | `tools:lint:wf`, `tools:lint:ctr`, `tools:lint:nu`                 | Workflows, container files and Nushell scripts.                                                                                                  |
-| `tf:lint:go`, `tf:lint:fmt`                                        | The provider: `golangci-lint` and the format check of `golangci-lint fmt --diff`.                                                                |
-| `tools:lint:migrations`                                            | Migration checksums and manifest coverage, with `sha256sum` and `diff`.                                                                          |
+| `tf:lint:go`                                        | The provider: lint, type and formatting checks through `golangci-lint run`.                                                                |
 | `tools:lint:commits`                                               | Recent commit syntax, with `cog check`.                                                                                                          |
 | `docs:lint:prose`, `docs:lint:book`                                | Vale provides prose feedback. mdBook builds the bundle, and Lychee validates its file and heading links. A missing chapter file fails the build. |
 
@@ -1061,7 +1069,7 @@ The configuration keeps runtime checks active. It disables advice that would cha
 
 Vale wording findings remain advisory. Invalid configuration and failed tools still fail the task. Book builds and link validation remain blocking.
 
-Migration checks reject changed, missing and unlisted SQL files. Commit checks validate syntax in the recent history window and ignore merge commits.
+Commit checks validate syntax in the recent history window and ignore merge commits.
 
 Before a release, run the checks that CI can't run, with a valid Google login. `cluster k6 e2e` tests the whole system. `cluster k6 load` tests the latency gates and KEDA.
 
@@ -1087,7 +1095,7 @@ Lux owns package management and test execution, not formatting or linting. Manag
 
 ## Script deployment boundaries
 
-Developer commands live in `scripts/`. Helm jobs ship their own library and commands under `helm/files/scripts/`. Imports must remain inside the files available to each deployment. [SQL templates](../sql.md) describes the deployment rendering and execution contract.
+Developer commands live in `scripts/`. Helm jobs ship their own library and commands under `chart/files/scripts/`. Imports must remain inside the files available to each deployment. [SQL templates](../sql.md) describes the deployment rendering and execution contract.
 
 ## Run the console locally
 
@@ -1132,28 +1140,42 @@ Each diagram has one `.mmd` source file in `docs/diagrams/`. Its owner page incl
 
 The diagrams of [Data model](../model.md) describe the local databases. Start the console stack with `devenv --profile console up`. In another terminal, run `devenv --profile console tasks run docs:diagrams`. The task writes two `.mmd` files without starting or stopping services. The application diagram covers our tables, and the catalog diagram contains only `signer.keys`. Both diagrams omit DBOS and DuckLake internal tables.
 
-`docs/.tbls.yaml` contains two named sections, `application` and `catalog`. Each section is a tbls configuration for its database connection. The generator passes each section to tbls through standard input. It creates no temporary configuration files. Commit the generated files after a migration.
+`docs/.tbls.yaml` contains two named sections, `application` and `catalog`. Each section is a tbls configuration for its database connection. The generator passes each section to tbls through standard input. It creates no temporary configuration files. Commit the generated files after a schema change.
 
 Run `devenv --profile docs tasks run docs:build:site` to build the complete bundle in `.book/html/`. mdBook writes HTML and Markdown, then Repomix packs the Markdown into `llms.txt`. The bundle also contains `SUMMARY.md`, the chapter Markdown and the assets. `repomix.config.json` controls the export. The preview serves the book without the Repomix export. Nothing of this goes into Git.
 
 The book includes `rbac.toml` directly in [Roles](../security/roles.md). Edit `docs/SUMMARY.md` when you add a chapter. mdBook ignores Markdown pages that you omit from that file. Verify documented commands against their current profiles and tasks.
 
-## Database migrations and the local API
+## Publish the docs
+
+The site has one folder for each chart release, such as `v3.0.1`, and the folder `latest`. A chart release publishes only its own folder. The bundle contains HTML, Markdown, `SUMMARY.md` and `llms.txt`. Both publication targets preserve the other folders.
+
+The native path filters in `docs.yaml` select documentation source and build inputs. A matching push to `main` publishes `latest`, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls `docs.yaml` only when it creates a Helm release tag, to publish that versioned folder.
+
+The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job downloads that exact artifact and pushes the target folder to `gh-pages`. It runs no Nix, build or test commands.
+
+Configure GitHub Pages to deploy from the `gh-pages` branch and its root folder `/`. The publisher uses `RELEASE_DEPLOY_KEY` because pushes with `GITHUB_TOKEN` do not trigger branch-based Pages builds. Store the key in the GitHub `release` environment. The publishing job selects that environment directly, including when product CI calls the reusable workflow. The branch contains `.nojekyll` so Pages serves the bundle without Jekyll processing.
+
+A newer `latest` run cancels an older run for the same ref. Versioned runs use tag-specific groups without in-progress cancellation. All publishing jobs share the `docs-publish` concurrency group to serialize branch writes.
+
+To republish `latest`, run `docs.yaml` by hand on `main` with an empty `release_tag`. Set `release_tag` to an existing Helm tag, such as `helm-v3.0.1`, to republish only that version.
+
+## Goose and the local API
 
 Run `migrate up`, `migrate status` or `migrate down` in the console shell with `PG_DATABASE_URL` set. Use `--database ducklake` and `DUCKLAKE_ADMIN_URL` for the catalog database. [Using the API](../using.md#try-it-locally) shows how to get a token and call the local API.
 
-Goose reads application migrations from `migrations/console/` and catalog migrations from `migrations/ducklake/`. It records applied versions in `public.goose_db_version` in each database. Migrations define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, `rbac.toml`, console schemas or a sync run stays in the chart and templates.
+Goose reads the application database files from `migrations/console/` and the catalog database files from `migrations/ducklake/`. It records applied versions in `public.goose_db_version` in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, `rbac.toml`, console schemas or a sync run stays in the chart and templates.
 
-Create a migration with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a migration that a shared database already applied. Add a migration instead. Unreleased branch migrations can merge before release if developers recreate their local databases. `sync:lint:sql` checks SQLFluff rules and `goose validate`.
+Create a file with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied. Add a file instead. `sync:lint:sql` checks SQLFluff rules and `goose validate`. `tools:lint:migrations` rejects changed, missing and unlisted SQL files with `sha256sum` and `diff`.
 
-Append only the new migration's checksum after the existing checksums pass. Replace the example path with the new migration path:
+Append only the checksum of the new file after the existing checksums pass. Replace the example path with the path of the new file:
 
 ```bash
 sha256sum --check --strict migrations/SHA256SUMS &&
   sha256sum migrations/console/00037_example.sql >> migrations/SHA256SUMS
 ```
 
-Goose substitutes role names between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`. Quote each role name and keep `$$` function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS migrations, Goose migrations, then rules and schema provisioning. See [Initialization](../operations/initialization.md).
+Goose substitutes role names between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`. Quote each role name and keep `$$` function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS, Goose, then rules and schema provisioning. See [Initialization](../operations/initialization.md).
 ````
 
 ## File: dev/promote.md
@@ -1178,7 +1200,7 @@ The workflow `promote.yaml` runs after each CI run on `main`. It compares the ne
 3. Approve. The job moves the tag `prod` and writes `prod: 2.11.0 to 2.13.0` in its summary.
 4. Flux deploys the chart to production within five minutes.
 
-Each Promote run cancels every other Promote run that waits for review. At most one run waits, and it's the newest. An approval of an old run does nothing when a newer chart exists.
+Each new Promote run cancels the previous run, including a run that waits for review. Only the newest run remains active. The promotion command refuses an automatic promotion when a newer chart exists.
 
 ## Roll back or choose a version
 
@@ -1188,10 +1210,10 @@ Start `promote.yaml` by hand with the input `version`, such as `2.11.0`. The job
 
 | Command | Work |
 | --- | --- |
-| `plan-promotion.nu` | Writes the version to promote, the version of production and whether they differ. |
-| `promote-chart.nu` | Moves the tag `prod` to a released version. `VERSION` selects the chart. `LATEST_ONLY=true` skips an old version. |
+| `promote.nu next` | Writes the version to promote, the version of production and whether they differ. |
+| `promote.nu promote` | Moves the tag `prod` to a released version. `VERSION` selects the chart. `LATEST_ONLY=true` skips an old version. |
 
-Run these scripts from `.github/workflows/scripts/` through `devenv --profile ci shell -- <script>`.
+Run these subcommands through `devenv --profile ci shell -- nu --no-config-file .github/workflows/scripts/promote.nu <subcommand>`.
 
 ## Settings
 
@@ -1225,7 +1247,9 @@ devenv skips a task when none of its input files changed since the last green ru
 
 ## The test stack
 
-`devenv test` starts the processes, waits for their readiness checks and setup tasks, then runs `enterTest`. Console setup uses one sequential task, `console:setup:stack`, after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, migrations, rules, provisioning and fixtures, in that order. The console, PostgREST and control worker wait for this task. A failed command stops setup before dependent services start.
+`devenv test` starts the processes and waits for their readiness checks and setup tasks. Native lint, format and type-check prerequisites must pass before `enterTest` runs the suites.
+
+Console and provider tests share the `backend` profile. Its sequential task, `backend:setup:stack`, starts after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, Goose, rules, provisioning and fixtures, in that order. PostgREST and the control worker wait for this task. The console also waits for PostgREST. A failed command stops setup before dependent services start.
 
 | Profile | Processes |
 | --- | --- |
@@ -1235,7 +1259,7 @@ devenv skips a task when none of its input files changed since the last green ru
 
 Every process asks devenv for its port with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
 
-`scripts/db.nu` prepares migrations, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
+`scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 
 Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first PostgreSQL build is slow, and the engine keeps the layers. Test images use content-derived tags, and their tasks check image presence each time. Removing an image therefore triggers a rebuild even when task state remains cached. The image installs the `ducklake` extension while it builds, and an old layer fails the DuckLake tests. Refresh it with `podman build --no-cache`. To add a test container, declare a process with `utils.mkProcess { command = utils.podmanRun { ... }; }`, as `nix/services/postgres.nix` does.
 
@@ -1417,7 +1441,7 @@ The console server reads these variables. The chart sets them from its values. S
 ````markdown
 # DuckDB Memory and Spill
 
-These values tune the memory and the spill of the sync workers. The defaults are in [`helm/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml). [KEDA Scaling](keda.md) describes the scale of the workers.
+These values tune the memory and the spill of the sync workers. The defaults are in [`chart/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml). [KEDA Scaling](keda.md) describes the scale of the workers.
 
 | Value | Default | Effect |
 | --- | --- | --- |
@@ -1642,7 +1666,7 @@ helm install data-proxy \
   --values my-values.yaml
 ```
 
-See [`helm/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml) for all values.
+See [`chart/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml) for all values.
 
 ## Chart tests
 
@@ -1654,7 +1678,7 @@ The command runs Helm lint and the RBAC checks first. Then it runs the Helm unit
 
 ## Images
 
-The chart pins repository images in `helm/values.yaml`. Released chart values don't use `latest` for Data Proxy images.
+The chart pins repository images in `chart/values.yaml`. Released chart values don't use `latest` for Data Proxy images.
 
 ## Proxy
 
@@ -1664,7 +1688,7 @@ The chart passes these values to the proxy Deployment as `PROXY_*` environment v
 
 ## Serving values
 
-These values tune the serving layer. The defaults are in [`helm/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml). The columns of the tables are the value, its default and what it does.
+These values tune the serving layer. The defaults are in [`chart/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml). The columns of the tables are the value, its default and what it does.
 
 ### PostgREST
 
@@ -1703,9 +1727,9 @@ These values tune the serving layer. The defaults are in [`helm/values.yaml`](ht
 
 Images and the chart have separate versions. Successful image publication on `main` tags all five images with the short commit hash, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
 
-A chart release pins the newest tag of each image in `helm/values.yaml`. A released chart doesn't use `latest` for a repository image.
+A chart release pins the newest tag of each image in `chart/values.yaml`. A released chart doesn't use `latest` for a repository image.
 
-The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Don't change `helm/Chart.yaml` by hand.
+The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Don't change `chart/Chart.yaml` by hand.
 
 ---
 ````
@@ -1805,7 +1829,7 @@ SeaweedFS stores Parquet data in its own configured storage. The PostgreSQL data
 
 ## Database initialization and readiness
 
-Three Jobs prepare the database, and each one waits for what it needs. A migration contains what changes only when a developer changes it. A Job contains what depends on a secret, on `rbac.toml`, on the schemas of the console or on a sync run.
+Three Jobs prepare the database, and each one waits for what it needs. The database files that Goose applies contain what changes only when a developer changes it. A Job contains what depends on a secret, on `rbac.toml`, on the schemas of the console or on a sync run.
 
 ```mermaid
 %% Install Jobs sequence
@@ -1821,12 +1845,12 @@ sequenceDiagram
   cfg->>pg: request roles
   h->>mig: start
   mig->>pg: wait for the request roles
-  mig->>pg: dbos migrate
+  mig->>pg: prepare the DBOS tables
   mig->>pg: goose up (application and catalog databases)
   cfg->>pg: wait for the rbac schema
   cfg->>pg: DuckDB secrets and the rules of rbac.toml
   h->>prov: start
-  prov->>pg: wait for the migrations and the rules
+  prov->>pg: wait for Goose and the rules
   prov->>pg: fill an empty configuration
   prov->>pg: schemas, access policies, reader roles
   prov->>pg: set pgrst.db_schemas
@@ -1837,11 +1861,11 @@ sequenceDiagram
 
 | Job | Waits for | Work |
 | --- | --- | --- |
-| `configure-db` | Its CNPG writer, and then the `rbac` schema of the migrations. | Runs idempotent SQL with `ON_ERROR_STOP=1`, as `ops`. CNPG owns two roles, `ops` and `duckdb`. The Job creates the request roles first. After the migrations, it writes the persistent DuckDB secrets, which only a superuser may write, loads the rules of `rbac.toml` and installs the recovery procedure. |
-| `migrate-db` | The request roles, because its grants name them. | Runs in the sync image. It runs `dbos migrate`, then `goose up` on the application database with `migrations/console/` and on the catalog database with `migrations/ducklake/`. See below. |
-| `provision` | The migrations of both databases, and the rules. | Runs on every install and upgrade. See below. |
+| `configure-db` | Its CNPG writer, and then the `rbac` schema. | Runs idempotent SQL with `ON_ERROR_STOP=1`, as `ops`. CNPG owns two roles, `ops` and `duckdb`. The Job creates the request roles first. After the `rbac` schema exists, it writes the persistent DuckDB secrets, which only a superuser may write, loads the rules of `rbac.toml` and installs the recovery procedure. |
+| `migrate-db` | The request roles, because its grants name them. | Runs in the sync image. It prepares the DBOS tables, then runs Goose on the application database and on the catalog database. See [Goose and the local API](../dev/index.md#goose-and-the-local-api). |
+| `provision` | The database setup of both databases, and the rules. | Runs on every install and upgrade. See below. |
 
-The migrations make what changes only with the code:
+Goose creates what changes only with the code:
 
 - the extensions `postgis`, `pg_duckdb` and `ltree`
 - the `data_proxy` schema: the state tables, the reload functions, the pre-request function and the maintenance procedures
@@ -1851,32 +1875,9 @@ The migrations make what changes only with the code:
 
 `configure-db` keeps what depends on a secret or on `rbac.toml`: the request roles, the rules and the DuckDB secrets. It also keeps the recovery procedure, which takes the application name from the chart.
 
-Goose records each migration in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
+Goose records each applied file in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
 
-### Released migration history
-
-Migrations 1–19 remain byte-identical to the released files. Migration 19 validates claim names and unit types.
-Both released versions 18 and 19 upgrade directly through the canonical migration chain. No preliminary rollback or ledger edits are necessary.
-Seventeen unreleased migrations follow:
-
-| Versions | Concern |
-| --- | --- |
-| 20–21 | Configuration namespace and trigger helpers |
-| 22–24 | Physical names, validation and catalog |
-| 25–28 | Access storage, typed ranges, policy scopes and audit protections |
-| 29–31 | Configuration exports, imports, preview and row rules |
-| 32–35 | Sync control, schedules, file access and serving metadata |
-| 36 | Project-bound tokens |
-
-Migration 23 retains claim-name validation and removes the old identifier restriction on unit types.
-Its Down restores that restriction and rejects incompatible labels without changing them.
-Each unreleased migration restores its own predecessor. Full rollback restores the version-19 or version-18 catalog when the data supports that history.
-
-Recreate local databases from earlier branch builds. Their migration versions do not identify the current files.
-Never edit the ledger to reuse an old branch database. Released migrations never change.
-
-The migration Job waits for request roles before DBOS and Goose run. Workers and recovery wait for this release's database jobs.
-Normal release maintenance still requires backups and coordinated client and worker updates. This repository change does not modify existing deployments.
+The database Job waits for request roles before DBOS and Goose run. Workers and recovery wait for the database Jobs of the current release.
 
 `provision` also exists as a suspended CronJob, `<release>-provision`, that a Job comes from when a schema changes (see [Run a Job on demand](initialization.md#run-a-job-on-demand)). On install and upgrade, it does these steps:
 
@@ -1887,7 +1888,7 @@ Normal release maintenance still requires backups and coordinated client and wor
 
 The database waits until every standby replays the change, then sends a `NOTIFY` on the `pgrst` channel.
 
-Before reconciliation, `provision` renames legacy catalog schemas and reader roles to their physical names. It rereads configuration for up to three passes to handle edits during reconciliation. The initial import uses the administrator role for one transaction, because the Job has no end-user token. The migrations create the shared `access` schema and its policies.
+`provision` rereads configuration for up to three passes to handle edits during reconciliation. The initial import uses the administrator role for one transaction, because the Job has no end-user token.
 
 PostgREST serves a schema that an editor adds within seconds. The job removes obsolete schema files first, then the catalog and its reader role, then the application schema. The application schema marks completed removal, so another run can detect unfinished work. See [Console](../console/configuration.md#remove-a-table-or-a-schema).
 
@@ -1897,28 +1898,13 @@ Set `sync.replicas: 0` to stop sync workers and recovery pods and pause the sync
 
 Sync and recovery init containers wait for successful `configure-db`, `migrate-db` and `provision` Jobs from the current Helm revision. Successful Jobs from an earlier revision never release a new worker. Native Kubernetes waits have bounded timeouts. Pending or failed Jobs keep workers stopped.
 
-For an incompatible upgrade:
-
-1. Block client writes and let existing workflows finish.
-2. Stop old workers and recovery before applying database changes. On an older chart, explicitly pause KEDA and scale the deployments to zero.
-3. Apply the new chart with `sync.replicas: 0`. Wait for its database Jobs and validate preservation before resuming workers.
-4. Restore the intended positive replica value. Wait for the current-revision startup gates and serving rebuild before restoring traffic.
-
-A startup gate controls new workers only. It never stops workers from an older release. Keep deployment reconciliation from restarting old workers during maintenance.
-
-### Project-bound tokens
-
-Migration 36 requires one `project` string and a `schemas` array of short names on authenticated tokens. It does not rewrite grants or audit history. Update issuer mappers and refresh sessions during the same maintenance window. Administrators remain inside their token project. See [Required JWT claims](../security/claims.md).
+A startup gate controls new workers only. It never stops workers from an older release.
 
 ### Roll back
 
-The migration Job runs Up parts only. Deploying an older chart does not reverse database migrations or restore the previous API contract.
+The database Job applies only the forward step. Deploying an older chart does not reverse database changes or restore a previous API contract.
 
-Before an upgrade, verify database backups and review compatibility between migrations, workers, the console, the proxy and external clients. See [Backups](backups.md).
-
-Before a rollback, stop incompatible writers and select a version-specific recovery plan. Test the plan against a restored copy before changing the live database. Use Down migrations only when their data and compatibility requirements allow them.
-
-Migration 25 refuses a downgrade after grant changes. Migration 26 protects range grants and range audit history. Migration 28 refuses rollback when project audit rows exist. Do not delete grants or audit history to force it. Use a compatible release or a reviewed database restore that preserves the required history.
+Before a rollback, stop incompatible writers and test the plan against a restored copy of the database. Do not delete grants or audit history to force a downgrade. Use a compatible release or a reviewed database restore that preserves the required history. See [Backups](backups.md).
 
 ## Run a Job on demand
 
@@ -2249,7 +2235,7 @@ The Helm chart sets these variables on the proxy Deployment. The Lua code reads 
 
 It collects the text of the variables in one table. Then it converts and checks that table once with the `config` schema (`proxy/src/proxy/schemas/definitions/config.lua`). A variable that isn't set uses the default of its setting.
 
-A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is `PROXY_` and the upper-case name of the setting. `helm/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
+A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is `PROXY_` and the upper-case name of the setting. `chart/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -2474,7 +2460,7 @@ An empty DuckLake result never triggers fallback. With `fallback: true`, the pla
 
 The Helm Deployment sets the proxy settings as `PROXY_*` environment variables. See [Environment Variables](../operations/proxy.md#openresty-proxy) for each variable, its default and its meaning.
 
-`helm/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
+`chart/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
 
 Lua code reads settings only through the table that `config.load` returns:
 
@@ -2552,15 +2538,15 @@ The table view gives each column the type that a native PostgreSQL table gives i
 | DuckDB type                                         | PostgreSQL type    | What a client reads                                       |
 | --------------------------------------------------- | ------------------ | --------------------------------------------------------- |
 | `INTEGER`, `BIGINT`                                 | `bigint`           | A number.                                                 |
-| `DECIMAL(p,s)`                                      | `numeric`          | A number, as in `9999000.00`. It was a quoted text before. |
-| `FLOAT`, `DOUBLE`                                   | `double precision` | A number. It was a quoted text before.                    |
+| `DECIMAL(p,s)`                                      | `numeric`          | A number, as in `9999000.00`. |
+| `FLOAT`, `DOUBLE`                                   | `double precision` | A number.                    |
 | `DATE`, `BOOLEAN`                                   | `date`, `boolean`  | The same value.                                           |
-| `JSON`, `STRUCT`, `MAP`, `UNION`, list and array    | `jsonb`            | An object or an array. A JSON column is not a quoted text. |
+| `JSON`, `STRUCT`, `MAP`, `UNION`, list and array    | `jsonb`            | An object or an array.  |
 | `TIMESTAMP`, `TIMESTAMP_MS`, `TIMESTAMP_S` | `timestamp` | A timestamp without a time zone, at microsecond precision or coarser. |
 | `TIMESTAMPTZ`, `TIMESTAMP WITH TIME ZONE` | `timestamptz` | A timestamp with a time zone. |
 | `TIMESTAMP_NS` and every other type | `text` | Text, preserving nanoseconds where present. |
 
-A client that read a decimal or a double as a quoted text now reads a number. A client that parsed a JSON column from a string now reads the object, and it can use a JSON path in the query, such as `select=payload->>k` or `select=n:payload->n::int.sum()`.
+A client reads a decimal or a double as a number and a JSON column as an object. It can use a JSON path in the query, such as `select=payload->>k` or `select=n:payload->n::int.sum()`.
 
 The table function returns a nested column as JSON text, and the table view converts it to `jsonb`. `pg_duckdb` pushes a cast to `jsonb` into DuckDB, which has no such type, so the cast can't sit in the function. DuckDB prints a struct as `{'a': 1}` and a list as `[t1, x]`, which PostgreSQL does not accept as JSON, so the function asks DuckDB for `to_json(column)`.
 
@@ -2810,19 +2796,17 @@ The project selects the namespace. It does not grant access to every schema. Ord
 
 The `role` claim names one configured role. It supplies permissions, not cross-project access. Row policies still apply. The schema entry `test:*` lifts row filters for `test`, and `*` lifts them for every schema inside the token project. Use these wildcards only for intended unrestricted row access.
 
-The old `projects` claim, text-valued `schemas` and qualified entries such as `default.test` are invalid. Do not derive a missing project from the URL or silently use `default`.
+A `projects` claim, text-valued `schemas` and qualified entries such as `default.test` are invalid. Do not derive a missing project from the URL or silently use `default`.
 
 The identity provider must control project assignment. Use a fixed client mapper or an administrator-controlled attribute, not an editable user field or request parameter.
 
 Configure the identity claim per schema. If a schema uses `sub` instead of `preferred_username`, access-policy subjects must match `sub`.
 
-## Cutover
+## Scope of the claims
 
-Migration 36 installs the new authorization contract. Update issuer mappers and consumers together during maintenance, then refresh existing sessions. The change does not rename physical schemas, change public URL formats or rewrite grants and audit history.
+Physical schemas are `project__schema`. Policy scopes are `project.schema` or `project.schema.table`. Configuration documents contain a plural `projects` object. The JWT project claim is singular.
 
-Physical schemas remain `project__schema`. Policy scopes remain `project.schema` or `project.schema.table`. Configuration documents still contain a plural `projects` object. Only the JWT project claim becomes singular.
-
-Anonymous health checks and the explicit proxy-configuration projection remain available without project claims. They do not grant anonymous data access.
+Anonymous health checks and the explicit proxy-configuration projection need no project claim. They do not grant anonymous data access.
 ````
 
 ## File: security/flow.md
@@ -2940,7 +2924,7 @@ Use a provider that issues JWTs and publishes a JWKS. Configure role and scope c
 | --- | --- | --- |
 | `role` | One role of `rbac.toml`, as text. | Keycloak: a mapper that sets a fixed claim on a service client, or a *User Client Role* mapper for users. Auth0: an Action that sets a custom claim. `Entra ID`: an app role, with a claims mapping policy that renames it. |
 | `schemas` | Required array of short schema names. | Use a multivalued attribute or fixed JSON array. An empty list grants no schema to ordinary readers. `schema:*` and `*` lift row filters only inside the token project. |
-| `project` | Required string naming one project. | Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and the legacy `projects` claim are invalid. |
+| `project` | Required string naming one project. | Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and a `projects` claim are invalid. |
 | `preferred_username` | The subject of the access policy. | The usual identity claim. To use `sub` instead, set the schema configuration `claim` to `sub` and match policy subjects to that value. |
 
 The schema configuration selects the identity claim. No automatic fallback changes a schema from `preferred_username` to `sub`. See [Required JWT claims](claims.md).
@@ -3009,7 +2993,7 @@ sync:
 ````markdown
 # Permissions
 
-A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `helm/files/config/rbac.toml`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
+A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `chart/files/config/rbac.toml`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
 
 The `configure-db` job loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.mine('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file doesn't list raises an error, so a typo in the code fails loudly.
 
@@ -3133,17 +3117,15 @@ The same row predicate protects ordinary reads, fallback reads, aggregates, HLL 
 
 The Access tab supports range creation, edits and deletion. Keep exact-value bulk entry for lists of unit IDs. Searches include range endpoints. Rule explanations display the available intervals without reading or counting data rows.
 
-`access.log` records each grant's range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. Old history has a null range field. Backups include the new field.
+`access.log` records each grant's range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. A grant without a range has a null range field. Backups include the new field.
 
 Cache-sharing identities include the grant kind, type, endpoints and boundary flags. A canonical structured SHA-256 digest distinguishes exact grants from ranges. Different intervals cannot reuse another subject's authorized cached answer. Grant changes also advance the policy revision and queue the existing proxy reload workflow.
 
 For Terraform, use the optional `range` object instead of `unit_id`. See [the provider reference](../terraform.md). Existing exact-grant IDs and imports remain unchanged. Range IDs use the separate `range:` namespace.
 
-## Deployment
+## Rollback
 
-Apply the new migration and update clients together. Refresh PostgREST's schema cache after the migration commits with `SELECT data_proxy.reload_postgrest();` as the database owner.
-
-Rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.
+A rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.
 ````
 
 ## File: security/requests.md
@@ -3357,7 +3339,7 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 
 | Schema | Kind | Contains |
 | --- | --- | --- |
-| `rbac` | Shared rule | The functions `load()`, `can()` and `mine()` and the table `roles`, which the migrations create and the `configure-db` job fills from `rbac.toml`. Every other schema calls it. PostgREST doesn't serve it. |
+| `rbac` | Shared rule | The functions `load()`, `can()` and `mine()` and the table `roles`, which Goose creates and the `configure-db` job fills from `rbac.toml`. Every other schema calls it. PostgREST doesn't serve it. |
 | `config` | API, served | The configuration tables `projects`, `schemas`, `tables` and private `rls`, the append-only `audit`, `catalog`, and the `config` and `rules` RPCs. |
 | `console` | API, served | Sync views and the `sync`, `schedule`, `permissions` and `files` RPCs. |
 | `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, `sees()` (which workflows a token sees), and the maintenance procedures. |
@@ -3464,7 +3446,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | OpenResty     | nginx with Lua. The proxy runs on it.                                                                                   |
 | Istio gateway | The entry point of the cluster. It checks the JWT before it forwards a request.                                         |
 | Keycloak      | The identity provider of the local and test clusters.                                                                   |
-| goose         | The tool that applies the migrations of the application database and of the catalog database.                           |
+| goose         | The tool that sets up the application database and the catalog database.                           |
 | k6            | The tool for load tests and end-to-end checks of a cluster.                                                             |
 | Hurl          | The tool for the HTTP tests of the proxy.                                                                               |
 | devenv        | The tool for the local environment, on Nix. It starts services and runs tasks.                                          |
@@ -3600,7 +3582,7 @@ This page shows the tables that Data Proxy owns. Each diagram has every column o
 
 A line is a foreign key or an additional relationship from the `application` section of `docs/.tbls.yaml`. The diagrams show no views and no functions. See [Database Schema](database.md) for those.
 
-`devenv --profile console tasks run docs:diagrams` writes two database diagrams to `docs/diagrams/` from the running local console databases. This page includes those files through mdBook, without a second copy of their source. The generator leaves this page unchanged. Run it after a migration. See [Development](dev/index.md).
+`devenv --profile console tasks run docs:diagrams` writes two database diagrams to `docs/diagrams/` from the running local console databases. This page includes those files through mdBook, without a second copy of their source. The generator leaves this page unchanged. Run it after a schema change. See [Development](dev/index.md).
 
 ## Application database
 
@@ -3888,13 +3870,7 @@ Use native PostgREST result filters, ordering, selection and pagination on these
 
 Existing `/runs` and `/schedules` views remain read-only. Their internal row shapes, browser routes and DBOS workflow names do not change.
 
-## Migration
-
-The migration chain removes the command RPC names `start_sync`, `cancel_run`, `resume_run`, `retry_run`, `pause_schedule`, `resume_schedule` and `set_schedule`. It also removes `import_preview`, `replace_rls` and `table_files`. Their old HTTP paths return 404.
-
-Update configuration preview callers to POST `/rpc/config` with `preview: true`. Applied imports now return JSON with status 200, rather than an empty 204. Rule-list rows use `table` instead of `table_name`. The file-list arguments are `schema` and `table`. The change-feed arguments are `start` and `end`.
-
-Deploy the migration and updated callers together during a maintenance window. After the migration commits, run `SELECT data_proxy.reload_postgrest();` with the database owner. This waits for standby replay and refreshes the schema cache, even when the served schema names do not change. The migration updates existing generated change-feed wrappers. Later sync runs generate the same signatures.
+## Internal helpers
 
 Implementation helpers live in the unserved `data_proxy` schema. This includes access-scope checks, import helpers and workflow guards. Generated `/<project>/<schema>/rpc/<table>_fn` backing functions remain unchanged. They support table views and are not the stable client interface. The data-schema `files` helper remains unavailable to normal request roles. Use the checked console files endpoint instead.
 ````
@@ -3903,7 +3879,7 @@ Implementation helpers live in the unserved `data_proxy` schema. This includes a
 ````markdown
 # SQL Templates
 
-Sync templates live under `sync/src/sync/templates/<target>/`. Deployment templates live under `helm/files/templates/postgres/`. This page describes their rendering and input contracts.
+Sync templates live under `sync/src/sync/templates/<target>/`. Deployment templates live under `chart/files/templates/postgres/`. This page describes their rendering and input contracts.
 
 ## How a request becomes SQL
 
@@ -3949,7 +3925,7 @@ Python prepares sync context mappings. Deployment scripts render a template with
 
 ## Macros and helpers
 
-Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live in `helm/templates/_*.tpl`. Keep their inputs and result semantics understandable to callers.
+Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live in `chart/templates/_*.tpl`. Keep their inputs and result semantics understandable to callers.
 
 The existing `sql_array` helper renders SQL literal lists, and `name_array` renders plain names. Use the representation that the receiving SQL operation expects.
 
@@ -4062,7 +4038,7 @@ The tables of the `config` schema contain the configuration ([Console](console/c
 
 The schema key is its short name inside a project. The engine resolves `sales.orders` to the physical schema `sales__orders`. Do not add a schema field to a table entry.
 
-The console export, Terraform and the engine read this same project-grouped document through `config.config()`. Empty projects remain in exports. Imports also accept the legacy top-level `schemas` object, where keys identify physical schemas. A legacy key without a project prefix belongs to `default`.
+The console export, Terraform and the engine read this same project-grouped document through `config.config()`. Empty projects remain in exports. Imports also accept a top-level `schemas` object, where keys identify physical schemas. A key without a project prefix belongs to `default`.
 
 ## Table fields
 
@@ -4147,7 +4123,7 @@ A `full` table creates one dump task. A partitioned table creates one extraction
 
 ## Schema initialization
 
-The provision job creates the role that reads the metadata of each configured schema, and then the schema. The migrations create `access.policy`, `access.log`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
+The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policy`, `access.log`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
 
 Application table names are PostgreSQL views over DuckLake functions.
 
@@ -4318,7 +4294,7 @@ resource "data_proxy_grant" "reader" {
 }
 ```
 
-The scope is `project`, `project.schema` or `project.schema.table`, inside the credential’s bound project. JWT credentials cannot manage the legacy global scope. A grant covers its scope and what's below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
+The scope is `project`, `project.schema` or `project.schema.table`, inside the credential’s bound project. JWT credentials cannot manage a global scope. A grant covers its scope and what's below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
 
 Manage static grants only, such as the grants of service accounts. An application that registers its own grants would delete rows that it didn't write.
 
@@ -4398,6 +4374,14 @@ go vet ./...
 go test ./...
 ```
 
+### Automated checks
+
+The workflow `provider.yaml` checks pull requests and pushes to `main` that change `provider/`, including changes that also affect other components. Its checks job runs `devenv --profile provider test`, which includes lint, unit tests and acceptance tests against local services.
+
+Provider-only changes do not start product CI or publish images. Check jobs use read-only repository permissions and no signing or registry credentials. Acceptance tests initialize fresh local databases with the current schema. They do not change deployed databases. Release preparation and publication do not start the test backend. Product CI never calls the provider workflow or chooses its version.
+
+After main-branch checks pass, the workflow automatically prepares and publishes provider releases without an approval gate. Cocogitto chooses versions from provider commits. Product CI never chooses a provider version. Provider versions and Helm chart versions have separate release cycles.
+
 ### Local development
 
 Terraform downloads a provider from the registry. To test your local binary, add a `dev_overrides` block to the command-line configuration file `~/.terraformrc`. The block tells Terraform to load the provider from a folder on your machine.
@@ -4452,32 +4436,28 @@ The client `terraform` manages the default project. Tests that create their own 
 
 Cocogitto manages provider versions, changelogs and tags. GoReleaser packages, signs and publishes the provider from standard `vX.Y.Z` tags. Both tools come from nixpkgs in the provider profile. Chart releases retain independent `helm-vX.Y.Z` tags. Registry commands use host-provided `gh` and `gcloud`, outside the provider package set.
 
-### Prepare a release
+### Automatic releases
 
-Use a clean release worktree and obtain approval before creating release commits or tags. Preview the provider version without changing the checkout:
+Merge provider changes through a pull request. The workflow runs provider checks and then uses `cog bump --package v --auto` to select a release.
 
-```bash
-devenv --profile provider shell -- cog bump --package v --auto --dry-run
-```
+- `feat` commits select a minor version.
+- `fix` commits select a patch version.
+- Breaking changes follow Cocogitto's native rules, including its pre-1.0 behavior.
+- Non-breaking `refactor`, `docs`, `chore` and `test` commits do not trigger a release.
 
-After approval, use the same command without `--dry-run`. Cocogitto writes `provider/CHANGELOG.md`, creates the version commit and adds its local tag. Review the release changes through a pull request. Merge without rewriting the release commit, then push its tag only after the commit enters main history. A squash or rebase changes commit identity and invalidates the original tag for publication. Never move a published tag.
-
-The first new-format release needs an explicit version above all historical `terraform-v*` releases. The existing history reaches `terraform-v0.2.0`, so `0.3.0` illustrates a valid next version:
-
-```bash
-devenv --profile provider shell -- cog bump --package v --version 0.3.0 --dry-run
-```
-
-Select and approve the actual version before removing `--dry-run`. Preserve every historical tag and release. Once a reviewed `v*` baseline exists, native automatic bumps use that provider history. No automatic provider bump runs on main, and CI has no `provider_version` input.
+Cocogitto considers provider history only. A product feature cannot trigger a provider release. The workflow finishes without publication when no provider commit requires a release.
 
 ### How publication works
 
-1. `provider.yaml` receives a `v*` tag push and verifies that its commit belongs to main history.
-2. Preflight rejects malformed tags, non-stable versions, reused versions and versions below a published release.
-3. The workflow runs the provider tests against the exact tagged commit.
-4. Cocogitto supplies the notes, and GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64.
-5. GoReleaser signs the checksums with the existing GPG secrets and publishes the GitHub Release.
-6. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
+1. `provider.yaml` runs checks for provider changes on `main`. Manual runs on `main` use the same checks and release procedure.
+2. Preparation rejects an advanced main branch, invalid versions and versions that do not exceed every published provider version.
+3. Cocogitto updates `provider/CHANGELOG.md` and creates the release commit and `vX.Y.Z` tag. Only the changelog can differ from the tested commit.
+4. Preparation pushes the commit and tag atomically. It never rebases onto untested changes or publishes historical tag aliases.
+5. Publication checks the exact tag, its main ancestry, the registry configuration and the version again.
+6. GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64. It signs the checksums and publishes the GitHub Release.
+7. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
+
+Provider runs on `main` execute serially. Preparation and publication select the GitHub `release` environment to access deployment and signing credentials. Keep reviewer approval disabled on that environment to retain automatic publication. Provider publication never starts a product release.
 
 The GoReleaser project name is `data-proxy`. Binaries retain Terraform's required `terraform-provider-data-proxy` prefix. ZIP and checksum names follow GoReleaser defaults. Historical releases retain their original names and URLs.
 
@@ -4492,9 +4472,10 @@ The registry contains static JSON files, as the [registry protocol](https://deve
 | `TERRAFORM_REGISTRY_BUCKET` | GitHub repository variable | The bucket that stores public registry documents. |
 | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT` | GitHub repository variables | The identity that writes the bucket. |
 | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | GitHub secrets | The existing checksum signing key and passphrase. |
+| `RELEASE_DEPLOY_KEY` | GitHub `release` environment secret | The SSH deploy key that can push release commits to `main` and create provider tags. |
 | `ingress.registry.bucket` | Chart value | The bucket behind the registry routes. An empty value adds no route. |
 
-Terraform and OpenTofu require signed checksums for registry providers. The workflow exports the public key from the isolated signing keyring. GoReleaser receives the passphrase through standard input. Cleanup removes the temporary keyring even after failure.
+Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint. The registry publisher exports that public key. GoReleaser receives the passphrase through standard input. The action removes the imported key and stops the agent after the job.
 
 ### Configure the registry
 
@@ -4507,13 +4488,17 @@ The route needs a chart version with `ingress.registry`. Staging receives the ch
 
 ### Recover publication
 
-A bad release needs a new version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
+If main advances during preparation, select **Run workflow** for **Provider** on `main`. The new run checks the current commit before release preparation.
+
+If preparation succeeds but GitHub publication fails before it creates a release, rerun only the failed jobs. Publication uses the exact tag from preparation.
+
+A bad release needs a new version. Merge a provider fix and let the workflow select that version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
 
 ```bash
 devenv --profile ci shell -- .github/workflows/scripts/publish-provider-registry.nu
 ```
 
-Keep the existing signing key while historical versions depend on it. Key rotation needs a separate migration for those signatures.
+Keep the existing signing key while historical versions depend on it. Key rotation needs a separate plan for those signatures.
 
 
 ## Range grants
@@ -4617,7 +4602,7 @@ curl \
   --data-urlencode "select=change_type,cpf:data->>cpf"
 ```
 
-A client reads a column with a JSON path, for example `data->>cpf`, and filters with `data->>cpf=eq.1`. The function replaces `<table>_dl_chg`, which gave one typed column for each column. A client of that function reads `data->>column` now.
+A client reads a column with a JSON path, for example `data->>cpf`, and filters with `data->>cpf=eq.1`.
 
 Use the schema RPC `snapshot` to get the current cursor before or after reading a range:
 
@@ -4630,47 +4615,20 @@ curl \
 
 Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with `snapshot`.
 
-## Renamed functions
-
-A release renamed three functions of each data schema and one function of the `rbac` schema. The old names no longer exist, and a request to an old name answers 404. Use the new names.
-
-| Old name | New name |
-| --- | --- |
-| `/rpc/dl_latest_snapshot` | `/rpc/snapshot` |
-| `/rpc/dl_table_files` | `/rpc/files` |
-| `/rpc/dl_chg` | `/rpc/changes` |
-| `rbac.all_rows(schema)` | `rbac.whole(schema)` |
-
-The internal table `data_proxy.table_meta` is now `data_proxy.meta`, and its column `dl_view` is now `view`. Only the sync and the generic functions read it.
-
-Deploy the migration and the sync first, and the proxy after. Until the sync runs, `changes` and `files` refuse every table.
-
 ## The configuration schema
 
-The configuration moved from the schema `console` to the schema `config`. The console and the Terraform provider use the same endpoints now. The schema `console` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
+The configuration lives in the schema `config`. The console and the Terraform provider use the same endpoints. The schema `console` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
 
-| Object | Old place | New place |
-| --- | --- | --- |
-| tables `projects`, `schemas`, `tables`, `rls` | `console` | `config` |
-| view `catalog` | `console` | `config` |
-| table `config_history` | `console` | `config.audit` |
-| configuration RPC | `console` | `GET /rpc/config` and `POST /rpc/config` |
-| row-rule RPC | `console` | GET and POST `/rpc/rules` |
-| data source `data_proxy_config_history` of the Terraform provider | none | `data_proxy_audit` |
+| Object | Place |
+| --- | --- |
+| tables `projects`, `schemas`, `tables`, `rls` | `config` |
+| view `catalog` | `config` |
+| audit table | `config.audit` |
+| configuration RPC | `GET /rpc/config` and `POST /rpc/config` |
+| row-rule RPC | GET and POST `/rpc/rules` |
+| data source of the Terraform provider | `data_proxy_audit` |
 
-The audit also records the projects now, with an empty schema name. Update the console and the Terraform provider together, because an old client sends the profile `console` and gets 404 for these objects. The project name `config` is reserved.
-
-Deploy the database migrations before the new clients. Coordinate the proxy, sync, console and Terraform provider updates during a maintenance window. Old clients cannot use the moved endpoints.
-
-Before upgrading, check for a project named `config`:
-
-```sql
-SELECT name FROM config.projects WHERE name = 'config';
-```
-
-Before migration 20, query `console.projects` instead.
-
-Migration 23 stops with an error if that project exists, even when it has no schemas. It never renames or deletes project data. Stop the deployment and create backups of the configuration and data. Resolve the conflict through a reviewed migration before retrying. Schema names, claims and storage paths depend on project names, so do not rename a project through an isolated SQL update.
+The audit records the projects too, with an empty schema name. The project name `config` is reserved.
 
 ### One configuration resource
 
@@ -4693,13 +4651,11 @@ curl --get "${POSTGREST_URL}/rpc/config" \
 
 Queries accept only `view`, `project` and `schema`, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token's scope.
 
-Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Existing project-grouped and legacy `schemas` import documents remain supported. Imports never delete omitted schemas or tables.
+Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level `schemas` form. Imports never delete omitted schemas or tables.
 
 `/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/config` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
 
-The migration chain removes the old `/rpc/sync_config`, `/rpc/export_config` and `/rpc/import_config` endpoints. Those paths return 404. Update all callers during the coordinated deployment.
-
-See the [RPC reference](rpc.md) for resource names, commands, arguments and the migration from the old endpoints.
+See the [RPC reference](rpc.md) for resource names, commands and arguments.
 
 ## Response source and cache
 

@@ -23,7 +23,9 @@ devenv skips a task when none of its input files changed since the last green ru
 
 ## The test stack
 
-`devenv test` starts the processes, waits for their readiness checks and setup tasks, then runs `enterTest`. Console setup uses one sequential task, `console:setup:stack`, after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, migrations, rules, provisioning and fixtures, in that order. The console, PostgREST and control worker wait for this task. A failed command stops setup before dependent services start.
+`devenv test` starts the processes and waits for their readiness checks and setup tasks. Native lint, format and type-check prerequisites must pass before `enterTest` runs the suites.
+
+Console and provider tests share the `backend` profile. Its sequential task, `backend:setup:stack`, starts after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, Goose, rules, provisioning and fixtures, in that order. PostgREST and the control worker wait for this task. The console also waits for PostgREST. A failed command stops setup before dependent services start.
 
 | Profile | Processes |
 | --- | --- |
@@ -33,7 +35,7 @@ devenv skips a task when none of its input files changed since the last green ru
 
 Every process asks devenv for its port with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
 
-`scripts/db.nu` prepares migrations, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
+`scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 
 Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first PostgreSQL build is slow, and the engine keeps the layers. Test images use content-derived tags, and their tasks check image presence each time. Removing an image therefore triggers a rebuild even when task state remains cached. The image installs the `ducklake` extension while it builds, and an old layer fails the DuckLake tests. Refresh it with `podman build --no-cache`. To add a test container, declare a process with `utils.mkProcess { command = utils.podmanRun { ... }; }`, as `nix/services/postgres.nix` does.
 

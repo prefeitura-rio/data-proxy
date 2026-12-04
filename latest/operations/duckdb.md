@@ -1,6 +1,6 @@
 # DuckDB Memory and Spill
 
-These values tune the memory and the spill of the sync workers. The defaults are in [`helm/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml). [KEDA Scaling](keda.md) describes the scale of the workers.
+These values tune the memory and the spill of the sync workers. The defaults are in [`chart/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml). [KEDA Scaling](keda.md) describes the scale of the workers.
 
 | Value | Default | Effect |
 | --- | --- | --- |

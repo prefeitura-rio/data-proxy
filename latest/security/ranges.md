@@ -53,14 +53,12 @@ The same row predicate protects ordinary reads, fallback reads, aggregates, HLL 
 
 The Access tab supports range creation, edits and deletion. Keep exact-value bulk entry for lists of unit IDs. Searches include range endpoints. Rule explanations display the available intervals without reading or counting data rows.
 
-`access.log` records each grant's range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. Old history has a null range field. Backups include the new field.
+`access.log` records each grant's range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. A grant without a range has a null range field. Backups include the new field.
 
 Cache-sharing identities include the grant kind, type, endpoints and boundary flags. A canonical structured SHA-256 digest distinguishes exact grants from ranges. Different intervals cannot reuse another subject's authorized cached answer. Grant changes also advance the policy revision and queue the existing proxy reload workflow.
 
 For Terraform, use the optional `range` object instead of `unit_id`. See [the provider reference](../terraform.md). Existing exact-grant IDs and imports remain unchanged. Range IDs use the separate `range:` namespace.
 
-## Deployment
+## Rollback
 
-Apply the new migration and update clients together. Refresh PostgREST's schema cache after the migration commits with `SELECT data_proxy.reload_postgrest();` as the database owner.
-
-Rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.
+A rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.

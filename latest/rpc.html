@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-489f8eed.js";
+            window.path_to_searchindex_js = "searchindex-25cd42b2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a0a06f92.js"></script>
@@ -242,10 +242,7 @@
 <p>DBOS processes control commands asynchronously. Acknowledgement does not mean completion. Reads can use a standby, so a new execution can briefly return no row before the standby replays its commit. Poll GET <code>/rpc/sync?id=&lt;id&gt;</code> or GET <code>/rpc/schedule?name=&lt;name&gt;</code> for the resulting state.</p>
 <p>Use native PostgREST result filters, ordering, selection and pagination on these reads. For example, GET <code>/rpc/sync?status=eq.SUCCESS&amp;order=created_at.desc&amp;limit=20</code>. Use <code>Prefer: count=exact</code> for totals. The <code>id</code> and <code>name</code> arguments accept exact values, not <code>eq.</code> filter expressions.</p>
 <p>Existing <code>/runs</code> and <code>/schedules</code> views remain read-only. Their internal row shapes, browser routes and DBOS workflow names do not change.</p>
-<h2 id="migration"><a class="header" href="#migration">Migration</a></h2>
-<p>The migration chain removes the command RPC names <code>start_sync</code>, <code>cancel_run</code>, <code>resume_run</code>, <code>retry_run</code>, <code>pause_schedule</code>, <code>resume_schedule</code> and <code>set_schedule</code>. It also removes <code>import_preview</code>, <code>replace_rls</code> and <code>table_files</code>. Their old HTTP paths return 404.</p>
-<p>Update configuration preview callers to POST <code>/rpc/config</code> with <code>preview: true</code>. Applied imports now return JSON with status 200, rather than an empty 204. Rule-list rows use <code>table</code> instead of <code>table_name</code>. The file-list arguments are <code>schema</code> and <code>table</code>. The change-feed arguments are <code>start</code> and <code>end</code>.</p>
-<p>Deploy the migration and updated callers together during a maintenance window. After the migration commits, run <code>SELECT data_proxy.reload_postgrest();</code> with the database owner. This waits for standby replay and refreshes the schema cache, even when the served schema names do not change. The migration updates existing generated change-feed wrappers. Later sync runs generate the same signatures.</p>
+<h2 id="internal-helpers"><a class="header" href="#internal-helpers">Internal helpers</a></h2>
 <p>Implementation helpers live in the unserved <code>data_proxy</code> schema. This includes access-scope checks, import helpers and workflow guards. Generated <code>/&lt;project&gt;/&lt;schema&gt;/rpc/&lt;table&gt;_fn</code> backing functions remain unchanged. They support table views and are not the stable client interface. The data-schema <code>files</code> helper remains unavailable to normal request roles. Use the checked console files endpoint instead.</p>
 
                     </main>

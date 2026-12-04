@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-489f8eed.js";
+            window.path_to_searchindex_js = "../searchindex-25cd42b2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -244,7 +244,7 @@ sequenceDiagram
 <ul>
 <li><code>provision</code> creates the role <code>schema_&lt;name&gt;</code> with the schema and drops it with the schema. The role has no login. It reads the metadata schema of its schema, now and for the tables that DuckLake creates later.</li>
 <li><code>configure-db</code> creates the <code>console_signer</code> login without inheritance, with its password in the Secret <code>&lt;release&gt;-signer</code>. The login is a member of every <code>schema_&lt;name&gt;</code> role and must switch into one.</li>
-<li>A migration of the catalog database creates <code>signer.keys</code>. Only that login reads and writes it, and the drop of a schema deletes its row.</li>
+<li>Goose creates <code>signer.keys</code> in the catalog database. Only that login reads and writes it, and the drop of a schema deletes its row.</li>
 <li>The step <code>cleanup_s3_credentials</code> deletes the identity <code>sig_&lt;schema&gt;</code> of a schema that left the configuration. It runs in <code>provision_schemas</code> and <code>cleanup_tables</code>, only when <code>S3_IDENTITIES</code> is <code>true</code>. The chart sets that with <code>console.storage.perSchemaIdentities</code>.</li>
 </ul>
 <h2 id="storage-setup"><a class="header" href="#storage-setup">Storage setup</a></h2>

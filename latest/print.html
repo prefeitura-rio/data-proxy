@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-489f8eed.js";
+            window.path_to_searchindex_js = "searchindex-25cd42b2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a0a06f92.js"></script>
@@ -722,7 +722,7 @@ sequenceDiagram
 </table>
 </div>
 <p>The schema key is its short name inside a project. The engine resolves <code>sales.orders</code> to the physical schema <code>sales__orders</code>. Do not add a schema field to a table entry.</p>
-<p>The console export, Terraform and the engine read this same project-grouped document through <code>config.config()</code>. Empty projects remain in exports. Imports also accept the legacy top-level <code>schemas</code> object, where keys identify physical schemas. A legacy key without a project prefix belongs to <code>default</code>.</p>
+<p>The console export, Terraform and the engine read this same project-grouped document through <code>config.config()</code>. Empty projects remain in exports. Imports also accept a top-level <code>schemas</code> object, where keys identify physical schemas. A key without a project prefix belongs to <code>default</code>.</p>
 <h2 id="table-fields"><a class="header" href="#table-fields">Table fields</a></h2>
 <p>These fields describe one table of a schema in <code>sync.json</code>. The table says which fields are required.</p>
 <div class="table-wrapper">
@@ -789,7 +789,7 @@ sequenceDiagram
 </div>
 <p><code>__UNPARTITIONED__</code> is unsupported and stops planning.</p>
 <h2 id="schema-initialization"><a class="header" href="#schema-initialization">Schema initialization</a></h2>
-<p>The provision job creates the role that reads the metadata of each configured schema, and then the schema. The migrations create <code>access.policy</code>, <code>access.log</code>, their row policies and their triggers. The job doesn’t create application data tables in PostgreSQL. The sync workflow creates the views.</p>
+<p>The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates <code>access.policy</code>, <code>access.log</code>, their row policies and their triggers. The job doesn’t create application data tables in PostgreSQL. The sync workflow creates the views.</p>
 <p>Application table names are PostgreSQL views over DuckLake functions.</p>
 <hr>
 <h2 id="snapshot-retention"><a class="header" href="#snapshot-retention">Snapshot retention</a></h2>
@@ -853,7 +853,7 @@ sequenceDiagram
   --data-urlencode "end=15" \
   --data-urlencode "select=change_type,cpf:data-&gt;&gt;cpf"
 </code></pre>
-<p>A client reads a column with a JSON path, for example <code>data-&gt;&gt;cpf</code>, and filters with <code>data-&gt;&gt;cpf=eq.1</code>. The function replaces <code>&lt;table&gt;_dl_chg</code>, which gave one typed column for each column. A client of that function reads <code>data-&gt;&gt;column</code> now.</p>
+<p>A client reads a column with a JSON path, for example <code>data-&gt;&gt;cpf</code>, and filters with <code>data-&gt;&gt;cpf=eq.1</code>.</p>
 <p>Use the schema RPC <code>snapshot</code> to get the current cursor before or after reading a range:</p>
 <pre><code class="language-bash">curl \
   --header "Authorization: Bearer ${TOKEN}" \
@@ -861,47 +861,24 @@ sequenceDiagram
   "${BASE_URL}/myproject/my_schema/rpc/snapshot"
 </code></pre>
 <p>Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with <code>snapshot</code>.</p>
-<h2 id="renamed-functions"><a class="header" href="#renamed-functions">Renamed functions</a></h2>
-<p>A release renamed three functions of each data schema and one function of the <code>rbac</code> schema. The old names no longer exist, and a request to an old name answers 404. Use the new names.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Old name</th><th>New name</th></tr>
-</thead>
-<tbody>
-<tr><td><code>/rpc/dl_latest_snapshot</code></td><td><code>/rpc/snapshot</code></td></tr>
-<tr><td><code>/rpc/dl_table_files</code></td><td><code>/rpc/files</code></td></tr>
-<tr><td><code>/rpc/dl_chg</code></td><td><code>/rpc/changes</code></td></tr>
-<tr><td><code>rbac.all_rows(schema)</code></td><td><code>rbac.whole(schema)</code></td></tr>
-</tbody>
-</table>
-</div>
-<p>The internal table <code>data_proxy.table_meta</code> is now <code>data_proxy.meta</code>, and its column <code>dl_view</code> is now <code>view</code>. Only the sync and the generic functions read it.</p>
-<p>Deploy the migration and the sync first, and the proxy after. Until the sync runs, <code>changes</code> and <code>files</code> refuse every table.</p>
 <h2 id="the-configuration-schema"><a class="header" href="#the-configuration-schema">The configuration schema</a></h2>
-<p>The configuration moved from the schema <code>console</code> to the schema <code>config</code>. The console and the Terraform provider use the same endpoints now. The schema <code>console</code> keeps the run views, the schedules and their controls. Send <code>Accept-Profile: config</code> and <code>Content-Profile: config</code> for these objects:</p>
+<p>The configuration lives in the schema <code>config</code>. The console and the Terraform provider use the same endpoints. The schema <code>console</code> keeps the run views, the schedules and their controls. Send <code>Accept-Profile: config</code> and <code>Content-Profile: config</code> for these objects:</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Object</th><th>Old place</th><th>New place</th></tr>
+<tr><th>Object</th><th>Place</th></tr>
 </thead>
 <tbody>
-<tr><td>tables <code>projects</code>, <code>schemas</code>, <code>tables</code>, <code>rls</code></td><td><code>console</code></td><td><code>config</code></td></tr>
-<tr><td>view <code>catalog</code></td><td><code>console</code></td><td><code>config</code></td></tr>
-<tr><td>table <code>config_history</code></td><td><code>console</code></td><td><code>config.audit</code></td></tr>
-<tr><td>configuration RPC</td><td><code>console</code></td><td><code>GET /rpc/config</code> and <code>POST /rpc/config</code></td></tr>
-<tr><td>row-rule RPC</td><td><code>console</code></td><td>GET and POST <code>/rpc/rules</code></td></tr>
-<tr><td>data source <code>data_proxy_config_history</code> of the Terraform provider</td><td>none</td><td><code>data_proxy_audit</code></td></tr>
+<tr><td>tables <code>projects</code>, <code>schemas</code>, <code>tables</code>, <code>rls</code></td><td><code>config</code></td></tr>
+<tr><td>view <code>catalog</code></td><td><code>config</code></td></tr>
+<tr><td>audit table</td><td><code>config.audit</code></td></tr>
+<tr><td>configuration RPC</td><td><code>GET /rpc/config</code> and <code>POST /rpc/config</code></td></tr>
+<tr><td>row-rule RPC</td><td>GET and POST <code>/rpc/rules</code></td></tr>
+<tr><td>data source of the Terraform provider</td><td><code>data_proxy_audit</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>The audit also records the projects now, with an empty schema name. Update the console and the Terraform provider together, because an old client sends the profile <code>console</code> and gets 404 for these objects. The project name <code>config</code> is reserved.</p>
-<p>Deploy the database migrations before the new clients. Coordinate the proxy, sync, console and Terraform provider updates during a maintenance window. Old clients cannot use the moved endpoints.</p>
-<p>Before upgrading, check for a project named <code>config</code>:</p>
-<pre><code class="language-sql">SELECT name FROM config.projects WHERE name = 'config';
-</code></pre>
-<p>Before migration 20, query <code>console.projects</code> instead.</p>
-<p>Migration 23 stops with an error if that project exists, even when it has no schemas. It never renames or deletes project data. Stop the deployment and create backups of the configuration and data. Resolve the conflict through a reviewed migration before retrying. Schema names, claims and storage paths depend on project names, so do not rename a project through an isolated SQL update.</p>
+<p>The audit records the projects too, with an empty schema name. The project name <code>config</code> is reserved.</p>
 <h3 id="one-configuration-resource"><a class="header" href="#one-configuration-resource">One configuration resource</a></h3>
 <p>Internal PostgREST serves <code>GET /rpc/config</code> and <code>POST /rpc/config</code> with the <code>config</code> profile. The public data proxy refuses this profile.</p>
 <div class="table-wrapper">
@@ -923,10 +900,9 @@ sequenceDiagram
   --data-urlencode 'query={"view":"proxy"}'
 </code></pre>
 <p>Queries accept only <code>view</code>, <code>project</code> and <code>schema</code>, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token’s scope.</p>
-<p>Full reads require <code>read_config</code>. Anonymous requests must explicitly select the restricted proxy view. Imports require <code>import_config</code> and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Existing project-grouped and legacy <code>schemas</code> import documents remain supported. Imports never delete omitted schemas or tables.</p>
+<p>Full reads require <code>read_config</code>. Anonymous requests must explicitly select the restricted proxy view. Imports require <code>import_config</code> and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level <code>schemas</code> form. Imports never delete omitted schemas or tables.</p>
 <p><code>/console/config/export</code> calls this GET endpoint with the user’s token and downloads its response as <code>sync.json</code>. Set <code>preview: true</code> on POST <code>/rpc/config</code> to preview the import. Both modes return <code>{preview, changes}</code>. Preview leaves configuration, audit rows and queued workflows unchanged.</p>
-<p>The migration chain removes the old <code>/rpc/sync_config</code>, <code>/rpc/export_config</code> and <code>/rpc/import_config</code> endpoints. Those paths return 404. Update all callers during the coordinated deployment.</p>
-<p>See the <a href="#rpc-reference">RPC reference</a> for resource names, commands, arguments and the migration from the old endpoints.</p>
+<p>See the <a href="#rpc-reference">RPC reference</a> for resource names, commands and arguments.</p>
 <h2 id="response-source-and-cache"><a class="header" href="#response-source-and-cache">Response source and cache</a></h2>
 <p>Read responses include:</p>
 <div class="table-wrapper">
@@ -1055,10 +1031,7 @@ $env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $p
 <p>DBOS processes control commands asynchronously. Acknowledgement does not mean completion. Reads can use a standby, so a new execution can briefly return no row before the standby replays its commit. Poll GET <code>/rpc/sync?id=&lt;id&gt;</code> or GET <code>/rpc/schedule?name=&lt;name&gt;</code> for the resulting state.</p>
 <p>Use native PostgREST result filters, ordering, selection and pagination on these reads. For example, GET <code>/rpc/sync?status=eq.SUCCESS&amp;order=created_at.desc&amp;limit=20</code>. Use <code>Prefer: count=exact</code> for totals. The <code>id</code> and <code>name</code> arguments accept exact values, not <code>eq.</code> filter expressions.</p>
 <p>Existing <code>/runs</code> and <code>/schedules</code> views remain read-only. Their internal row shapes, browser routes and DBOS workflow names do not change.</p>
-<h2 id="migration"><a class="header" href="#migration">Migration</a></h2>
-<p>The migration chain removes the command RPC names <code>start_sync</code>, <code>cancel_run</code>, <code>resume_run</code>, <code>retry_run</code>, <code>pause_schedule</code>, <code>resume_schedule</code> and <code>set_schedule</code>. It also removes <code>import_preview</code>, <code>replace_rls</code> and <code>table_files</code>. Their old HTTP paths return 404.</p>
-<p>Update configuration preview callers to POST <code>/rpc/config</code> with <code>preview: true</code>. Applied imports now return JSON with status 200, rather than an empty 204. Rule-list rows use <code>table</code> instead of <code>table_name</code>. The file-list arguments are <code>schema</code> and <code>table</code>. The change-feed arguments are <code>start</code> and <code>end</code>.</p>
-<p>Deploy the migration and updated callers together during a maintenance window. After the migration commits, run <code>SELECT data_proxy.reload_postgrest();</code> with the database owner. This waits for standby replay and refreshes the schema cache, even when the served schema names do not change. The migration updates existing generated change-feed wrappers. Later sync runs generate the same signatures.</p>
+<h2 id="internal-helpers"><a class="header" href="#internal-helpers">Internal helpers</a></h2>
 <p>Implementation helpers live in the unserved <code>data_proxy</code> schema. This includes access-scope checks, import helpers and workflow guards. Generated <code>/&lt;project&gt;/&lt;schema&gt;/rpc/&lt;table&gt;_fn</code> backing functions remain unchanged. They support table views and are not the stable client interface. The data-schema <code>files</code> helper remains unavailable to normal request roles. Use the checked console files endpoint instead.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="proxy"><a class="header" href="#proxy">Proxy</a></h1>
@@ -1077,7 +1050,7 @@ $env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $p
 <p>An empty DuckLake result never triggers fallback. With <code>fallback: true</code>, the planner includes uncovered partitions from the configured source. Supported request filters can reduce the scan, but a request can still query the source. Keep fallback disabled when that cost is unacceptable. See <a href="#query-pushdown">Query pushdown</a>.</p>
 <h2 id="settings"><a class="header" href="#settings">Settings</a></h2>
 <p>The Helm Deployment sets the proxy settings as <code>PROXY_*</code> environment variables. See <a href="#openresty-proxy">Environment Variables</a> for each variable, its default and its meaning.</p>
-<p><code>helm/files/config/nginx.conf</code> lists every variable with an <code>env</code> directive, because nginx removes the other variables.</p>
+<p><code>chart/files/config/nginx.conf</code> lists every variable with an <code>env</code> directive, because nginx removes the other variables.</p>
 <p>Lua code reads settings only through the table that <code>config.load</code> returns:</p>
 <ul>
 <li><code>main</code> loads the table once at start-up, in <code>init_by_lua</code>, and passes it down.</li>
@@ -1133,17 +1106,17 @@ $env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $p
 </thead>
 <tbody>
 <tr><td><code>INTEGER</code>, <code>BIGINT</code></td><td><code>bigint</code></td><td>A number.</td></tr>
-<tr><td><code>DECIMAL(p,s)</code></td><td><code>numeric</code></td><td>A number, as in <code>9999000.00</code>. It was a quoted text before.</td></tr>
-<tr><td><code>FLOAT</code>, <code>DOUBLE</code></td><td><code>double precision</code></td><td>A number. It was a quoted text before.</td></tr>
+<tr><td><code>DECIMAL(p,s)</code></td><td><code>numeric</code></td><td>A number, as in <code>9999000.00</code>.</td></tr>
+<tr><td><code>FLOAT</code>, <code>DOUBLE</code></td><td><code>double precision</code></td><td>A number.</td></tr>
 <tr><td><code>DATE</code>, <code>BOOLEAN</code></td><td><code>date</code>, <code>boolean</code></td><td>The same value.</td></tr>
-<tr><td><code>JSON</code>, <code>STRUCT</code>, <code>MAP</code>, <code>UNION</code>, list and array</td><td><code>jsonb</code></td><td>An object or an array. A JSON column is not a quoted text.</td></tr>
+<tr><td><code>JSON</code>, <code>STRUCT</code>, <code>MAP</code>, <code>UNION</code>, list and array</td><td><code>jsonb</code></td><td>An object or an array.</td></tr>
 <tr><td><code>TIMESTAMP</code>, <code>TIMESTAMP_MS</code>, <code>TIMESTAMP_S</code></td><td><code>timestamp</code></td><td>A timestamp without a time zone, at microsecond precision or coarser.</td></tr>
 <tr><td><code>TIMESTAMPTZ</code>, <code>TIMESTAMP WITH TIME ZONE</code></td><td><code>timestamptz</code></td><td>A timestamp with a time zone.</td></tr>
 <tr><td><code>TIMESTAMP_NS</code> and every other type</td><td><code>text</code></td><td>Text, preserving nanoseconds where present.</td></tr>
 </tbody>
 </table>
 </div>
-<p>A client that read a decimal or a double as a quoted text now reads a number. A client that parsed a JSON column from a string now reads the object, and it can use a JSON path in the query, such as <code>select=payload-&gt;&gt;k</code> or <code>select=n:payload-&gt;n::int.sum()</code>.</p>
+<p>A client reads a decimal or a double as a number and a JSON column as an object. It can use a JSON path in the query, such as <code>select=payload-&gt;&gt;k</code> or <code>select=n:payload-&gt;n::int.sum()</code>.</p>
 <p>The table function returns a nested column as JSON text, and the table view converts it to <code>jsonb</code>. <code>pg_duckdb</code> pushes a cast to <code>jsonb</code> into DuckDB, which has no such type, so the cast can’t sit in the function. DuckDB prints a struct as <code>{'a': 1}</code> and a list as <code>[t1, x]</code>, which PostgreSQL does not accept as JSON, so the function asks DuckDB for <code>to_json(column)</code>.</p>
 <p>An aggregate over a JSON path, such as <code>select=n:payload-&gt;n::int.sum()</code>, runs in PostgreSQL, over the rows that the table view returns. The aggregate function declines every JSON column, so the proxy sends those requests to PostgREST.</p>
 <pre class="mermaid">%% Pushdown decision
@@ -1326,7 +1299,7 @@ sequenceDiagram
 <tr><th>Schema</th><th>Kind</th><th>Contains</th></tr>
 </thead>
 <tbody>
-<tr><td><code>rbac</code></td><td>Shared rule</td><td>The functions <code>load()</code>, <code>can()</code> and <code>mine()</code> and the table <code>roles</code>, which the migrations create and the <code>configure-db</code> job fills from <code>rbac.toml</code>. Every other schema calls it. PostgREST doesn’t serve it.</td></tr>
+<tr><td><code>rbac</code></td><td>Shared rule</td><td>The functions <code>load()</code>, <code>can()</code> and <code>mine()</code> and the table <code>roles</code>, which Goose creates and the <code>configure-db</code> job fills from <code>rbac.toml</code>. Every other schema calls it. PostgREST doesn’t serve it.</td></tr>
 <tr><td><code>config</code></td><td>API, served</td><td>The configuration tables <code>projects</code>, <code>schemas</code>, <code>tables</code> and private <code>rls</code>, the append-only <code>audit</code>, <code>catalog</code>, and the <code>config</code> and <code>rules</code> RPCs.</td></tr>
 <tr><td><code>console</code></td><td>API, served</td><td>Sync views and the <code>sync</code>, <code>schedule</code>, <code>permissions</code> and <code>files</code> RPCs.</td></tr>
 <tr><td><code>data_proxy</code></td><td>Private</td><td>The <code>state</code>, <code>errors</code>, and <code>scope</code> tables of the engine, the routing and reload functions, <code>sees()</code> (which workflows a token sees), and the maintenance procedures.</td></tr>
@@ -1415,7 +1388,7 @@ s3://&lt;bucket&gt;/ducklake/&lt;schema&gt;/     # DuckLake Parquet data
 <h1 id="data-model"><a class="header" href="#data-model">Data model</a></h1>
 <p>This page shows the tables that Data Proxy owns. Each diagram has every column of its tables. A line joins a column to the column that it references. The crow’s foot marks the table that has the reference.</p>
 <p>A line is a foreign key or an additional relationship from the <code>application</code> section of <code>docs/.tbls.yaml</code>. The diagrams show no views and no functions. See <a href="#database-schema">Database Schema</a> for those.</p>
-<p><code>devenv --profile console tasks run docs:diagrams</code> writes two database diagrams to <code>docs/diagrams/</code> from the running local console databases. This page includes those files through mdBook, without a second copy of their source. The generator leaves this page unchanged. Run it after a migration. See <a href="#development">Development</a>.</p>
+<p><code>devenv --profile console tasks run docs:diagrams</code> writes two database diagrams to <code>docs/diagrams/</code> from the running local console databases. This page includes those files through mdBook, without a second copy of their source. The generator leaves this page unchanged. Run it after a schema change. See <a href="#development">Development</a>.</p>
 <h2 id="application-database"><a class="header" href="#application-database">Application database</a></h2>
 <p>The application database <code>data-proxy</code> has four groups of tables.</p>
 <pre class="mermaid">%% Application database tables
@@ -1608,7 +1581,7 @@ erDiagram
 <tr><td>OpenResty</td><td>nginx with Lua. The proxy runs on it.</td></tr>
 <tr><td>Istio gateway</td><td>The entry point of the cluster. It checks the JWT before it forwards a request.</td></tr>
 <tr><td>Keycloak</td><td>The identity provider of the local and test clusters.</td></tr>
-<tr><td>goose</td><td>The tool that applies the migrations of the application database and of the catalog database.</td></tr>
+<tr><td>goose</td><td>The tool that sets up the application database and the catalog database.</td></tr>
 <tr><td>k6</td><td>The tool for load tests and end-to-end checks of a cluster.</td></tr>
 <tr><td>Hurl</td><td>The tool for the HTTP tests of the proxy.</td></tr>
 <tr><td>devenv</td><td>The tool for the local environment, on Nix. It starts services and runs tasks.</td></tr>
@@ -1693,7 +1666,7 @@ sequenceDiagram
 <p>The server sends a Content Security Policy. The page can send data only to itself and to the storage host, and only the console can embed the page. <code>console/notebooks/csp.ts</code> builds the policy, and the chart builds the same string. The header of <code>server.ts</code> explains the policy and the cells.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="sql-templates"><a class="header" href="#sql-templates">SQL Templates</a></h1>
-<p>Sync templates live under <code>sync/src/sync/templates/&lt;target&gt;/</code>. Deployment templates live under <code>helm/files/templates/postgres/</code>. This page describes their rendering and input contracts.</p>
+<p>Sync templates live under <code>sync/src/sync/templates/&lt;target&gt;/</code>. Deployment templates live under <code>chart/files/templates/postgres/</code>. This page describes their rendering and input contracts.</p>
 <h2 id="how-a-request-becomes-sql"><a class="header" href="#how-a-request-becomes-sql">How a request becomes SQL</a></h2>
 <div class="table-wrapper">
 <table>
@@ -1730,7 +1703,7 @@ sequenceDiagram
 <p>Use dedicated quoting for identifiers and bound parameters for data values. Dynamic PL/pgSQL uses <code>%I</code> for identifiers, <code>%L</code> for SQL literals and <code>USING</code> for bound values. Avoid assembling quoting rules through string replacement.</p>
 <p>Python prepares sync context mappings. Deployment scripts render a template with one context record and execute it through <code>execute-sql</code> in the deployment library. That boundary preserves SQL error handling and the template context.</p>
 <h2 id="macros-and-helpers"><a class="header" href="#macros-and-helpers">Macros and helpers</a></h2>
-<p>Reusable Jinja and minijinja macros live in <code>macros.*</code> files. Helm helpers live in <code>helm/templates/_*.tpl</code>. Keep their inputs and result semantics understandable to callers.</p>
+<p>Reusable Jinja and minijinja macros live in <code>macros.*</code> files. Helm helpers live in <code>chart/templates/_*.tpl</code>. Keep their inputs and result semantics understandable to callers.</p>
 <p>The existing <code>sql_array</code> helper renders SQL literal lists, and <code>name_array</code> renders plain names. Use the representation that the receiving SQL operation expects.</p>
 <p>SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The configured checks and <a href="#run-the-checks">development commands</a> define current verification.</p>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -1792,16 +1765,15 @@ sync:
 <p><code>project</code> is one non-empty project name, never an array or wildcard. <code>schemas</code> is an array of short schema names within that project. The request path is <code>/default/test/&lt;table&gt;</code>.</p>
 <p>The project selects the namespace. It does not grant access to every schema. Ordinary readers with an empty schema array reach no schema. <code>dp_admin</code> retains its <code>grant_all</code> reach across schemas inside the token project, never another project.</p>
 <p>The <code>role</code> claim names one configured role. It supplies permissions, not cross-project access. Row policies still apply. The schema entry <code>test:*</code> lifts row filters for <code>test</code>, and <code>*</code> lifts them for every schema inside the token project. Use these wildcards only for intended unrestricted row access.</p>
-<p>The old <code>projects</code> claim, text-valued <code>schemas</code> and qualified entries such as <code>default.test</code> are invalid. Do not derive a missing project from the URL or silently use <code>default</code>.</p>
+<p>A <code>projects</code> claim, text-valued <code>schemas</code> and qualified entries such as <code>default.test</code> are invalid. Do not derive a missing project from the URL or silently use <code>default</code>.</p>
 <p>The identity provider must control project assignment. Use a fixed client mapper or an administrator-controlled attribute, not an editable user field or request parameter.</p>
 <p>Configure the identity claim per schema. If a schema uses <code>sub</code> instead of <code>preferred_username</code>, access-policy subjects must match <code>sub</code>.</p>
-<h2 id="cutover"><a class="header" href="#cutover">Cutover</a></h2>
-<p>Migration 36 installs the new authorization contract. Update issuer mappers and consumers together during maintenance, then refresh existing sessions. The change does not rename physical schemas, change public URL formats or rewrite grants and audit history.</p>
-<p>Physical schemas remain <code>project__schema</code>. Policy scopes remain <code>project.schema</code> or <code>project.schema.table</code>. Configuration documents still contain a plural <code>projects</code> object. Only the JWT project claim becomes singular.</p>
-<p>Anonymous health checks and the explicit proxy-configuration projection remain available without project claims. They do not grant anonymous data access.</p>
+<h2 id="scope-of-the-claims"><a class="header" href="#scope-of-the-claims">Scope of the claims</a></h2>
+<p>Physical schemas are <code>project__schema</code>. Policy scopes are <code>project.schema</code> or <code>project.schema.table</code>. Configuration documents contain a plural <code>projects</code> object. The JWT project claim is singular.</p>
+<p>Anonymous health checks and the explicit proxy-configuration projection need no project claim. They do not grant anonymous data access.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="permissions"><a class="header" href="#permissions">Permissions</a></h1>
-<p>A token has one <code>role</code>, one <code>project</code> string and a <code>schemas</code> array of short names. The rules live in <code>helm/files/config/rbac.toml</code>: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.</p>
+<p>A token has one <code>role</code>, one <code>project</code> string and a <code>schemas</code> array of short names. The rules live in <code>chart/files/config/rbac.toml</code>: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.</p>
 <p>The <code>configure-db</code> job loads the file into the <code>rbac</code> schema. The pre-request function copies the claims into session settings and calls <code>rbac.load()</code>, which sets the permissions of the role for the request. <code>rbac.can('&lt;permission&gt;')</code> answers whether the role has a permission, and <code>rbac.mine('&lt;schema&gt;')</code> answers whether a schema is in the <code>schemas</code> claim. Both read settings, so they work inside <code>SECURITY DEFINER</code> functions too. A name that the file doesn’t list raises an error, so a typo in the code fails loudly.</p>
 <div class="table-wrapper">
 <table>
@@ -1911,12 +1883,11 @@ sync:
 <p>The same row predicate protects ordinary reads, fallback reads, aggregates, HLL estimates and change-feed preimages. Privileged raw-file access through <code>read_files</code> does not apply row filters. Do not grant raw-file access to users who must remain range-restricted.</p>
 <h2 id="management-history-and-caches"><a class="header" href="#management-history-and-caches">Management, history and caches</a></h2>
 <p>The Access tab supports range creation, edits and deletion. Keep exact-value bulk entry for lists of unit IDs. Searches include range endpoints. Rule explanations display the available intervals without reading or counting data rows.</p>
-<p><code>access.log</code> records each grant’s range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. Old history has a null range field. Backups include the new field.</p>
+<p><code>access.log</code> records each grant’s range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. A grant without a range has a null range field. Backups include the new field.</p>
 <p>Cache-sharing identities include the grant kind, type, endpoints and boundary flags. A canonical structured SHA-256 digest distinguishes exact grants from ranges. Different intervals cannot reuse another subject’s authorized cached answer. Grant changes also advance the policy revision and queue the existing proxy reload workflow.</p>
 <p>For Terraform, use the optional <code>range</code> object instead of <code>unit_id</code>. See <a href="#terraform-provider">the provider reference</a>. Existing exact-grant IDs and imports remain unchanged. Range IDs use the separate <code>range:</code> namespace.</p>
-<h2 id="deployment"><a class="header" href="#deployment">Deployment</a></h2>
-<p>Apply the new migration and update clients together. Refresh PostgREST’s schema cache after the migration commits with <code>SELECT data_proxy.reload_postgrest();</code> as the database owner.</p>
-<p>Rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.</p>
+<h2 id="rollback"><a class="header" href="#rollback">Rollback</a></h2>
+<p>A rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="roles-1"><a class="header" href="#roles-1">Roles</a></h1>
 <p><code>rbac.toml</code> defines four roles, and each inherits the permissions of the roles that it lists. The identity provider and the database use the same names. A token has one role.</p>
@@ -2232,7 +2203,7 @@ sequenceDiagram
 <tbody>
 <tr><td><code>role</code></td><td>One role of <code>rbac.toml</code>, as text.</td><td>Keycloak: a mapper that sets a fixed claim on a service client, or a <em>User Client Role</em> mapper for users. Auth0: an Action that sets a custom claim. <code>Entra ID</code>: an app role, with a claims mapping policy that renames it.</td></tr>
 <tr><td><code>schemas</code></td><td>Required array of short schema names.</td><td>Use a multivalued attribute or fixed JSON array. An empty list grants no schema to ordinary readers. <code>schema:*</code> and <code>*</code> lift row filters only inside the token project.</td></tr>
-<tr><td><code>project</code></td><td>Required string naming one project.</td><td>Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and the legacy <code>projects</code> claim are invalid.</td></tr>
+<tr><td><code>project</code></td><td>Required string naming one project.</td><td>Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and a <code>projects</code> claim are invalid.</td></tr>
 <tr><td><code>preferred_username</code></td><td>The subject of the access policy.</td><td>The usual identity claim. To use <code>sub</code> instead, set the schema configuration <code>claim</code> to <code>sub</code> and match policy subjects to that value.</td></tr>
 </tbody>
 </table>
@@ -2296,7 +2267,7 @@ sequenceDiagram
 </tbody>
 </table>
 </div>
-<p>The application code is in <code>console/</code>: <code>ui/</code> is the SvelteKit app and <code>notebooks/</code> builds the notebook site of the Query tab. Repository-root <code>migrations/console/</code> contains application database migrations, including the <code>config</code>, <code>console</code> and <code>access</code> schemas.</p>
+<p>The application code is in <code>console/</code>: <code>ui/</code> is the SvelteKit app and <code>notebooks/</code> builds the notebook site of the Query tab.</p>
 <h2 id="pages-1"><a class="header" href="#pages-1">Pages</a></h2>
 <ul>
 <li><a href="#application">Application</a> — The web app and its sign-in.</li>
@@ -2389,7 +2360,7 @@ sequenceDiagram
 <h1 id="database-views"><a class="header" href="#database-views">Database views</a></h1>
 <p>The console reads the database through views and a few functions. This page lists the views, the views of the logs and of the sync runs and the HTTP interface.</p>
 <h2 id="views"><a class="header" href="#views">Views</a></h2>
-<p>The <code>console</code> schema contains the views that the console reads through PostgREST. The migrations create and replace them. The <code>console</code> scenario of the end-to-end suite (<code>k6/scenarios/console.js</code>) tests them.</p>
+<p>The <code>console</code> schema contains the views that the console reads through PostgREST. The <code>console</code> scenario of the end-to-end suite (<code>k6/scenarios/console.js</code>) tests them.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -2500,7 +2471,7 @@ stateDiagram-v2
 <h1 id="configuration-1"><a class="header" href="#configuration-1">Configuration</a></h1>
 <p>This page lists the configuration tables that the console edits. It also says what happens when you remove a table or a schema, and which endpoint gives the configuration to the engine and the proxy.</p>
 <h2 id="configuration-tables"><a class="header" href="#configuration-tables">Configuration tables</a></h2>
-<p>The sync configuration is data in four tables of the <code>config</code> schema. The migrations create them, and the end-to-end suite tests the rules.</p>
+<p>The sync configuration is data in four tables of the <code>config</code> schema. The end-to-end suite tests the rules.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -2518,7 +2489,7 @@ stateDiagram-v2
 <p>Constraints replace a validation step:</p>
 <ul>
 <li>A project name uses lowercase letters and digits. The project <code>default</code> always exists. A project with schemas can’t be deleted. A new name follows <a href="#names">the name rules</a>.</li>
-<li>A schema has one project. Its <code>name</code> is the physical name that the sync, the proxy and the roles use: <code>&lt;project&gt;__&lt;short_name&gt;</code>, also in <code>default</code>. The files of a schema in S3 keep the folder of its old name.</li>
+<li>A schema has one project. Its <code>name</code> is the physical name that the sync, the proxy and the roles use: <code>&lt;project&gt;__&lt;short_name&gt;</code>, also in <code>default</code>.</li>
 <li>A physical name uses lowercase letters, digits and underscores, and it starts with a letter. It has at most 56 characters, so that the role name <code>schema_&lt;name&gt;</code> fits in 63. Two schemas can’t share one.</li>
 <li>A schema can’t change its project or its short name. Delete it and add it again to rename it.</li>
 <li>A table name is unique in the whole configuration, and unique in its schema by its last part.</li>
@@ -2635,7 +2606,7 @@ sequenceDiagram
 <ul>
 <li><code>provision</code> creates the role <code>schema_&lt;name&gt;</code> with the schema and drops it with the schema. The role has no login. It reads the metadata schema of its schema, now and for the tables that DuckLake creates later.</li>
 <li><code>configure-db</code> creates the <code>console_signer</code> login without inheritance, with its password in the Secret <code>&lt;release&gt;-signer</code>. The login is a member of every <code>schema_&lt;name&gt;</code> role and must switch into one.</li>
-<li>A migration of the catalog database creates <code>signer.keys</code>. Only that login reads and writes it, and the drop of a schema deletes its row.</li>
+<li>Goose creates <code>signer.keys</code> in the catalog database. Only that login reads and writes it, and the drop of a schema deletes its row.</li>
 <li>The step <code>cleanup_s3_credentials</code> deletes the identity <code>sig_&lt;schema&gt;</code> of a schema that left the configuration. It runs in <code>provision_schemas</code> and <code>cleanup_tables</code>, only when <code>S3_IDENTITIES</code> is <code>true</code>. The chart sets that with <code>console.storage.perSchemaIdentities</code>.</li>
 </ul>
 <h2 id="storage-setup"><a class="header" href="#storage-setup">Storage setup</a></h2>
@@ -2648,9 +2619,8 @@ sequenceDiagram
 <pre class="mermaid">%% Code map
 flowchart LR
   proxy["&lt;b&gt;proxy/&lt;/b&gt;&lt;br/&gt;OpenResty and Lua.&lt;br/&gt;The request path."] ~~~ sync["&lt;b&gt;sync/&lt;/b&gt;&lt;br/&gt;Python and DBOS.&lt;br/&gt;Source to DuckLake."] ~~~ console["&lt;b&gt;console/&lt;/b&gt;&lt;br/&gt;SvelteKit app&lt;br/&gt;and notebook site."]
-  helm["&lt;b&gt;helm/&lt;/b&gt;&lt;br/&gt;The chart, the job scripts&lt;br/&gt;and the SQL templates."] ~~~ k6["&lt;b&gt;k6/&lt;/b&gt;&lt;br/&gt;Load and end-to-end tests."] ~~~ nix["&lt;b&gt;nix/ and */devenv.nix&lt;/b&gt;&lt;br/&gt;Profiles, processes&lt;br/&gt;and tasks."]
-  scripts["&lt;b&gt;scripts/&lt;/b&gt;&lt;br/&gt;Nushell commands for&lt;br/&gt;developers and CI."] ~~~ k3d["&lt;b&gt;k3d/&lt;/b&gt;&lt;br/&gt;The local cluster."] ~~~ docs["&lt;b&gt;docs/&lt;/b&gt;&lt;br/&gt;This wiki."]
-  migrations["&lt;b&gt;migrations/&lt;/b&gt;&lt;br/&gt;Application and catalog&lt;br/&gt;SQL migrations."] ~~~ terraform["&lt;b&gt;provider/&lt;/b&gt;&lt;br/&gt;Go. The Terraform&lt;br/&gt;provider of Data Proxy."]
+  chart["&lt;b&gt;chart/&lt;/b&gt;&lt;br/&gt;The chart, the job scripts&lt;br/&gt;and the SQL templates."] ~~~ k6["&lt;b&gt;k6/&lt;/b&gt;&lt;br/&gt;Load and end-to-end tests."] ~~~ nix["&lt;b&gt;nix/ and */devenv.nix&lt;/b&gt;&lt;br/&gt;Profiles, processes&lt;br/&gt;and tasks."]
+  scripts["&lt;b&gt;scripts/&lt;/b&gt;&lt;br/&gt;Nushell commands for&lt;br/&gt;developers and CI."] ~~~ k3d["&lt;b&gt;k3d/&lt;/b&gt;&lt;br/&gt;The local cluster."] ~~~ docs["&lt;b&gt;docs/&lt;/b&gt;&lt;br/&gt;This wiki."] ~~~ terraform["&lt;b&gt;provider/&lt;/b&gt;&lt;br/&gt;Go. The Terraform&lt;br/&gt;provider of Data Proxy."]
 </pre>
 
 <h2 id="set-up-the-local-cluster"><a class="header" href="#set-up-the-local-cluster">Set up the local cluster</a></h2>
@@ -2675,7 +2645,7 @@ cluster up
 </div>
 <p><code>sync/</code> is one flat Python project. Its <code>pyproject.toml</code> has the settings of <code>ruff</code>, <code>pyrefly</code>, <code>vulture</code> and <code>pytest</code>. <code>uv sync</code> prepares <code>sync/.venv</code>.</p>
 <h2 id="how-devenv-sets-up-the-repository"><a class="header" href="#how-devenv-sets-up-the-repository">How devenv sets up the repository</a></h2>
-<p>The root <code>devenv.yaml</code> imports <code>proxy/</code>, <code>sync/</code>, <code>console/</code>, <code>helm/</code>, <code>docs/</code> and <code>provider/</code>. Each folder has a <code>devenv.nix</code> with the profiles of its component. Run a profile with <code>devenv --profile &lt;name&gt; &lt;command&gt;</code>, where the command is <code>shell</code>, <code>up</code>, <code>test</code> or <code>tasks run &lt;task&gt;</code>.</p>
+<p>The root <code>devenv.yaml</code> imports <code>proxy/</code>, <code>sync/</code>, <code>console/</code>, <code>chart/</code>, <code>docs/</code> and <code>provider/</code>. Each folder has a <code>devenv.nix</code> with the profiles of its component. Run a profile with <code>devenv --profile &lt;name&gt; &lt;command&gt;</code>, where the command is <code>shell</code>, <code>up</code>, <code>test</code> or <code>tasks run &lt;task&gt;</code>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -2685,12 +2655,13 @@ cluster up
 <tr><td><code>default</code></td><td>Everything that a developer needs: the three stacks, the docs and the cluster scripts.</td></tr>
 <tr><td><code>sync</code>, <code>proxy</code>, <code>console</code>, <code>provider</code></td><td>One component: its lint tasks, its unit task and its services, in the <code>devenv.nix</code> of its folder. <code>devenv --profile &lt;component&gt; test</code> runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. <code>devenv up</code> starts the services.</td></tr>
 <tr><td><code>chart</code></td><td>Helm, <code>cog</code> and the <code>ci</code> script.</td></tr>
-<tr><td><code>tools</code></td><td><code>tools:lint</code> checks workflows, Nushell scripts, container files, migration checksums and recent commit syntax.</td></tr>
+<tr><td><code>tools</code></td><td><code>tools:lint</code> checks workflows, Nushell scripts, container files and recent commit syntax.</td></tr>
 <tr><td><code>base</code>, <code>python</code></td><td>The parts that the other profiles share, in <code>nix/default.nix</code> and <code>nix/profiles/python.nix</code>.</td></tr>
 </tbody>
 </table>
 </div>
-<p>The PostgreSQL service module supplies Goose, MiniJinja and <code>psql</code> to the <code>sync</code>, <code>console</code>, <code>provider</code> and <code>default</code> profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.</p>
+<p>The <code>backend</code> profile in <code>nix/profiles/backend.nix</code> supplies shared database, storage, authentication and API test services to <code>console</code> and <code>provider</code>. It contains no frontend tasks or processes.</p>
+<p>The PostgreSQL service module supplies Goose, MiniJinja and <code>psql</code> to the <code>sync</code>, <code>backend</code>, <code>console</code>, <code>provider</code> and <code>default</code> profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.</p>
 <p>The root <code>devenv.lock</code> pins all component inputs. Keep dependency changes in that lock rather than adding component locks. The services live in <code>nix/services/</code>, and component profiles remain in their own folders.</p>
 <p>Existing tasks use <code>&lt;component&gt;:&lt;verb&gt;:&lt;target&gt;</code> names and <code>&lt;component&gt;:&lt;verb&gt;</code> groups. Keep caller references consistent when changing a task name. Native dependency resolution checks whether referenced tasks exist.</p>
 <ul>
@@ -2700,8 +2671,10 @@ cluster up
 <li>Use plain package names unless a specific output is necessary.</li>
 </ul>
 <p>The CI pushes the paths that a public cache doesn’t have to the cache <code>data-proxy</code> on Cachix. On your machine, run <code>devenv gc</code> to delete old environments. Set <code>auto-optimise-store = true</code> in <code>nix.conf</code>, or run <code>nix store optimise</code>, to link identical files. The services of the test stack are in <code>nix/services/</code>, the helpers in <code>nix/lib.nix</code> and the ports, addresses and test logins in <code>nix/data.nix</code>.</p>
-<p>Every check is a task, and every task has a git hook made with <code>utils.mkHook</code>. The hook runs the task. At commit time, prek runs the hooks of the files that you changed. In <code>devenv test</code>, devenv runs <code>prek run -a</code> before <code>enterTest</code>, so every hook runs at the same time and <code>enterTest</code> starts only when all of them pass. <code>enterTest</code> runs suites as plain commands. Sync runs unit, database and integration suites in that order. A check never changes a file, so a failed hook tells you what to fix, and you run the formatter by hand. A task that follows the service setup would make devenv start the service twice, so no test is a task.</p>
-<p>A source check skips its work when its inputs match the last green run. Artifact builds run each time, because task-state caches omit generated files. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use <code>devenv --profile &lt;profile&gt; tasks run --refresh-task-cache &lt;task&gt;</code>.</p>
+<p>The chart, sync, console, proxy and provider profiles run checks as native task prerequisites of <code>devenv:enterTest</code>. Independent linters, format checks and type checks run concurrently. A failed check blocks the test suites. These profiles do not run checks again through the Git hook runner.</p>
+<p>Pre-commit hooks select the same tasks or task groups for the files that you change. A check never changes a file. Run the formatter explicitly when a format check fails.</p>
+<p><code>enterTest</code> runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. Tests are not tasks, so executing a check group never starts the suites.</p>
+<p>A source check can skip unchanged inputs through local devenv task state. CI does not restore this state across runs. Artifact builds run each time. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use <code>devenv --profile &lt;profile&gt; tasks run --refresh-task-cache &lt;task&gt;</code>.</p>
 <h2 id="run-the-checks"><a class="header" href="#run-the-checks">Run the checks</a></h2>
 <pre><code class="language-bash">devenv --profile sync test
 devenv --profile proxy test
@@ -2711,6 +2684,8 @@ devenv --profile chart test
 devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 </code></pre>
+<p>Product CI runs chart, sync, proxy and console checks. CI calls only <code>docs.yaml</code>, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.</p>
+<p>Docs-only and provider-only changes use their independent workflows. Changes limited to <code>scripts/</code>, <code>.github/actions/</code> and <code>.github/workflows/</code> start no automatic workflow. Tools checks remain pre-commit hooks. See <a href="#automated-checks">provider checks</a> and <a href="#publish-the-docs">docs publication</a>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -2720,10 +2695,9 @@ devenv --profile tools test
 <tr><td><code>sync:lint:py</code>, <code>sync:lint:sql</code>, <code>sync:lint:fmt</code></td><td>Python and SQL: <code>ruff</code>, <code>pyrefly</code>, <code>vulture</code>, <code>sqlfluff</code>, <code>goose validate</code> and <code>ruff format --check</code>.</td></tr>
 <tr><td><code>proxy:lint:lua</code>, <code>proxy:lint:types</code>, <code>proxy:lint:fmt</code></td><td>Lua: Selene, LuaLS typechecking and <code>stylua --check</code>.</td></tr>
 <tr><td><code>console:lint:ui</code>, <code>console:lint:fmt</code>, <code>nb:lint:ts</code>, <code>nb:lint:fmt</code></td><td>The app and the notebooks: <code>svelte-check --tsgo</code>, Oxlint, ESLint for <code>.svelte</code> files and <code>oxfmt --check</code>.</td></tr>
-<tr><td><code>chart:lint:helm</code>, <code>chart:lint:toml</code></td><td>The chart and <code>rbac.toml</code>.</td></tr>
+<tr><td><code>chart:lint:templates</code>, <code>chart:lint:toml</code></td><td>The chart and <code>rbac.toml</code>.</td></tr>
 <tr><td><code>tools:lint:wf</code>, <code>tools:lint:ctr</code>, <code>tools:lint:nu</code></td><td>Workflows, container files and Nushell scripts.</td></tr>
-<tr><td><code>tf:lint:go</code>, <code>tf:lint:fmt</code></td><td>The provider: <code>golangci-lint</code> and the format check of <code>golangci-lint fmt --diff</code>.</td></tr>
-<tr><td><code>tools:lint:migrations</code></td><td>Migration checksums and manifest coverage, with <code>sha256sum</code> and <code>diff</code>.</td></tr>
+<tr><td><code>tf:lint:go</code></td><td>The provider: lint, type and formatting checks through <code>golangci-lint run</code>.</td></tr>
 <tr><td><code>tools:lint:commits</code></td><td>Recent commit syntax, with <code>cog check</code>.</td></tr>
 <tr><td><code>docs:lint:prose</code>, <code>docs:lint:book</code></td><td>Vale provides prose feedback. mdBook builds the bundle, and Lychee validates its file and heading links. A missing chapter file fails the build.</td></tr>
 </tbody>
@@ -2738,7 +2712,7 @@ devenv --profile tools test
 </code></pre>
 <p>The configuration keeps runtime checks active. It disables advice that would change literal matching, discard exit-status checks or redesign established command interfaces.</p>
 <p>Vale wording findings remain advisory. Invalid configuration and failed tools still fail the task. Book builds and link validation remain blocking.</p>
-<p>Migration checks reject changed, missing and unlisted SQL files. Commit checks validate syntax in the recent history window and ignore merge commits.</p>
+<p>Commit checks validate syntax in the recent history window and ignore merge commits.</p>
 <p>Before a release, run the checks that CI can’t run, with a valid Google login. <code>cluster k6 e2e</code> tests the whole system. <code>cluster k6 load</code> tests the latency gates and KEDA.</p>
 <h2 id="lua-dependencies-and-types"><a class="header" href="#lua-dependencies-and-types">Lua dependencies and types</a></h2>
 <p>The proxy declares dependencies in <code>proxy/lux.toml</code> and pins them in <code>proxy/lux.lock</code>. Use <code>lx add</code> or <code>lx update</code> in the proxy shell for dependency changes. OpenResty already supplies its runtime modules, so inspect those before adding another dependency.</p>
@@ -2752,7 +2726,7 @@ lua-language-server --check=.
 <p>Use <code>stylua src tests</code> to format files. Selene owns linting, and <code>proxy/openresty.yaml</code> describes LuaJIT, OpenResty and Busted globals. LuaLS owns typechecking. Its strict settings follow the environment-backed configuration in <code>.luarc.json</code>. <code>LLS_CHECK_LEVEL=Hint</code> includes every diagnostic level. <code>LLS_LOG_PATH</code> and <code>LLS_META_PATH</code> keep generated files under devenv state.</p>
 <p>Lux owns package management and test execution, not formatting or linting. Managed Lux commands use <code>--no-luarc</code> to prevent generated dependency paths from replacing the type configuration. Use that flag with manual <code>lx add</code> and <code>lx update</code> commands too.</p>
 <h2 id="script-deployment-boundaries"><a class="header" href="#script-deployment-boundaries">Script deployment boundaries</a></h2>
-<p>Developer commands live in <code>scripts/</code>. Helm jobs ship their own library and commands under <code>helm/files/scripts/</code>. Imports must remain inside the files available to each deployment. <a href="#sql-templates">SQL templates</a> describes the deployment rendering and execution contract.</p>
+<p>Developer commands live in <code>scripts/</code>. Helm jobs ship their own library and commands under <code>chart/files/scripts/</code>. Imports must remain inside the files available to each deployment. <a href="#sql-templates">SQL templates</a> describes the deployment rendering and execution contract.</p>
 <h2 id="run-the-console-locally"><a class="header" href="#run-the-console-locally">Run the console locally</a></h2>
 <pre><code class="language-bash">devenv --profile console up
 </code></pre>
@@ -2780,18 +2754,25 @@ lua-language-server --check=.
 <h3 id="diagrams-and-exports"><a class="header" href="#diagrams-and-exports">Diagrams and exports</a></h3>
 <p>Each diagram has one <code>.mmd</code> source file in <code>docs/diagrams/</code>. Its owner page includes the file inside a <code>mermaid</code> fence through native mdBook inclusion. Keep the diagram name in a <code>%%</code> comment on the first line of its source.</p>
 <p>The diagrams of <a href="#data-model">Data model</a> describe the local databases. Start the console stack with <code>devenv --profile console up</code>. In another terminal, run <code>devenv --profile console tasks run docs:diagrams</code>. The task writes two <code>.mmd</code> files without starting or stopping services. The application diagram covers our tables, and the catalog diagram contains only <code>signer.keys</code>. Both diagrams omit DBOS and DuckLake internal tables.</p>
-<p><code>docs/.tbls.yaml</code> contains two named sections, <code>application</code> and <code>catalog</code>. Each section is a tbls configuration for its database connection. The generator passes each section to tbls through standard input. It creates no temporary configuration files. Commit the generated files after a migration.</p>
+<p><code>docs/.tbls.yaml</code> contains two named sections, <code>application</code> and <code>catalog</code>. Each section is a tbls configuration for its database connection. The generator passes each section to tbls through standard input. It creates no temporary configuration files. Commit the generated files after a schema change.</p>
 <p>Run <code>devenv --profile docs tasks run docs:build:site</code> to build the complete bundle in <code>.book/html/</code>. mdBook writes HTML and Markdown, then Repomix packs the Markdown into <code>llms.txt</code>. The bundle also contains <code>SUMMARY.md</code>, the chapter Markdown and the assets. <code>repomix.config.json</code> controls the export. The preview serves the book without the Repomix export. Nothing of this goes into Git.</p>
 <p>The book includes <code>rbac.toml</code> directly in <a href="#roles-1">Roles</a>. Edit <code>docs/SUMMARY.md</code> when you add a chapter. mdBook ignores Markdown pages that you omit from that file. Verify documented commands against their current profiles and tasks.</p>
-<h2 id="database-migrations-and-the-local-api"><a class="header" href="#database-migrations-and-the-local-api">Database migrations and the local API</a></h2>
+<h2 id="publish-the-docs"><a class="header" href="#publish-the-docs">Publish the docs</a></h2>
+<p>The site has one folder for each chart release, such as <code>v3.0.1</code>, and the folder <code>latest</code>. A chart release publishes only its own folder. The bundle contains HTML, Markdown, <code>SUMMARY.md</code> and <code>llms.txt</code>. Both publication targets preserve the other folders.</p>
+<p>The native path filters in <code>docs.yaml</code> select documentation source and build inputs. A matching push to <code>main</code> publishes <code>latest</code>, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls <code>docs.yaml</code> only when it creates a Helm release tag, to publish that versioned folder.</p>
+<p>The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job downloads that exact artifact and pushes the target folder to <code>gh-pages</code>. It runs no Nix, build or test commands.</p>
+<p>Configure GitHub Pages to deploy from the <code>gh-pages</code> branch and its root folder <code>/</code>. The publisher uses <code>RELEASE_DEPLOY_KEY</code> because pushes with <code>GITHUB_TOKEN</code> do not trigger branch-based Pages builds. Store the key in the GitHub <code>release</code> environment. The publishing job selects that environment directly, including when product CI calls the reusable workflow. The branch contains <code>.nojekyll</code> so Pages serves the bundle without Jekyll processing.</p>
+<p>A newer <code>latest</code> run cancels an older run for the same ref. Versioned runs use tag-specific groups without in-progress cancellation. All publishing jobs share the <code>docs-publish</code> concurrency group to serialize branch writes.</p>
+<p>To republish <code>latest</code>, run <code>docs.yaml</code> by hand on <code>main</code> with an empty <code>release_tag</code>. Set <code>release_tag</code> to an existing Helm tag, such as <code>helm-v3.0.1</code>, to republish only that version.</p>
+<h2 id="goose-and-the-local-api"><a class="header" href="#goose-and-the-local-api">Goose and the local API</a></h2>
 <p>Run <code>migrate up</code>, <code>migrate status</code> or <code>migrate down</code> in the console shell with <code>PG_DATABASE_URL</code> set. Use <code>--database ducklake</code> and <code>DUCKLAKE_ADMIN_URL</code> for the catalog database. <a href="#try-it-locally">Using the API</a> shows how to get a token and call the local API.</p>
-<p>Goose reads application migrations from <code>migrations/console/</code> and catalog migrations from <code>migrations/ducklake/</code>. It records applied versions in <code>public.goose_db_version</code> in each database. Migrations define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, <code>rbac.toml</code>, console schemas or a sync run stays in the chart and templates.</p>
-<p>Create a migration with <code>goose -dir migrations/console create &lt;name&gt; sql</code>. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a migration that a shared database already applied. Add a migration instead. Unreleased branch migrations can merge before release if developers recreate their local databases. <code>sync:lint:sql</code> checks SQLFluff rules and <code>goose validate</code>.</p>
-<p>Append only the new migration’s checksum after the existing checksums pass. Replace the example path with the new migration path:</p>
+<p>Goose reads the application database files from <code>migrations/console/</code> and the catalog database files from <code>migrations/ducklake/</code>. It records applied versions in <code>public.goose_db_version</code> in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, <code>rbac.toml</code>, console schemas or a sync run stays in the chart and templates.</p>
+<p>Create a file with <code>goose -dir migrations/console create &lt;name&gt; sql</code>. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied. Add a file instead. <code>sync:lint:sql</code> checks SQLFluff rules and <code>goose validate</code>. <code>tools:lint:migrations</code> rejects changed, missing and unlisted SQL files with <code>sha256sum</code> and <code>diff</code>.</p>
+<p>Append only the checksum of the new file after the existing checksums pass. Replace the example path with the path of the new file:</p>
 <pre><code class="language-bash">sha256sum --check --strict migrations/SHA256SUMS &amp;&amp;
   sha256sum migrations/console/00037_example.sql &gt;&gt; migrations/SHA256SUMS
 </code></pre>
-<p>Goose substitutes role names between <code>-- +goose ENVSUB ON</code> and <code>-- +goose ENVSUB OFF</code>. Quote each role name and keep <code>$$</code> function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS migrations, Goose migrations, then rules and schema provisioning. See <a href="#initialization">Initialization</a>.</p>
+<p>Goose substitutes role names between <code>-- +goose ENVSUB ON</code> and <code>-- +goose ENVSUB OFF</code>. Quote each role name and keep <code>$$</code> function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS, Goose, then rules and schema provisioning. See <a href="#initialization">Initialization</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="tests"><a class="header" href="#tests">Tests</a></h1>
 <p><code>devenv --profile &lt;component&gt; test</code> runs every hook of the component in parallel. Each hook runs one lint or format-check task. Then <code>enterTest</code> runs the component suites. Sync separates Python unit tests, database tests and cross-component integration tests. The <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md#tests">repository style guide</a> explains test design principles.</p>
@@ -2816,7 +2797,8 @@ devenv --profile sync test
 <p>Run one suite at a time on one machine. The suites share <code>.devenv/test-state</code>, and two runs can pick the same port. CI runs each suite on its own runner.</p>
 <p>devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in <code>sync/src</code> runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use <code>devenv --profile &lt;profile&gt; tasks run --refresh-task-cache &lt;task&gt;</code> to force cached checks. Use file paths or file globs in <code>execIfModified</code>. Update the input patterns when new file types affect a check.</p>
 <h2 id="the-test-stack"><a class="header" href="#the-test-stack">The test stack</a></h2>
-<p><code>devenv test</code> starts the processes, waits for their readiness checks and setup tasks, then runs <code>enterTest</code>. Console setup uses one sequential task, <code>console:setup:stack</code>, after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, migrations, rules, provisioning and fixtures, in that order. The console, PostgREST and control worker wait for this task. A failed command stops setup before dependent services start.</p>
+<p><code>devenv test</code> starts the processes and waits for their readiness checks and setup tasks. Native lint, format and type-check prerequisites must pass before <code>enterTest</code> runs the suites.</p>
+<p>Console and provider tests share the <code>backend</code> profile. Its sequential task, <code>backend:setup:stack</code>, starts after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, Goose, rules, provisioning and fixtures, in that order. PostgREST and the control worker wait for this task. The console also waits for PostgREST. A failed command stops setup before dependent services start.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -2830,7 +2812,7 @@ devenv --profile sync test
 </table>
 </div>
 <p>Every process asks devenv for its port with <code>ports.&lt;name&gt;.allocate</code>. A port keeps its base number when it’s free and moves up when it’s busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and <code>nix/services/</code>. PostgreSQL starts empty on every run. <code>devenv --profile sync tasks run s3:clean:data</code> empties the object store.</p>
-<p><code>scripts/db.nu</code> prepares migrations, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.</p>
+<p><code>scripts/db.nu</code> prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.</p>
 <p>Install Podman, or install Docker and set <code>CONTAINER_RUNTIME=docker</code>. The first PostgreSQL build is slow, and the engine keeps the layers. Test images use content-derived tags, and their tasks check image presence each time. Removing an image therefore triggers a rebuild even when task state remains cached. The image installs the <code>ducklake</code> extension while it builds, and an old layer fails the DuckLake tests. Refresh it with <code>podman build --no-cache</code>. To add a test container, declare a process with <code>utils.mkProcess { command = utils.podmanRun { ... }; }</code>, as <code>nix/services/postgres.nix</code> does.</p>
 <h2 id="sync-tests"><a class="header" href="#sync-tests">Sync tests</a></h2>
 <p>The suite runs with <code>pytest-xdist</code> on up to four workers. Each worker clones its own database from <code>test_template</code>. Tests that need committed sessions use isolated application or catalog clones. A setup that every worker runs takes a file lock (<code>one_worker_at_a_time</code> in <code>sync/tests/helpers/core.py</code>). A new test uses only its own schema, so it runs on any worker.</p>
@@ -2881,7 +2863,7 @@ devenv --profile sync test
 <li>Approve. The job moves the tag <code>prod</code> and writes <code>prod: 2.11.0 to 2.13.0</code> in its summary.</li>
 <li>Flux deploys the chart to production within five minutes.</li>
 </ol>
-<p>Each Promote run cancels every other Promote run that waits for review. At most one run waits, and it’s the newest. An approval of an old run does nothing when a newer chart exists.</p>
+<p>Each new Promote run cancels the previous run, including a run that waits for review. Only the newest run remains active. The promotion command refuses an automatic promotion when a newer chart exists.</p>
 <h2 id="roll-back-or-choose-a-version"><a class="header" href="#roll-back-or-choose-a-version">Roll back or choose a version</a></h2>
 <p>Start <code>promote.yaml</code> by hand with the input <code>version</code>, such as <code>2.11.0</code>. The job needs the same approval. A rollback leaves staging alone. The next Promote run cancels a rollback that waits, even when production already runs the newest chart. Approve the rollback before the next merge, or start it again.</p>
 <h2 id="commands"><a class="header" href="#commands">Commands</a></h2>
@@ -2891,12 +2873,12 @@ devenv --profile sync test
 <tr><th>Command</th><th>Work</th></tr>
 </thead>
 <tbody>
-<tr><td><code>plan-promotion.nu</code></td><td>Writes the version to promote, the version of production and whether they differ.</td></tr>
-<tr><td><code>promote-chart.nu</code></td><td>Moves the tag <code>prod</code> to a released version. <code>VERSION</code> selects the chart. <code>LATEST_ONLY=true</code> skips an old version.</td></tr>
+<tr><td><code>promote.nu next</code></td><td>Writes the version to promote, the version of production and whether they differ.</td></tr>
+<tr><td><code>promote.nu promote</code></td><td>Moves the tag <code>prod</code> to a released version. <code>VERSION</code> selects the chart. <code>LATEST_ONLY=true</code> skips an old version.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Run these scripts from <code>.github/workflows/scripts/</code> through <code>devenv --profile ci shell -- &lt;script&gt;</code>.</p>
+<p>Run these subcommands through <code>devenv --profile ci shell -- nu --no-config-file .github/workflows/scripts/promote.nu &lt;subcommand&gt;</code>.</p>
 <h2 id="settings-1"><a class="header" href="#settings-1">Settings</a></h2>
 <p>The reviewers are in the GitHub settings of the repository, under Environments and <code>production</code>. The infra repository has the production HelmRelease. It reads the tag with an <code>OCIRepository</code> whose <code>ref.tag</code> is <code>prod</code>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
@@ -2954,18 +2936,18 @@ devenv --profile sync test
   --version &lt;chart-version&gt; \
   --values my-values.yaml
 </code></pre>
-<p>See <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml"><code>helm/values.yaml</code></a> for all values.</p>
+<p>See <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml"><code>chart/values.yaml</code></a> for all values.</p>
 <h2 id="chart-tests"><a class="header" href="#chart-tests">Chart tests</a></h2>
 <pre><code class="language-bash">devenv --profile chart test
 </code></pre>
 <p>The command runs Helm lint and the RBAC checks first. Then it runs the Helm unit tests and Kubeconform.</p>
 <h2 id="images"><a class="header" href="#images">Images</a></h2>
-<p>The chart pins repository images in <code>helm/values.yaml</code>. Released chart values don’t use <code>latest</code> for Data Proxy images.</p>
+<p>The chart pins repository images in <code>chart/values.yaml</code>. Released chart values don’t use <code>latest</code> for Data Proxy images.</p>
 <h2 id="proxy-1"><a class="header" href="#proxy-1">Proxy</a></h2>
 <p>Configure the OpenResty caching proxy under <code>proxy</code>. Values include <code>cacheTtl</code>, <code>cacheRedisDb</code>, <code>maxCacheBodyBytes</code>, <code>maxInflight</code>, <code>configUrl</code> and <code>configRefreshSeconds</code>.</p>
 <p>The chart passes these values to the proxy Deployment as <code>PROXY_*</code> environment variables. The proxy connects to Redis directly. See <a href="#proxy">Proxy</a> for request flow and cache behavior.</p>
 <h2 id="serving-values"><a class="header" href="#serving-values">Serving values</a></h2>
-<p>These values tune the serving layer. The defaults are in <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml"><code>helm/values.yaml</code></a>. The columns of the tables are the value, its default and what it does.</p>
+<p>These values tune the serving layer. The defaults are in <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml"><code>chart/values.yaml</code></a>. The columns of the tables are the value, its default and what it does.</p>
 <h3 id="postgrest"><a class="header" href="#postgrest">PostgREST</a></h3>
 <div class="table-wrapper">
 <table>
@@ -3016,8 +2998,8 @@ devenv --profile sync test
 </div>
 <h2 id="versioning"><a class="header" href="#versioning">Versioning</a></h2>
 <p>Images and the chart have separate versions. Successful image publication on <code>main</code> tags all five images with the short commit hash, for example <code>data-proxy-sync:caa0da9</code>. The PostgreSQL image adds the prefix <code>18-</code>.</p>
-<p>A chart release pins the newest tag of each image in <code>helm/values.yaml</code>. A released chart doesn’t use <code>latest</code> for a repository image.</p>
-<p>The chart version comes from the Conventional Commits since the previous release. A <code>feat</code> raises the minor version, a <code>fix</code> raises the patch version and a <code>!</code> raises the major version. Don’t change <code>helm/Chart.yaml</code> by hand.</p>
+<p>A chart release pins the newest tag of each image in <code>chart/values.yaml</code>. A released chart doesn’t use <code>latest</code> for a repository image.</p>
+<p>The chart version comes from the Conventional Commits since the previous release. A <code>feat</code> raises the minor version, a <code>fix</code> raises the patch version and a <code>!</code> raises the major version. Don’t change <code>chart/Chart.yaml</code> by hand.</p>
 <hr><div style="break-before: page; page-break-before: always;"></div>
 <h1 id="initialization"><a class="header" href="#initialization">Initialization</a></h1>
 <p>The chart sets up the database storage, runs the initialization Jobs and waits until the database is ready.</p>
@@ -3025,7 +3007,7 @@ devenv --profile sync test
 <p>CloudNativePG (CNPG) creates one retained PostgreSQL PersistentVolumeClaim (PVC) per instance. Configure the size under <code>cnpg.storage.size</code>. Kubernetes doesn’t support PVC size reduction. Remove retained PVCs only as a separate destructive operation.</p>
 <p>SeaweedFS stores Parquet data in its own configured storage. The PostgreSQL database uses pg_duckdb to read Parquet. pg_duckdb is an extension, not a separate database service.</p>
 <h2 id="database-initialization-and-readiness"><a class="header" href="#database-initialization-and-readiness">Database initialization and readiness</a></h2>
-<p>Three Jobs prepare the database, and each one waits for what it needs. A migration contains what changes only when a developer changes it. A Job contains what depends on a secret, on <code>rbac.toml</code>, on the schemas of the console or on a sync run.</p>
+<p>Three Jobs prepare the database, and each one waits for what it needs. The database files that Goose applies contain what changes only when a developer changes it. A Job contains what depends on a secret, on <code>rbac.toml</code>, on the schemas of the console or on a sync run.</p>
 <pre class="mermaid">%% Install Jobs sequence
 sequenceDiagram
   participant h as Helm install or upgrade
@@ -3039,12 +3021,12 @@ sequenceDiagram
   cfg-&gt;&gt;pg: request roles
   h-&gt;&gt;mig: start
   mig-&gt;&gt;pg: wait for the request roles
-  mig-&gt;&gt;pg: dbos migrate
+  mig-&gt;&gt;pg: prepare the DBOS tables
   mig-&gt;&gt;pg: goose up (application and catalog databases)
   cfg-&gt;&gt;pg: wait for the rbac schema
   cfg-&gt;&gt;pg: DuckDB secrets and the rules of rbac.toml
   h-&gt;&gt;prov: start
-  prov-&gt;&gt;pg: wait for the migrations and the rules
+  prov-&gt;&gt;pg: wait for Goose and the rules
   prov-&gt;&gt;pg: fill an empty configuration
   prov-&gt;&gt;pg: schemas, access policies, reader roles
   prov-&gt;&gt;pg: set pgrst.db_schemas
@@ -3059,13 +3041,13 @@ sequenceDiagram
 <tr><th>Job</th><th>Waits for</th><th>Work</th></tr>
 </thead>
 <tbody>
-<tr><td><code>configure-db</code></td><td>Its CNPG writer, and then the <code>rbac</code> schema of the migrations.</td><td>Runs idempotent SQL with <code>ON_ERROR_STOP=1</code>, as <code>ops</code>. CNPG owns two roles, <code>ops</code> and <code>duckdb</code>. The Job creates the request roles first. After the migrations, it writes the persistent DuckDB secrets, which only a superuser may write, loads the rules of <code>rbac.toml</code> and installs the recovery procedure.</td></tr>
-<tr><td><code>migrate-db</code></td><td>The request roles, because its grants name them.</td><td>Runs in the sync image. It runs <code>dbos migrate</code>, then <code>goose up</code> on the application database with <code>migrations/console/</code> and on the catalog database with <code>migrations/ducklake/</code>. See below.</td></tr>
-<tr><td><code>provision</code></td><td>The migrations of both databases, and the rules.</td><td>Runs on every install and upgrade. See below.</td></tr>
+<tr><td><code>configure-db</code></td><td>Its CNPG writer, and then the <code>rbac</code> schema.</td><td>Runs idempotent SQL with <code>ON_ERROR_STOP=1</code>, as <code>ops</code>. CNPG owns two roles, <code>ops</code> and <code>duckdb</code>. The Job creates the request roles first. After the <code>rbac</code> schema exists, it writes the persistent DuckDB secrets, which only a superuser may write, loads the rules of <code>rbac.toml</code> and installs the recovery procedure.</td></tr>
+<tr><td><code>migrate-db</code></td><td>The request roles, because its grants name them.</td><td>Runs in the sync image. It prepares the DBOS tables, then runs Goose on the application database and on the catalog database. See <a href="#goose-and-the-local-api">Goose and the local API</a>.</td></tr>
+<tr><td><code>provision</code></td><td>The database setup of both databases, and the rules.</td><td>Runs on every install and upgrade. See below.</td></tr>
 </tbody>
 </table>
 </div>
-<p>The migrations make what changes only with the code:</p>
+<p>Goose creates what changes only with the code:</p>
 <ul>
 <li>the extensions <code>postgis</code>, <code>pg_duckdb</code> and <code>ltree</code></li>
 <li>the <code>data_proxy</code> schema: the state tables, the reload functions, the pre-request function and the maintenance procedures</li>
@@ -3074,33 +3056,8 @@ sequenceDiagram
 <li>in the catalog database, the table of the sealed keys and the privileges of the catalog reader</li>
 </ul>
 <p><code>configure-db</code> keeps what depends on a secret or on <code>rbac.toml</code>: the request roles, the rules and the DuckDB secrets. It also keeps the recovery procedure, which takes the application name from the chart.</p>
-<p>Goose records each migration in <code>public.goose_db_version</code> of its database. Between <code>-- +goose ENVSUB ON</code> and <code>-- +goose ENVSUB OFF</code>, it fills the role names, such as <code>${AUTH_USER_ROLE}</code>, from the Job. Every name is quoted, so a name that isn’t set stops the run.</p>
-<h3 id="released-migration-history"><a class="header" href="#released-migration-history">Released migration history</a></h3>
-<p>Migrations 1–19 remain byte-identical to the released files. Migration 19 validates claim names and unit types.
-Both released versions 18 and 19 upgrade directly through the canonical migration chain. No preliminary rollback or ledger edits are necessary.
-Seventeen unreleased migrations follow:</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Versions</th><th>Concern</th></tr>
-</thead>
-<tbody>
-<tr><td>20–21</td><td>Configuration namespace and trigger helpers</td></tr>
-<tr><td>22–24</td><td>Physical names, validation and catalog</td></tr>
-<tr><td>25–28</td><td>Access storage, typed ranges, policy scopes and audit protections</td></tr>
-<tr><td>29–31</td><td>Configuration exports, imports, preview and row rules</td></tr>
-<tr><td>32–35</td><td>Sync control, schedules, file access and serving metadata</td></tr>
-<tr><td>36</td><td>Project-bound tokens</td></tr>
-</tbody>
-</table>
-</div>
-<p>Migration 23 retains claim-name validation and removes the old identifier restriction on unit types.
-Its Down restores that restriction and rejects incompatible labels without changing them.
-Each unreleased migration restores its own predecessor. Full rollback restores the version-19 or version-18 catalog when the data supports that history.</p>
-<p>Recreate local databases from earlier branch builds. Their migration versions do not identify the current files.
-Never edit the ledger to reuse an old branch database. Released migrations never change.</p>
-<p>The migration Job waits for request roles before DBOS and Goose run. Workers and recovery wait for this release’s database jobs.
-Normal release maintenance still requires backups and coordinated client and worker updates. This repository change does not modify existing deployments.</p>
+<p>Goose records each applied file in <code>public.goose_db_version</code> of its database. Between <code>-- +goose ENVSUB ON</code> and <code>-- +goose ENVSUB OFF</code>, it fills the role names, such as <code>${AUTH_USER_ROLE}</code>, from the Job. Every name is quoted, so a name that isn’t set stops the run.</p>
+<p>The database Job waits for request roles before DBOS and Goose run. Workers and recovery wait for the database Jobs of the current release.</p>
 <p><code>provision</code> also exists as a suspended CronJob, <code>&lt;release&gt;-provision</code>, that a Job comes from when a schema changes (see <a href="#run-a-job-on-demand">Run a Job on demand</a>). On install and upgrade, it does these steps:</p>
 <ul>
 <li>It fills an empty configuration once from <code>sync.config</code>. Afterward the console controls the configuration.</li>
@@ -3109,26 +3066,15 @@ Normal release maintenance still requires backups and coordinated client and wor
 <li>It reloads PostgREST only when the list changes and restores the previous list if the reload fails.</li>
 </ul>
 <p>The database waits until every standby replays the change, then sends a <code>NOTIFY</code> on the <code>pgrst</code> channel.</p>
-<p>Before reconciliation, <code>provision</code> renames legacy catalog schemas and reader roles to their physical names. It rereads configuration for up to three passes to handle edits during reconciliation. The initial import uses the administrator role for one transaction, because the Job has no end-user token. The migrations create the shared <code>access</code> schema and its policies.</p>
+<p><code>provision</code> rereads configuration for up to three passes to handle edits during reconciliation. The initial import uses the administrator role for one transaction, because the Job has no end-user token.</p>
 <p>PostgREST serves a schema that an editor adds within seconds. The job removes obsolete schema files first, then the catalog and its reader role, then the application schema. The application schema marks completed removal, so another run can detect unfinished work. See <a href="#remove-a-table-or-a-schema">Console</a>.</p>
 <h3 id="maintenance-and-worker-startup"><a class="header" href="#maintenance-and-worker-startup">Maintenance and worker startup</a></h3>
 <p>Set <code>sync.replicas: 0</code> to stop sync workers and recovery pods and pause the sync KEDA ScaledObject at zero. Restore a positive value to resume recovery and normal autoscaling.</p>
 <p>Sync and recovery init containers wait for successful <code>configure-db</code>, <code>migrate-db</code> and <code>provision</code> Jobs from the current Helm revision. Successful Jobs from an earlier revision never release a new worker. Native Kubernetes waits have bounded timeouts. Pending or failed Jobs keep workers stopped.</p>
-<p>For an incompatible upgrade:</p>
-<ol>
-<li>Block client writes and let existing workflows finish.</li>
-<li>Stop old workers and recovery before applying database changes. On an older chart, explicitly pause KEDA and scale the deployments to zero.</li>
-<li>Apply the new chart with <code>sync.replicas: 0</code>. Wait for its database Jobs and validate preservation before resuming workers.</li>
-<li>Restore the intended positive replica value. Wait for the current-revision startup gates and serving rebuild before restoring traffic.</li>
-</ol>
-<p>A startup gate controls new workers only. It never stops workers from an older release. Keep deployment reconciliation from restarting old workers during maintenance.</p>
-<h3 id="project-bound-tokens"><a class="header" href="#project-bound-tokens">Project-bound tokens</a></h3>
-<p>Migration 36 requires one <code>project</code> string and a <code>schemas</code> array of short names on authenticated tokens. It does not rewrite grants or audit history. Update issuer mappers and refresh sessions during the same maintenance window. Administrators remain inside their token project. See <a href="#required-jwt-claims">Required JWT claims</a>.</p>
+<p>A startup gate controls new workers only. It never stops workers from an older release.</p>
 <h3 id="roll-back"><a class="header" href="#roll-back">Roll back</a></h3>
-<p>The migration Job runs Up parts only. Deploying an older chart does not reverse database migrations or restore the previous API contract.</p>
-<p>Before an upgrade, verify database backups and review compatibility between migrations, workers, the console, the proxy and external clients. See <a href="#backups">Backups</a>.</p>
-<p>Before a rollback, stop incompatible writers and select a version-specific recovery plan. Test the plan against a restored copy before changing the live database. Use Down migrations only when their data and compatibility requirements allow them.</p>
-<p>Migration 25 refuses a downgrade after grant changes. Migration 26 protects range grants and range audit history. Migration 28 refuses rollback when project audit rows exist. Do not delete grants or audit history to force it. Use a compatible release or a reviewed database restore that preserves the required history.</p>
+<p>The database Job applies only the forward step. Deploying an older chart does not reverse database changes or restore a previous API contract.</p>
+<p>Before a rollback, stop incompatible writers and test the plan against a restored copy of the database. Do not delete grants or audit history to force a downgrade. Use a compatible release or a reviewed database restore that preserves the required history. See <a href="#backups">Backups</a>.</p>
 <h2 id="run-a-job-on-demand"><a class="header" href="#run-a-job-on-demand">Run a Job on demand</a></h2>
 <p><code>configure-db</code> and <code>provision</code> each exist twice. One is a Job named by the release revision, which Helm runs on every install and upgrade. The other is a suspended CronJob, <code>&lt;release&gt;-configure-db</code> and <code>&lt;release&gt;-provision</code>.</p>
 <p>A suspended CronJob never runs on a clock. It contains the pod definition, and both objects get it from one helper, so they can’t differ. Something that needs the work creates a Job from the CronJob:</p>
@@ -3486,7 +3432,7 @@ flowchart TD
 <h2 id="openresty-proxy"><a class="header" href="#openresty-proxy">OpenResty proxy</a></h2>
 <p>The Helm chart sets these variables on the proxy Deployment. The Lua code reads them through <code>config.load</code> in <code>proxy/src/proxy/config.lua</code>. The proxy loads all settings once at start-up.</p>
 <p>It collects the text of the variables in one table. Then it converts and checks that table once with the <code>config</code> schema (<code>proxy/src/proxy/schemas/definitions/config.lua</code>). A variable that isn’t set uses the default of its setting.</p>
-<p>A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is <code>PROXY_</code> and the upper-case name of the setting. <code>helm/files/config/nginx.conf</code> lists every variable with an <code>env</code> directive, because nginx removes the other variables.</p>
+<p>A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is <code>PROXY_</code> and the upper-case name of the setting. <code>chart/files/config/nginx.conf</code> lists every variable with an <code>env</code> directive, because nginx removes the other variables.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -3619,7 +3565,7 @@ flowchart LR
 <p>DBOS deduplicates the scheduled workflow across orchestrator replicas. The sync Deployment never scales below <code>minReplicaCount</code>, so a new schedule always reaches a worker. The chart doesn’t set <code>idleReplicaCount</code>, because KEDA supports only <code>0</code> for it and any other value makes KEDA and the HPA fight.</p>
 <hr><div style="break-before: page; page-break-before: always;"></div>
 <h1 id="duckdb-memory-and-spill"><a class="header" href="#duckdb-memory-and-spill">DuckDB Memory and Spill</a></h1>
-<p>These values tune the memory and the spill of the sync workers. The defaults are in <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml"><code>helm/values.yaml</code></a>. <a href="#keda-scaling">KEDA Scaling</a> describes the scale of the workers.</p>
+<p>These values tune the memory and the spill of the sync workers. The defaults are in <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml"><code>chart/values.yaml</code></a>. <a href="#keda-scaling">KEDA Scaling</a> describes the scale of the workers.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -3997,7 +3943,7 @@ provider "data-proxy" {
   unit_id   = "42"
 }
 </code></pre>
-<p>The scope is <code>project</code>, <code>project.schema</code> or <code>project.schema.table</code>, inside the credential’s bound project. JWT credentials cannot manage the legacy global scope. A grant covers its scope and what’s below it. The unit <code>*</code> of type <code>*</code> stands for every row. Every attribute replaces the row.</p>
+<p>The scope is <code>project</code>, <code>project.schema</code> or <code>project.schema.table</code>, inside the credential’s bound project. JWT credentials cannot manage a global scope. A grant covers its scope and what’s below it. The unit <code>*</code> of type <code>*</code> stands for every row. Every attribute replaces the row.</p>
 <p>Manage static grants only, such as the grants of service accounts. An application that registers its own grants would delete rows that it didn’t write.</p>
 <p>Import with <code>scope/subject/unit_type/unit_id</code>: <code>terraform import data_proxy_grant.reader default.orders/reader@example.org/unit/42</code>.</p>
 <h2 id="data-sources"><a class="header" href="#data-sources">Data sources</a></h2>
@@ -4061,6 +4007,10 @@ go build ./...
 go vet ./...
 go test ./...
 </code></pre>
+<h3 id="automated-checks"><a class="header" href="#automated-checks">Automated checks</a></h3>
+<p>The workflow <code>provider.yaml</code> checks pull requests and pushes to <code>main</code> that change <code>provider/</code>, including changes that also affect other components. Its checks job runs <code>devenv --profile provider test</code>, which includes lint, unit tests and acceptance tests against local services.</p>
+<p>Provider-only changes do not start product CI or publish images. Check jobs use read-only repository permissions and no signing or registry credentials. Acceptance tests initialize fresh local databases with the current schema. They do not change deployed databases. Release preparation and publication do not start the test backend. Product CI never calls the provider workflow or chooses its version.</p>
+<p>After main-branch checks pass, the workflow automatically prepares and publishes provider releases without an approval gate. Cocogitto chooses versions from provider commits. Product CI never chooses a provider version. Provider versions and Helm chart versions have separate release cycles.</p>
 <h3 id="local-development"><a class="header" href="#local-development">Local development</a></h3>
 <p>Terraform downloads a provider from the registry. To test your local binary, add a <code>dev_overrides</code> block to the command-line configuration file <code>~/.terraformrc</code>. The block tells Terraform to load the provider from a folder on your machine.</p>
 <ol>
@@ -4101,24 +4051,26 @@ devenv --profile provider shell -- go -C provider test -count=1 -run TestAccPerm
 <p>The client <code>terraform</code> manages the default project. Tests that create their own project use <code>terraform_project</code>, bound to <code>tfaccproject</code>. The stack runs no sync worker, so a schema never gets provisioned. Set <code>timeouts { create = "0s" }</code> on a schema to skip the wait. The schema <code>test</code> is provisioned at start, so use it for an access policy.</p>
 <h2 id="releases"><a class="header" href="#releases">Releases</a></h2>
 <p>Cocogitto manages provider versions, changelogs and tags. GoReleaser packages, signs and publishes the provider from standard <code>vX.Y.Z</code> tags. Both tools come from nixpkgs in the provider profile. Chart releases retain independent <code>helm-vX.Y.Z</code> tags. Registry commands use host-provided <code>gh</code> and <code>gcloud</code>, outside the provider package set.</p>
-<h3 id="prepare-a-release"><a class="header" href="#prepare-a-release">Prepare a release</a></h3>
-<p>Use a clean release worktree and obtain approval before creating release commits or tags. Preview the provider version without changing the checkout:</p>
-<pre><code class="language-bash">devenv --profile provider shell -- cog bump --package v --auto --dry-run
-</code></pre>
-<p>After approval, use the same command without <code>--dry-run</code>. Cocogitto writes <code>provider/CHANGELOG.md</code>, creates the version commit and adds its local tag. Review the release changes through a pull request. Merge without rewriting the release commit, then push its tag only after the commit enters main history. A squash or rebase changes commit identity and invalidates the original tag for publication. Never move a published tag.</p>
-<p>The first new-format release needs an explicit version above all historical <code>terraform-v*</code> releases. The existing history reaches <code>terraform-v0.2.0</code>, so <code>0.3.0</code> illustrates a valid next version:</p>
-<pre><code class="language-bash">devenv --profile provider shell -- cog bump --package v --version 0.3.0 --dry-run
-</code></pre>
-<p>Select and approve the actual version before removing <code>--dry-run</code>. Preserve every historical tag and release. Once a reviewed <code>v*</code> baseline exists, native automatic bumps use that provider history. No automatic provider bump runs on main, and CI has no <code>provider_version</code> input.</p>
+<h3 id="automatic-releases"><a class="header" href="#automatic-releases">Automatic releases</a></h3>
+<p>Merge provider changes through a pull request. The workflow runs provider checks and then uses <code>cog bump --package v --auto</code> to select a release.</p>
+<ul>
+<li><code>feat</code> commits select a minor version.</li>
+<li><code>fix</code> commits select a patch version.</li>
+<li>Breaking changes follow Cocogitto’s native rules, including its pre-1.0 behavior.</li>
+<li>Non-breaking <code>refactor</code>, <code>docs</code>, <code>chore</code> and <code>test</code> commits do not trigger a release.</li>
+</ul>
+<p>Cocogitto considers provider history only. A product feature cannot trigger a provider release. The workflow finishes without publication when no provider commit requires a release.</p>
 <h3 id="how-publication-works"><a class="header" href="#how-publication-works">How publication works</a></h3>
 <ol>
-<li><code>provider.yaml</code> receives a <code>v*</code> tag push and verifies that its commit belongs to main history.</li>
-<li>Preflight rejects malformed tags, non-stable versions, reused versions and versions below a published release.</li>
-<li>The workflow runs the provider tests against the exact tagged commit.</li>
-<li>Cocogitto supplies the notes, and GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64.</li>
-<li>GoReleaser signs the checksums with the existing GPG secrets and publishes the GitHub Release.</li>
+<li><code>provider.yaml</code> runs checks for provider changes on <code>main</code>. Manual runs on <code>main</code> use the same checks and release procedure.</li>
+<li>Preparation rejects an advanced main branch, invalid versions and versions that do not exceed every published provider version.</li>
+<li>Cocogitto updates <code>provider/CHANGELOG.md</code> and creates the release commit and <code>vX.Y.Z</code> tag. Only the changelog can differ from the tested commit.</li>
+<li>Preparation pushes the commit and tag atomically. It never rebases onto untested changes or publishes historical tag aliases.</li>
+<li>Publication checks the exact tag, its main ancestry, the registry configuration and the version again.</li>
+<li>GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64. It signs the checksums and publishes the GitHub Release.</li>
 <li><code>publish-provider-registry.nu</code> generates static registry documents from actual published assets and uploads them to the bucket.</li>
 </ol>
+<p>Provider runs on <code>main</code> execute serially. Preparation and publication select the GitHub <code>release</code> environment to access deployment and signing credentials. Keep reviewer approval disabled on that environment to retain automatic publication. Provider publication never starts a product release.</p>
 <p>The GoReleaser project name is <code>data-proxy</code>. Binaries retain Terraform’s required <code>terraform-provider-data-proxy</code> prefix. ZIP and checksum names follow GoReleaser defaults. Historical releases retain their original names and URLs.</p>
 <h3 id="the-registry"><a class="header" href="#the-registry">The registry</a></h3>
 <p>The registry contains static JSON files, as the <a href="https://developer.hashicorp.com/terraform/internet-documentation/provider-registry-protocol">registry protocol</a> describes. The ingress sends <code>/.well-known/terraform.json</code> and <code>/v1/providers/</code> to its public bucket. Archives remain in GitHub Releases. The publisher reads all release pages and supports both tag formats. It advertises provider archives with signed checksums.</p>
@@ -4133,11 +4085,12 @@ devenv --profile provider shell -- go -C provider test -count=1 -run TestAccPerm
 <tr><td><code>TERRAFORM_REGISTRY_BUCKET</code></td><td>GitHub repository variable</td><td>The bucket that stores public registry documents.</td></tr>
 <tr><td><code>GCP_WORKLOAD_IDENTITY_PROVIDER</code>, <code>GCP_SERVICE_ACCOUNT</code></td><td>GitHub repository variables</td><td>The identity that writes the bucket.</td></tr>
 <tr><td><code>GPG_PRIVATE_KEY</code>, <code>GPG_PASSPHRASE</code></td><td>GitHub secrets</td><td>The existing checksum signing key and passphrase.</td></tr>
+<tr><td><code>RELEASE_DEPLOY_KEY</code></td><td>GitHub <code>release</code> environment secret</td><td>The SSH deploy key that can push release commits to <code>main</code> and create provider tags.</td></tr>
 <tr><td><code>ingress.registry.bucket</code></td><td>Chart value</td><td>The bucket behind the registry routes. An empty value adds no route.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Terraform and OpenTofu require signed checksums for registry providers. The workflow exports the public key from the isolated signing keyring. GoReleaser receives the passphrase through standard input. Cleanup removes the temporary keyring even after failure.</p>
+<p>Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint. The registry publisher exports that public key. GoReleaser receives the passphrase through standard input. The action removes the imported key and stops the agent after the job.</p>
 <h3 id="configure-the-registry"><a class="header" href="#configure-the-registry">Configure the registry</a></h3>
 <ol>
 <li>Create a GPG signing key and store its private key and passphrase in the two GitHub secrets.</li>
@@ -4147,10 +4100,12 @@ devenv --profile provider shell -- go -C provider test -count=1 -run TestAccPerm
 </ol>
 <p>The route needs a chart version with <code>ingress.registry</code>. Staging receives the chart first, and production requires approval.</p>
 <h3 id="recover-publication"><a class="header" href="#recover-publication">Recover publication</a></h3>
-<p>A bad release needs a new version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install <code>gh</code> and <code>gcloud</code> on the recovery host. Provide Google Cloud credentials, <code>GITHUB_REPOSITORY</code>, <code>GITHUB_SERVER_URL</code>, the registry variables, <code>GNUPGHOME</code> and <code>GPG_FINGERPRINT</code>. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.</p>
+<p>If main advances during preparation, select <strong>Run workflow</strong> for <strong>Provider</strong> on <code>main</code>. The new run checks the current commit before release preparation.</p>
+<p>If preparation succeeds but GitHub publication fails before it creates a release, rerun only the failed jobs. Publication uses the exact tag from preparation.</p>
+<p>A bad release needs a new version. Merge a provider fix and let the workflow select that version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install <code>gh</code> and <code>gcloud</code> on the recovery host. Provide Google Cloud credentials, <code>GITHUB_REPOSITORY</code>, <code>GITHUB_SERVER_URL</code>, the registry variables, <code>GNUPGHOME</code> and <code>GPG_FINGERPRINT</code>. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.</p>
 <pre><code class="language-bash">devenv --profile ci shell -- .github/workflows/scripts/publish-provider-registry.nu
 </code></pre>
-<p>Keep the existing signing key while historical versions depend on it. Key rotation needs a separate migration for those signatures.</p>
+<p>Keep the existing signing key while historical versions depend on it. Key rotation needs a separate plan for those signatures.</p>
 <h2 id="range-grants-1"><a class="header" href="#range-grants-1">Range grants</a></h2>
 <p>Use <code>range</code> instead of <code>unit_id</code> for a numeric or temporal interval. Endpoints are strings, so Terraform does not round precise values.</p>
 <pre><code class="language-hcl">resource "data_proxy_grant" "accounts" {

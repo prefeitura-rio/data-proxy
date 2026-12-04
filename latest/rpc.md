@@ -75,12 +75,6 @@ Use native PostgREST result filters, ordering, selection and pagination on these
 
 Existing `/runs` and `/schedules` views remain read-only. Their internal row shapes, browser routes and DBOS workflow names do not change.
 
-## Migration
-
-The migration chain removes the command RPC names `start_sync`, `cancel_run`, `resume_run`, `retry_run`, `pause_schedule`, `resume_schedule` and `set_schedule`. It also removes `import_preview`, `replace_rls` and `table_files`. Their old HTTP paths return 404.
-
-Update configuration preview callers to POST `/rpc/config` with `preview: true`. Applied imports now return JSON with status 200, rather than an empty 204. Rule-list rows use `table` instead of `table_name`. The file-list arguments are `schema` and `table`. The change-feed arguments are `start` and `end`.
-
-Deploy the migration and updated callers together during a maintenance window. After the migration commits, run `SELECT data_proxy.reload_postgrest();` with the database owner. This waits for standby replay and refreshes the schema cache, even when the served schema names do not change. The migration updates existing generated change-feed wrappers. Later sync runs generate the same signatures.
+## Internal helpers
 
 Implementation helpers live in the unserved `data_proxy` schema. This includes access-scope checks, import helpers and workflow guards. Generated `/<project>/<schema>/rpc/<table>_fn` backing functions remain unchanged. They support table views and are not the stable client interface. The data-schema `files` helper remains unavailable to normal request roles. Use the checked console files endpoint instead.

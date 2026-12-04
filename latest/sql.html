@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-489f8eed.js";
+            window.path_to_searchindex_js = "searchindex-25cd42b2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a0a06f92.js"></script>
@@ -181,7 +181,7 @@
                 <div id="mdbook-content" class="content">
                     <main>
                         <h1 id="sql-templates"><a class="header" href="#sql-templates">SQL Templates</a></h1>
-<p>Sync templates live under <code>sync/src/sync/templates/&lt;target&gt;/</code>. Deployment templates live under <code>helm/files/templates/postgres/</code>. This page describes their rendering and input contracts.</p>
+<p>Sync templates live under <code>sync/src/sync/templates/&lt;target&gt;/</code>. Deployment templates live under <code>chart/files/templates/postgres/</code>. This page describes their rendering and input contracts.</p>
 <h2 id="how-a-request-becomes-sql"><a class="header" href="#how-a-request-becomes-sql">How a request becomes SQL</a></h2>
 <div class="table-wrapper">
 <table>
@@ -218,7 +218,7 @@
 <p>Use dedicated quoting for identifiers and bound parameters for data values. Dynamic PL/pgSQL uses <code>%I</code> for identifiers, <code>%L</code> for SQL literals and <code>USING</code> for bound values. Avoid assembling quoting rules through string replacement.</p>
 <p>Python prepares sync context mappings. Deployment scripts render a template with one context record and execute it through <code>execute-sql</code> in the deployment library. That boundary preserves SQL error handling and the template context.</p>
 <h2 id="macros-and-helpers"><a class="header" href="#macros-and-helpers">Macros and helpers</a></h2>
-<p>Reusable Jinja and minijinja macros live in <code>macros.*</code> files. Helm helpers live in <code>helm/templates/_*.tpl</code>. Keep their inputs and result semantics understandable to callers.</p>
+<p>Reusable Jinja and minijinja macros live in <code>macros.*</code> files. Helm helpers live in <code>chart/templates/_*.tpl</code>. Keep their inputs and result semantics understandable to callers.</p>
 <p>The existing <code>sql_array</code> helper renders SQL literal lists, and <code>name_array</code> renders plain names. Use the representation that the receiving SQL operation expects.</p>
 <p>SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The configured checks and <a href="dev/index.html#run-the-checks">development commands</a> define current verification.</p>
 

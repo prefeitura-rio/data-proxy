@@ -27,15 +27,15 @@ The table view gives each column the type that a native PostgreSQL table gives i
 | DuckDB type                                         | PostgreSQL type    | What a client reads                                       |
 | --------------------------------------------------- | ------------------ | --------------------------------------------------------- |
 | `INTEGER`, `BIGINT`                                 | `bigint`           | A number.                                                 |
-| `DECIMAL(p,s)`                                      | `numeric`          | A number, as in `9999000.00`. It was a quoted text before. |
-| `FLOAT`, `DOUBLE`                                   | `double precision` | A number. It was a quoted text before.                    |
+| `DECIMAL(p,s)`                                      | `numeric`          | A number, as in `9999000.00`. |
+| `FLOAT`, `DOUBLE`                                   | `double precision` | A number.                    |
 | `DATE`, `BOOLEAN`                                   | `date`, `boolean`  | The same value.                                           |
-| `JSON`, `STRUCT`, `MAP`, `UNION`, list and array    | `jsonb`            | An object or an array. A JSON column is not a quoted text. |
+| `JSON`, `STRUCT`, `MAP`, `UNION`, list and array    | `jsonb`            | An object or an array.  |
 | `TIMESTAMP`, `TIMESTAMP_MS`, `TIMESTAMP_S` | `timestamp` | A timestamp without a time zone, at microsecond precision or coarser. |
 | `TIMESTAMPTZ`, `TIMESTAMP WITH TIME ZONE` | `timestamptz` | A timestamp with a time zone. |
 | `TIMESTAMP_NS` and every other type | `text` | Text, preserving nanoseconds where present. |
 
-A client that read a decimal or a double as a quoted text now reads a number. A client that parsed a JSON column from a string now reads the object, and it can use a JSON path in the query, such as `select=payload->>k` or `select=n:payload->n::int.sum()`.
+A client reads a decimal or a double as a number and a JSON column as an object. It can use a JSON path in the query, such as `select=payload->>k` or `select=n:payload->n::int.sum()`.
 
 The table function returns a nested column as JSON text, and the table view converts it to `jsonb`. `pg_duckdb` pushes a cast to `jsonb` into DuckDB, which has no such type, so the cast can't sit in the function. DuckDB prints a struct as `{'a': 1}` and a list as `[t1, x]`, which PostgreSQL does not accept as JSON, so the function asks DuckDB for `to_json(column)`.
 

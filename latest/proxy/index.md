@@ -24,7 +24,7 @@ An empty DuckLake result never triggers fallback. With `fallback: true`, the pla
 
 The Helm Deployment sets the proxy settings as `PROXY_*` environment variables. See [Environment Variables](../operations/proxy.md#openresty-proxy) for each variable, its default and its meaning.
 
-`helm/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
+`chart/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
 
 Lua code reads settings only through the table that `config.load` returns:
 

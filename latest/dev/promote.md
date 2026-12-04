@@ -18,7 +18,7 @@ The workflow `promote.yaml` runs after each CI run on `main`. It compares the ne
 3. Approve. The job moves the tag `prod` and writes `prod: 2.11.0 to 2.13.0` in its summary.
 4. Flux deploys the chart to production within five minutes.
 
-Each Promote run cancels every other Promote run that waits for review. At most one run waits, and it's the newest. An approval of an old run does nothing when a newer chart exists.
+Each new Promote run cancels the previous run, including a run that waits for review. Only the newest run remains active. The promotion command refuses an automatic promotion when a newer chart exists.
 
 ## Roll back or choose a version
 
@@ -28,10 +28,10 @@ Start `promote.yaml` by hand with the input `version`, such as `2.11.0`. The job
 
 | Command | Work |
 | --- | --- |
-| `plan-promotion.nu` | Writes the version to promote, the version of production and whether they differ. |
-| `promote-chart.nu` | Moves the tag `prod` to a released version. `VERSION` selects the chart. `LATEST_ONLY=true` skips an old version. |
+| `promote.nu next` | Writes the version to promote, the version of production and whether they differ. |
+| `promote.nu promote` | Moves the tag `prod` to a released version. `VERSION` selects the chart. `LATEST_ONLY=true` skips an old version. |
 
-Run these scripts from `.github/workflows/scripts/` through `devenv --profile ci shell -- <script>`.
+Run these subcommands through `devenv --profile ci shell -- nu --no-config-file .github/workflows/scripts/promote.nu <subcommand>`.
 
 ## Settings
 

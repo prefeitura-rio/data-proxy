@@ -73,7 +73,7 @@ curl \
   --data-urlencode "select=change_type,cpf:data->>cpf"
 ```
 
-A client reads a column with a JSON path, for example `data->>cpf`, and filters with `data->>cpf=eq.1`. The function replaces `<table>_dl_chg`, which gave one typed column for each column. A client of that function reads `data->>column` now.
+A client reads a column with a JSON path, for example `data->>cpf`, and filters with `data->>cpf=eq.1`.
 
 Use the schema RPC `snapshot` to get the current cursor before or after reading a range:
 
@@ -86,47 +86,20 @@ curl \
 
 Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with `snapshot`.
 
-## Renamed functions
-
-A release renamed three functions of each data schema and one function of the `rbac` schema. The old names no longer exist, and a request to an old name answers 404. Use the new names.
-
-| Old name | New name |
-| --- | --- |
-| `/rpc/dl_latest_snapshot` | `/rpc/snapshot` |
-| `/rpc/dl_table_files` | `/rpc/files` |
-| `/rpc/dl_chg` | `/rpc/changes` |
-| `rbac.all_rows(schema)` | `rbac.whole(schema)` |
-
-The internal table `data_proxy.table_meta` is now `data_proxy.meta`, and its column `dl_view` is now `view`. Only the sync and the generic functions read it.
-
-Deploy the migration and the sync first, and the proxy after. Until the sync runs, `changes` and `files` refuse every table.
-
 ## The configuration schema
 
-The configuration moved from the schema `console` to the schema `config`. The console and the Terraform provider use the same endpoints now. The schema `console` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
+The configuration lives in the schema `config`. The console and the Terraform provider use the same endpoints. The schema `console` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
 
-| Object | Old place | New place |
-| --- | --- | --- |
-| tables `projects`, `schemas`, `tables`, `rls` | `console` | `config` |
-| view `catalog` | `console` | `config` |
-| table `config_history` | `console` | `config.audit` |
-| configuration RPC | `console` | `GET /rpc/config` and `POST /rpc/config` |
-| row-rule RPC | `console` | GET and POST `/rpc/rules` |
-| data source `data_proxy_config_history` of the Terraform provider | none | `data_proxy_audit` |
+| Object | Place |
+| --- | --- |
+| tables `projects`, `schemas`, `tables`, `rls` | `config` |
+| view `catalog` | `config` |
+| audit table | `config.audit` |
+| configuration RPC | `GET /rpc/config` and `POST /rpc/config` |
+| row-rule RPC | GET and POST `/rpc/rules` |
+| data source of the Terraform provider | `data_proxy_audit` |
 
-The audit also records the projects now, with an empty schema name. Update the console and the Terraform provider together, because an old client sends the profile `console` and gets 404 for these objects. The project name `config` is reserved.
-
-Deploy the database migrations before the new clients. Coordinate the proxy, sync, console and Terraform provider updates during a maintenance window. Old clients cannot use the moved endpoints.
-
-Before upgrading, check for a project named `config`:
-
-```sql
-SELECT name FROM config.projects WHERE name = 'config';
-```
-
-Before migration 20, query `console.projects` instead.
-
-Migration 23 stops with an error if that project exists, even when it has no schemas. It never renames or deletes project data. Stop the deployment and create backups of the configuration and data. Resolve the conflict through a reviewed migration before retrying. Schema names, claims and storage paths depend on project names, so do not rename a project through an isolated SQL update.
+The audit records the projects too, with an empty schema name. The project name `config` is reserved.
 
 ### One configuration resource
 
@@ -149,13 +122,11 @@ curl --get "${POSTGREST_URL}/rpc/config" \
 
 Queries accept only `view`, `project` and `schema`, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token's scope.
 
-Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Existing project-grouped and legacy `schemas` import documents remain supported. Imports never delete omitted schemas or tables.
+Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level `schemas` form. Imports never delete omitted schemas or tables.
 
 `/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/config` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
 
-The migration chain removes the old `/rpc/sync_config`, `/rpc/export_config` and `/rpc/import_config` endpoints. Those paths return 404. Update all callers during the coordinated deployment.
-
-See the [RPC reference](rpc.md) for resource names, commands, arguments and the migration from the old endpoints.
+See the [RPC reference](rpc.md) for resource names, commands and arguments.
 
 ## Response source and cache
 

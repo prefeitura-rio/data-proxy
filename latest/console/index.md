@@ -9,7 +9,7 @@ The console is the admin web app of Data Proxy. People use it to watch sync runs
 | Access | Read and change the access policy, and read its access log. |
 | Query | Query the synced data in a notebook in the browser. |
 
-The application code is in `console/`: `ui/` is the SvelteKit app and `notebooks/` builds the notebook site of the Query tab. Repository-root `migrations/console/` contains application database migrations, including the `config`, `console` and `access` schemas.
+The application code is in `console/`: `ui/` is the SvelteKit app and `notebooks/` builds the notebook site of the Query tab.
 
 ## Pages
 

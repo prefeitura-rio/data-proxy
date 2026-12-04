@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-489f8eed.js";
+            window.path_to_searchindex_js = "searchindex-25cd42b2.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a0a06f92.js"></script>
@@ -234,7 +234,7 @@
   --data-urlencode "end=15" \
   --data-urlencode "select=change_type,cpf:data-&gt;&gt;cpf"
 </code></pre>
-<p>A client reads a column with a JSON path, for example <code>data-&gt;&gt;cpf</code>, and filters with <code>data-&gt;&gt;cpf=eq.1</code>. The function replaces <code>&lt;table&gt;_dl_chg</code>, which gave one typed column for each column. A client of that function reads <code>data-&gt;&gt;column</code> now.</p>
+<p>A client reads a column with a JSON path, for example <code>data-&gt;&gt;cpf</code>, and filters with <code>data-&gt;&gt;cpf=eq.1</code>.</p>
 <p>Use the schema RPC <code>snapshot</code> to get the current cursor before or after reading a range:</p>
 <pre><code class="language-bash">curl \
   --header "Authorization: Bearer ${TOKEN}" \
@@ -242,47 +242,24 @@
   "${BASE_URL}/myproject/my_schema/rpc/snapshot"
 </code></pre>
 <p>Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with <code>snapshot</code>.</p>
-<h2 id="renamed-functions"><a class="header" href="#renamed-functions">Renamed functions</a></h2>
-<p>A release renamed three functions of each data schema and one function of the <code>rbac</code> schema. The old names no longer exist, and a request to an old name answers 404. Use the new names.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Old name</th><th>New name</th></tr>
-</thead>
-<tbody>
-<tr><td><code>/rpc/dl_latest_snapshot</code></td><td><code>/rpc/snapshot</code></td></tr>
-<tr><td><code>/rpc/dl_table_files</code></td><td><code>/rpc/files</code></td></tr>
-<tr><td><code>/rpc/dl_chg</code></td><td><code>/rpc/changes</code></td></tr>
-<tr><td><code>rbac.all_rows(schema)</code></td><td><code>rbac.whole(schema)</code></td></tr>
-</tbody>
-</table>
-</div>
-<p>The internal table <code>data_proxy.table_meta</code> is now <code>data_proxy.meta</code>, and its column <code>dl_view</code> is now <code>view</code>. Only the sync and the generic functions read it.</p>
-<p>Deploy the migration and the sync first, and the proxy after. Until the sync runs, <code>changes</code> and <code>files</code> refuse every table.</p>
 <h2 id="the-configuration-schema"><a class="header" href="#the-configuration-schema">The configuration schema</a></h2>
-<p>The configuration moved from the schema <code>console</code> to the schema <code>config</code>. The console and the Terraform provider use the same endpoints now. The schema <code>console</code> keeps the run views, the schedules and their controls. Send <code>Accept-Profile: config</code> and <code>Content-Profile: config</code> for these objects:</p>
+<p>The configuration lives in the schema <code>config</code>. The console and the Terraform provider use the same endpoints. The schema <code>console</code> keeps the run views, the schedules and their controls. Send <code>Accept-Profile: config</code> and <code>Content-Profile: config</code> for these objects:</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Object</th><th>Old place</th><th>New place</th></tr>
+<tr><th>Object</th><th>Place</th></tr>
 </thead>
 <tbody>
-<tr><td>tables <code>projects</code>, <code>schemas</code>, <code>tables</code>, <code>rls</code></td><td><code>console</code></td><td><code>config</code></td></tr>
-<tr><td>view <code>catalog</code></td><td><code>console</code></td><td><code>config</code></td></tr>
-<tr><td>table <code>config_history</code></td><td><code>console</code></td><td><code>config.audit</code></td></tr>
-<tr><td>configuration RPC</td><td><code>console</code></td><td><code>GET /rpc/config</code> and <code>POST /rpc/config</code></td></tr>
-<tr><td>row-rule RPC</td><td><code>console</code></td><td>GET and POST <code>/rpc/rules</code></td></tr>
-<tr><td>data source <code>data_proxy_config_history</code> of the Terraform provider</td><td>none</td><td><code>data_proxy_audit</code></td></tr>
+<tr><td>tables <code>projects</code>, <code>schemas</code>, <code>tables</code>, <code>rls</code></td><td><code>config</code></td></tr>
+<tr><td>view <code>catalog</code></td><td><code>config</code></td></tr>
+<tr><td>audit table</td><td><code>config.audit</code></td></tr>
+<tr><td>configuration RPC</td><td><code>GET /rpc/config</code> and <code>POST /rpc/config</code></td></tr>
+<tr><td>row-rule RPC</td><td>GET and POST <code>/rpc/rules</code></td></tr>
+<tr><td>data source of the Terraform provider</td><td><code>data_proxy_audit</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>The audit also records the projects now, with an empty schema name. Update the console and the Terraform provider together, because an old client sends the profile <code>console</code> and gets 404 for these objects. The project name <code>config</code> is reserved.</p>
-<p>Deploy the database migrations before the new clients. Coordinate the proxy, sync, console and Terraform provider updates during a maintenance window. Old clients cannot use the moved endpoints.</p>
-<p>Before upgrading, check for a project named <code>config</code>:</p>
-<pre><code class="language-sql">SELECT name FROM config.projects WHERE name = 'config';
-</code></pre>
-<p>Before migration 20, query <code>console.projects</code> instead.</p>
-<p>Migration 23 stops with an error if that project exists, even when it has no schemas. It never renames or deletes project data. Stop the deployment and create backups of the configuration and data. Resolve the conflict through a reviewed migration before retrying. Schema names, claims and storage paths depend on project names, so do not rename a project through an isolated SQL update.</p>
+<p>The audit records the projects too, with an empty schema name. The project name <code>config</code> is reserved.</p>
 <h3 id="one-configuration-resource"><a class="header" href="#one-configuration-resource">One configuration resource</a></h3>
 <p>Internal PostgREST serves <code>GET /rpc/config</code> and <code>POST /rpc/config</code> with the <code>config</code> profile. The public data proxy refuses this profile.</p>
 <div class="table-wrapper">
@@ -304,10 +281,9 @@
   --data-urlencode 'query={"view":"proxy"}'
 </code></pre>
 <p>Queries accept only <code>view</code>, <code>project</code> and <code>schema</code>, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token’s scope.</p>
-<p>Full reads require <code>read_config</code>. Anonymous requests must explicitly select the restricted proxy view. Imports require <code>import_config</code> and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Existing project-grouped and legacy <code>schemas</code> import documents remain supported. Imports never delete omitted schemas or tables.</p>
+<p>Full reads require <code>read_config</code>. Anonymous requests must explicitly select the restricted proxy view. Imports require <code>import_config</code> and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level <code>schemas</code> form. Imports never delete omitted schemas or tables.</p>
 <p><code>/console/config/export</code> calls this GET endpoint with the user’s token and downloads its response as <code>sync.json</code>. Set <code>preview: true</code> on POST <code>/rpc/config</code> to preview the import. Both modes return <code>{preview, changes}</code>. Preview leaves configuration, audit rows and queued workflows unchanged.</p>
-<p>The migration chain removes the old <code>/rpc/sync_config</code>, <code>/rpc/export_config</code> and <code>/rpc/import_config</code> endpoints. Those paths return 404. Update all callers during the coordinated deployment.</p>
-<p>See the <a href="rpc.html">RPC reference</a> for resource names, commands, arguments and the migration from the old endpoints.</p>
+<p>See the <a href="rpc.html">RPC reference</a> for resource names, commands and arguments.</p>
 <h2 id="response-source-and-cache"><a class="header" href="#response-source-and-cache">Response source and cache</a></h2>
 <p>Read responses include:</p>
 <div class="table-wrapper">
