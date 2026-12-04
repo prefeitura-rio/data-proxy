@@ -1,0 +1,44 @@
+application:
+  dsn: ${TBLS_APP_DSN}
+  er:
+    format: mermaid
+    hideDef: true
+  exclude:
+    - public.*
+    - duckdb.*
+  viewpoints:
+    - name: application
+      desc: Application database tables
+      tables:
+        - config.projects
+        - config.schemas
+        - config.tables
+        - config.rls
+        - config.audit
+        - data_proxy.*
+        - rbac.*
+        - access.*
+  relations:
+    - table: data_proxy.scope
+      columns:
+        - schema_name
+      parentTable: config.schemas
+      parentColumns:
+        - name
+      def: same name
+    - table: config.audit
+      columns:
+        - schema_name
+      parentTable: config.schemas
+      parentColumns:
+        - name
+      def: same name
+catalog:
+  dsn: ${TBLS_CATALOG_DSN}
+  er:
+    format: mermaid
+  viewpoints:
+    - name: catalog
+      desc: Catalog database application tables
+      tables:
+        - signer.keys
