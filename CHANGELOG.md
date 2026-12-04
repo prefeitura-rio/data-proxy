@@ -2,6 +2,16 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v3.0.2 - 2026-12-04
+
+### Fixes
+
+- **deps**: update minor and patch updates (#59) (26211b1)
+- **ci**: use release environment credentials for publication (9afd85a)
+
+
+- - -
+
 ## helm-v3.0.1 - 2026-12-04
 
 ### Fixes
