@@ -1,9 +1,10 @@
 name: Cache the package downloads
-description: Keep the uv cache and the pnpm store between runs, keyed by the lock files, so the installs of the console and the notebooks download nothing that did not change.
+description: Cache uv downloads and the pnpm store using the project lock files.
 runs:
   using: composite
   steps:
-    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+    - name: Cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
           ~/.cache/uv

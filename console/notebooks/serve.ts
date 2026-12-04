@@ -43,10 +43,9 @@ type Span = { start: number; end: number };
 const RANGE = /^(?:(\d+)-(\d*)|-(\d+))$/;
 
 /**
- * Read the bytes that a Range header asks for in a file of `size` bytes. The result is undefined when the server ignores
- * the header: no header, another unit or several valid ranges. It's null when the header is malformed, such as
- * `bytes=-1-10`, or when the file can't satisfy the range, such as a start after the end or past the file. `bytes=-N`
- * asks for the last N bytes.
+ * Read the byte positions that a Range header requests from a file of `size` bytes.
+ * Return undefined for an absent header, another unit or several valid ranges.
+ * Return null for malformed or unsatisfiable ranges. `bytes=-N` requests the last N bytes.
  */
 function spanOf(header: string | undefined, size: number): Span | null | undefined {
 	if (!header?.startsWith('bytes=')) {
@@ -82,8 +81,8 @@ function spanOf(header: string | undefined, size: number): Span | null | undefin
 }
 
 /**
- * Serve one file of a folder, with Range requests, because DuckDB-WASM reads Parquet files by range. A range that the
- * file can't satisfy gets 416, and an address that doesn't parse or decode gets 400, because a throw stops the server.
+ * Serve a file with byte ranges for DuckDB-WASM. Return 416 for unsatisfiable ranges and 400 for invalid URLs.
+ * Handle invalid input without exceptions that stop the server.
  */
 export function serveFile(
 	root: string,

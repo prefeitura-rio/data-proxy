@@ -5,19 +5,18 @@ BEGIN
     SELECT tablename
     FROM pg_tables
     WHERE schemaname = '{{ schema }}'
-      AND tablename NOT IN ('access_policy', 'access_log')
   LOOP
     EXECUTE format('DROP TABLE IF EXISTS %I.%I CASCADE', '{{ schema }}', relation.tablename);
   END LOOP;
-  EXECUTE format('DELETE FROM %I.access_policy', '{{ schema }}');
+  DELETE FROM access.policy;
 END;
 $$;
 
 DO $$
 BEGIN
-  IF to_regclass('console.schemas') IS NOT NULL THEN
-    DELETE FROM console.tables WHERE schema = '{{ new_schema }}';
-    DELETE FROM console.schemas WHERE name = '{{ new_schema }}';
+  IF to_regclass('config.schemas') IS NOT NULL THEN
+    DELETE FROM config.tables WHERE schema = '{{ new_schema }}';
+    DELETE FROM config.schemas WHERE name = '{{ new_schema }}';
   END IF;
 END;
 $$;

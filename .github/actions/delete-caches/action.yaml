@@ -11,9 +11,20 @@ runs:
   using: composite
   steps:
     - name: Delete the caches
-      shell: bash
+      shell: devenv --profile ci shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
       env:
         GH_TOKEN: ${{ inputs.token }}
         GH_REPO: ${{ github.repository }}
         CACHE_REF: ${{ inputs.ref }}
-      run: gh cache list --ref "$CACHE_REF" --limit 500 --json id --jq '.[].id' | xargs --no-run-if-empty --max-args 1 gh cache delete
+      run: |
+        use lib.nu [checked fail]
+
+        try {
+            let ids = (
+                checked 'List ref caches' gh cache list --ref $env.CACHE_REF --limit 500 --json id --jq '.[].id'
+            ) | lines
+
+            for id in $ids {
+                checked 'Delete ref cache' gh cache delete $id | ignore
+            }
+        } catch {|err| fail $'Delete caches associated with a branch or pull request: ($err.msg)' }

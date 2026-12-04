@@ -1,20 +1,12 @@
+%% Application database tables
 erDiagram
 
-"console.schemas" }o--|| "console.projects" : ""
-"console.tables" }o--|| "console.schemas" : ""
-"console.rls" }o--|| "console.tables" : ""
-"data_proxy.scope" }o--|| "console.schemas" : ""
-"console.config_history" }o--|| "console.schemas" : ""
+"config.schemas" }o--|| "config.projects" : ""
+"config.tables" }o--|| "config.schemas" : ""
+"config.rls" }o--|| "config.tables" : ""
+"data_proxy.scope" }o--|| "config.schemas" : ""
+"config.audit" }o--|| "config.schemas" : ""
 
-"rbac.revision" {
-  boolean singleton
-  bigint value
-}
-"rbac.roles" {
-  text name
-  text__ permissions
-  text wrapped
-}
 "data_proxy.state" {
   text table_name
   jsonb state
@@ -31,7 +23,16 @@ erDiagram
   text schema_name
   text table_name
 }
-"console.schemas" {
+"rbac.revision" {
+  boolean singleton
+  bigint value
+}
+"rbac.roles" {
+  text name
+  text__ permissions
+  text wrapped
+}
+"config.schemas" {
   text name
   text source
   jsonb settings
@@ -42,7 +43,7 @@ erDiagram
   text project
   text short_name
 }
-"console.tables" {
+"config.tables" {
   text name
   text schema
   text strategy
@@ -54,15 +55,17 @@ erDiagram
   timestamp_with_time_zone updated_at
   text updated_by
 }
-"console.rls" {
+"config.rls" {
   bigint id
   text table_name
   text column_name
   text unit_type
   timestamp_with_time_zone updated_at
   text updated_by
+  integer rule_group
+  integer sort_order
 }
-"console.config_history" {
+"config.audit" {
   bigint id
   timestamp_with_time_zone changed_at
   text changed_by
@@ -73,20 +76,37 @@ erDiagram
   jsonb old_row
   jsonb new_row
 }
-"console.projects" {
+"config.projects" {
   text name
   timestamp_with_time_zone updated_at
   text updated_by
 }
-"test.access_policy" {
+"access.policy" {
   text subject
+  ltree scope
   text unit_type
   text unit_id
+  jsonb range
 }
-"test.access_log" {
+"access.log" {
   text subject
+  ltree scope
   text unit_type
   text unit_id
   text action
   timestamp_with_time_zone changed_at
+  jsonb range
+}
+"data_proxy.meta" {
+  text schema_name
+  text table_name
+  text source_table
+  text scope_path
+  text claim_setting
+  text data_path
+  text view
+  bigint max_rows
+  jsonb columns
+  jsonb rls_mappings
+  jsonb fallbacks
 }

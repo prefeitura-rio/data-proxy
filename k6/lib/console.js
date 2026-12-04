@@ -1,7 +1,7 @@
 /** @import { Response as K6Response } from 'k6/http' */
 import http from "k6/http";
-import { POSTGREST_URL } from "./env.js";
-import { isRecord, memberOf, rowsOf, safeJson } from "./http.js";
+import { CONFIG_OBJECTS, POSTGREST_URL } from "./env.js";
+import { isRecord, readRecord, readRows, safeJson } from "./http.js";
 import { clientToken } from "./auth.js";
 import { rememberRequest } from "./log.js";
 import { waitUntil } from "./wait.js";
@@ -53,11 +53,22 @@ export function postgrestCall(profile, method, path, clientId, body) {
 export function postgrestRows(profile, path, clientId) {
     const response = postgrestCall(profile, "GET", path, clientId);
 
-    return response.status === 200 ? rowsOf(response).length : -1;
+    return response.status === 200 ? readRows(response).length : -1;
 }
 
 /**
- * Sends one request to the console schema of PostgREST.
+ * Tells which schema of PostgREST holds the object of a path: the configuration in `config`, the runs and their controls in `console`.
+ * @param {string} path
+ * @returns {string}
+ */
+export function consoleProfile(path) {
+    const name = path.split("?")[0].replace(/^\/(rpc\/)?/, "");
+
+    return CONFIG_OBJECTS.includes(name) ? "config" : "console";
+}
+
+/**
+ * Sends one request to the console or the config schema of PostgREST, by the object that the path names.
  * @param {Method} method
  * @param {string} path
  * @param {string} clientId
@@ -65,7 +76,7 @@ export function postgrestRows(profile, path, clientId) {
  * @returns {K6Response}
  */
 export function consoleCall(method, path, clientId, body) {
-    return postgrestCall("console", method, path, clientId, body);
+    return postgrestCall(consoleProfile(path), method, path, clientId, body);
 }
 
 /**
@@ -75,7 +86,7 @@ export function consoleCall(method, path, clientId, body) {
  * @returns {number}
  */
 export function consoleRows(path, clientId) {
-    return postgrestRows("console", path, clientId);
+    return postgrestRows(consoleProfile(path), path, clientId);
 }
 
 /**
@@ -106,8 +117,10 @@ function canonical(value) {
  * @param {string} name
  * @returns {unknown}
  */
-export function documentOf(name) {
-    return memberOf(safeJson(consoleCall("GET", "/rpc/sync_config", "admin")), "schemas")[name];
+export function readSchemaConfig(name) {
+    const [project, schema] = name.split("__");
+    const projects = readRecord(safeJson(consoleCall("GET", "/rpc/config", "admin")), "projects");
+    return readRecord(projects[project], "schemas")[schema];
 }
 
 /**
@@ -118,6 +131,6 @@ export function documentOf(name) {
  */
 export function documentBecomes(name, expected) {
     return waitUntil(10, () =>
-        expected === undefined ? documentOf(name) === undefined : canonical(documentOf(name)) === canonical(expected),
+        expected === undefined ? readSchemaConfig(name) === undefined : canonical(readSchemaConfig(name)) === canonical(expected),
     );
 }

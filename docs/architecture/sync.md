@@ -2,6 +2,10 @@
 
 The sync layer copies the tables of the source into DuckLake. It also keeps the PostgreSQL views, the cache and the proxy settings in step with the data. The layer is a set of DBOS workflows. [Sync](../sync.md) describes its configuration.
 
+DBOS and PostgreSQL own workflow progress and orchestration state. Redis remains a cache. Workflow decisions stay deterministic during replay, and DBOS steps contain external I/O. Recovery uses DBOS checkpoints rather than a parallel progress tracker.
+
+The source adapter owns access to its backend. Shared workflow code coordinates adapter contracts instead of issuing backend-specific queries. Each concurrent DuckDB task owns its connection and resource limits. See [DuckDB memory and spill](../operations/duckdb.md) for the connection and row-group budgets.
+
 ## Workflows
 
 Each row of the table names one workflow or step, its work and its result.
@@ -9,18 +13,24 @@ Each row of the table names one workflow or step, its work and its result.
 | Component | Work | Result |
 | --- | --- | --- |
 | `run_sync` | Plans changed tables and partitions. | Enqueues dump and publish workflows. |
-| `dump_task` | Extracts source data. | Writes independent scratch Parquet files. A failure records `extraction_failed` and ends the task in `ERROR`, and the run publishes the other tables. |
+| `dump_task` | Extracts source data. | Writes independent scratch Parquet files. |
 | `seed_schemas` | Reconciles the PostgreSQL functions and views of every table in a planned schema, and rebuilds the tables whose stored signature changed. | Returns whether the view set changed. |
 | `reconcile_idle_schemas` | Reconciles the PostgreSQL functions and views of the scope when the plan has no change. | Returns whether the view set changed. |
 | `publish_schema` | Inserts scratch Parquet into the schema catalog. | The commit creates a snapshot that every instance sees after replication. |
-| `apply_ducklake_maintenance` | Runs inside `publish_schema` after each commit, also one that publishes nothing or fails. | Expires old snapshots, removes old and orphaned Parquet files, and merges files. |
+| `apply_ducklake_maintenance` | Runs after publication and through scheduled maintenance. | Merges and rewrites files, expires snapshots, then removes eligible old and orphaned files. |
+| `run_maintenance` | Runs every 30 minutes through the internal `ducklake-maintenance` schedule. | Queues maintenance for each configured schema, including idle catalogs. |
+| `maintain_schema` | Shares the schema partition of the publish queue. | Checks current configuration and catalog existence before maintenance. |
 | `finalize_run` | Clears the scratch objects and the cache. | Keeps the DuckLake data prefix intact. |
 
 A run without a data change still reconciles the views of its scope. Each view stores the signature of its generated definition, so the step rebuilds only a table whose definition changed. This is how a new release reaches a table that didn't change. A run that dumps some tables does the same for every table of its planned schemas, so one run applies a release. The step reads the column types of each table from the source, so each run costs one lookup for each table of the schema. It doesn't dump, publish or clear the cache.
 
-Seed and publish run concurrently. When a view is added or removed, the workflow tells PostgREST to reload its schema after every publisher finishes. The database first waits until every standby replayed the change. A new snapshot alone reloads nothing.
+The workflow records scope before waiting for dump results. It then seeds views and functions before it enqueues publishers. Publishers run in parallel across schemas.
+
+When a view is added or removed, the workflow tells PostgREST to reload its schema after every publisher finishes. The database first waits until every standby replayed the change. A new snapshot alone reloads nothing.
 
 ## Run log
+
+The shared `sync.log` module configures worker logging and preserves workflow, schema and table context. The `LOG_LEVEL` setting controls severity.
 
 Each workflow writes its log lines to a DBOS stream, and the console shows the lines of every workflow of a run in one list. A line carries the schema and the table of its workflow, so the console filters by table.
 
@@ -50,51 +60,22 @@ The release raises `DBOS_APPLICATION_VERSION` (`sync.dbos.applicationVersion`) w
 The diagram shows one sync run, from the start to the cleanup. It covers provisioning, planning, the dump tasks, the views, publication and the reload of PostgREST.
 
 ```mermaid
-%% Sync run sequence
-sequenceDiagram
-  participant t as Trigger
-  participant run as run_sync
-  participant prov as Provision Job
-  participant pg as PostgreSQL
-  participant wk as Workers
-  participant src as Source
-  participant s3 as SeaweedFS
-  participant api as PostgREST
-  participant r as Redis
-  t->>run: start a run
-  run->>prov: run Job, wait
-  run->>pg: read configuration
-  run->>src: plan changed tables
-  run->>wk: enqueue dump tasks
-  par dump tasks
-    wk->>src: extract rows
-  and
-    wk->>s3: write scratch Parquet
-  end
-  wk-->>run: results
-  run->>pg: record scope
-  run->>pg: seed views, functions
-  run->>wk: enqueue publish tasks
-  rect rgba(128, 128, 128, 0.15)
-    Note over t,r: For each schema (in parallel)
-    wk->>s3: read scratch, write data
-    wk->>pg: commit snapshot
-    wk->>pg: commit table state
-    wk->>pg: maintenance
-    pg->>pg: replicate to standbys
-  end
-  opt views changed
-    run->>pg: wait for standbys
-    pg-->>api: NOTIFY: reload
-  end
-  run->>s3: remove scratch objects
-  run->>r: count up the cache generation of each schema
+{{#include ../diagrams/sync-run-sequence.mmd}}
 ```
 
-[DuckLake write path](./publish.md) shows how a publish worker commits a schema, and how it maintains the catalog.
+## DuckLake write path
 
-<!-- nav:start -->
----
+Each publish task commits one schema. The queue serializes tasks within a schema, but one worker can execute tasks for several schemas concurrently. It uses DuckDB with the DuckLake extension.
 
-[Previous: Serving layer](./serving.md) | [Next: DuckLake write path](./publish.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->
+```mermaid
+{{#include ../diagrams/ducklake-publication-sequence.mmd}}
+```
+
+- **One writer for each schema:** publishing is parallel across schemas and sequential within each schema. One `publish` queue serves all schemas, and the schema name is its partition key. A new schema needs no new queue.
+- **Files first:** the writer writes the Parquet files before it commits the snapshot.
+- **State after each table:** the writer saves the signature of a table right after the commit of that table. A failed publish keeps the tables that committed, and the next run skips them.
+- **Retry:** a commit retries while the catalog is locked. `DUCKLAKE_COMMIT_MAX_ATTEMPTS` and `DUCKLAKE_COMMIT_RETRY_SECONDS` set the limit.
+- **Maintenance:** it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema's writer partition. Duplicate pending maintenance does not accumulate. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.
+- **Retention:** `DUCKLAKE_MAX_SNAPSHOTS` defaults to five snapshots per schema catalog. `DUCKLAKE_SNAPSHOT_EXPIRATION` also expires snapshots older than seven days. The current snapshot remains. The CNPG backups cover the catalogs.
+
+See [DuckLake read path](serving.md#ducklake-read-path) for how a catalog reaches the readers.

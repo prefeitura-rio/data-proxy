@@ -3,8 +3,6 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from croniter import croniter
-
 from .constants import LEGACY_SCHEDULE, SCHEDULE_PREFIX
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -43,8 +41,3 @@ def plan_schedules(schemas: Collection[str], existing: Collection[str]) -> Sched
             or (name.startswith(SCHEDULE_PREFIX) and name not in wanted)
         ),
     )
-
-
-def is_cron(text: str) -> bool:
-    """Tell if DBOS reads the text as a cron expression: 5 fields, or 6 with the seconds first."""
-    return croniter.is_valid(text, second_at_beginning=True)

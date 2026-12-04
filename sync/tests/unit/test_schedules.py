@@ -2,7 +2,6 @@ import pytest
 
 from sync.schedules import (
     SchedulePlan,
-    is_cron,
     plan_schedules,
     schedule_name,
 )
@@ -89,23 +88,3 @@ class TestPlanSchedules:
     ) -> None:
         """Return the schemas to create and the schedules to delete."""
         assert plan_schedules(schemas, existing) == expected
-
-
-class TestIsCron:
-    """The check reads a cron expression as DBOS does: 5 fields, or 6 with the seconds first."""
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            pytest.param("0 2 * * *", True, id="five-fields"),
-            pytest.param("*/30 0 2 * * *", True, id="six-fields-with-seconds"),
-            pytest.param("0 2 * * mon", True, id="a-day-name"),
-            pytest.param("0 2 * *", False, id="four-fields"),
-            pytest.param("61 2 * * *", False, id="a-minute-out-of-range"),
-            pytest.param("0 2 * * ;", False, id="a-bad-character"),
-            pytest.param("", False, id="empty"),
-        ],
-    )
-    def test_accepts_only_what_dbos_accepts(self, text: str, expected: bool) -> None:
-        """Say if the text is a cron expression."""
-        assert is_cron(text) is expected

@@ -13,14 +13,14 @@
 
 	const save = new Submission({
 		inline: true,
-		onsuccess: () => {
+		onupdated: () => {
 			editing = null;
 		}
 	});
 
 	const byTable = $derived(
 		tables.map((table) => {
-			const own = rules.find((rule) => rule.table_name === table.name)?.groups ?? [];
+			const own = rules.find((rule) => rule.table === table.name)?.groups ?? [];
 
 			return { name: table.name, own, sentence: describe(toEditor(own)) };
 		})
@@ -57,7 +57,7 @@
 <RuleEditor
 	table={editing}
 	schema={tables.find((table) => table.name === editing)?.schema ?? ''}
-	stored={rules.find((rule) => rule.table_name === editing)?.groups ?? []}
+	stored={rules.find((rule) => rule.table === editing)?.groups ?? []}
 	submission={save}
 	onclose={() => (editing = null)}
 />

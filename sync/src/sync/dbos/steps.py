@@ -44,7 +44,7 @@ from sync.state import (
     read_sync_config,
     write_scope,
 )
-from sync.utils import sha256_hex
+from sync.utils import destination_name, sha256_hex
 from sync.views.reconcile import reconcile_views
 
 from . import logs
@@ -336,6 +336,19 @@ async def commit_ducklake_snapshot(
     return result
 
 
+@transient_step
+async def catalog_exists(schema: str) -> bool:
+    """Check for initialized catalog metadata without creating a catalog."""
+    async with Postgres.connect(
+        settings.DUCKLAKE_CATALOG_URL.get_secret_value()
+    ) as pg_conn:
+        rows = await pg_conn.query(
+            "SELECT to_regclass(quote_ident(%s) || '.ducklake_snapshot') IS NOT NULL",
+            params=(schema,),
+        )
+    return bool(rows[0][0])
+
+
 @catalog_step
 async def apply_ducklake_maintenance(schema_name: str, document: str) -> int:
     """Apply DuckLake maintenance to one schema and return its snapshot."""
@@ -379,7 +392,7 @@ async def remove_dropped_tables(document: str) -> list[str]:
 
         for table in dropped:
             await clear_s3_prefix(table_prefix(schema_name, table))
-            removed.append(f"{schema_name}.{table}")
+            removed.append(destination_name(schema_name, table))
 
     async with Postgres.connect(
         settings.DBOS_SYSTEM_DATABASE_URL.get_secret_value()

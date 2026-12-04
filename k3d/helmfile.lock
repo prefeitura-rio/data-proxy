@@ -21,5 +21,5 @@ dependencies:
   - name: keycloak
     repository: https://cloudpirates-io.github.io/helm-charts/
     version: 0.21.41
-digest: sha256:6f51caa585bcb70279cb7cfdf7e2cc3ca4d8d26c7012dc2a3988b245fe874d12
-generated: "2026-11-16T20:04:55.460127148-03:00"
+digest: sha256:e9e4d8f61bd9f0b435b54164bc34327744e6a6f44b210c9b242b36c79e6ae339
+generated: "2026-11-30T21:35:27.717341757-03:00"

@@ -2,10 +2,10 @@
 
 local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
-local http = require("resty.http")
+local http = require("resty.http") --[[@as HttpModule]]
 local log = require("proxy.log")
 local stringx = require("pl.stringx") --[[@as pl.stringx]]
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 local utils = require("proxy.utils")
 
 --- Functions that send requests to PostgREST.
@@ -45,10 +45,12 @@ local function send(context, target)
 
 	if not http_response then return nil, request_error end
 
+	local headers = postgrest.forwarded_headers(http_response.headers)
+	if not headers then return nil, "PostgREST returned repeated singleton headers" end
 	return {
 		status = http_response.status,
 		body = http_response.body or "",
-		headers = postgrest.forwarded_headers(http_response.headers),
+		headers = headers,
 	}
 end
 
@@ -59,9 +61,28 @@ end
 --- postgrest.forwarded_headers({ ["X-Source"] = "ducklake", ["Set-Cookie"] = "a=1" })
 --- --> { ["X-Source"] = "ducklake" }
 --- ```
----@param headers HeaderMap Headers of the PostgREST response.
----@return HeaderMap headers
-function postgrest.forwarded_headers(headers) return utils.pick(headers, constants.headers.response) end
+---@param headers RawHeaderMap Headers of the PostgREST response.
+---@return HeaderMap|nil headers nil if a singleton header is ambiguous.
+function postgrest.forwarded_headers(headers)
+	---@type HeaderMap
+	local forwarded = {}
+	for _, name in ipairs(constants.headers.response) do
+		local value = headers[name]
+
+		if type(value) == "string" then
+			forwarded[name] = value
+		elseif value then
+			if #value == 1 then
+				forwarded[name] = value[1]
+			elseif name == "WWW-Authenticate" and #value > 1 then
+				forwarded[name] = table.concat(value, ", ")
+			else
+				return nil
+			end
+		end
+	end
+	return forwarded
+end
 
 --- Decide if the last attempt must be tried again.
 --- The answer is yes only for a read that failed, or that returned a status in constants.http.retry_statuses
@@ -72,8 +93,8 @@ function postgrest.forwarded_headers(headers) return utils.pick(headers, constan
 --- postgrest.should_retry({ method = "GET" }, { status = 200 })   --> false
 --- postgrest.should_retry({ method = "POST" }, { status = 503 })  --> false
 --- ```
----@param context RequestContext
----@param response Response|nil The result of the last attempt. nil if the attempt failed.
+---@param context {method: string}
+---@param response {status: integer}|nil The result of the last attempt. nil if the attempt failed.
 ---@return boolean retry
 function postgrest.should_retry(context, response)
 	if not constants.http.read_methods[context.method] then return false end
@@ -91,11 +112,13 @@ local function ask_aggregate(context, sender)
 	if context.aggregate_path == nil then return nil end
 
 	local aggregate = tablex.copy(context)
-	aggregate.uri, aggregate.args = context.aggregate_path, ""
+	aggregate.uri, aggregate.args = context.aggregate_path, context.aggregate_args
 
 	local response = sender(aggregate, context.postgrest)
+
 	if response and constants.http.answer_statuses[response.status] then
 		if stringx.strip(response.body) ~= constants.aggregate.empty_body then return response end
+		log.write(ngx.INFO, "aggregate-declined", context)
 		return nil
 	end
 
@@ -133,7 +156,7 @@ local function ask_count(context, sender)
 	if context.count == nil then return nil end
 
 	local count = tablex.copy(context)
-	count.uri, count.args, count.headers = context.count.path, "", context.count.count_headers
+	count.uri, count.args, count.headers = context.count.path, context.count.args, context.count.count_headers
 
 	local response = sender(count, context.postgrest)
 	local total, snapshot = read_total(response)
@@ -147,8 +170,9 @@ end
 --- preference that the proxy applied. The status is 206 unless the page holds every row, as PostgREST does.
 ---@param page Response The answer of PostgREST to the page.
 ---@param total integer The number of rows in DuckDB.
+---@param applied string The count mode that the client asked for.
 ---@return Response|nil answer nil if the page is empty or does not match the total.
-local function add_total(page, total)
+local function add_total(page, total, applied)
 	local range = page.headers["Content-Range"] or ""
 	local first, last = range:match("^(%d+)%-(%d+)/%*$")
 	first, last = tonumber(first), tonumber(last)
@@ -156,7 +180,7 @@ local function add_total(page, total)
 
 	local headers = tablex.copy(page.headers)
 	headers["Content-Range"] = ("%d-%d/%d"):format(first, last, total)
-	headers["Preference-Applied"] = constants.count.prefer
+	headers["Preference-Applied"] = applied
 	local complete = first == 0 and last == total - 1
 	return {
 		status = complete and constants.http.ok_status or constants.http.partial_status,
@@ -200,7 +224,7 @@ local function answer_count(context, sender, sleeper)
 
 	local response, response_error = send_with_retries(page, sender, sleeper)
 	if response == nil or response.status ~= constants.http.ok_status then return response, response_error end
-	return add_total(response, total)
+	return add_total(response, total, context.count.applied)
 end
 
 --- Send the request to PostgREST, and send a read again while the answer is retryable.

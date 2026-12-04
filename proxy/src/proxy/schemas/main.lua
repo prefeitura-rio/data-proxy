@@ -4,7 +4,6 @@ local Schema = require("proxy.schemas.schema")
 local dir = require("pl.dir") --[[@as pl.dir]]
 local path = require("pl.path") --[[@as pl.path]]
 local regex = require("proxy.regex")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
 
 --- The registry of the schemas. A schema is a field of the registry, by name: schemas.cached_entry.
 ---@class SchemasModule
@@ -27,11 +26,11 @@ local function load_definitions()
 	local files = dir.getfiles(folder, "*.lua")
 	if #files == 0 then error("No schema definitions in " .. folder) end
 
-	tablex.foreach(files, function(file)
+	for _, file in ipairs(files) do
 		local name = path.basename(file):match(regex.module_file)
 
 		if name then rawset(schemas, name, Schema(name, require("proxy.schemas.definitions." .. name))) end
-	end)
+	end
 end
 
 load_definitions()

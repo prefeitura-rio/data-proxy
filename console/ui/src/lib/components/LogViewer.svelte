@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { ArrowDownToLine, Copy, Download } from '@lucide/svelte';
-	import { atBottom, filterLogs, levelsOf, levelTone, lineParts, logText, tablesOf } from '#lib/logs.js';
+	import { atBottom, filterLogs, listLogLevels, levelTone, lineParts, logText, listLogTables } from '#lib/logs.js';
 	import { success } from '#lib/toast.svelte.js';
 	import type { LogLine } from '#lib/types.js';
 
@@ -14,10 +14,8 @@
 	let pinned = $state(true);
 
 	const shown = $derived(filterLogs(lines, { level, table, text }));
-	const levels = $derived(levelsOf(lines));
-	const tables = $derived(tablesOf(lines));
-
-	/** A log that still grows keeps its end in view, until the reader scrolls up. */
+	const levels = $derived(listLogLevels(lines));
+	const tables = $derived(listLogTables(lines));
 	$effect(() => {
 		if (following && pinned && box && shown.length > 0) {
 			box.scrollTop = box.scrollHeight;
@@ -78,7 +76,6 @@
 </div>
 
 <div class="relative">
-	<!-- A box that scrolls needs the keyboard focus, so a reader without a mouse can scroll it. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<pre
 		bind:this={box}

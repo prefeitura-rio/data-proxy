@@ -2,6 +2,24 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v3.0.0 - 2026-12-04
+
+### Breaking changes
+
+- add projects and modernize development tooling (#58) (48ef041)
+
+
+- - -
+
+## helm-v2.20.6 - 2026-12-02
+
+### Fixes
+
+- **sync**: quote the claim and the unit type of the generated functions [DEV-933] (#69) (a9551c8)
+
+
+- - -
+
 ## helm-v2.20.5 - 2026-12-02
 
 ### Fixes

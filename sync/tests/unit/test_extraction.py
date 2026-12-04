@@ -1,11 +1,8 @@
 import asyncio
-from pathlib import Path
 from typing import Final
 from unittest.mock import AsyncMock
 
-import duckdb
 import pytest
-from psycopg.sql import SQL, Composable
 
 from sync.duckdb import DuckDB
 from sync.extraction import build_extraction_query, run_extraction
@@ -16,7 +13,6 @@ from sync.sources.partitions import (
     TaskSelection,
     TimeRangeSelection,
 )
-from sync.sources.registry import sources
 from sync.templates import to_sql
 from tests.helpers.core import exactly
 from tests.helpers.dbos import silent
@@ -30,7 +26,6 @@ BASE_MAPPING: Final[dict[str, str | list[str]]] = {
 
 
 COPY_ROW: Final = ("s3://b/t", 10, 2048, 100, None, None)
-"""What DuckDB returns for a COPY with RETURN_STATS."""
 
 
 class TestExtractionStatements:
@@ -119,51 +114,3 @@ class TestExtractionStatements:
         )
 
         assert most == 1
-
-
-class TestExtractionReports:
-    """What an extraction tells about its work."""
-
-    @pytest.mark.asyncio
-    async def test_reports_the_rows_and_the_size_of_each_partition(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Each partition gets a line with its rows and the size of its file, in the order of the selections."""
-
-        class Twenty:
-            def scan(self, table: str) -> Composable:
-                return SQL("(SELECT i AS cpf FROM range(20) AS t(i))")
-
-        def configure(name: str, settings: object) -> Twenty:
-            return Twenty()
-
-        monkeypatch.setattr(sources, "configure", configure)
-        reports: list[tuple[str, dict[str, str | int | float | bool]]] = []
-
-        async def report(message: str, /, **fields: str | float | bool) -> None:
-            reports.append((message, fields))
-
-        task = dump_task(
-            bucket_path=str(tmp_path / "t.parquet"),
-            selections=[
-                RangeSelection(partition_id="0", column="cpf", lower=0, upper=5),
-                RangeSelection(partition_id="1", column="cpf", lower=5, upper=20),
-            ],
-        )
-        connection = duckdb.connect()
-
-        await run_extraction(DuckDB(connection=connection), task, report)
-
-        connection.close()
-        assert [(message, fields.get("rows")) for message, fields in reports] == [
-            ("Source described", None),
-            ("Partition written", 5),
-            ("Partition written", 15),
-        ]
-        assert reports[0][1] == {"columns": 1}
-        assert [fields["partition_number"] for _, fields in reports[1:]] == [1, 2]
-        assert all(fields["partition_count"] == 2 for _, fields in reports[1:])
-        for _, fields in reports[1:]:
-            written = await asyncio.to_thread(Path(str(fields["path"])).stat)
-
-            assert fields["bytes"] == written.st_size

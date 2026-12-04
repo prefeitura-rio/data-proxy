@@ -1,24 +1,62 @@
-name: Restore the task state
-description: Restore the state of the devenv tasks, which tells devenv what changed since the last green run on main.
+name: Restore compatible task state
+description: Restore a compatible devenv task database without caching generated-file manifests.
 inputs:
-  group:
-    description: The name of the jobs that share this state.
-    required: true
   profile:
-    description: The devenv profile that runs the tasks.
-    default: repo
+    description: The profile that runs the checks.
+    required: true
   force:
-    description: Skip the restore, so every task runs.
+    description: Discard saved task state and run every check.
     default: "false"
+outputs:
+  key:
+    description: The cache key for this commit and task environment.
+    value: ${{ steps.metadata.outputs.key }}
+  state-dir:
+    description: The actual state directory of the checks.
+    value: ${{ steps.metadata.outputs.state-dir }}
 runs:
   using: composite
   steps:
-    - if: ${{ inputs.force != 'true' }}
+    - name: Calculate task-cache compatibility key
+      id: metadata
+      shell: devenv --profile ${{ inputs.profile }} shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
+      env:
+        CACHE_PROFILE: ${{ inputs.profile }}
+        TASK_CONFIG_HASH: ${{ hashFiles('devenv.lock', 'devenv.yaml', 'devenv.nix', '*/devenv.nix', 'nix/**/*.nix', '.github/actions/task-state-restore/action.yaml', '.github/actions/task-state-save/action.yaml', '.github/actions/setup-devenv/action.yaml', '.github/workflows/scripts/lib.nu', '.github/workflows/scripts/restore-task-state.nu', '.github/workflows/scripts/save-task-state.nu') }}
+      run: |
+        use lib.nu fail
+
+        try {
+            let compatibility = [
+                $env.CACHE_PROFILE
+                $env.RUNNER_OS
+                $env.RUNNER_ARCH
+                (do --capture-errors { devenv --version } | str trim)
+                $env.TASK_CONFIG_HASH
+            ] | to json --raw | hash sha256
+
+            let prefix = $'task-state-v2-($env.CACHE_PROFILE)-($compatibility)-'
+            [
+                $'key=($prefix)($env.GITHUB_SHA)'
+                $'prefix=($prefix)'
+                $'state-dir=($env.DEVENV_STATE)'
+            ] | append "" | str join (char nl) | save --append $env.GITHUB_OUTPUT
+        } catch {|err|
+            fail $'Calculate the compatibility boundary for task snapshots: ($err.msg)'
+        }
+    - name: Restore Cache
+      id: cache
+      if: ${{ inputs.force != 'true' }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
-        path: |
-          .devenv/profiles/${{ inputs.profile }}/state/tasks.db*
-          .devenv/profiles/${{ inputs.profile }}/state/files.json
-        key: task-state-${{ inputs.group }}-${{ runner.os }}-${{ github.sha }}
-        restore-keys: |
-          task-state-${{ inputs.group }}-${{ runner.os }}-
+        path: .devenv/task-cache/${{ inputs.profile }}
+        key: ${{ steps.metadata.outputs.key }}
+        restore-keys: ${{ steps.metadata.outputs.prefix }}
+    - name: Restore a valid database or use cold state
+      id: snapshot
+      shell: devenv --profile base shell -- nu --no-config-file {0}
+      env:
+        STATE_DIR: ${{ steps.metadata.outputs.state-dir }}
+        SNAPSHOT_DIR: .devenv/task-cache/${{ inputs.profile }}
+        FORCE_CHECKS: ${{ inputs.force }}
+      run: .github/workflows/scripts/restore-task-state.nu

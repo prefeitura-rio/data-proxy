@@ -1,29 +1,24 @@
 #!/usr/bin/env nu
 
-# Build the notebook site into one folder: `nu console/notebooks/build.nu notebooks/query.py dist`. The script installs the
-# locked dependencies, exports the notebook with `marimo export html-wasm --offline`, bundles the two TypeScript scripts
-# with DuckDB-WASM (bundle.ts, esbuild), downloads the Parquet extension for the pinned DuckDB version, and adds the
-# scripts and the stylesheet that hides the SQL cell button to index.html. The pins are marimo and Playwright in pyproject.toml, and DuckDB-WASM in package.json. The export
-# needs a Chromium, so Containerfile.console builds the site in a first stage that has one. A notebook fails to run when
-# two cells define the same name, so give each variable a name that no other cell uses.
+# Build the offline notebook site.
 
 # The version of the Parquet extension that matches DuckDB-WASM 1.29.0
 const EXTENSION_VERSION = 'v1.1.1'
 
-# Log an error and stop the script with the same message. The label points at the message in the caller.
+# Report an error with caller context.
 def fail [message: string]: nothing -> error {
     error make {
         msg: $message
         labels: [
-            {text: 'raised here', span: (metadata $message).span}
+            {
+                text: 'raised here'
+                span: (metadata $message).span
+            }
         ]
     }
 }
 
-# Build the notebook site: export a marimo notebook that runs offline, bundle the page script and the worker script
-# with DuckDB-WASM, and add the files that DuckDB-WASM needs. The devenv shell points uv at the environment of sync/,
-# so the script sets the environment of this project. marimo asks on a terminal whether to run in a sandbox, so the
-# export passes --no-sandbox and uses the environment that uv sync made.
+# Export the notebook and bundle the site.
 def main [
     notebook: path = notebooks/query.py # The marimo notebook to export
     output: path = dist # The folder for the site

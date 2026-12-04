@@ -42,6 +42,7 @@
 			<span>Object</span>
 			<select class="select select-sm" name="history_object" value={paging.params.get('history_object') ?? ''}>
 				<option value="">Any</option>
+				<option value="projects">projects</option>
 				<option value="schemas">schemas</option>
 				<option value="tables">tables</option>
 				<option value="rls">rls</option>

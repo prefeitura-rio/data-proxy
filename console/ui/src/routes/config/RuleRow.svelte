@@ -10,7 +10,6 @@
 	}: {
 		entry: Item;
 		onremove: () => void;
-		/** The buttons that move the condition, before the delete button. */
 		actions: Snippet;
 	} = $props();
 </script>

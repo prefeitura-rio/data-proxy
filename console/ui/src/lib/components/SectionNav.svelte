@@ -2,8 +2,6 @@
 	let { sections }: { sections: { id: string; label: string }[] } = $props();
 
 	let active = $state('');
-
-	/** The section that crosses the upper part of the window is the current one. */
 	function watch() {
 		const observer = new IntersectionObserver(
 			(entries) => {

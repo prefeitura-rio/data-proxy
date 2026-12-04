@@ -1,77 +1,67 @@
 # Backups
 
-A sync rebuilds application tables from the source. It doesn't rebuild access grants. The chart backs up each `<schema>.access_policy` table and, when configured, its `<schema>.access_log` audit trail.
+A sync rebuilds application tables from the source. It doesn't rebuild access grants. The chart backs up the table `access.policy` and the audit trail `access.log`.
 
 ## Operation
 
 ```mermaid
-%% Backup flow
-flowchart LR
-  schemas[("console.schemas<br/>the list of schemas")]
-  subgraph job["Backup CronJob backup.schedule"]
-    each["For each schema"] --> export["Export access_policy<br/>and access_log"] --> prune["Delete access_log rows<br/>older than retentionDays"]
-  end
-  bucket[("Backup bucket<br/>prefix/schema/date/")]
-  fail["One schema fails:<br/>the job goes on, then fails<br/>and names the schema"]
-  schemas -->|"read at each run"| each
-  export -->|"upload two dumps"| bucket
-  each -.->|"on a failure"| fail
+{{#include ../diagrams/backup-flow.mmd}}
 ```
 
-Set `backup.enabled` to create the backup CronJob. It reads the schemas from the `console.schemas` table, so it backs up a schema that an editor adds in the console from its first night.
+Set `jobs.backup.enabled` to create the backup CronJob. The two tables store the grants of every project, so one run backs up all of them.
 
-For each schema it exports `<schema>.access_policy` and `<schema>.access_log`, uploads both dumps to the separate backup S3/GCS-compatible service, then prunes `access_log` rows older than `backup.accessLog.retentionDays`. A failure in one schema doesn't stop the others. The job fails at the end and names the schemas that failed. The objects are:
+The Job exports `access.policy` and `access.log` and uploads both dumps to the separate backup service. It then calls `access.prune_log` to prune rows older than `jobs.backup.accessLog.retentionDays`. The objects are:
 
 ```text
-<backup.prefix>/<schema>/<date>/access_policy.dump
-<backup.prefix>/<schema>/<date>/access_log.dump
+<jobs.backup.prefix>/<date>/policy.dump
+<jobs.backup.prefix>/<date>/log.dump
 ```
 
 The chart default prefix is:
 
 ```text
-backups/access_policy
+backups
 ```
 
-Backups contain only access-policy and audit-log data. They don't contain PostgreSQL tables, Parquet files or the full database.
+These dumps contain only `access.policy` and `access.log`. They omit configuration, catalog metadata, workflow state and Parquet files. Enable the separate database backup to protect PostgreSQL state.
 
 ## Configuration
 
 ```yaml
 jobs:
-  existingSecret: data-proxy-jobs
-backup:
-  enabled: true
-  schedule: "0 3 * * *"
-  prefix: backups/access_policy
-  accessLog:
-    retentionDays: 90
-  s3:
-    endpointURL: https://storage.googleapis.com
-    bucket: access-policy-backups
+  backup:
+    enabled: true
+    schedule: "0 3 * * *"
+    prefix: backups
+    accessLog:
+      retentionDays: 90
+    s3:
+      endpointURL: https://storage.googleapis.com
+      bucket: access-policy-backups
+      existingSecret: data-proxy-backups
 ```
 
-The database Secret supplies the password of the `ops` role. The backup CronJob and the cleanup CronJob both connect as that role, like every other internal workload.
+`jobs.backup.s3.existingSecret` must name a Secret with `S3_ACCESS_KEY` and `S3_SECRET_KEY` for the separate backup service. The database Secret supplies the password of the `ops` role. The backup CronJob and the cleanup CronJob both connect as that role, like every other internal workload.
 
 The default schedule is daily at 03:00 UTC. Configure bucket lifecycle rules for retention. The chart doesn't delete backup objects.
 
 ## Verify a backup
 
-Download the dump and inspect it before restoring:
+Configure rclone with credentials for the separate backup service. Download the dump to a file and inspect it before restoring:
 
 ```bash
-rclone copy \
-  ":s3:<bucket>/backups/access_policy/<schema>/<date>/access_policy.dump" \
-  access_policy.dump
+rclone copyto \
+  ":s3:<bucket>/backups/<date>/policy.dump" \
+  policy.dump
 
-pg_restore --list access_policy.dump
+pg_restore --list policy.dump
 ```
 
 ## Restore
 
 1. Download the reviewed dump from the separate backup service.
 2. Restore it into a temporary database or table.
-3. Compare it with `<schema>.access_policy`.
+3. Compare it with `access.policy`.
 4. Apply reviewed rows only.
 
 Don't load an unreviewed backup into a live access policy table.
@@ -96,11 +86,11 @@ The chart tells the AWS client to add checksums only when the storage requires t
 
 ## Turn the backup on in a running cluster
 
-The plugin adds a sidecar to each instance pod, and CNPG restarts the primary in place, because a primary without the sidecar can't switch over. With two instances, the standby can't become ready while the primary is down. The cluster then stays in the phase `Primary instance is being restarted without a switchover`.
+Enabling the plugin changes instance pods and can restart database processes. Take a verified backup and plan a maintenance window before changing a running cluster.
 
-To end the wait, set `status.targetPrimary` of the Cluster to the standby, with the phase `Switchover in progress`. CNPG then starts the pods again. Recreate each instance pod once afterward, so that it reads a change in `instanceSidecarConfiguration`.
+Check the upgrade and switchover procedures for your installed CNPG and Barman Cloud plugin versions. Use the matching version of the [CNPG documentation](https://cloudnative-pg.io/documentation/) rather than a generic controller-status patch.
 
-CNPG also refuses to change the image and a PostgreSQL parameter in one release when `primaryUpdateMethod` is `switchover`. Roll out a new parameter first with the image that runs now, and then roll out the new image.
+Do not edit Cluster status to force recovery without a version-specific recovery procedure. Review image and PostgreSQL parameter changes separately before applying them together.
 
 ## Restore the database
 
@@ -111,9 +101,3 @@ Restore the database with the recovery of the whole cluster. Create a new cluste
 Don't change `cnpg.image` to a new major version in place. The image of `pg_duckdb` links `libduckdb.so` by an absolute path, so the CloudNativePG upgrade job can't start the old server. The job fails in seconds, and Helm rolls the release back.
 
 Create a new cluster that imports the old one instead, with `bootstrap.initdb.import` of the type `monolith`. See the [CloudNativePG import guide](https://cloudnative-pg.io/documentation/current/database_import/). Stop the writers first, because the import copies one snapshot. Run a base backup before you start, and check the row counts of both clusters before you delete the old one.
-
-<!-- nav:start -->
----
-
-[Previous: Metrics](./metrics.md) | [Next: Terraform provider](../terraform.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

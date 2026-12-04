@@ -1,10 +1,11 @@
 ## DBOS sync service: runs the scheduled sync workflow, BigQuery extraction,
 ## and DuckLake publication. Scaled by KEDA on the DBOS workflow queue.
 sync:
-  ## Number of sync worker replicas before KEDA scaling. KEDA manages this after startup.
+  ## Initial worker replicas. Zero stops workers and recovery and pauses KEDA for maintenance.
+  ## A positive value restores normal autoscaling.
   replicas: 1
   ## Container image for the DBOS sync workers.
-  image: ghcr.io/prefeitura-rio/data-proxy-sync:b162407
+  image: ghcr.io/prefeitura-rio/data-proxy-sync:59f5e4f
   imagePullPolicy: IfNotPresent
   ## Mount the local manifests sync-trigger ConfigMap in sync workers.
   trigger:
@@ -97,7 +98,7 @@ sync:
   ## DBOS application and system database configuration.
   dbos:
     applicationName: data-proxy-sync
-    applicationVersion: 6.0.0
+    applicationVersion: 4.0.0
     systemSchema: dbos
     appSchema: data_proxy
   ## The first sync configuration. The provision job imports it once, when the configuration
@@ -221,6 +222,8 @@ ducklake:
   targetFileSize: 512MB
   ## Expire snapshots older than this duration after each publication.
   snapshotExpiration: 7d
+  ## Maximum snapshots per schema catalog after maintenance, in addition to the age limit.
+  maxSnapshots: 5
   ## Maximum compacted files produced by one maintenance call per table.
   maxCompactedFiles: 10
   ## Rewrite files when this fraction of rows is deleted.
@@ -302,13 +305,13 @@ redis:
 ## Maintenance jobs: backup and maintenance.
 jobs:
   ## Shared image for maintenance jobs.
-  image: ghcr.io/prefeitura-rio/data-proxy-jobs:d22a22f
+  image: ghcr.io/prefeitura-rio/data-proxy-jobs:59f5e4f
   ## Provision template: a suspended CronJob that never runs on a clock. A Job is made from it when an
   ## editor adds or removes a schema, and at the start of every sync run. It creates each schema and its
   ## access policy, serves the list, and removes what the console dropped.
   provision:
     activeDeadlineSeconds: 300
-  ## Backup CronJob: exports access_policy, access_log, and restored catalogs.
+  ## Backup CronJob: exports access.policy, access.log, and restored catalogs.
   backup:
     enabled: false
     schedule: 0 3 * * *
@@ -352,7 +355,7 @@ cnpg:
     parameters: {}
     ## Optional CNPG synchronous replication, for example {method: any, number: 1, dataDurability: preferred}.
     ## CNPG rejects it while the cluster has one instance, so set it after the cluster has scaled up.
-    ## With it, access_policy writes wait for a standby to apply them and other commits do not wait.
+    ## With it, access.policy writes wait for a standby to apply them and other commits do not wait.
     synchronous: {}
   db:
     name: data-proxy
@@ -379,7 +382,7 @@ cnpg:
     limits:
       cpu: "8"
       memory: 8Gi
-  image: ghcr.io/prefeitura-rio/data-proxy-postgres:18-7ab90ad
+  image: ghcr.io/prefeitura-rio/data-proxy-postgres:18-59f5e4f
   storage:
     size: 20Gi
     storageClass: ""
@@ -402,7 +405,7 @@ cnpg:
 ## The web console. It signs in people with OIDC, calls PostgREST with their token, and runs the query tab.
 console:
   enabled: false
-  image: ghcr.io/prefeitura-rio/data-proxy-console:31212ba
+  image: ghcr.io/prefeitura-rio/data-proxy-console:59f5e4f
   imagePullPolicy: IfNotPresent
   ## One replica is enough. The server keeps no state, so more replicas also work.
   resources:
@@ -483,7 +486,7 @@ proxy:
   maxCacheBodyBytes: 262144
   ## Most requests that wait for PostgREST at the same time in one proxy pod. More get a 503 with Retry-After at once. 0 means no limit.
   maxInflight: 32
-  image: ghcr.io/prefeitura-rio/data-proxy-proxy:d22a22f
+  image: ghcr.io/prefeitura-rio/data-proxy-proxy:59f5e4f
   resources:
     requests:
       ## A large request keeps the CPU share of the proxy high when a node is busy with PostgreSQL.

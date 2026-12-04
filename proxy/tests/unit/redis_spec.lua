@@ -2,12 +2,24 @@ local Redis = require("proxy.redis")
 local helpers = require("tests.unit.helpers")
 
 local check = helpers.check(describe, it)
+local config = require("proxy.config").load(function(name)
+	if name == "PROXY_REDIS_HOST" then return "localhost" end
+	if name == "PROXY_POSTGREST" then return "http://postgrest" end
+end)
+
+---@class RedisWarningCase
+---@field open_error string|nil
+---@field get_reply string|userdata|nil
+---@field get_error string|nil
+---@field setex_reply string|boolean|nil
+---@field setex_error string|nil
+---@field steps {at: number, operation: "read"|"write"}[]
 
 --- A store whose connection returns the given raw value for every key. false means that the connection fails.
 ---@param raw string|nil|false
 ---@return Redis store
 local function store_with(raw)
-	local store = Redis({})
+	local store = Redis(config)
 	store.open = function()
 		if raw == false then return nil end
 		return { get = function() return raw end }
@@ -15,6 +27,41 @@ local function store_with(raw)
 	store.release = function() end
 	return store
 end
+
+describe("redis.open constructor failure", function()
+	local client = require("resty.redis") --[[@as RedisModule]]
+	local stub = require("luassert.stub")
+	---@type luassert.spy
+	local constructor
+
+	before_each(function()
+		constructor = stub(client, "new", function() return nil, "no socket" end)
+	end)
+	after_each(function() constructor:revert() end)
+
+	it("returns the socket constructor failure", function()
+		local connection, reason = Redis(config):open()
+		assert.is_nil(connection)
+		assert.same("no socket", reason)
+	end)
+end)
+
+describe("redis.write encoding failure", function()
+	local stub = require("luassert.stub")
+	local cjson = require("cjson.safe")
+	---@type luassert.spy
+	local encoding
+
+	before_each(function()
+		encoding = stub(cjson, "encode", function() return nil, "invalid value" end)
+	end)
+	after_each(function() encoding:revert() end)
+
+	it(
+		"keeps encoding failures optional like other cache failures",
+		function() assert.is_false(store_with(nil):write("key", 60, { body = "[]" })) end
+	)
+end)
 
 check("redis.read", function(case) return store_with(case.raw):read("key") end, {
 	{
@@ -33,17 +80,22 @@ check("redis.read", function(case) return store_with(case.raw):read("key") end, 
 })
 
 --- Run the steps of a case on a fresh store, and return the warnings that the store wrote.
----@param case table
+---@param case RedisWarningCase
 ---@return string[] warnings
-local function warnings_of(case)
-	package.loaded["proxy.redis"] = nil
+local function collect_warnings(case)
+	rawset(package.loaded, "proxy.redis", nil)
 	local FreshRedis = require("proxy.redis")
+	---@type string[], number
 	local warnings, clock = {}, 0
 	local original_log, original_now = ngx.log, ngx.now
-	rawset(ngx, "log", function(_, ...) warnings[#warnings + 1] = table.concat({ ... }) end)
+	rawset(ngx, "log", function(_, ...)
+		---@type string[]
+		local parts = { ... }
+		warnings[#warnings + 1] = table.concat(parts)
+	end)
 	rawset(ngx, "now", function() return clock end)
 
-	local store = FreshRedis({})
+	local store = FreshRedis(config)
 	store.open = function()
 		if case.open_error then return nil, case.open_error end
 		return {
@@ -54,7 +106,11 @@ local function warnings_of(case)
 	store.release = function() end
 	for _, step in ipairs(case.steps) do
 		clock = step.at
-		store[step.operation](store, "key", 60, { body = "[]" })
+		if step.operation == "read" then
+			store:read("key")
+		else
+			store:write("key", 60, { body = "[]" })
+		end
 	end
 
 	rawset(ngx, "log", original_log)
@@ -62,7 +118,7 @@ local function warnings_of(case)
 	return warnings
 end
 
-check("redis.warnings", warnings_of, {
+check("redis.warnings", collect_warnings, {
 	{
 		name = "warns with the reason when the connection fails",
 		open_error = "connection refused",
@@ -115,9 +171,9 @@ check("redis.warnings", warnings_of, {
 ---@param case table
 ---@return any ...
 local function generation_call(case)
-	package.loaded["proxy.redis"] = nil
+	rawset(package.loaded, "proxy.redis", nil)
 	local FreshRedis = require("proxy.redis")
-	local store = FreshRedis({})
+	local store = FreshRedis(config)
 	store.open = function()
 		if case.open_error then return nil, case.open_error end
 		return {
@@ -136,9 +192,9 @@ end
 --- The two counters that one call returns, as a list.
 ---@param case table
 ---@return integer[]
-local function counters_of(case) return { generation_call(case) } end
+local function collect_counters(case) return { generation_call(case) } end
 
-check("redis.generations", counters_of, {
+check("redis.generations", collect_counters, {
 	{
 		name = "reads the policy and the data counters",
 		operation = "generations",
@@ -152,6 +208,18 @@ check("redis.generations", counters_of, {
 		profile = "sales",
 		mget_reply = { "7", ngx.null },
 		expected = { 7, 0 },
+	},
+	{
+		name = "rejects fractional counters",
+		operation = "generations",
+		mget_reply = { "1.5", "2.25" },
+		expected = { 0, 0 },
+	},
+	{
+		name = "rejects nonfinite counters",
+		operation = "generations",
+		mget_reply = { "nan", "inf" },
+		expected = { 0, 0 },
 	},
 	{
 		name = "is 0 for a value that is not a number",
@@ -201,9 +269,3 @@ describe("redis.generations keys", function()
 		function() assert.same({ "policy:generation", "cache:generation:" }, keys_for(string.rep("a", 64))) end
 	)
 end)
-
-check("redis.bump_generation", generation_call, {
-	{ name = "counts up with incr", operation = "bump_generation", incr_reply = 8, expected = true },
-	{ name = "reports a failed incr", operation = "bump_generation", incr_error = "READONLY", expected = false },
-	{ name = "reports a failed connection", operation = "bump_generation", open_error = "refused", expected = false },
-})

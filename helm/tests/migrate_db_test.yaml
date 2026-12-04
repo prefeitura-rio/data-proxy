@@ -30,7 +30,7 @@ tests:
           value: migrate-db
         template: jobs.yaml
 
-  - it: waits for the request roles before it runs the migrations, which grant to them
+  - it: waits for the request roles
     asserts:
       - equal:
           path: spec.template.spec.initContainers[0].name

@@ -7,7 +7,7 @@ metadata:
     {{- include "data-proxy.labels" . | nindent 4 }}
     app.kubernetes.io/component: sync
 spec:
-  replicas: {{ .Values.sync.replicas | default 1 }}
+  replicas: {{ .Values.sync.replicas }}
   selector:
     matchLabels:
       {{- include "data-proxy.selectorLabels" . | nindent 6 }}
@@ -38,6 +38,7 @@ spec:
               value: "5432"
             - name: PGCONNECT_TIMEOUT
               value: "2"
+        {{- include "data-proxy.waitForDatabaseJobs" . | nindent 8 }}
       containers:
         - name: sync
           image: "{{ .Values.sync.image }}"

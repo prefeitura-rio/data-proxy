@@ -181,7 +181,7 @@ declare module "k6/x/kubernetes" {
     }
 }
 
-type Database = "PG_DATABASE_URL" | "DBOS_SYSTEM_DATABASE_URL";
+type Database = "PG_DATABASE_URL" | "DBOS_SYSTEM_DATABASE_URL" | "DUCKLAKE_CATALOG_URL";
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 

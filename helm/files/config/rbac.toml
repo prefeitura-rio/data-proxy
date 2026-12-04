@@ -33,8 +33,8 @@ edit = "Change it"
 delete = "Delete a rule"
 
 [permissions.all]
-description = "Every project and schema, whatever the claims say"
-grant = "Reach all of them"
+description = "Every schema inside the token project"
+grant = "Reach every schema of that project"
 
 [[roles]]
 name = "dp_api"
@@ -43,8 +43,14 @@ permissions = ["read_api"]
 
 [[roles]]
 name = "dp_policy"
-description = "APIs that register their own access policies"
-permissions = ["read_policy", "create_policy", "edit_policy", "delete_policy"]
+description = "APIs that register their own access policies, and read the configuration of their schemas"
+permissions = [
+  "read_config",
+  "read_policy",
+  "create_policy",
+  "edit_policy",
+  "delete_policy",
+]
 
 [[roles]]
 name = "dp_console"

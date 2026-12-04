@@ -1,6 +1,6 @@
 # DuckDB Memory and Spill
 
-These values tune the memory and the spill of the sync workers. The defaults are in [`helm/values.yaml`](../../helm/values.yaml). [KEDA Scaling](keda.md) describes the scale of the workers.
+These values tune the memory and the spill of the sync workers. The defaults are in [`helm/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml). [KEDA Scaling](keda.md) describes the scale of the workers.
 
 | Value | Default | Effect |
 | --- | --- | --- |
@@ -14,9 +14,11 @@ These values tune the memory and the spill of the sync workers. The defaults are
 
 ## Memory
 
-A DuckDB connection takes 80% of the memory of the pod and every thread of the node. A pod has one connection for each dump task and one for each publish. Without a limit, the connections of one pod fill the pod and Kubernetes kills it (`OOMKilled`).
+Without explicit limits, DuckDB can use 80% of available memory and every available thread. Concurrent task connections compete for that memory. Set per-connection limits and leave process headroom to reduce `OOMKilled` failures.
 
-`sync.duckdb.memoryLimit` limits each connection. Each connection has its own spill folder, because two connections in one folder overwrite the files of each other and DuckDB crashes. Keep `memoryLimit` times (`sync.dumpQueueWorkerConcurrency` + 2) below `sync.resources.limits.memory`. The 2 stands for a publish and a maintenance run. Four connections of 1 GB (two dumps, a publish and a maintenance run) use 4 GB of the 6 GiB of a pod.
+`sync.duckdb.memoryLimit` limits each connection. Each connection has its own spill folder, because two connections in one folder overwrite the files of each other and DuckDB crashes. Dump concurrency limits only the dump queue. Publication and scheduled maintenance serialize within each schema partition, not across the worker. Several schema partitions can use connections on one worker at the same time.
+
+Budget memory for every expected concurrent DuckDB connection, plus Python, extension and query overhead. Keep that budget below `sync.resources.limits.memory` with headroom. `memoryLimit` is not a limit for the whole process. Do not assume that dump concurrency plus two bounds the connection count. Measure peak memory with the intended number of active schemas.
 
 A row group is in memory while DuckDB writes it. The default of 122880 rows needs more than 3 GB for a table with wide JSON columns. The dump writes row groups of 10000 rows. The publish writes row groups of 122880 rows and stops a row group at 32 MB. The limit in bytes, not the rows, bounds the memory of wide tables. The two widest tables took 1.1 GB with it, and they ran out of memory at 1 GB without it. A narrow table keeps the large row groups, which DuckDB reads about twice as fast as groups of 10000 rows.
 
@@ -29,9 +31,3 @@ Set `sync.duckdb.tempVolume.enabled` to give the folder a disk of its own. Use `
 A disk-backed volume belongs to root. The chart sets `fsGroup` on the sync pod to the group of the sync user, so the sync can write to the volume.
 
 Don't mount a bucket through FUSE as the spill folder. Each connection writes and reads small blocks at random, and a bucket mount is slow for that access. Each connection also needs a folder of its own.
-
-<!-- nav:start -->
----
-
-[Previous: KEDA Scaling](./keda.md) | [Next: Lookup Layout](./lookups.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

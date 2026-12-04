@@ -1,5 +1,8 @@
 use std/log
 use lib.nu [
+    make-dirs
+    checked
+    write-text
     apply-gcp-secret
     build-local-images
     CLUSTER_NAME
@@ -7,16 +10,12 @@ use lib.nu [
     git-root
     local-image-tag
     local-kubeconfig
-    make-dir
     poll
-    remove-path
     wait-for
     wrap-helmfile
     wrap-kubectl
-    write-text
 ]
 use k6.nu *
-use upgrade.nu *
 
 const NETWORK = 'data-proxy'
 const REGISTRY = 'registry'
@@ -36,7 +35,7 @@ def "main up" [
 
     if (podman network exists $NETWORK | complete).exit_code != 0 {
         log info $'Creating Podman network ($NETWORK)...'
-        podman network create $NETWORK | ignore
+        checked 'Create Podman network' podman network create $NETWORK | ignore
     }
 
     let registries = k3d registry list --no-headers | lines
@@ -51,8 +50,8 @@ def "main up" [
         fail $'Cannot enter ($repo): ($err.msg)'
     }
 
-    make-dir k3d/.tmp/duckdb
-    chmod 777 k3d/.tmp/duckdb
+    make-dirs k3d/.tmp/duckdb
+    checked 'DuckDB directory permissions' chmod 777 k3d/.tmp/duckdb | ignore
 
     let clusters = k3d cluster list --no-headers | lines
 
@@ -70,10 +69,17 @@ def "main up" [
         k3d ...$args
     }
 
-    k3d kubeconfig get $CLUSTER_NAME | write-text $kubecfg
+    k3d kubeconfig get $CLUSTER_NAME | write-text $kubecfg --force
 
     log info 'Waiting for the K3s metrics-server...'
-    if not (poll {|| ((wrap-kubectl $kubecfg get --raw /apis/metrics.k8s.io/v1beta1/nodes | complete).exit_code == 0) } {
+    if not (poll {||
+        try {
+            wrap-kubectl $kubecfg get --raw /apis/metrics.k8s.io/v1beta1/nodes | ignore
+            true
+        } catch {
+            false
+        }
+    } {
         interval: 5sec
         max_attempts: 60
     }) {
@@ -113,6 +119,8 @@ def "main down" []: nothing -> nothing {
     let kubecfg = local-kubeconfig
     let duckdb = git-root | path join k3d .tmp duckdb
 
-    remove-path $kubecfg
-    podman unshare rm --recursive --force $duckdb
+    try {
+        rm --recursive --force $kubecfg
+        checked 'Remove DuckDB directory' podman unshare rm --recursive --force $duckdb | ignore
+    } catch {|err| fail $'Cannot clean local cluster files: ($err.msg)' }
 }

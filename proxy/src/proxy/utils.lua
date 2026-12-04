@@ -5,7 +5,7 @@ local constants = require("proxy.constants")
 local crypto = require("resty.sha256")
 local regex = require("proxy.regex")
 local stringx = require("pl.stringx") --[[@as pl.stringx]]
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 local to_hex = require("resty.string").to_hex
 
 --- Helper functions.

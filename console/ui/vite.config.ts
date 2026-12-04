@@ -39,7 +39,6 @@ export default defineConfig({
 		})
 	],
 	test: {
-		include: ['src/**/*.test.ts'],
-		coverage: { provider: 'v8', include: ['src/lib/**/*.ts'], exclude: ['src/**/*.test.ts'], reporter: ['text'] }
+		include: ['src/**/*.test.ts']
 	}
 });

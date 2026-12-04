@@ -2,7 +2,7 @@
 
 local constants = require("proxy.constants")
 local log = require("proxy.log")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 local utils = require("proxy.utils")
 
 --- Functions that read and write cached answers.
@@ -47,7 +47,7 @@ local ok_status = constants.http.ok_status
 --- Make the response of a cache hit.
 ---@param hit CachedEntry
 ---@return Response
-local function cached_response(hit) return { status = ok_status, body = hit.body, headers = hit.headers } end
+local function cached_response(hit) return { status = ok_status, body = hit.body, headers = hit.headers or {} } end
 
 --- One check for each condition of a cacheable response. All checks must pass.
 --- A check reads its arguments only, so each one could live in utils.
@@ -80,24 +80,6 @@ function cache.to_entry(response)
 	return { body = response.body, headers = utils.pick(response.headers, constants.headers.cached) }
 end
 
---- Check if a response means that the access policy changed: a successful write to the access policy path.
---- Every cached answer depends on the policy, so the proxy then moves to a new policy generation.
----
---- ```lua
---- cache.changes_policy({ method = "POST", uri = "/access_policy" }, { status = 201 })  --> true
---- cache.changes_policy({ method = "GET", uri = "/access_policy" }, { status = 200 })   --> false
---- ```
----@param context RequestContext
----@param response Response|nil The answer of PostgREST. nil if it did not answer.
----@return boolean changed
-function cache.changes_policy(context, response)
-	if not response or constants.http.read_methods[context.method] then return false end
-	local http = constants.http
-	if response.status < http.success_from or response.status >= http.success_before then return false end
-
-	return utils.matches_path_prefix(context.uri, constants.policy_endpoints)
-end
-
 --- Take the lock of a cache key. Other requests for the key wait for it, so one request asks PostgREST.
 ---
 --- A request that took the lock at once is the leader. It keeps the lock while it asks PostgREST. A request that
@@ -111,16 +93,19 @@ end
 local function take_lock(key, locks, context)
 	local settings = constants.locks
 	local lock, new_error = locks:new(settings.dict, settings.options)
+
 	if not lock then
 		log.write(ngx.ERR, "lock-unavailable", context, { error = new_error })
 		return "alone", nil
 	end
 
 	local waited, lock_error = lock:lock(key)
+
 	if not waited then
 		if lock_error ~= "timeout" then log.write(ngx.ERR, "lock-failed", context, { error = lock_error }) end
 		return "alone", nil
 	end
+
 	if waited == 0 then return "leader", lock end
 
 	lock:unlock()
@@ -146,10 +131,12 @@ local function look_up(context, key, store, locks)
 	if role == "alone" then return nil, nil end
 
 	hit = store:read(key)
+
 	if hit and lock then
 		lock:unlock()
 		return hit, nil
 	end
+
 	return hit, lock
 end
 
@@ -163,9 +150,11 @@ end
 ---@return string|nil failure
 local function ask_and_store(context, key, load, store, lock)
 	local asked, postgrest_response, load_error = pcall(load)
+
 	if asked and postgrest_response and cache.is_cacheable(postgrest_response, context) then
 		store:write(key, context.cache_ttl, cache.to_entry(postgrest_response))
 	end
+
 	if lock then lock:unlock() end
 
 	if not asked then error(postgrest_response, 0) end

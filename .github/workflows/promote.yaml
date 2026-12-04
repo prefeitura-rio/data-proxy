@@ -17,6 +17,9 @@ permissions:
   actions: write
   contents: read
   packages: write
+defaults:
+  run:
+    shell: devenv --profile ci shell -- nu --no-config-file {0}
 jobs:
   next:
     name: Find the version to promote
@@ -28,16 +31,36 @@ jobs:
       current: ${{ steps.next.outputs.current }}
       pending: ${{ steps.next.outputs.pending }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Cache the Nix fetcher
+        uses: ./.github/actions/cache-nix
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
       - name: Cancel the other Promote runs that wait
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+        shell: devenv --profile ci shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
         run: |
-          gh run list --workflow promote.yaml --status waiting --json databaseId \
-            --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" |
-            xargs --no-run-if-empty -n1 gh run cancel
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - id: next
+          use lib.nu [checked fail]
+
+          try {
+              let runs = (
+                  checked 'List waiting promotions' gh run list --workflow promote.yaml --status waiting --json databaseId
+              ) | from json
+
+              for pending in (
+                  $runs
+                  | where ($it.databaseId | into string) != $env.GITHUB_RUN_ID
+              ) {
+                  (
+                      checked 'Cancel superseded promotion' gh run cancel ($pending.databaseId | into string)
+                  ) | ignore
+              }
+          } catch {|err| fail $'Cancel older promotion runs waiting for approval: ($err.msg)' }
+      - name: Promote the chart
+        id: next
         uses: ./.github/actions/chart-promote
         with:
           command: next
@@ -55,8 +78,14 @@ jobs:
       group: promote-production
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: ./.github/actions/chart-promote
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Cache the Nix fetcher
+        uses: ./.github/actions/cache-nix
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+      - name: Promote the chart
+        uses: ./.github/actions/chart-promote
         with:
           command: promote
           version: ${{ needs.next.outputs.version }}

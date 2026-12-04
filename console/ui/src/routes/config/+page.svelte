@@ -17,7 +17,7 @@
 
 	let { data, form }: PageProps = $props();
 
-	const pending = $derived(data.health.some((row) => !row.schema_exists || !row.access_policy));
+	const pending = $derived(data.health.some((row) => !row.schema_exists));
 
 	$effect(() => {
 		if (!pending) {
@@ -60,8 +60,14 @@
 	<ImportPreview changes={form.preview} documentText={form.documentText} />
 {/if}
 
-<ProjectSection projects={data.projects} schemas={data.schemas} can={data.can} />
-<SchemaSection projects={data.projects} schemas={data.schemas} health={data.health} can={data.can} />
+<ProjectSection boundProject={data.boundProject} projects={data.projects} schemas={data.schemas} can={data.can} />
+<SchemaSection
+	boundProject={data.boundProject}
+	projects={data.projects}
+	schemas={data.schemas}
+	health={data.health}
+	can={data.can}
+/>
 <TableSection
 	tables={data.tables}
 	schemas={data.schemas}

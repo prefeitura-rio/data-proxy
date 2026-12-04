@@ -1,5 +1,3 @@
-"""Run SQL and read settings in the test transaction, and share the helpers of the worker."""
-
 import fcntl
 import json
 import re
@@ -223,12 +221,6 @@ def render_quoted_template(template: str, table: PartitionedTable) -> str:
     match template:
         case "postgres/views/create_function":
             mapping = mappings.table_function_mapping("app", table, columns, "sub")
-        case "postgres/views/create_aggregate_function":
-            mapping = mappings.aggregate_function_mapping("app", table, columns, "sub")
-        case "postgres/create_table_changes_function":
-            mapping = mappings.table_changes_function_mapping(
-                "app", table, columns, "sub"
-            )
         case "postgres/views/ducklake":
             mapping = mappings.ducklake_function_mapping("app", table, columns)
         case "postgres/views/fallbacks/bigquery":

@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     AUTH_USER_ROLE: str = "dp_api"
     DBOS_APPLICATION_NAME: str = "data-proxy-sync"
-    DBOS_APPLICATION_VERSION: str = "6.0.0"
+    DBOS_APPLICATION_VERSION: str = "4.0.0"
     DBOS_APP_SCHEMA: str = "data_proxy"
     DBOS_SHUTDOWN_TIMEOUT_SECONDS: int = Field(default=300, gt=0)
     DBOS_SYSTEM_DATABASE_URL: SecretStr = Field(default=...)
@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     DUCKLAKE_MAX_COMPACTED_FILES: int = Field(default=10, gt=0)
     DUCKLAKE_REWRITE_DELETE_THRESHOLD: float = Field(default=0.95, gt=0, le=1)
     DUCKLAKE_SNAPSHOT_EXPIRATION: str = "7d"
+    DUCKLAKE_MAX_SNAPSHOTS: int = Field(default=5, gt=0)
     DUCKLAKE_TARGET_FILE_SIZE: str = "512MB"
     DUCKDB_MEMORY_LIMIT: str = "1GB"
     DUCKDB_TEMP_DIRECTORY: str = "/tmp/duckdb"  # ruff: ignore[hardcoded-temp-file]

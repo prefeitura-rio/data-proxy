@@ -29,23 +29,21 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/cache-nix
-    - uses: ./.github/actions/setup-devenv
     - name: Compare the newest chart with the chart of production
       id: next
       if: inputs.command == 'next'
-      shell: devenv --profile chart shell -- bash -e {0}
-      run: ci plan promotion
+      shell: devenv --profile ci shell -- nu --no-config-file {0}
+      run: .github/workflows/scripts/plan-promotion.nu
       env:
         VERSION: ${{ inputs.version }}
         CI_REGISTRY_TOKEN: ${{ inputs.registry-token }}
         CI_REGISTRY_USER: ${{ inputs.registry-user }}
     - name: Move the tag prod to the chart
       if: inputs.command == 'promote'
-      shell: devenv --profile chart shell -- bash -e {0}
-      run: ci promote chart "$VERSION" $LATEST_ONLY
+      shell: devenv --profile ci shell -- nu --no-config-file {0}
+      run: .github/workflows/scripts/promote-chart.nu
       env:
         VERSION: ${{ inputs.version }}
-        LATEST_ONLY: ${{ inputs.latest-only == 'true' && '--if-latest' || '' }}
+        LATEST_ONLY: ${{ inputs.latest-only }}
         CI_REGISTRY_TOKEN: ${{ inputs.registry-token }}
         CI_REGISTRY_USER: ${{ inputs.registry-user }}

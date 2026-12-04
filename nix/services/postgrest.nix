@@ -1,0 +1,56 @@
+{
+  lib,
+  pkgs,
+  data,
+  utils,
+  ...
+}:
+let
+  inherit (data.credentials) postgres;
+  jwks = utils.stateFile "jwks.json";
+in
+{
+  packages = [ pkgs.postgrest ];
+
+  tasks."pgrest:fetch:jwks" = {
+    exec = lib.escapeShellArgs [
+      "curl"
+      "--fail"
+      "--silent"
+      "--create-dirs"
+      "--output"
+      jwks
+      "${data.urls.issuer}/protocol/openid-connect/certs"
+    ];
+    description = "Download the signing keys of the test Keycloak.";
+    after = [ (utils.processTask "kc") ];
+    before = [ (utils.processTask "pgrest") ];
+  };
+
+  processes.pgrest =
+    utils.mkProcess {
+      command = [ "postgrest" ];
+      env = {
+        PGRST_DB_URI = utils.postgresUrl {
+          database = "data_proxy";
+          user = postgres.roles.serving;
+          password = postgres.passwords.serving;
+        };
+        PGRST_SERVER_PORT = data.port "pgrest" "main";
+        PGRST_DB_SCHEMAS = "config,console";
+        PGRST_DB_ANON_ROLE = postgres.roles.anon;
+        PGRST_JWT_ROLE_CLAIM_KEY = ".role";
+        PGRST_DB_PRE_REQUEST = "data_proxy.pre_request";
+        PGRST_DB_PREPARED_STATEMENTS = "false";
+        PGRST_DB_CHANNEL_ENABLED = "true";
+        PGRST_JWT_SECRET = "@${jwks}";
+        PGRST_DB_MAX_ROWS = "1000";
+        PGRST_DB_AGGREGATES_ENABLED = "true";
+        PGRST_OPENAPI_SECURITY_ACTIVE = "true";
+      };
+    }
+    // {
+      ports.main.allocate = 13000;
+      ready = utils.probes.http { port = data.port "pgrest" "main"; };
+    };
+}

@@ -93,7 +93,7 @@ tests:
           content:
             apiGroups: ["batch"]
             resources: ["jobs"]
-            verbs: ["create", "get", "watch"]
+            verbs: ["create", "get", "list", "watch"]
         template: rbac.yaml
       - lengthEqual:
           path: rules

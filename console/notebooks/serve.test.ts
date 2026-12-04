@@ -93,6 +93,7 @@ void describe('servePage', () => {
 	before(async () => {
 		writeFileSync(join(root, 'file.txt'), '0123456789');
 		writeFileSync(join(root, 'empty.txt'), '');
+		writeFileSync(join(root, 'unreadable.txt'), 'private', { mode: 0 });
 		mkdirSync(join(root, 'folder'));
 		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 		const address = server.address();
@@ -109,6 +110,20 @@ void describe('servePage', () => {
 		server.close();
 		rmSync(root, { recursive: true });
 	});
+
+	void it(
+		'keeps serving after a file read fails',
+		{
+			timeout: 5000,
+			skip: process.getuid?.() === 0 || process.platform === 'win32'
+		},
+		async () => {
+			await assert.rejects(fetch(`${origin}/unreadable.txt`));
+			const response = await fetch(`${origin}/file.txt`);
+			assert.equal(response.status, 200);
+			assert.equal(await response.text(), '0123456789');
+		}
+	);
 
 	for (const { id, path = '/file.txt', method = 'GET', range, status, body, contentRange } of CASES) {
 		void it(`answers ${id}`, { timeout: 5000 }, async () => {

@@ -1,0 +1,177 @@
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from psycopg.sql import Composable
+from pydantic import ValidationError
+
+import sync.views.mappings as utils
+from sync.models import (
+    FullTable,
+    PartitionedTable,
+    SchemaConfig,
+    SyncConfig,
+)
+from sync.views import stages
+from tests.fixtures.types import NoFallbackSource, RecordedConnection
+from tests.helpers.core import exactly
+
+
+class TestCreateTableViews:
+    """Table view creation edge cases."""
+
+    @pytest.mark.asyncio
+    async def test_rejects_tables_without_discovered_columns(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reject a table when DuckDB returns no source columns."""
+        monkeypatch.setattr(
+            stages,
+            "column_types_from_duckdb",
+            AsyncMock(return_value=[]),
+        )
+
+        with pytest.raises(
+            RuntimeError, match=exactly("DuckDB returned no columns for table .people")
+        ):
+            await stages.create_table_views(
+                AsyncMock(),
+                "app",
+                FullTable(name="p.d.people"),
+                [],
+                None,
+            )
+
+    @pytest.mark.asyncio
+    async def test_does_not_drop_protected_views(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Keep protected PostgreSQL views during reconciliation cleanup."""
+        executor = AsyncMock()
+        monkeypatch.setattr(stages, "Executor", executor)
+
+        await stages.drop_removed_views(AsyncMock(), {("app", "access_policy")})
+
+        executor.assert_not_called()
+
+
+class TestColumnTypesFromDuckdb:
+    """The description of a source comes back as the name and the type of each column."""
+
+    @pytest.fixture
+    def source(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Replace the registry with a source that needs no extension."""
+
+        def configure(*_: object) -> NoFallbackSource:
+            return NoFallbackSource()
+
+        monkeypatch.setattr(utils.sources, "configure", configure)
+
+    @pytest.mark.usefixtures("source")
+    async def test_keeps_the_name_and_the_type_of_each_row_of_a_describe(self) -> None:
+        """DuckDB describes a column with six fields, and the function reads the first two."""
+        connection = RecordedConnection(
+            rows=[
+                ("id", "BIGINT", "YES", None, None, None),
+                ("name", "VARCHAR", "YES", None, None, None),
+            ]
+        )
+
+        columns = await utils.column_types_from_duckdb(
+            connection,  # type: ignore[arg-type]
+            FullTable(name="p.d.people"),
+        )
+
+        assert columns == [("id", "BIGINT"), ("name", "VARCHAR")]
+
+    @pytest.mark.usefixtures("source")
+    async def test_refuses_a_describe_with_fewer_fields(self) -> None:
+        """A row of two fields is not what DuckDB describes, so the run stops with the field count."""
+        connection = RecordedConnection(rows=[("id", "BIGINT")])
+
+        with pytest.raises(ValidationError, match="missing"):
+            await utils.column_types_from_duckdb(
+                connection,  # type: ignore[arg-type]
+                FullTable(name="p.d.people"),
+            )
+
+
+class TestTableMetadata:
+    @pytest.mark.asyncio
+    async def test_drops_the_row_of_meta_with_the_view(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Delete the facts of a table with its view, so no generic function reads a table that is gone."""
+        executor = AsyncMock()
+        executor_class = MagicMock()
+        executor_class.__getitem__.return_value.return_value = executor
+        monkeypatch.setattr(stages, "Executor", executor_class)
+
+        await stages.drop_view_objects(AsyncMock(), "app", "people")
+
+        mapping: dict[str, Composable] = executor.execute.await_args.kwargs["mapping"]
+        assert executor.execute.await_args.args[0] == "postgres/drop_view_objects"
+        assert mapping["schema_name"].as_string(None) == "'app'"
+        assert mapping["table_name"].as_string(None) == "'people'"
+
+    @pytest.mark.asyncio
+    async def test_writes_the_row_of_meta_with_the_table(self) -> None:
+        """Write the facts when the view is made, so a generic function finds the table the moment PostgREST sees it."""
+        executor = AsyncMock()
+
+        await stages.write_meta(
+            executor,
+            "app",
+            FullTable(name="p.d.people", resolved_source="bigquery"),
+            [("qty", "BIGINT")],
+            "sub",
+        )
+
+        assert [call.args[0] for call in executor.execute.await_args_list] == [
+            "postgres/write_meta"
+        ]
+
+    def test_puts_the_row_of_meta_in_the_serving_signature(self) -> None:
+        """Change the signature when a column or a rule changes, so the next reconcile writes the row again."""
+        table = FullTable(name="p.d.people", resolved_source="bigquery")
+
+        before = utils.serving_definition_signature(
+            "app", table, [("qty", "BIGINT")], "sub"
+        )
+        after = utils.serving_definition_signature(
+            "app", table, [("qty", "DOUBLE")], "sub"
+        )
+
+        assert before != after
+
+
+class TestViewDefinition:
+    def test_desires_one_view_per_table(self) -> None:
+        """Serve every table through one view, with or without fallback."""
+        config = SyncConfig(
+            schemas={
+                "app": SchemaConfig(
+                    tables=[
+                        PartitionedTable(name="p.d.people", fallback=True),
+                        FullTable(name="p.d.private"),
+                    ]
+                )
+            }
+        )
+
+        assert stages.desired_views(config) == {
+            ("app", "people"),
+            ("app", "private"),
+        }
+
+    def test_keeps_the_same_signature_for_equal_serving_definitions(self) -> None:
+        """Do not recreate a view when generated serving SQL is unchanged."""
+        table = FullTable(name="p.d.people", resolved_source="bigquery")
+
+        first = utils.serving_definition_signature(
+            "app", table, [("id", "BIGINT")], "sub"
+        )
+        second = utils.serving_definition_signature(
+            "app", table, [("id", "BIGINT")], "sub"
+        )
+
+        assert first == second
