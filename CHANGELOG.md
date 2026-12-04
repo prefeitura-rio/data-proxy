@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v3.0.1 - 2026-12-04
+
+### Fixes
+
+- notebooks parquet extension version (#71) (dd42b83)
+
+
+- - -
+
 ## helm-v3.0.0 - 2026-12-04
 
 ### Breaking changes
