@@ -271,5 +271,4 @@ jobs:
     uses: ./.github/workflows/docs.yaml
     with:
       release_tag: ${{ needs.release-chart.outputs.tag }}
-    secrets:
-      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+    secrets: inherit
