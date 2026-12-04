@@ -51,7 +51,7 @@ jobs:
         run: devenv --profile chart test
 
   test-sync:
-    name: Sync integration tests
+    name: Sync tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -70,7 +70,7 @@ jobs:
         run: devenv --profile sync test
 
   test-console:
-    name: Console integration tests
+    name: Console tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -89,7 +89,7 @@ jobs:
         run: devenv --profile console test
 
   test-proxy:
-    name: Proxy integration tests
+    name: Proxy tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -273,4 +273,3 @@ jobs:
       release_tag: ${{ needs.release-chart.outputs.tag }}
     secrets:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
-      RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}

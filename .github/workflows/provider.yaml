@@ -47,6 +47,7 @@ jobs:
         run: devenv --profile provider test
   prepare:
     name: Prepare provider release
+    environment: release
     needs: checks
     if: github.ref == 'refs/heads/main' && vars.TERRAFORM_REGISTRY_HOST != ''
     runs-on: ubuntu-latest
@@ -74,6 +75,7 @@ jobs:
           TERRAFORM_REGISTRY_BUCKET: ${{ vars.TERRAFORM_REGISTRY_BUCKET }}
   release:
     name: Verify and release provider
+    environment: release
     needs: prepare
     if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-latest

@@ -35,7 +35,7 @@ on:
       CACHIX_AUTH_TOKEN:
         required: false
       RELEASE_DEPLOY_KEY:
-        required: true
+        required: false
 concurrency:
   group: docs-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: ${{ inputs.release_tag == '' }}
@@ -92,6 +92,7 @@ jobs:
           if-no-files-found: error
   publish:
     name: Publish documentation
+    environment: release
     needs: validate
     if: github.ref == 'refs/heads/main'
     concurrency:

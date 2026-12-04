@@ -231,7 +231,7 @@ go test ./...
 
 The workflow `provider.yaml` checks pull requests and pushes to `main` that change `provider/`, including changes that also affect other components. Its checks job runs `devenv --profile provider test`, which includes lint, unit tests and acceptance tests against local services.
 
-Provider-only changes do not start product CI or publish images. Check jobs use read-only repository permissions and no signing or registry credentials. Product CI never calls the provider workflow or chooses its version.
+Provider-only changes do not start product CI or publish images. Check jobs use read-only repository permissions and no signing or registry credentials. Acceptance tests initialize fresh local databases with the current schema. They do not change deployed databases. Release preparation and publication do not start the test backend. Product CI never calls the provider workflow or chooses its version.
 
 After main-branch checks pass, the workflow automatically prepares and publishes provider releases without an approval gate. Cocogitto chooses versions from provider commits. Product CI never chooses a provider version. Provider versions and Helm chart versions have separate release cycles.
 
@@ -310,7 +310,7 @@ Cocogitto considers provider history only. A product feature cannot trigger a pr
 6. GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64. It signs the checksums and publishes the GitHub Release.
 7. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
 
-Provider runs on `main` execute serially. Publication needs no environment approval and never starts a product release.
+Provider runs on `main` execute serially. Preparation and publication select the GitHub `release` environment to access deployment and signing credentials. Keep reviewer approval disabled on that environment to retain automatic publication. Provider publication never starts a product release.
 
 The GoReleaser project name is `data-proxy`. Binaries retain Terraform's required `terraform-provider-data-proxy` prefix. ZIP and checksum names follow GoReleaser defaults. Historical releases retain their original names and URLs.
 
@@ -325,7 +325,7 @@ The registry contains static JSON files, as the [registry protocol](https://deve
 | `TERRAFORM_REGISTRY_BUCKET` | GitHub repository variable | The bucket that stores public registry documents. |
 | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT` | GitHub repository variables | The identity that writes the bucket. |
 | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | GitHub secrets | The existing checksum signing key and passphrase. |
-| `RELEASE_DEPLOY_KEY` | GitHub secret | The SSH deploy key that can push release commits to `main` and create provider tags. |
+| `RELEASE_DEPLOY_KEY` | GitHub `release` environment secret | The SSH deploy key that can push release commits to `main` and create provider tags. |
 | `ingress.registry.bucket` | Chart value | The bucket behind the registry routes. An empty value adds no route. |
 
 Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint. The registry publisher exports that public key. GoReleaser receives the passphrase through standard input. The action removes the imported key and stops the agent after the job.
