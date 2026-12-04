@@ -1,14 +1,12 @@
 #!/usr/bin/env nu
 
-use lib.nu [checked fail]
+use lib.nu fail
 
 try {
-    let names = checked 'Read published documentation versions' gh api $"repos/($env.GITHUB_REPOSITORY)/contents?ref=gh-pages"
-    | from json
+    let names = ls _site
     | where type == dir
     | get name
-    | append $env.DOCS_DESTINATION
-    | uniq
+    | path basename
 
     $names
     | where ($it | str starts-with v)
@@ -20,7 +18,7 @@ try {
     | each {|version| $'v($version)' }
     | if 'latest' in $names { prepend latest } else { }
     | to json
-    | save --force .github/pages/versions.json
+    | save --force _site/versions.json
 } catch {|err|
     fail $'List published documentation versions: ($err.msg)'
 }

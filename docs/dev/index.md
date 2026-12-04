@@ -194,11 +194,11 @@ The root entry page redirects to `latest/` and provides a direct link. Its sourc
 
 The book toolbar has a documentation version selector. It lists `latest (main)` and published versions, with the newest version first. Selecting a version opens its home page. The selector stays hidden if version metadata is unavailable.
 
-The Nushell script `docs-versions.nu` generates `versions.json` from `gh-pages` folders and the target that just published. It filters and sorts versions before the browser reads the list. It does not list unpublished release tags. Tagged documentation uses Markdown from the tag and the workflow commit's shared book configuration and selector. Existing versions receive the selector when you republish them.
+The Nushell script `docs-versions.nu` generates `versions.json` from folders in the prepared publication tree. It filters and sorts versions before the browser reads the list. It does not list unpublished release tags. Tagged documentation uses Markdown from the tag and the workflow commit's shared book configuration and selector. Existing versions receive the selector when you republish them.
 
 The native path filters in `docs.yaml` select documentation source and build inputs. A matching push to `main` publishes `latest`, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls `docs.yaml` only when it creates a Helm release tag, to publish that versioned folder.
 
-The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job downloads that exact artifact and pushes the target folder to `gh-pages`. It runs no Nix, build or test commands.
+The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job copies existing `gh-pages` content and replaces only the target folder with that exact artifact. It refreshes the root entry page and version metadata, then publishes the complete tree with one Pages action. It runs no Nix, build or test commands.
 
 Configure GitHub Pages to deploy from the `gh-pages` branch and its root folder `/`. The publisher uses `RELEASE_DEPLOY_KEY` because pushes with `GITHUB_TOKEN` do not trigger branch-based Pages builds. Store the key in the GitHub `release` environment. The publishing job selects that environment directly, including when product CI calls the reusable workflow. The branch contains `.nojekyll` so Pages serves the bundle without Jekyll processing.
 
