@@ -1,3 +1,6 @@
+import { grantLabel } from './policy';
+import type { GrantRange } from './types';
+
 import * as v from 'valibot';
 
 /** The word that names a card of conditions in the editor and in its messages. */
@@ -175,7 +178,7 @@ export const asEditor = (groups: Groups): Editor => ({
 });
 
 /** The conditions in the order that the form sends them, with the number of their card, or 0 for an alternative. */
-export const fieldsOf = (groups: Groups): { entry: Item; group: number }[] => [
+export const listFields = (groups: Groups): { entry: Item; group: number }[] => [
 	...groups.any.map((entry) => ({ entry, group: 0 })),
 	...groups.cards.flatMap((card, index) => card.items.map((entry) => ({ entry, group: index + 1 })))
 ];
@@ -254,16 +257,16 @@ export function intoNewCard(groups: Groups, id: string, card: string, second: st
 	return { ...rest, cards: [...rest.cards, { id: card, items: [{ ...entry, card }, blank(second, card)] }] };
 }
 
-export type Grant = { unit_type: string | null; unit_id: string | null };
+export type Grant = { unit_type: string | null; unit_id: string | null; range?: GrantRange | null };
 export type Found = { column: string; unit_type: string; values: string[] };
 export type CardResult = { active: boolean; missing: string[]; conditions: Found[] };
 export type Explained = { everything: boolean; any: Found[]; cards: CardResult[]; rows: string };
 
 const WILDCARD = '*';
 
-const valuesOf = (grants: Grant[], unitType: string) => [
+const listGrantValues = (grants: Grant[], unitType: string) => [
 	...new Set(
-		grants.filter((grant) => grant.unit_type === unitType && grant.unit_id !== null).map((grant) => grant.unit_id ?? '')
+		grants.filter((grant) => grant.unit_type === unitType && (grant.unit_id !== null || grant.range)).map(grantLabel)
 	)
 ];
 
@@ -279,7 +282,7 @@ export function explain(editor: Editor, grants: Grant[]): Explained {
 	const find = (rule: Rule): Found => ({
 		column: rule.column,
 		unit_type: rule.unit_type,
-		values: valuesOf(grants, rule.unit_type)
+		values: listGrantValues(grants, rule.unit_type)
 	});
 	const any = editor.any.map(find);
 	const cards = editor.cards

@@ -1,4 +1,20 @@
 
+{{- /* Keep workers behind the successful database jobs of this Helm revision. Old successful jobs cannot release a new worker. */ -}}
+{{- define "data-proxy.waitForDatabaseJobs" -}}
+- name: wait-for-database-jobs
+  image: {{ .Values.jobs.image | quote }}
+  {{- include "data-proxy.containerSecurity" (dict "root" . "component" "jobs") | nindent 2 }}
+  imagePullPolicy: {{ .Values.sync.imagePullPolicy }}
+  command:
+    - sh
+    - -ec
+    - |
+      for job in {{ include "data-proxy.fullname" . }}-configure-db-{{ .Release.Revision }} {{ include "data-proxy.fullname" . }}-migrate-db-{{ .Release.Revision }} {{ include "data-proxy.fullname" . }}-provision-{{ .Release.Revision }}; do
+        kubectl --namespace {{ .Release.Namespace | quote }} wait --for=create --timeout=15m "job/$job"
+        kubectl --namespace {{ .Release.Namespace | quote }} wait --for=condition=complete --timeout=15m "job/$job"
+      done
+{{- end }}
+
 {{- /* Return the environment of the sync engine: the database, Redis, S3 and DuckLake settings, and the Google credentials. */ -}}
 {{- define "data-proxy.appEnv" -}}
 - name: PASSWORD
@@ -22,6 +38,8 @@
   value: {{ .Values.ducklake.targetFileSize | quote }}
 - name: DUCKLAKE_SNAPSHOT_EXPIRATION
   value: {{ .Values.ducklake.snapshotExpiration | quote }}
+- name: DUCKLAKE_MAX_SNAPSHOTS
+  value: {{ .Values.ducklake.maxSnapshots | quote }}
 - name: DUCKLAKE_MAX_COMPACTED_FILES
   value: {{ .Values.ducklake.maxCompactedFiles | quote }}
 - name: DUCKLAKE_REWRITE_DELETE_THRESHOLD
@@ -196,7 +214,7 @@ initContainers:
       - name: PROBE_NAME
         value: the migrations of the application database and the rules
       - name: PROBE
-        value: {{ printf "SELECT has_function_privilege(%s, 'console.config()', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)" (squote $root.Values.auth.anonRole) | quote }}
+        value: {{ printf "SELECT has_function_privilege(%s, 'config.config(jsonb)', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)" (squote $root.Values.auth.anonRole) | quote }}
       {{- include "data-proxy.pgEnv" $root | nindent 6 }}
     volumeMounts:
       - name: scripts

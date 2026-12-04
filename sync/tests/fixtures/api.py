@@ -1,5 +1,6 @@
-from collections.abc import AsyncIterator, Iterator
-from unittest.mock import MagicMock
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock
 
 import duckdb
 import psycopg
@@ -9,6 +10,7 @@ from minio import Minio
 from psycopg.sql import SQL, Identifier
 from pydantic import SecretStr
 
+from sync import identities
 from sync.settings import settings
 from sync.sources.bigquery.clients import BigQuery
 from sync.templates import render_template
@@ -22,7 +24,6 @@ from tests.constants import (
 )
 from tests.fixtures.types import BigQueryQueryResult, Storage
 from tests.helpers.core import one_worker_at_a_time
-from tests.helpers.migrations import migration_sql
 from tests.models import BigQueryMetadataRow, BigQueryPartitionRow
 from tests.protocols import BigQueryQueryConfig
 
@@ -34,17 +35,14 @@ async def dbos_conn(
     """Provide an async connection to the DBOS system database with the data_proxy schema initialized."""
     url = f"{POSTGRES_URL}/{dbos_database}"
     monkeypatch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(url))
-    conn = await psycopg.AsyncConnection.connect(url, autocommit=True)
-    await conn.execute(migration_sql("console", "00002_state.sql").encode())
-    await conn.execute(
-        SQL("TRUNCATE {}.state, {}.errors").format(
-            Identifier(settings.DBOS_APP_SCHEMA), Identifier(settings.DBOS_APP_SCHEMA)
+    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+        await conn.execute(
+            SQL("TRUNCATE {}.state, {}.errors").format(
+                Identifier(settings.DBOS_APP_SCHEMA),
+                Identifier(settings.DBOS_APP_SCHEMA),
+            )
         )
-    )
-    try:
         yield conn
-    finally:
-        await conn.close()
 
 
 @pytest.fixture
@@ -125,3 +123,23 @@ def storage(tmp_path_factory: pytest.TempPathFactory) -> Storage:
         if fixture.name == "people_partition_10.parquet":
             client.fput_object("test-bucket", "app/people/data.parquet", str(fixture))
     return Storage(host, int(port), client)
+
+
+@pytest.fixture
+def identity_removal(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Stand in for the object store with three stale identities, and return the delete call."""
+
+    @asynccontextmanager
+    async def client(*_: object) -> AsyncGenerator[None]:
+        yield
+
+    remove = AsyncMock()
+    monkeypatch.setattr(identities, "create_iam_client", client)
+    monkeypatch.setattr(
+        identities,
+        "list_users",
+        AsyncMock(return_value=["sig_a", "sig_b", "sig_c"]),
+    )
+    monkeypatch.setattr(identities, "remove_user", remove)
+
+    return remove

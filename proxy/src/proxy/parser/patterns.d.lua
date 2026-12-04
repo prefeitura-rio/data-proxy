@@ -25,8 +25,9 @@
 ---@field nulls "first"|"last"|nil Where the nulls go. Absent means the PostgreSQL default.
 
 --- One aggregate of a select, for example numerador:participante_quantidade.sum().
+---@alias AggregateFunction "sum"|"avg"|"count"|"min"|"max"
 ---@class FilterAggregateItem
----@field fn "sum"|"avg"|"count"|"min"|"max" The aggregate function.
+---@field fn AggregateFunction The aggregate function.
 ---@field column string|nil The column. Absent for count().
 ---@field alias string The name of the value in the answer.
 

@@ -17,7 +17,7 @@ Feature: The Config tab
   Scenario: A console user has the buttons of the configuration
     Given I sign in as "web_console"
     When I open the "Config" tab
-    Then I see the row of the schema "test"
+    Then I see the row of the schema "default__test"
     And I see the "Add schema" button
     And I see the "Edit" button
     And I see the "Delete" button
@@ -41,6 +41,13 @@ Feature: The Config tab
     When I open the "Config" tab
     And I preview the import of a file with the text "{not json"
     Then I see the alert "The file is not valid JSON."
+
+  Scenario: The history filters project changes
+    Given I sign in as "web_history"
+    When I open the "Config" tab
+    And I add the project "history"
+    And I set "Object" to "projects" in the form "Filter the history" and submit it
+    Then every row of the list with the column "Action" shows "projects"
 
   Scenario: The history pages and filters by object
     Given I sign in as "web_admin"

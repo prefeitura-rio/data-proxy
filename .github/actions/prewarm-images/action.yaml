@@ -1,33 +1,36 @@
 name: Prewarm the container images
-description: Build the test PostgreSQL image in the background, while devenv evaluates the profile. With the keycloak input, restore the test Keycloak image from the cache, or build it. The devenv tasks then find the images.
+description: Initialize rootless Podman, prepare content-tagged test images in the background and record their completion status.
 inputs:
   keycloak:
     description: Prepare the Keycloak test image too.
     default: "false"
 outputs:
+  postgres-image:
+    description: The PostgreSQL image prepared by this run.
+    value: ${{ steps.start.outputs.postgres-image }}
+  keycloak-image:
+    description: The Keycloak image prepared by this run, or empty when not requested.
+    value: ${{ steps.start.outputs.keycloak-image }}
   keycloak-cache-hit:
-    description: "true when the cache had the Keycloak test image."
+    description: Whether the cache contained the Keycloak archive.
     value: ${{ steps.cache.outputs.cache-hit }}
+  keycloak-cache-key:
+    description: The architecture and recipe key for the Keycloak archive.
+    value: ${{ steps.cache.outputs.cache-primary-key }}
 runs:
   using: composite
   steps:
-    - id: cache
+    - name: Restore Cache
+      id: cache
       if: ${{ inputs.keycloak == 'true' }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.cache/data-proxy/keycloak-image.tar
-        key: keycloak-image-${{ runner.os }}-${{ hashFiles('Containerfile.kc') }}
-    - shell: bash
+        key: keycloak-image-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Containerfile.kc') }}
+    - name: Start test-image preparation
+      id: start
+      shell: devenv --profile base shell -- nu --no-config-file {0}
       env:
         KEYCLOAK: ${{ inputs.keycloak }}
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-      run: |
-        setsid nohup podman build --file Containerfile.pg --tag localhost/data-proxy-test-pg:dev "$(mktemp -d)" > "$RUNNER_TEMP/prewarm-postgres.log" 2>&1 &
-        if [ "$KEYCLOAK" = "true" ]; then
-          if [ "$CACHE_HIT" = "true" ]; then
-            setsid nohup podman load --input ~/.cache/data-proxy/keycloak-image.tar > "$RUNNER_TEMP/prewarm-keycloak.log" 2>&1 &
-          else
-            tag=$(sha256sum Containerfile.kc | cut -c1-12)
-            setsid nohup podman build --file Containerfile.kc --tag "localhost/data-proxy-test-kc:$tag" "$(mktemp -d)" > "$RUNNER_TEMP/prewarm-keycloak.log" 2>&1 &
-          fi
-        fi
+      run: .github/workflows/scripts/prewarm-images.nu

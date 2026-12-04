@@ -18,7 +18,7 @@ The table view calls one function that applies these rules in order:
 
 Row-level security runs first. A request that RLS stops reads no source and gets an empty list without `X-Source`.
 
-An empty DuckLake result never triggers fallback. With `fallback: true`, every request also reads the configured source for partitions that DuckLake doesn't store, because PostgREST applies filters after the function returns. Keep fallback disabled when that cost isn't acceptable.
+An empty DuckLake result never triggers fallback. With `fallback: true`, the planner includes uncovered partitions from the configured source. Supported request filters can reduce the scan, but a request can still query the source. Keep fallback disabled when that cost is unacceptable. See [Query pushdown](pushdown.md).
 
 ## Settings
 
@@ -48,9 +48,3 @@ The schema code works like this:
 - [Cache](cache.md) — what the proxy stores, the cache key and the lock.
 - [Retries and limits](limits.md) — retries of a read, the load limit and the time limits.
 - [Table settings](reload.md) — how the proxy takes the table settings from the configuration.
-
-<!-- nav:start -->
----
-
-[Previous: Using the API](../using.md) | [Next: Query pushdown](./pushdown.md) | [Home](../index.md)
-<!-- nav:end -->

@@ -10,3 +10,11 @@
 ---@field readable boolean false if a percent escape in the key or value is not valid.
 ---@field reserved string|nil The reserved key (select, order, limit, or offset) that the parameter has.
 ---@field value string|nil The decoded value of a reserved parameter.
+
+--- Typed values of the reserved query parameters.
+---@class ReservedQuery
+---@field select string[]|nil
+---@field order FilterOrder[]|nil
+---@field limit integer|nil
+---@field offset integer|nil
+---@field aggregate FilterAggregate|nil

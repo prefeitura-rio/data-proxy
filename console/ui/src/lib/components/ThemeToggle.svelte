@@ -3,8 +3,6 @@
 	import { currentTheme, saveTheme, toggled, type Theme } from '#lib/theme.js';
 
 	let theme = $state<Theme>('light');
-
-	/** The server cannot know the theme, so the button reads it when it appears. */
 	function read() {
 		theme = currentTheme();
 	}

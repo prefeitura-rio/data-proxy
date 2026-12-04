@@ -28,8 +28,6 @@
 	let groups = $state<rules.Groups>({ any: [], cards: [] });
 	let announce = $state('');
 	let box = $state<HTMLElement>();
-
-	/** Load the rules when the dialog opens. A refresh of the page gives a new `stored`, and it must not undo an edit. */
 	$effect(() => {
 		if (table !== null) {
 			groups = untrack(() => rules.startGroups(stored, newId));
@@ -71,7 +69,7 @@
 	<div bind:this={box} class="flex flex-col gap-3">
 		<input type="hidden" name="table_name" value={table ?? ''} />
 
-		{#each rules.fieldsOf(groups) as { entry, group } (entry.id)}
+		{#each rules.listFields(groups) as { entry, group } (entry.id)}
 			<input type="hidden" name="rule_column" value={entry.column} />
 			<input type="hidden" name="rule_unit_type" value={entry.unit_type} />
 			<input type="hidden" name="rule_group" value={group} />
@@ -180,7 +178,7 @@
 		{/if}
 
 		<p class="rounded-box bg-base-200 p-3 text-sm" data-testid="rule-sentence">{sentence}</p>
-		<RuleExplain editor={rules.asEditor(groups)} {schema} />
+		<RuleExplain editor={rules.asEditor(groups)} {schema} {table} />
 		<p class="sr-only" aria-live="polite">{announce}</p>
 	</div>
 </FormDialog>

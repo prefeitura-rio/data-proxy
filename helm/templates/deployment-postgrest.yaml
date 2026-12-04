@@ -113,7 +113,7 @@ spec:
             - name: PGRST_DB_CHANNEL_ENABLED
               value: "true"
             - name: PGRST_DB_SCHEMAS
-              value: console
+              value: config,console
             - name: PGRST_DB_ANON_ROLE
               value: {{ .Values.auth.anonRole | quote }}
             - name: PGRST_JWT_ROLE_CLAIM_KEY

@@ -3,6 +3,10 @@ kind: ScaledObject
 metadata:
   name: {{ include "data-proxy.fullname" . }}-sync
   namespace: {{ .Release.Namespace }}
+  {{- if eq (int .Values.sync.replicas) 0 }}
+  annotations:
+    autoscaling.keda.sh/paused-replicas: "0"
+  {{- end }}
   labels:
     {{- include "data-proxy.labels" . | nindent 4 }}
     app.kubernetes.io/component: sync

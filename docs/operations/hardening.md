@@ -4,7 +4,7 @@ This page describes how the chart limits what a pod, a network peer and an image
 
 ## Pods
 
-Every container drops all Linux capabilities, forbids privilege escalation and uses the default seccomp profile. Every pod must run as a non-root user. The chart sets a numeric user for each container, because Kubernetes can't check a user that has only a name.
+The default container settings drop all Linux capabilities and forbid privilege escalation. Pods use the default seccomp profile and require a non-root user. Swagger UI overrides the non-root and capability defaults, as the table shows. The chart sets a numeric user for each container, because Kubernetes can't check a user that has only a name.
 
 | Component | User | Read-only root file system | Reason for a difference |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ Three values set the sources:
 - `networkPolicy.monitoringNamespace` is the namespace that reads the metrics. An empty value opens no metrics port.
 - `networkPolicy.extraPeers` is a list of more peers for the proxy and PostgREST. Add the pods of a load test here.
 
-Redis and the database are outside the chart. Limit them in the repository that deploys them.
+Redis and PostgreSQL are outside these network policies. The chart creates the CNPG Cluster, but these policies do not protect its pods. Configure their network access separately.
 
 ## Console headers
 
@@ -60,9 +60,3 @@ cosign verify ghcr.io/prefeitura-rio/data-proxy-sync:<tag> \
   --certificate-identity-regexp 'https://github.com/prefeitura-rio/data-proxy/.github/workflows/ci.yaml@.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
-
-<!-- nav:start -->
----
-
-[Previous: Topology](./topology.md) | [Next: Environment Variables](./environment.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

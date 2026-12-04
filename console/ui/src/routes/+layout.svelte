@@ -10,8 +10,6 @@
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
-
-	/** The page runs its scripts from now on. The browser tests wait for this attribute before they type or click. */
 	$effect(() => {
 		document.documentElement.dataset.hydrated = 'true';
 	});

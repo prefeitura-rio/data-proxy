@@ -338,18 +338,22 @@ export function checkSql(k8s, label, query, expected, databaseVariable = "PG_DAT
  * @param {Database} [databaseVariable="PG_DATABASE_URL"]
  */
 export function runSqlJob(k8s, label, statement, databaseVariable = "PG_DATABASE_URL") {
-    runCommandJob(k8s, label, `psql "$${databaseVariable}" -v ON_ERROR_STOP=1 -c ${JSON.stringify(statement)}`);
+    runCommandJob(k8s, label, `psql "$${databaseVariable}" -v ON_ERROR_STOP=1 -c "$SQL_STATEMENT"`, {
+        // Kubernetes expands dollars in env values before the shell receives them.
+        env: [{ name: "SQL_STATEMENT", value: statement.replace(/\$/g, () => "$$") }],
+    });
 }
 
 /**
- * Clears the proxy cache with a short-lived Valkey Job.
+ * Clears the proxy cache with a short-lived Valkey Job. The Job fails when the cache is not empty after the flush, so
+ * the next read of a scenario always starts from a miss.
  * @param {Kubernetes} k8s
  */
 export function clearProxyCache(k8s) {
     runCommandJob(
         k8s,
         "clear-proxy-cache",
-        'valkey-cli -h "$VALKEY_HOST" -p "$VALKEY_PORT" -a "$VALKEY_PASSWORD" --no-auth-warning -n "$PROXY_CACHE_REDIS_DB" FLUSHDB',
+        'cli() { valkey-cli -h "$VALKEY_HOST" -p "$VALKEY_PORT" -a "$VALKEY_PASSWORD" --no-auth-warning -n "$PROXY_CACHE_REDIS_DB" "$@"; }; cli FLUSHDB && test "$(cli DBSIZE)" = "0"',
         {
             image: "docker.io/valkey/valkey:8-alpine",
             env: [

@@ -8,7 +8,7 @@ metadata:
     {{- include "data-proxy.labels" . | nindent 4 }}
     app.kubernetes.io/component: recovery
 spec:
-  replicas: 1
+  replicas: {{ ternary 0 1 (eq (int .Values.sync.replicas) 0) }}
   selector:
     matchLabels:
       {{- include "data-proxy.selectorLabels" . | nindent 6 }}
@@ -47,6 +47,7 @@ spec:
             - name: scripts
               mountPath: /scripts
               readOnly: true
+        {{- include "data-proxy.waitForDatabaseJobs" . | nindent 8 }}
       containers:
         - name: recovery
           image: {{ .Values.jobs.image | quote }}

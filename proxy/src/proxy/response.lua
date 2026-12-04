@@ -2,7 +2,7 @@
 
 local constants = require("proxy.constants")
 local log = require("proxy.log")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 --- Functions that send the answer to the client.
 ---@class Responder
@@ -18,6 +18,7 @@ local response = {}
 ---@return ResponsePlan plan
 function response.plan(result)
 	local answer = result.response
+
 	if not answer and result.error == constants.http.overloaded_reason then
 		return {
 			status = constants.http.overloaded_status,
@@ -32,6 +33,7 @@ function response.plan(result)
 			},
 		}
 	end
+
 	if not answer then
 		return {
 			status = constants.http.unavailable_status,
@@ -68,9 +70,11 @@ function response.send(request, context, result)
 	local plan = response.plan(result)
 
 	tablex.update(request.headers_out, plan.headers)
+
 	if plan.default_content_type then
 		request.headers_out["Content-Type"] = request.headers_out["Content-Type"] or plan.default_content_type
 	end
+
 	if plan.x_cache then request.headers_out["X-Cache"] = plan.x_cache end
 
 	log.write(ngx.INFO, "request", context, plan.log_fields)

@@ -1,5 +1,3 @@
-"""Stub the workflows, the steps, the logs and the clients of the sync worker."""
-
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -20,6 +18,7 @@ from psycopg.rows import TupleRow
 
 from sync.dbos import logs, workflows
 from sync.models import (
+    DumpResult,
     DumpTask,
     LoadedConfig,
     SyncPlan,
@@ -73,7 +72,7 @@ def stub_sync_run(
     async def enqueue_workflow(queue: str, workflow: object, *args: object) -> object:
         label = enqueue_label(workflow, args)
         is_dump = workflow is workflows.dump_task
-        result: int | None = None
+        result: DumpResult | int | None = DumpResult()
         if not is_dump:
             result = snapshot_ids[label] if snapshot_ids is not None else snapshot_id
             if publishes is not None:
@@ -82,7 +81,7 @@ def stub_sync_run(
                 )
         events.append(f"enqueue:{label}")
 
-        async def get_result() -> int | None:
+        async def get_result() -> DumpResult | int | None:
             events.append(f"wait:{label}")
             return result
 

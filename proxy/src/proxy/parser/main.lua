@@ -15,7 +15,7 @@ local patterns = require("proxy.parser.patterns")
 local regex = require("proxy.regex")
 local schemas = require("proxy.schemas.main")
 local stringx = require("pl.stringx") --[[@as pl.stringx]]
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 local utils = require("proxy.utils")
 
 --- Functions that read a query string into a filter.
@@ -63,6 +63,7 @@ end
 ---@return ParameterResult result
 local function parse_parameter(parameter)
 	local decoded, failure = decode_parameter(parameter)
+
 	if not decoded then
 		---@cast failure ParameterResult
 		return failure
@@ -106,6 +107,7 @@ local function is_column_name(name) return name:match(regex.column_name) ~= nil 
 ---@param lists pl.List<string>[]
 ---@return string[] columns
 local function unique_columns(lists)
+	---@type table<string, boolean>, string[]
 	local seen, columns = {}, {}
 	for _, list in ipairs(lists) do
 		for _, name in ipairs(list) do
@@ -132,11 +134,14 @@ local function read_aggregate_item(name)
 	local alias, expression = name:match(regex.aggregate_alias)
 	expression = expression or name
 
+	---@type string|nil, string|nil
 	local column, fn = expression:match(regex.aggregate_column)
 	fn = fn or expression:match(regex.aggregate_count)
-	if fn == nil or not List(constants.filter.aggregate_functions):contains(fn) then return nil end
 	if column == nil and fn ~= "count" then return nil end
-	return { fn = fn, column = column, alias = alias or fn }
+	for _, supported in ipairs(constants.filter.aggregate_functions) do
+		if fn == supported then return { fn = supported, column = column, alias = alias or supported } end
+	end
+	return nil
 end
 
 --- Read one item of the select list as a column of the group: id, or n:id.
@@ -195,6 +200,7 @@ end
 ---@return string[]|nil columns The columns that the request reads, the group and the aggregate columns.
 ---@return FilterAggregate|nil aggregate
 local function read_aggregate_select(names)
+	---@type FilterGroupColumn[], FilterAggregateItem[], table<string, boolean>
 	local group, items, named = {}, {}, {}
 	for _, name in ipairs(names) do
 		local answer_name, item, column = read_select_item(name)
@@ -203,7 +209,7 @@ local function read_aggregate_select(names)
 
 		if item then
 			items[#items + 1] = item
-		else
+		elseif column then
 			group[#group + 1] = column
 		end
 	end
@@ -240,6 +246,7 @@ end
 ---@return FilterOrder|nil entry nil if the column or a modifier is not supported.
 local function read_order_item(item)
 	local parts = stringx.split(item, constants.filter.part_separator)
+	---@type FilterOrder
 	local entry = { column = parts[1], descending = false }
 	if not is_column_name(entry.column) then return nil end
 
@@ -275,27 +282,9 @@ end
 ---@return integer|nil number nil if the value is not a whole number or has too many digits.
 local function read_count(value)
 	if not value:match(regex.whole_number) or #value > constants.filter.max_limit_digits then return nil end
-	return tonumber(value)
+	local count = tonumber(value)
+	return count and math.floor(count)
 end
-
---- The reader of each reserved key. It gives the value and true, or nil and false if it cannot read the text.
---- A value of nil with true is valid: select=* reads every column.
----@type table<string, fun(value: string): any, boolean>
-local readers = {
-	select = read_select,
-	order = function(value)
-		local entries = read_order(value)
-		return entries, entries ~= nil
-	end,
-	limit = function(value)
-		local count = read_count(value)
-		return count, count ~= nil
-	end,
-	offset = function(value)
-		local count = read_count(value)
-		return count, count ~= nil
-	end,
-}
 
 --- Collect the columns of a filter node and its members, in the order of the query.
 ---@param node FilterNode
@@ -305,6 +294,7 @@ local function collect_filter_columns(node, columns)
 		columns:append(node.column)
 		return
 	end
+
 	for _, item in ipairs(node.items) do
 		collect_filter_columns(item, columns)
 	end
@@ -312,26 +302,43 @@ end
 
 --- Read the reserved parameters of a query. Return nil if a key appears twice or a value is not supported.
 ---@param results ParameterResult[]
----@return table<string, any>|nil read The value of each reserved key that the query has.
+---@return ReservedQuery|nil read The decoded reserved parameters.
 local function read_reserved(results)
-	local read, seen = {}, {}
+	---@type ReservedQuery
+	local read = {}
+	---@type table<string, boolean>
+	local seen = {}
 	for _, result in ipairs(results) do
-		local key = result.reserved
+		local key, value = result.reserved, result.value
+
 		if key then
-			if seen[key] then return nil end
+			if seen[key] or value == nil then return nil end
 			seen[key] = true
 
-			local value, supported, aggregate = readers[key](result.value)
-			if not supported then return nil end
-			read[key] = value
-			if aggregate then read.aggregate = aggregate end
+			if key == "select" then
+				local supported
+				read.select, supported, read.aggregate = read_select(value)
+				if not supported then return nil end
+			elseif key == "order" then
+				read.order = read_order(value)
+				if not read.order then return nil end
+			else
+				local count = read_count(value)
+				if count == nil then return nil end
+
+				if key == "limit" then
+					read.limit = count
+				else
+					read.offset = count
+				end
+			end
 		end
 	end
 	return read
 end
 
 --- Make the columns that the request reads: the selected ones, the order columns, and the filter columns.
----@param read table<string, any> The reserved values.
+---@param read ReservedQuery The reserved values.
 ---@param nodes pl.List<FilterNode>
 ---@return string[] columns
 local function make_columns(read, nodes)
@@ -353,27 +360,35 @@ end
 --- They stay in the aggregate, because the table function must not cut the rows before the aggregation.
 --- PostgreSQL applies them to the rows of the groups. The order can only name a column of the group.
 --- A read that needs every row, or an order on another value, goes to PostgREST.
----@param read table<string, any> The reserved values.
+---@param read ReservedQuery The reserved values.
 ---@param options ParseOptions
 ---@return FilterAggregate|nil aggregate
 local function make_aggregate(read, options)
-	if not options.limit then return nil end
+	local aggregate = read.aggregate
+	if not options.limit or not aggregate then return nil end
 
+	---@type table<string, boolean>
 	local group_columns = {}
-	for _, entry in ipairs(read.aggregate.group or {}) do
+	for _, entry in ipairs(aggregate.group or {}) do
 		group_columns[entry.column] = true
 	end
 	for _, entry in ipairs(read.order or {}) do
 		if not group_columns[entry.column] then return nil end
 	end
 
-	return tablex.update(tablex.copy(read.aggregate), { order = read.order, limit = read.limit, offset = read.offset })
+	return {
+		group = aggregate.group,
+		items = aggregate.items,
+		order = read.order,
+		limit = read.limit,
+		offset = read.offset,
+	}
 end
 
 --- Make the order and the limit that the proxy pushes, for a query that PostgREST can truncate.
----@param read table<string, any> The reserved values.
+---@param read ReservedQuery The reserved values.
 ---@param options ParseOptions
----@return table tail The limit, with the offset added, and the order. Empty if the proxy pushes none.
+---@return FilterDocument tail The limit, with the offset added, and the order. Empty if the proxy pushes none.
 local function make_tail(read, options)
 	if not (options.limit and read.limit) then return {} end
 
@@ -381,7 +396,7 @@ local function make_tail(read, options)
 end
 
 --- Make the columns that the proxy pushes: the ones that the request reads, or nil if it reads every column.
----@param read table<string, any> The reserved values.
+---@param read ReservedQuery The reserved values.
 ---@param nodes pl.List<FilterNode>
 ---@return string[]|nil columns
 local function make_pushed_columns(read, nodes)
@@ -393,31 +408,37 @@ end
 ---@param results ParameterResult[]
 ---@param nodes pl.List<FilterNode>
 ---@param options ParseOptions
----@return table|nil plan nil if the proxy cannot push anything.
+---@return FilterDocument|nil plan nil if the proxy cannot push anything.
 local function make_plan(results, nodes, options)
 	if has_unread_parameter(results) then return nil end
 
 	local read = read_reserved(results)
 	if read == nil then return nil end
 
+	---@type FilterDocument
 	local plan = { columns = make_pushed_columns(read, nodes) }
+
 	if read.aggregate then
 		plan.aggregate = make_aggregate(read, options)
 		return plan
 	end
-	return tablex.update(plan, make_tail(read, options))
+
+	tablex.update(plan, make_tail(read, options))
+	return plan
 end
 
 --- Make the document from the results of the parameters: the filter and the plan.
 ---@param results pl.List<ParameterResult>
 ---@param options ParseOptions
----@return table document Empty if there is nothing to push.
+---@return FilterDocument document Empty if there is nothing to push.
 local function make_document(results, options)
 	local nodes = results
 		:filter(function(result) return result.node ~= nil end)
 		:map(function(result) return result.node end)
 
-	return tablex.update(make_filter_document(nodes) or {}, make_plan(results, nodes, options) or {})
+	local document = make_filter_document(nodes) or {}
+	tablex.update(document, make_plan(results, nodes, options) or {})
+	return document
 end
 
 --- Parse the query string of a request into the document of the X-DuckLake-Filter header.

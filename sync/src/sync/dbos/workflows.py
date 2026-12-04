@@ -1,5 +1,6 @@
 """DBOS synchronization workflows."""
 
+from contextlib import suppress
 from datetime import datetime
 
 from dbos import (
@@ -10,23 +11,31 @@ from dbos import (
 )
 from dbos import error as dbos_error
 
-from sync.constants import DUMP_QUEUE, PUBLISH_QUEUE, SYNC_QUEUE
+from sync.constants import (
+    DUMP_QUEUE,
+    MAINTENANCE_SCHEDULE,
+    PUBLISH_QUEUE,
+    SCHEDULES_QUEUE,
+    SYNC_QUEUE,
+)
 from sync.log import SCHEMA, TABLE
 from sync.metrics import observe
 from sync.models import (
+    DumpResult,
     DumpStatus,
     DumpTask,
     SyncConfig,
     SyncPlan,
     SyncScope,
 )
-from sync.schedules import is_cron, plan_schedules, schedule_name
+from sync.schedules import plan_schedules, schedule_name
 from sync.settings import settings
 
 from . import logs
 from .steps import (
     apply_ducklake_maintenance,
     build_sync_work,
+    catalog_exists,
     cleanup_s3_credentials,
     commit_ducklake_snapshot,
     extract_task,
@@ -47,13 +56,9 @@ from .steps import (
 from .utils import failure_reason
 
 
-class DumpFailedError(Exception):
-    """A dump task failed after its retries, and recorded why in the errors table."""
-
-
 @DBOS.workflow()
-async def dump_task(task: DumpTask) -> None:
-    """Dump one task, and record its failure before it raises, so the task ends in ERROR."""
+async def dump_task(task: DumpTask) -> DumpResult:
+    """Dump one task, record its result, and return it to the parent workflow."""
     SCHEMA.set(task.target_schema)
     TABLE.set(task.table)
 
@@ -61,65 +66,30 @@ async def dump_task(task: DumpTask) -> None:
 
     try:
         await extract_task(task)
+        result: DumpResult = DumpResult()
     except Exception as error:
-        reason = failure_reason(error)
-        await record_dump_failure(task, reason)
-        await logs.info(
-            "Dump completed",
-            task_id=task.task_id,
-            status=DumpStatus.FAILURE.value,
-            failed_paths=len(task.output_paths),
-        )
-        raise DumpFailedError(reason) from error
+        await record_dump_failure(task, failure_reason(error))
+        result = DumpResult(status=DumpStatus.FAILURE, failed_paths=task.output_paths)
 
     await logs.info(
         "Dump completed",
         task_id=task.task_id,
-        status=DumpStatus.SUCCESS.value,
-        failed_paths=0,
+        status=result.status.value,
+        failed_paths=len(result.failed_paths),
     )
-
-
-async def failed_dump_paths(
-    handle: WorkflowHandleAsync[None], task: DumpTask
-) -> list[str]:
-    """Wait for one dump task, and return its paths when it failed, so its tables skip the publish."""
-    try:
-        await handle.get_result()
-    except DumpFailedError:
-        return task.output_paths
-
-    return []
-
-
-async def maintain_schema(run_id: str, schema_name: str, document: str) -> int | None:
-    """Apply DuckLake maintenance to one schema and return its snapshot, or log the failure and return none."""
-    try:
-        return await apply_ducklake_maintenance(schema_name, document)
-    except Exception as error:
-        await logs.error("DuckLake maintenance failed", run_id=run_id, error=str(error))
-        return None
+    return result
 
 
 @DBOS.workflow()
 async def publish_schema(
     run_id: str, plan: SyncPlan, failed_paths: set[str], document: str
 ) -> int | None:
-    """Publish and maintain one schema, then return its snapshot, or none when nothing has published.
-
-    The maintenance runs also when the commit publishes nothing or fails. A full storage fails every commit,
-    and only the maintenance deletes the files that free it. The planned changes stay until a commit succeeds,
-    so each run of the schema tries again. A failed commit still fails the workflow after the maintenance.
-    """
+    """Publish and maintain one schema, then return its new snapshot, if any."""
     SCHEMA.set(plan.schema_name)
 
     await logs.info("Publish started", run_id=run_id)
 
-    try:
-        outcome = await commit_ducklake_snapshot(plan, failed_paths, document)
-    except Exception:
-        await maintain_schema(run_id, plan.schema_name, document)
-        raise
+    outcome = await commit_ducklake_snapshot(plan, failed_paths, document)
 
     await logs.info(
         "Publish completed",
@@ -127,12 +97,14 @@ async def publish_schema(
         published_tables=len(outcome.published_tables),
     )
 
-    maintained = await maintain_schema(run_id, plan.schema_name, document)
+    if outcome.snapshot_id is None:
+        return None
 
-    if outcome.snapshot_id is None or maintained is None:
+    try:
+        return await apply_ducklake_maintenance(plan.schema_name, document)
+    except Exception as error:
+        await logs.error("DuckLake maintenance failed", run_id=run_id, error=str(error))
         return outcome.snapshot_id
-
-    return maintained
 
 
 @DBOS.workflow()
@@ -164,7 +136,7 @@ async def run_sync(
                 await reload_postgrest()
             return
 
-        dump_handles: list[WorkflowHandleAsync[None]] = []
+        dump_handles: list[WorkflowHandleAsync[DumpResult]] = []
         for task in work.tasks:
             handle = await DBOS.enqueue_workflow_async(DUMP_QUEUE, dump_task, task)
             dump_handles.append(handle)
@@ -181,7 +153,7 @@ async def run_sync(
         failed_paths: dict[str, set[str]] = {}
         for handle, task in zip(dump_handles, work.tasks, strict=True):
             failed_paths.setdefault(task.target_schema, set()).update(
-                await failed_dump_paths(handle, task)
+                (await handle.get_result()).failed_paths
             )
 
         postgrest_reload_required = await seed_schemas(work.plans, loaded.document)
@@ -210,6 +182,36 @@ async def run_sync(
         await finalize_run(sorted(plan.schema_name for plan in work.plans))
 
         await logs.info("Sync workflow completed")
+
+
+@DBOS.workflow()
+async def run_maintenance(scheduled_at: datetime, context: None) -> None:
+    """Queue catalog maintenance even when no source data changes."""
+    loaded = await load_sync_config()
+    schemas = SyncConfig.model_validate_json(loaded.document).schemas
+    for schema in schemas:
+        with (
+            SetEnqueueOptions(
+                queue_partition_key=schema,
+                deduplication_id=f"maintenance:{schema}",
+            ),
+            suppress(dbos_error.DBOSQueueDeduplicatedError),
+        ):
+            await DBOS.enqueue_workflow_async(PUBLISH_QUEUE, maintain_schema, schema)
+
+
+@DBOS.workflow()
+async def maintain_schema(schema: str) -> None:
+    """Maintain one existing catalog under its publish queue partition."""
+    SCHEMA.set(schema)
+    loaded = await load_sync_config()
+    config = SyncConfig.model_validate_json(loaded.document)
+    if schema not in config.schemas or not await catalog_exists(schema):
+        await logs.info("DuckLake maintenance skipped", reason="catalog unavailable")
+        return
+    await apply_ducklake_maintenance(
+        schema, schema_config(loaded.document, schema).model_dump_json()
+    )
 
 
 @DBOS.workflow()
@@ -267,6 +269,15 @@ async def reconcile_schedules() -> None:
     stored = await DBOS.list_schedules_async()
     plan = plan_schedules(schemas, [entry["schedule_name"] for entry in stored])
 
+    if not any(entry["schedule_name"] == MAINTENANCE_SCHEDULE for entry in stored):
+        await DBOS.create_schedule_async(
+            schedule_name=MAINTENANCE_SCHEDULE,
+            workflow_fn=run_maintenance,
+            schedule="*/30 * * * *",
+            context=None,
+            queue_name=SCHEDULES_QUEUE,
+        )
+
     for name in plan.delete:
         await DBOS.delete_schedule_async(name)
 
@@ -292,9 +303,6 @@ def set_schedule(name: str, cron: str) -> None:
 
     The schedule keeps its context, its queue and its paused state. If DBOS refuses the new cron, the old schedule comes back.
     """
-    if not is_cron(cron):
-        raise ValueError(f"Not a cron expression: {cron}")
-
     current = DBOS.get_schedule(name)
 
     if current is None:

@@ -12,7 +12,6 @@
 	}
 </script>
 
-<!-- A click on the backdrop is a click on the dialog itself, and a click in the box is not. -->
 <dialog
 	class="modal"
 	{@attach sync}

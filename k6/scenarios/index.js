@@ -12,6 +12,7 @@ import * as newschema from "./newschema.js";
 import * as partitions from "./partitions.js";
 import * as queryScope from "./query_scope.js";
 import * as queries from "./queries.js";
+import * as ranges from "./ranges.js";
 import * as roles from "./roles.js";
 import * as runs from "./runs.js";
 import * as schedule from "./schedule.js";
@@ -40,6 +41,7 @@ export const STEPS = [
     ...partitions.steps,
     ...queries.steps,
     ...queryScope.steps,
+    ...ranges.steps,
     ...roles.steps,
     ...runs.steps,
     ...schedule.steps,

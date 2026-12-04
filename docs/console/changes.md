@@ -4,7 +4,7 @@ This page explains how the console records each change of the configuration, and
 
 ## History of the configuration
 
-`console.config_history` records every insert, update and delete in `schemas`, `tables` and `rls`. A row contains the time, the user name, the schema, the key and the old and the new row. The trigger `record_change` writes it, and nobody else can.
+`config.audit` records every insert, update and delete in `projects`, `schemas`, `tables` and `rls`. The audit of a project has an empty schema name, and its key is the name of the project. A row contains the time, the user name, the schema, the key and the old and the new row. The trigger `record_change` writes it, and nobody else can. The database refuses an update, a delete and a truncate of the history, also for the owner of the table, as it does for `access.log`. Nothing prunes the history, so it grows without a limit.
 
 A token with `read_config` reads the rows of the schemas in its claim, and the Config tab shows them.
 
@@ -12,14 +12,8 @@ The history doesn't record a rule that the database deletes together with its ta
 
 ## Import preview
 
-`console.import_preview(document)` runs `import_config` in a sub-transaction, reads the rows that the history trigger wrote and rolls the import back.
+POST `/rpc/config` with `preview: true` runs the configuration import in a sub-transaction. It reads only the audit rows of that call and rolls the import back. Concurrent edits do not enter its change list.
 
-It returns one row for each schema, table and rule with the action `insert`, `update`, `delete` or `unchanged`. A token needs `import_config`.
+The `changes` array contains one entry for each project, schema, table and rule with the action `insert`, `update`, `delete` or `unchanged`. A token needs `import_config`.
 
 The Config tab shows the preview before it imports. The import applies only after you choose Apply import.
-
-<!-- nav:start -->
----
-
-[Previous: Configuration](./configuration.md) | [Next: Query tab](./query.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

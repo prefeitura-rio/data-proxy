@@ -14,7 +14,7 @@ local limiter = {}
 --- limiter.run(dict, 2, task)                           --> nil, "overloaded"  (two tasks already run)
 --- ```
 ---@generic A, B
----@param dict table|nil The shared dictionary with an incr method. nil means no limit.
+---@param dict ngx.shared.DICT|InflightStore|nil The shared dictionary with an incr method. nil means no limit.
 ---@param limit integer Most tasks that run at the same time. 0 means no limit.
 ---@param task fun(): A, B? The work, for example the call to PostgREST.
 ---@return A|nil first The first answer of the task, or nil if the limiter rejected it.
@@ -24,6 +24,7 @@ function limiter.run(dict, limit, task)
 
 	local key = constants.limiter.key
 	local count = dict:incr(key, 1, 0)
+
 	if count and count > limit then
 		dict:incr(key, -1)
 		return nil, constants.http.overloaded_reason

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import * as v from 'valibot';
 import { Grant } from '../../src/lib/types';
-import { BASE, Given, hydrated, saved, scenario, Then, When, type World } from '../fixtures';
+import { BASE, Given, hydrated, saved, Then, When, type World } from '../fixtures';
 import { PASSWORD, sessionFile } from '../session';
 
 /** Read the first bytes of a link. The link is signed for its own host, so the request keeps that host. */
@@ -97,8 +97,25 @@ When('I open the {string} tab', async ({ page }, tab: string) => {
 
 /** An admin reaches every schema, so the Access tab opens the first one. Open the schema of the seed. */
 When('I open the Access tab of the schema {string}', async ({ page }, schema: string) => {
-	await page.goto(`${BASE}/access?schema=${schema}`);
+	await page.goto(`${BASE}/access?scope=${schema.replace('__', '.')}`);
 	await expect(mainNav(page, 'Access')).toHaveAttribute('aria-current', 'page');
+});
+
+/** The empty path of the database is the scope `*`, so the address names it with a star. */
+When('I open the Access tab of the scope {string}', async ({ page }, scope: string) => {
+	await page.goto(`${BASE}/access?scope=${encodeURIComponent(scope)}`);
+	await expect(mainNav(page, 'Access')).toHaveAttribute('aria-current', 'page');
+});
+
+const scopeOption = (page: Page, scope: string) =>
+	page.locator('form[method="GET"] select[name="scope"]').getByRole('option', { name: scope, exact: true });
+
+Then('the scope list has {string}', async ({ page }, scope: string) => {
+	await expect(scopeOption(page, scope)).toHaveCount(1);
+});
+
+Then('the scope list has no {string}', async ({ page }, scope: string) => {
+	await expect(scopeOption(page, scope)).toHaveCount(0);
 });
 
 Then('I see the {string} tab', async ({ page }, tab: string) => {
@@ -135,7 +152,7 @@ async function post(
 
 When('I post a run request directly', async ({ page, world }) => {
 	const response = await post(page, `${BASE}/sync?/start`, {
-		body: 'schemas=test&tables=',
+		body: 'schemas=default__test&tables=',
 		type: 'application/x-www-form-urlencoded'
 	});
 	world.lastStatus = response.status;
@@ -425,31 +442,31 @@ Then('the confirm button stays disabled until I type {name}', async ({ page }, n
 
 When('I add the schema {name}', async ({ page, world }, name: string) => {
 	world.schemas.push(name);
-	await page.getByPlaceholder('short name', { exact: true }).first().fill(name);
+	await page
+		.getByPlaceholder('short name', { exact: true })
+		.first()
+		.fill(name.replace(/^default__/, ''));
 	await page.getByRole('button', { name: 'Add schema' }).click();
 	await expect(listOf(page, 'Encrypted').rows.getByRole('cell', { name, exact: true })).toBeVisible();
 });
 
-/** The name of a project in a scenario. It has no underscore, so the suffix of the scenario joins it as it is. */
-const projectName = (project: string) => `${project}${scenario.suffix}`;
-
-/** The physical name of a schema of a project: the project, an underscore, and the short name. */
-const physicalName = (project: string, schema: string) => `${projectName(project)}_${schema}`;
+/** The physical name of a schema of a project: the project, two underscores, and the short name. */
+const physicalName = (project: string, schema: string) => `${project}__${schema}`;
 
 const projectRows = (page: Page) => page.getByRole('table', { name: 'Projects' }).locator('tbody tr');
 
 When('I add the project {string}', async ({ page, world }, project: string) => {
-	const name = projectName(project);
+	const name = project;
 
 	world.projects.push(name);
-	await page.getByPlaceholder('letters and digits').fill(name);
+	await expect(page.locator('form[action="?/createProject"] input[name=name]')).toHaveValue(name);
 	await page.getByRole('button', { name: 'Add project' }).click();
 	await expect(projectRows(page).getByRole('cell', { name, exact: true })).toBeVisible();
 });
 
 When('I add the schema {name} to the project {string}', async ({ page, world }, schema: string, project: string) => {
 	world.schemas.push(physicalName(project, schema));
-	await page.locator('form[action="?/createSchema"] select[name=project]').selectOption(projectName(project));
+	await page.locator('form[action="?/createSchema"] select[name=project]').selectOption(project);
 	await page.getByPlaceholder('short name', { exact: true }).first().fill(schema);
 	await page.getByRole('button', { name: 'Add schema' }).click();
 });
@@ -460,7 +477,7 @@ Then('the schema {name} is listed in the project {string}', async ({ page }, sch
 	});
 
 	await expect(named).toHaveCount(1);
-	await expect(named.getByRole('cell', { name: projectName(project), exact: true })).toBeVisible();
+	await expect(named.getByRole('cell', { name: project, exact: true })).toBeVisible();
 });
 
 When(
@@ -480,7 +497,7 @@ When(
 );
 
 When('I delete the project {string}', async ({ page }, project: string) => {
-	const name = projectName(project);
+	const name = project;
 
 	await projectRows(page)
 		.filter({ has: page.getByRole('cell', { name, exact: true }) })
@@ -490,7 +507,7 @@ When('I delete the project {string}', async ({ page }, project: string) => {
 });
 
 Then('I see no project {string}', async ({ page }, project: string) => {
-	await expect(projectRows(page).getByRole('cell', { name: projectName(project), exact: true })).toHaveCount(0);
+	await expect(projectRows(page).getByRole('cell', { name: project, exact: true })).toHaveCount(0);
 });
 
 When(
@@ -881,3 +898,30 @@ Then('the access log lists {string} with the action {string}', async ({ page }, 
 When('I confirm the deletion', async ({ page }) => {
 	await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
 });
+
+When(
+	'I add the range policy {string} from {string} to {string} with bounds {string}',
+	async ({ page }, subject: string, lower: string, upper: string, bounds: string) => {
+		const form = page.locator('form[action^="?/add"]');
+		await form.getByLabel('Subject', { exact: true }).fill(subject);
+		await form.getByLabel('Unit type', { exact: true }).fill('account');
+		await form.getByRole('combobox', { name: 'Grant', exact: true }).selectOption('range');
+		await form.getByLabel('Lower bound', { exact: true }).fill(lower);
+		await form.getByLabel('Upper bound', { exact: true }).fill(upper);
+		await form.getByRole('combobox', { name: 'Bounds', exact: true }).selectOption(bounds);
+		await saved(page, () => form.getByRole('button', { name: 'Add', exact: true }).click());
+	}
+);
+
+Then('the policy {string} shows range {string}', async ({ page }, subject: string, range: string) => {
+	await expect(policy(page, subject).getByRole('cell', { name: range, exact: true })).toBeVisible();
+});
+
+When(
+	'I change the upper bound of the policy {string} to {string}',
+	async ({ page }, subject: string, upper: string) => {
+		await policy(page, subject).getByRole('button', { name: 'Edit' }).click();
+		await page.getByRole('dialog').getByLabel('Upper bound', { exact: true }).fill(upper);
+		await saved(page, () => page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click());
+	}
+);

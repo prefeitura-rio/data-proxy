@@ -1,14 +1,34 @@
-name: Cache the Go modules
-description: Keep the Go module cache, the Go build cache and the golangci-lint cache between runs, keyed by terraform/go.sum, so the provider tasks download and compile nothing that did not change.
+name: Cache Go dependencies and builds
+description: Cache the paths of the provider Go environment without depending on the devenv state directory.
 runs:
   using: composite
   steps:
-    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+    - name: Read Go cache paths
+      id: paths
+      shell: devenv --profile provider shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
+      run: |
+        use lib.nu fail
+
+        try {
+            let result = go env -json GOMODCACHE GOCACHE GOVERSION | complete
+
+            if $result.exit_code != 0 { fail $result.stderr }
+
+            let settings = $result.stdout | from json
+            [
+                $'modules=($settings.GOMODCACHE)'
+                $'build=($settings.GOCACHE)'
+                $'lint=($env.GOLANGCI_LINT_CACHE)'
+                $'version=($settings.GOVERSION)'
+            ] | append "" | str join (char nl) | save --append $env.GITHUB_OUTPUT
+        } catch {|err| fail $'Report Go cache paths and toolchain compatibility: ($err.msg)' }
+    - name: Cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
-          ~/go/pkg/mod
-          ~/.cache/go-build
-          ~/.cache/golangci-lint
-        key: go-${{ runner.os }}-${{ hashFiles('terraform/go.sum') }}
+          ${{ steps.paths.outputs.modules }}
+          ${{ steps.paths.outputs.build }}
+          ${{ steps.paths.outputs.lint }}
+        key: go-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ hashFiles('devenv.lock', 'provider/go.mod', 'provider/go.sum', 'provider/.golangci.yaml') }}
         restore-keys: |
-          go-${{ runner.os }}-
+          go-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-

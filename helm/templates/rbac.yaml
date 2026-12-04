@@ -16,7 +16,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "get", "watch"]
+    verbs: ["create", "get", "list", "watch"]
   {{- if .Values.swaggerUi.enabled }}
   - apiGroups: [""]
     resources: ["configmaps"]

@@ -3,7 +3,7 @@
 
 local constants = require("proxy.constants")
 local regex = require("proxy.regex")
-local types = require("tableshape").types
+local types = (require("tableshape") --[[@as tableshape]]).types
 
 --- A column name, as the grammar accepts it.
 local column = types.pattern(regex.column_name)

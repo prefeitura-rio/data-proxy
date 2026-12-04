@@ -5,50 +5,65 @@
     module =
       { utils, ... }:
       let
-        chartFiles = utils.mkGlobs "helm" [
-          "yaml"
-          "sql"
-          "nu"
-          "tpl"
-          "toml"
-          "nix"
-          "lock"
-          "json"
-          "conf"
+        chartFiles = [
+          "helm/**/*.yaml"
+          "helm/**/*.sql"
+          "helm/**/*.nu"
+          "helm/**/*.tpl"
+          "helm/**/*.toml"
+          "helm/**/*.nix"
+          "helm/**/*.lock"
+          "helm/**/*.json"
+          "helm/**/*.conf"
         ];
       in
       {
-        stdenv = lib.mkDefault pkgs.stdenvNoCC;
 
-        packages = with pkgs; [ cocogitto ];
+        packages = with pkgs; [
+          cocogitto
+          go-containerregistry
+          kubeconform
+          taplo
+        ];
 
         languages.helm = {
           enable = true;
           plugins = [ "helm-unittest" ];
+          lsp.enable = lib.mkDefault false;
         };
 
-        scripts.ci = {
-          description = "Compute the CI change flags and publish the chart and the images.";
-          package = pkgs.nushell;
-          binary = "nu";
-          exec = ../scripts/ci.nu;
-          packages = with pkgs; [
-            git
-            go-containerregistry
-          ];
+        git-hooks.hooks = {
+          chart-lint-helm = utils.mkHook {
+            profile = "chart";
+            task = "chart:lint:helm";
+            files = "^helm/.*\\.(yaml|tpl|sql|nu|toml|json|conf)$";
+          };
+          chart-lint-toml = utils.mkHook {
+            profile = "chart";
+            task = "chart:lint:toml";
+            files = "^(helm/files/config/rbac\\.(toml|schema\\.json)|\\.taplo\\.toml)$";
+          };
         };
+
+        enterTest = "nu scripts/helm.nu";
 
         tasks = {
-          "chart:lint:helm" = utils.nuTask {
-            description = "Lint the Helm chart.";
+          "chart:lint:helm" = {
             exec = "helm lint helm/ --strict -f helm/ci/test-values.yaml";
-            execIfModified = utils.mkInputs chartFiles;
+            description = "Lint the Helm chart.";
+            execIfModified = chartFiles;
           };
-          "chart:test:unit" = utils.nuTask {
-            description = "Run the Helm chart tests.";
-            packages = with pkgs; [ kubeconform ];
-            exec = builtins.readFile ../scripts/helm.nu;
-            execIfModified = utils.mkInputs ([ "scripts/helm.nu" ] ++ chartFiles);
+          "chart:lint:toml" = {
+            description = "Lint the RBAC rules file.";
+            exec = ''
+              taplo lint helm/files/config/rbac.toml
+              taplo fmt --check helm/files/config/rbac.toml
+            '';
+            execIfModified = [
+              "helm/files/config/rbac.toml"
+              "helm/files/config/rbac.schema.json"
+              ".taplo.toml"
+            ];
           };
         };
       };

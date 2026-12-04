@@ -1,7 +1,7 @@
 -- The fields of the config schema: each reads a PROXY_* variable, converts it, and gives a default.
 
 local regex = require("proxy.regex")
-local types = require("tableshape").types
+local types = (require("tableshape") --[[@as tableshape]]).types
 
 --- A text that has at least one character.
 local filled_text = types.string:length(1, math.huge)

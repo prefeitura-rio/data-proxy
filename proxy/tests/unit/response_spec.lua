@@ -1,5 +1,3 @@
----@diagnostic disable: missing-fields
-
 local helpers = require("tests.unit.helpers")
 local response = require("proxy.response")
 

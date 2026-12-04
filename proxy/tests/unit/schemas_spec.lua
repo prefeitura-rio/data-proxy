@@ -1,16 +1,19 @@
 local cjson = require("cjson.safe")
 local helpers = require("tests.unit.helpers")
 local schemas = require("proxy.schemas.main")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 local check = helpers.check(describe, it)
 
 --- The names of a table, in order, so the names of two tables can be compared.
----@param source table
+---@param source table<string, tableshape.Type<unknown>>
 ---@return string[]
-local function names_of(source)
+local function sorted_names(source)
+	---@type string[]
 	local names = {}
-	tablex.foreach(source, function(_, name) names[#names + 1] = name end)
+	for name in pairs(source) do
+		names[#names + 1] = name
+	end
 	table.sort(names)
 	return names
 end
@@ -28,9 +31,12 @@ local required = {
 --- The text of the required variables, with the changes of the case.
 ---@param changes table<string, string|false>|nil A false removes the variable.
 ---@return table<string, string>
-local function text_of(changes)
-	local text = tablex.update({}, required)
-	tablex.foreach(changes or {}, function(value, name) text[name] = value or nil end)
+local function configure_variables(changes)
+	---@type table<string, string>
+	local text = tablex.copy(required)
+	for name, value in pairs(changes or {}) do
+		text[name] = value or nil
+	end
 	return text
 end
 
@@ -90,21 +96,41 @@ check("schemas.sync_document", function(case) return schemas.sync_document:valid
 
 check("schemas.jwt_claims", function(case) return schemas.jwt_claims:validate(case.value) end, {
 	{
-		name = "accepts the claims that the proxy reads",
+		name = "accepts project-bound scope",
 		valid = true,
-		value = { sub = "id", preferred_username = "ana", schemas = { "sales", "hr" } },
+		value = { project = "sales", schemas = { "orders" }, sub = "id", preferred_username = "ana" },
 	},
-	{ name = "accepts schemas as a text", valid = true, value = { schemas = "sales,hr" } },
-	{ name = "accepts projects as a list", valid = true, value = { projects = { "sales", "hr:*" } } },
-	{ name = "accepts projects as a text", valid = true, value = { projects = "sales" } },
-	{ name = "accepts a claim that the schema does not name", valid = true, value = { iss = "keycloak" } },
-	{ name = "rejects a sub that is not a text", value = { sub = 1 }, reason = 'field "sub"' },
-	{ name = "rejects schemas that are a number", value = { schemas = 1 }, reason = 'field "schemas"' },
-	{ name = "rejects a list with a number", value = { schemas = { "a", 1 } }, reason = 'field "schemas"' },
-	{ name = "rejects projects that are a number", value = { projects = 1 }, reason = 'field "projects"' },
+	{ name = "accepts an empty schema list", valid = true, value = { project = "sales", schemas = {} } },
+	{
+		name = "accepts standard JWT claims",
+		valid = true,
+		value = { project = "sales", schemas = { "*" }, iss = "keycloak" },
+	},
+	{ name = "accepts scoped row wildcards", valid = true, value = { project = "sales", schemas = { "orders:*" } } },
+	{ name = "rejects missing project", value = { schemas = { "orders" } }, reason = 'field "project"' },
+	{ name = "rejects an empty project", value = { project = "", schemas = {} }, reason = 'field "project"' },
+	{ name = "rejects a project array", value = { project = { "sales" }, schemas = {} }, reason = 'field "project"' },
+	{
+		name = "rejects legacy projects",
+		value = { project = "sales", schemas = {}, projects = { "sales" } },
+		reason = 'field "projects"',
+	},
+	{ name = "rejects project wildcard", value = { project = "*", schemas = {} }, reason = 'field "project"' },
+	{ name = "rejects schemas as text", value = { project = "sales", schemas = "orders" }, reason = 'field "schemas"' },
+	{
+		name = "rejects qualified schemas",
+		value = { project = "sales", schemas = { "other.orders" } },
+		reason = 'field "schemas"',
+	},
+	{ name = "rejects a numeric schema", value = { project = "sales", schemas = { 1 } }, reason = 'field "schemas"' },
+	{
+		name = "rejects a numeric subject",
+		value = { project = "sales", schemas = {}, sub = 1 },
+		reason = 'field "sub"',
+	},
 })
 
-check("schemas.config rejects", function(case) return schemas.config:validate(text_of(case.changes)) end, {
+check("schemas.config rejects", function(case) return schemas.config:validate(configure_variables(case.changes)) end, {
 	{ name = "rejects a ttl that is not a number", changes = { cache_ttl = "abc" }, reason = 'field "cache_ttl"' },
 	{ name = "rejects a ttl in hexadecimal", changes = { cache_ttl = "0x10" }, reason = 'field "cache_ttl"' },
 	{ name = "rejects a ttl that is not whole", changes = { cache_ttl = "1.5" }, reason = 'field "cache_ttl"' },
@@ -153,11 +179,11 @@ describe("schemas.config", function()
 		}
 
 		assert.same(expected, schemas.config:validate(full_text))
-		assert.same(names_of(expected), names_of(schemas.config.fields))
+		assert.same(sorted_names(expected), sorted_names(schemas.config.fields))
 	end)
 
 	it("applies the defaults", function()
-		local config = assert(schemas.config:validate(text_of()))
+		local config = assert(schemas.config:validate(configure_variables()))
 		assert.same(300, config.cache_ttl)
 		assert.same(262144, config.max_body)
 		assert.same(6379, config.redis_port)
@@ -169,9 +195,9 @@ describe("schemas.config", function()
 	end)
 
 	it("does not change the text that it reads", function()
-		local text = text_of({ cache_ttl = "60" })
+		local text = configure_variables({ cache_ttl = "60" })
 		schemas.config:validate(text)
-		assert.same(text_of({ cache_ttl = "60" }), text)
+		assert.same(configure_variables({ cache_ttl = "60" }), text)
 	end)
 end)
 

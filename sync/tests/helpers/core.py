@@ -1,5 +1,3 @@
-"""Run SQL and read settings in the test transaction, and share the helpers of the worker."""
-
 import fcntl
 import json
 import re

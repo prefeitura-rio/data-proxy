@@ -1,6 +1,5 @@
-"""Build the console documents, the runs and the schedules."""
+import json
 
-from psycopg.types.json import Jsonb
 from pydantic import JsonValue
 
 from tests.fixtures.types import Postgres
@@ -29,15 +28,23 @@ Document = dict[str, JsonValue]
 
 async def export(pg: Postgres) -> Document:
     """Return the configuration that the console exports."""
-    document = await scalar(pg, "SELECT console.sync_config()")
+    document = await scalar(pg, "SELECT config.config()")
     assert isinstance(document, dict)
-
-    return document
+    projects = document["projects"]
+    assert isinstance(projects, dict)
+    schemas: Document = {}
+    for project, body in projects.items():
+        assert isinstance(body, dict)
+        members = body["schemas"]
+        assert isinstance(members, dict)
+        for name, schema in members.items():
+            schemas[f"{project}__{name}"] = schema
+    return {"schemas": schemas}
 
 
 async def export_config(pg: Postgres) -> Document:
     """Return the configuration that the console exports by project."""
-    document = await scalar(pg, "SELECT console.export_config()")
+    document = await scalar(pg, "SELECT config.config()")
     assert isinstance(document, dict)
 
     return document
@@ -45,12 +52,21 @@ async def export_config(pg: Postgres) -> Document:
 
 async def preview(pg: Postgres, document: Document) -> list[tuple[str, str, str, str]]:
     """Return what an import of the document would do, as (object, schema, key, action)."""
-    cursor = await pg.connection.execute(
-        b"SELECT object, schema_name, key, action FROM console.import_preview(%s)",
-        (Jsonb(document),),
+    result = await scalar(
+        pg,
+        "SELECT config.config(document => %s, preview => true)",
+        json.dumps(document),
     )
-
-    return [(a, b, c, d) for a, b, c, d in await cursor.fetchall()]
+    assert isinstance(result, dict)
+    changes = result["changes"]
+    assert isinstance(changes, list)
+    rows: list[tuple[str, str, str, str]] = []
+    for row in changes:
+        assert isinstance(row, dict)
+        values = [row[key] for key in ("object", "schema_name", "key", "action")]
+        assert all(isinstance(value, str) for value in values)
+        rows.append((str(values[0]), str(values[1]), str(values[2]), str(values[3])))
+    return rows
 
 
 RULES: list[JsonValue] = [
@@ -98,8 +114,8 @@ def exported(
 ) -> Document:
     """Build the document that the console exports for the seed rows, with the given changes."""
     schemas: Document = {
-        "hr": hr_schema(hr_claim),
-        "sales": sales_schema(ttl, rules),
+        "default__hr": hr_schema(hr_claim),
+        "default__sales": sales_schema(ttl, rules),
         **({} if more is None else more),
     }
 
@@ -131,8 +147,8 @@ def member(project: str, short_name: str) -> Document:
 
 
 def projects_document(*schemas: tuple[str, str]) -> Document:
-    """Build a document of the projects form from (project, short name) pairs, with an empty project `empty`."""
-    projects: dict[str, dict[str, JsonValue]] = {"empty": {}}
+    """Build a document of the projects form from (project, short name) pairs, without adding unrelated projects."""
+    projects: dict[str, dict[str, JsonValue]] = {}
     for project, short_name in schemas:
         projects.setdefault(project, {})[short_name] = {
             "claim": "cpf",
@@ -144,8 +160,8 @@ def projects_document(*schemas: tuple[str, str]) -> Document:
     }
 
 
-ADD_PROJECT = "INSERT INTO console.projects (name) VALUES (%s)"
-ADD_SCHEMA = "INSERT INTO console.schemas (project, short_name) VALUES (%s, %s)"
+ADD_PROJECT = "INSERT INTO config.projects (name) VALUES (%s)"
+ADD_SCHEMA = "INSERT INTO config.schemas (project, short_name) VALUES (%s, %s)"
 
 
 async def add_projects(pg: Postgres, *projects: str) -> None:
@@ -161,7 +177,11 @@ async def add_schemas(pg: Postgres, *schemas: tuple[str, str]) -> None:
 
 
 async def load_claims(
-    pg: Postgres, *, schemas: str = "", projects: str = "", role: str = "dp_console"
+    pg: Postgres,
+    *,
+    schemas: str = "",
+    project: str = "default",
+    role: str = "dp_console",
 ) -> str:
     """Give the connection the claims of a token, run `rbac.load()` as the pre-request function does, and return the schemas that it sets."""
     await pg.connection.execute(
@@ -169,11 +189,21 @@ async def load_claims(
         SELECT
             set_config('app.claim_role', %s, true),
             set_config('app.claim_schemas', %s, true),
-            set_config('app.claim_projects', %s, true),
+            set_config('app.claim_project', %s, true),
             set_config('request.jwt.claims', '{"preferred_username": "ana"}', true)
         """,
-        (role, schemas, projects),
+        (role, schemas, project),
     )
     await pg.connection.execute(b"SELECT rbac.load()")
 
     return str(await scalar(pg, "SELECT current_setting('rbac.schemas')"))
+
+
+async def names_of_scopes(pg: Postgres, prefix: str) -> list[str]:
+    """Return the scopes of access.policy that start with the prefix."""
+    cursor = await pg.connection.execute(
+        b"SELECT scope::text FROM access.policy WHERE scope::text LIKE %s ORDER BY 1",
+        (f"{prefix}%",),
+    )
+
+    return [row[0] for row in await cursor.fetchall()]

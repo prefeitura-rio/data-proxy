@@ -1,0 +1,88 @@
+suite: Migration startup safety
+templates:
+  - deployment-sync.yaml
+  - deployment-recovery.yaml
+  - scaledobjects.yaml
+  - rbac.yaml
+tests:
+  - it: holds workers and recovery at zero and pauses their autoscaler during maintenance
+    set:
+      sync.replicas: 0
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 0
+        template: deployment-sync.yaml
+      - equal:
+          path: spec.replicas
+          value: 0
+        template: deployment-recovery.yaml
+      - equal:
+          path: metadata.annotations["autoscaling.keda.sh/paused-replicas"]
+          value: "0"
+        template: scaledobjects.yaml
+        documentSelector:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: sync
+
+  - it: resumes normal replicas and autoscaling after maintenance
+    set:
+      sync.replicas: 2
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+        template: deployment-sync.yaml
+      - equal:
+          path: spec.replicas
+          value: 1
+        template: deployment-recovery.yaml
+      - notExists:
+          path: metadata.annotations["autoscaling.keda.sh/paused-replicas"]
+        template: scaledobjects.yaml
+        documentSelector:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: sync
+
+  - it: gates workers and recovery on the database jobs of this release revision
+    release:
+      name: custom
+      namespace: migration-test
+      revision: 7
+    set:
+      fullnameOverride: custom
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: wait-for-database-jobs
+          any: true
+        template: deployment-sync.yaml
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: wait-for-database-jobs
+          any: true
+        template: deployment-recovery.yaml
+      - matchRegex:
+          path: spec.template.spec.initContainers[2].command[2]
+          pattern: custom-configure-db-7 custom-migrate-db-7 custom-provision-7
+        template: deployment-sync.yaml
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].command[2]
+          pattern: '--namespace "migration-test"'
+        template: deployment-recovery.yaml
+      - matchRegex:
+          path: spec.template.spec.initContainers[2].command[2]
+          pattern: '--for=condition=complete --timeout=15m'
+        template: deployment-sync.yaml
+
+  - it: grants the read operations that native Job waits require without extra write verbs
+    asserts:
+      - equal:
+          path: rules[2].verbs
+          value: [create, get, list, watch]
+        template: rbac.yaml
+        documentSelector:
+          path: kind
+          value: Role

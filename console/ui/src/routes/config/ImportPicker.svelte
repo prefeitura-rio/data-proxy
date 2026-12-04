@@ -28,7 +28,6 @@
 	use:enhance={preview.submit}
 	class="flex items-center gap-2"
 >
-	<!-- A drop has no keyboard path of its own. The file input inside the label is the keyboard path. -->
 	<label
 		class={['btn btn-sm', dragging && 'btn-primary']}
 		ondragover={(event) => {

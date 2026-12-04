@@ -1,7 +1,5 @@
 <script lang="ts">
 	import { navigating } from '$app/state';
-
-	/** A load that ends in this time shows no bar, so a fast page doesn't flicker. */
 	const DELAY_MS = 150;
 
 	let visible = $state(false);

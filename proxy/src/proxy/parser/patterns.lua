@@ -7,7 +7,7 @@
 
 local constants = require("proxy.constants")
 local lpeg = require("lpeg")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 local P, R, S, V = lpeg.P, lpeg.R, lpeg.S, lpeg.V
 local C, Cc, Cs, Ct = lpeg.C, lpeg.Cc, lpeg.Cs, lpeg.Ct
@@ -19,13 +19,20 @@ local patterns = {}
 --- LPeg commits to the first match, so a shorter word must not come before a longer one.
 ---
 --- ```lua
---- C(match_one_of({ "gt", "gte" })):match("gte") --> "gt"
---- C(match_one_of({ "gte", "gt" })):match("gte") --> "gte"
+--- C(match_words({ "gt", "gte" })):match("gte") --> "gt"
+--- C(match_words({ "gte", "gt" })):match("gte") --> "gte"
 --- ```
 ---@param words string[]
 ---@return lpeg.Pattern
-local function match_one_of(words)
-	return tablex.reduce(function(acc, word) return acc + P(word) end, words, P(false))
+local function match_words(words)
+	return tablex.reduce(
+		---@param acc lpeg.Pattern
+		---@param word string
+		---@return lpeg.Pattern
+		function(acc, word) return acc + P(word) end,
+		words,
+		P(false)
+	)
 end
 
 --- Make a comparison node. LPeg calls this function with the captures of a comparison.
@@ -165,7 +172,7 @@ patterns.list = P("(") * Ct(patterns.list_item * (P(",") * patterns.list_item) ^
 --- patterns.is_keyword:match("nope") --> nil
 --- ```
 ---@type lpeg.Pattern
-patterns.is_keyword = C(match_one_of(constants.filter.is_keywords))
+patterns.is_keyword = C(match_words(constants.filter.is_keywords))
 
 --- The operators that take one scalar value, from constants.filter.scalar_operators.
 --- It captures the operator name. The list is longest name first, or gte matches as gt with an extra e.
@@ -174,7 +181,7 @@ patterns.is_keyword = C(match_one_of(constants.filter.is_keywords))
 --- patterns.scalar_operator:match("gte") --> "gte"
 --- ```
 ---@type lpeg.Pattern
-patterns.scalar_operator = C(match_one_of(constants.filter.scalar_operators))
+patterns.scalar_operator = C(match_words(constants.filter.scalar_operators))
 
 --- The scalar of a single comparison, for example name=eq.Rio.
 --- It continues to the end of the text. It can contain commas and parentheses.
@@ -220,7 +227,7 @@ patterns.whole_column_name = patterns.column_name * -1
 --- ```
 ---@type lpeg.Pattern
 patterns.filter_grammar = P({
-	"root",
+	[1] = "root",
 	root = (V("group") + make_comparison_rule(patterns.top_scalar)) * -1,
 	group = (patterns.negation * C(P("and") + "or") * "(" * Ct(V("item") * (P(",") * V("item")) ^ 0) * ")")
 		/ make_group_node,

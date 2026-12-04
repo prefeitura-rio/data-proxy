@@ -1,5 +1,3 @@
-"""Install the rbac rules and the roles, and read them back."""
-
 import itertools
 import tomllib
 from collections.abc import Mapping
@@ -18,6 +16,7 @@ from tests.constants import (
     REQUEST_ROLES,
     SIGNER,
 )
+from tests.fixtures.console import as_token
 from tests.fixtures.types import Postgres
 from tests.helpers.core import helm_sql, scalar
 
@@ -239,3 +238,35 @@ def stored_roles_sync(
     ).fetchall()
 
     return [(str(name), list(permissions)) for name, permissions in rows]
+
+
+async def relations_with(
+    pg: Postgres, privilege: str, *, any_column: bool, schema: str = "config"
+) -> set[str]:
+    """Return the tables of a schema on which the role of the tokens holds a privilege, on a column or on the table."""
+    check = "has_any_column_privilege" if any_column else "has_table_privilege"
+    cursor = await pg.connection.execute(
+        f"""
+        SELECT c.relname
+        FROM pg_class AS c
+        INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid
+        WHERE n.nspname = %s AND c.relkind IN ('r', 'p')
+            AND {check}('dp_api', c.oid, %s)
+        """.encode(),
+        (schema, privilege),
+    )
+
+    return {name for (name,) in await cursor.fetchall()}
+
+
+async def seed_grants(pg: Postgres, scopes: list[str]) -> None:
+    """Give the subject ana one grant of the unit cpf 1 at each scope, as the owner of the table."""
+    for scope in scopes:
+        await pg.connection.execute(
+            "INSERT INTO access.policy VALUES ('ana', %s::ltree, 'cpf', '1')", (scope,)
+        )
+
+
+async def act_as(pg: Postgres, role: str, schemas: list[str], project: str) -> None:
+    """Act as a token with the database role of the requests, so that the row policies apply."""
+    await as_token(pg, role, schemas, project=project, database_role=True)

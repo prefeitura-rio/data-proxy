@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 from pathlib import Path
 
 import duckdb
@@ -50,29 +51,29 @@ def test_limits_set_the_memory_the_threads_and_the_spill_folder_of_the_settings(
     ]
 
 
-@pytest.mark.parametrize(
-    ("failure", "expected_rows"),
-    [
-        pytest.param(None, [(1,)], id="success-commits"),
-        pytest.param(RuntimeError("boom"), [], id="error-rolls-back"),
-        pytest.param(asyncio.CancelledError(), [], id="cancellation-rolls-back"),
-    ],
-)
-async def test_atomic_commits_on_success_and_rolls_back_on_any_failure(
-    failure: BaseException | None, expected_rows: list[tuple[int]]
-) -> None:
-    """A cancelled dump or commit must leave no half-written rows, so the block rolls back on a BaseException."""
-    connection = duckdb.connect(":memory:")
-    connection.execute("CREATE TABLE items (id INTEGER)")
-    database = DuckDB(connection=connection)
-
-    try:
+async def test_atomic_commits_on_success() -> None:
+    with closing(duckdb.connect(":memory:")) as connection:
+        connection.execute("CREATE TABLE items (id INTEGER)")
+        database = DuckDB(connection=connection)
         async with database.atomic():
             await database.execute("INSERT INTO items VALUES (1)")
-            if failure is not None:
-                raise failure
-    except RuntimeError, asyncio.CancelledError:
-        pass
+        assert await database.query("SELECT id FROM items") == [(1,)]
 
-    assert await database.query("SELECT id FROM items") == expected_rows
-    connection.close()
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(RuntimeError("boom"), id="error"),
+        pytest.param(asyncio.CancelledError(), id="cancellation"),
+    ],
+)
+async def test_atomic_rolls_back_and_propagates_failure(failure: BaseException) -> None:
+    with closing(duckdb.connect(":memory:")) as connection:
+        connection.execute("CREATE TABLE items (id INTEGER)")
+        database = DuckDB(connection=connection)
+        with pytest.raises(type(failure)) as caught:
+            async with database.atomic():
+                await database.execute("INSERT INTO items VALUES (1)")
+                raise failure
+        assert caught.value is failure
+        assert await database.query("SELECT id FROM items") == []

@@ -1,9 +1,6 @@
-"""The console schema, which the migrations made in the test database, and the helpers that act on it."""
-
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
-from uuid import uuid4
 
 import psycopg
 import pytest
@@ -12,10 +9,10 @@ from psycopg.sql import SQL, Identifier
 
 from sync.settings import settings
 from sync.templates import render_template
-from tests.constants import POSTGRES_URL, TEST_SQL_DIR
+from tests.constants import TEST_SQL_DIR
 from tests.fixtures.types import Postgres
+from tests.helpers.console import add_projects, add_schemas
 from tests.helpers.core import scalar
-from tests.helpers.migrations import console_section
 from tests.helpers.routing import act_as_token
 
 
@@ -28,16 +25,16 @@ async def console_api(rbac: Postgres, dbos_schema: str) -> Postgres:
 async def add_schema(
     pg: Postgres, name: str, *, claim: str | None = None, provisioned: bool = True
 ) -> None:
-    """Add a schema to the console. A provisioned schema has the access policy table that the provision job makes."""
+    """Add a schema to the console by its name `<project>__<schema>`. A provisioned schema exists in the database."""
+    project, _, short_name = name.partition("__")
     await pg.connection.execute(
-        "INSERT INTO console.schemas (name, claim) VALUES (%s, %s)", (name, claim)
+        "INSERT INTO config.schemas (project, short_name, claim) VALUES (%s, %s, %s)",
+        (project, short_name, claim),
     )
 
     if provisioned:
         await pg.connection.execute(
-            SQL(
-                "CREATE SCHEMA IF NOT EXISTS {}; CREATE TABLE {}.access_policy (subject text)"
-            ).format(Identifier(name), Identifier(name))
+            SQL("CREATE SCHEMA IF NOT EXISTS {}").format(Identifier(name))
         )
 
 
@@ -51,13 +48,13 @@ async def add_table(
 ) -> None:
     """Add a table of a schema, with a row rule when `rls` has a column and a unit type."""
     await pg.connection.execute(
-        "INSERT INTO console.tables (name, schema, cache_ttl) VALUES (%s, %s, %s)",
+        "INSERT INTO config.tables (name, schema, cache_ttl) VALUES (%s, %s, %s)",
         (name, schema, cache_ttl),
     )
 
     if rls is not None:
         await pg.connection.execute(
-            "INSERT INTO console.rls (table_name, column_name, unit_type) VALUES (%s, %s, %s)",
+            "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES (%s, %s, %s)",
             (name, *rls),
         )
 
@@ -67,26 +64,28 @@ async def as_token(
     role: str,
     schemas: list[str],
     *,
-    projects: Sequence[str] = (),
+    project: str | None = None,
     user: str = "ana",
     database_role: bool = False,
 ) -> None:
-    """Act as a token: the role, the schemas and the projects that rbac reads, and the user name of the claims.
+    """Set one project, short schema claims and the subject for a request.
 
-    The settings are the ones that `rbac.load()` makes, so the projects here don't expand into schemas.
-
-    With `database_role`, the connection also switches to the database role of the requests, so
-    the row policies of the console tables apply, as they do for PostgREST.
+    With database_role, use the request role so PostgreSQL applies row policies.
     """
-    await act_as_token(pg, role, ",".join(schemas))
-    claim = ",".join(projects)
-    await pg.connection.execute(
-        "SELECT set_config('rbac.projects', %s, false), set_config('app.claim_projects', %s, false)",
-        (f",{claim}," if len(projects) > 0 else "", claim),
-    )
+    await act_as_token(pg, role, ",".join(schemas), project=project)
+    bound = str(await scalar(pg, "SELECT current_setting('rbac.project')"))
     await pg.connection.execute(
         "SELECT set_config('request.jwt.claims', %s, false)",
-        (json.dumps({"preferred_username": user}),),
+        (
+            json.dumps(
+                {
+                    "preferred_username": user,
+                    "role": role,
+                    "project": bound,
+                    "schemas": [name.removeprefix(f"{bound}__") for name in schemas],
+                }
+            ),
+        ),
     )
 
     if database_role:
@@ -119,58 +118,41 @@ async def refusal(pg: Postgres, sql: str, *params: object) -> str | None:
 
 
 @pytest.fixture
-async def claim_database() -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
-    """Give two committed connections to a scratch database that has the console tables, with one schema and one table.
-
-    A test of a lock needs committed rows and two sessions, and the test transaction of the other fixtures gives neither.
-    The tables and the claim checks come from the sections of the console schema migration that make them.
-    """
-    name = f"claim_{uuid4().hex[:8]}"
-    async with await AsyncConnection.connect(
-        f"{POSTGRES_URL}/postgres", autocommit=True
-    ) as admin:
-        await admin.execute(SQL("CREATE DATABASE {}").format(Identifier(name)))
-
-        try:
-            async with AsyncExitStack() as stack:
-                first, second = [
-                    await stack.enter_async_context(
-                        await AsyncConnection.connect(
-                            f"{POSTGRES_URL}/{name}", autocommit=True
-                        )
-                    )
-                    for _ in range(2)
-                ]
-                await first.execute(b"CREATE SCHEMA console")
-                for number in (2, 3, 11):
-                    await first.execute(console_section(number).encode())
-                await first.execute(
-                    render_template("postgres/claim_fixture", {}, root=TEST_SQL_DIR)
-                )
-
-                yield first, second
-        finally:
-            await admin.execute(
-                SQL("DROP DATABASE {} WITH (FORCE)").format(Identifier(name))
+async def claim_database(
+    isolated_postgres: Postgres,
+) -> AsyncIterator[tuple[AsyncConnection, AsyncConnection]]:
+    """Provide two committed sessions over current claim checks and seeded configuration."""
+    async with AsyncExitStack() as stack:
+        first, second = [
+            await stack.enter_async_context(
+                await AsyncConnection.connect(isolated_postgres.dsn, autocommit=True)
             )
+            for _ in range(2)
+        ]
+        await first.execute(
+            render_template("postgres/claim_fixture", {}, root=TEST_SQL_DIR)
+        )
+        yield first, second
 
 
 async def two_schemas(pg: Postgres) -> None:
     """Add two provisioned schemas, one table in each, and a row rule on the first."""
-    await add_schema(pg, "sales", claim="cpf")
-    await add_schema(pg, "hr", claim="cpf")
-    await add_table(pg, "p.d.orders", "sales", cache_ttl=60, rls=("cpf", "cpf"))
-    await add_table(pg, "p.d.staff", "hr")
+    await add_schema(pg, "default__sales", claim="cpf")
+    await add_schema(pg, "default__hr", claim="cpf")
+    await add_table(
+        pg, "p.d.orders", "default__sales", cache_ttl=60, rls=("cpf", "cpf")
+    )
+    await add_table(pg, "p.d.staff", "default__hr")
 
 
 async def start(
     pg: Postgres, schemas: list[str], tables: list[str] | None = None
 ) -> str:
     """Start a run as an administrator of every schema, and return its id."""
-    await as_token(pg, "dp_admin", ["sales", "hr"])
+    await as_token(pg, "dp_admin", ["default__sales", "default__hr"])
     run = await scalar(
         pg,
-        "SELECT console.start_sync(%s, %s)",
+        "SELECT data_proxy.start_sync(%s, %s)",
         schemas,
         [] if tables is None else tables,
     )
@@ -181,17 +163,19 @@ async def start(
 
 async def seed(pg: Postgres) -> None:
     """Add two schemas with a claim, two tables, a partitioned table and two row rules."""
-    await add_schema(pg, "sales", claim="cpf")
-    await add_schema(pg, "hr", claim="cpf")
-    await add_table(pg, "p.d.orders", "sales", cache_ttl=60, rls=("cpf", "cpf"))
-    await pg.connection.execute(
-        "INSERT INTO console.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
+    await add_schema(pg, "default__sales", claim="cpf")
+    await add_schema(pg, "default__hr", claim="cpf")
+    await add_table(
+        pg, "p.d.orders", "default__sales", cache_ttl=60, rls=("cpf", "cpf")
     )
-    await add_table(pg, "p.d.staff", "hr")
+    await pg.connection.execute(
+        "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
+    )
+    await add_table(pg, "p.d.staff", "default__hr")
     await pg.connection.execute(
         """
-        INSERT INTO console.tables (name, schema, strategy, n, fallback, partitioning, sort)
-        VALUES ('p.d.events', 'sales', 'partitioned', 4, TRUE, '[{"column": "dt"}]', ARRAY['dt', 'id'])
+        INSERT INTO config.tables (name, schema, strategy, n, fallback, partitioning, sort)
+        VALUES ('p.d.events', 'default__sales', 'partitioned', 4, TRUE, '[{"column": "dt"}]', ARRAY['dt', 'id'])
         """
     )
 
@@ -199,18 +183,32 @@ async def seed(pg: Postgres) -> None:
 async def add_policy_schema(
     pg: Postgres, name: str, grants: dict[str, list[tuple[str, str]]], claim: str
 ) -> None:
-    """Add a provisioned schema whose access policy has the given grants for each subject."""
+    """Add a provisioned schema, and give each subject the grants in the table access.policy at the scope of the schema."""
     await add_schema(pg, name, claim=claim)
-    await pg.connection.execute(
-        SQL(
-            "ALTER TABLE {}.access_policy ADD COLUMN unit_type text, ADD COLUMN unit_id text"
-        ).format(Identifier(name))
-    )
+    scope = name.replace("__", ".", 1)
     for subject, units in grants.items():
         for unit_type, unit_id in units:
             await pg.connection.execute(
-                SQL("INSERT INTO {}.access_policy VALUES (%s, %s, %s)").format(
-                    Identifier(name)
-                ),
-                (subject, unit_type, unit_id),
+                "INSERT INTO access.policy (subject, scope, unit_type, unit_id) VALUES (%s, %s, %s, %s)",
+                (subject, scope, unit_type, unit_id),
             )
+
+
+@pytest.fixture
+async def claim_seed(console_api: Postgres) -> None:
+    """Make two projects with schemas, and a schema of default."""
+    await add_projects(console_api, "sales", "hr")
+    await add_schemas(
+        console_api,
+        ("sales", "orders"),
+        ("sales", "crm"),
+        ("hr", "staff"),
+        ("default", "legacy"),
+    )
+
+
+@pytest.fixture
+async def rows_seed(console_api: Postgres) -> None:
+    """Make two projects with a schema each, and an empty project."""
+    await add_projects(console_api, "sales", "hr", "empty")
+    await add_schemas(console_api, ("sales", "orders"), ("hr", "staff"))

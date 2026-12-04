@@ -4,7 +4,7 @@
 	import { explain, GROUP, type Editor, type Explained } from '#lib/rules.js';
 	import { PolicyRow } from '#lib/types.js';
 
-	let { editor, schema }: { editor: Editor; schema: string } = $props();
+	let { editor, schema, table }: { editor: Editor; schema: string; table: string | null } = $props();
 
 	let subject = $state('');
 	let answer = $state<Explained | null>(null);
@@ -26,7 +26,7 @@
 
 		try {
 			const response = await fetch(
-				`${resolve('/config/grants')}?subject=${encodeURIComponent(name)}&schema=${encodeURIComponent(schema)}`
+				`${resolve('/config/grants')}?subject=${encodeURIComponent(name)}&schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table ?? '')}`
 			);
 
 			if (!response.ok) {
@@ -57,7 +57,8 @@
 			<button class="btn btn-sm" type="button" disabled={pending} onclick={ask}>Explain</button>
 		</div>
 		<p class="text-xs text-base-content/60">
-			It reads the grants of the subject in {schema}. It shows no row count, because a count needs a read of the data.
+			It reads the grants of the subject in {schema}. Ranges apply only to compatible numeric or temporal columns. It
+			shows no row count, because a count needs a read of the data.
 		</p>
 		<div aria-live="polite" class="flex flex-col gap-2">
 			{#if message}<p role="alert" class="text-sm text-error">{message}</p>{/if}

@@ -16,9 +16,13 @@ local log = {}
 ---@param names string[] Names of the fields to show, in order.
 ---@return pl.List<string> texts
 function log.render_fields(fields, names)
-	return List(names)
-		:filter(function(name) return fields[name] ~= nil end)
-		:map(function(name) return name .. "=" .. fields[name] end)
+	---@type pl.List<string>
+	local rendered = List()
+	for _, name in ipairs(names) do
+		local value = fields[name]
+		if value ~= nil then rendered:append(name .. "=" .. value) end
+	end
+	return rendered
 end
 
 --- Build one log line.
@@ -52,7 +56,7 @@ end
 --- --> "Proxy Redis cache failed: operation=read error=timeout"
 --- ```
 ---@param event string Event name. It is a key of constants.log.messages.
----@param fields table<string, string|number|nil> Values: operation and error.
+---@param fields table<string, string|number|nil> Values: operation, error, method, path and sub.
 ---@return string line
 function log.format_note(event, fields)
 	local message = constants.log.messages[event] or constants.log.fallback_message
