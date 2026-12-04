@@ -1,10 +1,12 @@
 from typing import Final
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from sync.models import PartitionedTable
+from sync.templates import render_template
+from sync.types import TemplateValue
 from sync.views import stages
-from tests.fixtures.types import RecordedConnection
 from tests.helpers.core import dollar_quote, render_quoted_template
 
 BODY_END: Final = " LANGUAGE plpgsql STABLE SECURITY DEFINER"
@@ -94,14 +96,20 @@ class TestDollarQuotes:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("schema", HOSTILE_NAMES)
     async def test_keeps_a_schema_name_with_dollar_signs_inside_the_wrappers(
-        self, schema: str
+        self, monkeypatch: pytest.MonkeyPatch, schema: str
     ) -> None:
         """Each of the wrappers agg, hll and changes ends its body after the name of the schema, at its own end."""
-        connection = RecordedConnection()
+        executor = AsyncMock()
+        executor_class = MagicMock()
+        executor_class.__getitem__.return_value.return_value = executor
+        monkeypatch.setattr(stages, "Executor", executor_class)
 
-        await stages.create_schema_rpc(connection, schema)  # type: ignore[arg-type]
+        await stages.create_schema_rpc(AsyncMock(), schema)
 
-        [(_, sql, _)] = connection.statements
+        [call] = executor.execute.await_args_list
+        template: str = call.args[0]
+        mapping: dict[str, TemplateValue] = call.kwargs["mapping"]
+        sql = render_template(template, mapping)
         _, parts = dollar_quote(sql, "pg_temp AS ")
         bodies = parts[1::2]
         assert len(parts) == 7
