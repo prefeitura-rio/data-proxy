@@ -188,7 +188,13 @@ The book includes `rbac.toml` directly in [Roles](../security/roles.md). Edit `d
 
 ## Publish the docs
 
-The site has one folder for each chart release, such as `v3.0.1`, and the folder `latest`. A chart release publishes only its own folder. The bundle contains HTML, Markdown, `SUMMARY.md` and `llms.txt`. Both publication targets preserve the other folders.
+The site has one folder for each chart release, such as `v3.0.1`, and the folder `latest`. A chart release replaces only its own versioned folder. The bundle contains HTML, Markdown, `SUMMARY.md` and `llms.txt`. Both publication targets preserve the other folders.
+
+The root entry page redirects to `latest/` and provides a direct link. Its source is `.github/pages/index.html`. Publication reads that file from the workflow commit, including when the documentation bundle comes from an older release tag.
+
+The book toolbar has a documentation version selector. It lists `latest (main)` and published versions, with the newest version first. Selecting a version opens its home page. The selector stays hidden if version metadata is unavailable.
+
+The Nushell script `docs-versions.nu` generates `versions.json` from `gh-pages` folders and the target that just published. It filters and sorts versions before the browser reads the list. It does not list unpublished release tags. Tagged documentation uses Markdown from the tag and the workflow commit's shared book configuration and selector. Existing versions receive the selector when you republish them.
 
 The native path filters in `docs.yaml` select documentation source and build inputs. A matching push to `main` publishes `latest`, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls `docs.yaml` only when it creates a Helm release tag, to publish that versioned folder.
 
@@ -198,7 +204,9 @@ Configure GitHub Pages to deploy from the `gh-pages` branch and its root folder 
 
 A newer `latest` run cancels an older run for the same ref. Versioned runs use tag-specific groups without in-progress cancellation. All publishing jobs share the `docs-publish` concurrency group to serialize branch writes.
 
-To republish `latest`, run `docs.yaml` by hand on `main` with an empty `release_tag`. Set `release_tag` to an existing Helm tag, such as `helm-v3.0.1`, to republish only that version.
+To republish `latest`, run `docs.yaml` by hand on `main` with an empty `release_tag`. Set `release_tag` to an existing Helm tag, such as `helm-v3.0.2`, to replace that versioned folder. The same publication refreshes the root entry page without deleting other versions. Start a new run after a workflow correction because old runs retain their original workflow definition.
+
+Documentation publication does not promote the chart to production. Production promotion remains a separate operation that requires approval.
 
 ## Goose and the local API
 

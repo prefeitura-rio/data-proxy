@@ -6,7 +6,12 @@ on:
       - provider/**
   pull_request:
     paths: *provider_paths
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional existing provider tag to resume, such as v0.3.0. Leave empty to calculate a release.
+        type: string
+        default: ""
 concurrency:
   group: provider-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -69,6 +74,7 @@ jobs:
         shell: devenv --profile ci shell -- nu --no-config-file {0}
         run: .github/workflows/scripts/prepare-provider-release.nu
         env:
+          PROVIDER_RELEASE_TAG: ${{ inputs.release_tag || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}
           TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
@@ -87,7 +93,7 @@ jobs:
       - name: Checkout the tag
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
       - name: Require reviewed main history before evaluating tagged configuration
@@ -110,11 +116,11 @@ jobs:
           TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
           TERRAFORM_REGISTRY_BUCKET: ${{ vars.TERRAFORM_REGISTRY_BUCKET }}
       - name: Prepare provider release notes
-        shell: devenv --profile ci shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
+        shell: devenv --profile ci shell -- nu --no-config-file {0}
         env:
           PROVIDER_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          use lib.nu release-notes
+          use '${{ github.workspace }}/.github/workflows/scripts/lib.nu' release-notes
           release-notes provider/CHANGELOG.md $env.PROVIDER_TAG packaged/provider-notes.md
       - name: Import the signing key
         id: signing

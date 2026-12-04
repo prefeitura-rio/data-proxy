@@ -345,6 +345,10 @@ If main advances during preparation, select **Run workflow** for **Provider** on
 
 If preparation succeeds but GitHub publication fails before it creates a release, rerun only the failed jobs. Publication uses the exact tag from preparation.
 
+If publication code needs a correction, start the current **Provider** workflow on `main` instead of rerunning the old workflow definition. Set `release_tag` to the existing unpublished tag, such as `v0.3.0`. Leave it empty for normal automatic version selection.
+
+Recovery validates the version and main ancestry, then requires the tag's provider files to match the tested commit. It creates no commit or tag and never moves an existing tag. The publisher selects the tag explicitly and rejects versions that already exist in GitHub Releases.
+
 A bad release needs a new version. Merge a provider fix and let the workflow select that version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
 
 ```bash

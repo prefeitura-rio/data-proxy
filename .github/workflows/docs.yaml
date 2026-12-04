@@ -76,6 +76,12 @@ jobs:
         with:
           ref: ${{ inputs.release_tag || github.sha }}
           persist-credentials: false
+      - name: Use the shared documentation interface
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          git show "$WORKFLOW_SHA:book.toml" > book.toml
+          git show "$WORKFLOW_SHA:docs/version-selector.js" > docs/version-selector.js
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
@@ -101,6 +107,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Checkout the documentation entry page
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/pages
+            .github/workflows/scripts
       - name: Download the checked bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -115,3 +129,20 @@ jobs:
           publish_dir: _site
           destination_dir: ${{ needs.validate.outputs.destination }}
           keep_files: false
+      - name: Setup Nushell
+        uses: hustcer/setup-nu@1b8faed9a8ff673c8ce0beae243e0b72d0787241 # v3
+        with:
+          version: "0.116.1"
+      - name: List published documentation versions
+        shell: nu --no-config-file {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_DESTINATION: ${{ needs.validate.outputs.destination }}
+        run: .github/workflows/scripts/docs-versions.nu
+      - name: Publish the documentation entry page
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
+        with:
+          deploy_key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          publish_branch: gh-pages
+          publish_dir: .github/pages
+          keep_files: true
