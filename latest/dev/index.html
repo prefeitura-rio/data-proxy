@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-25cd42b2.js";
+            window.path_to_searchindex_js = "../searchindex-33886366.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -325,12 +325,16 @@ lua-language-server --check=.
 <p>Run <code>devenv --profile docs tasks run docs:build:site</code> to build the complete bundle in <code>.book/html/</code>. mdBook writes HTML and Markdown, then Repomix packs the Markdown into <code>llms.txt</code>. The bundle also contains <code>SUMMARY.md</code>, the chapter Markdown and the assets. <code>repomix.config.json</code> controls the export. The preview serves the book without the Repomix export. Nothing of this goes into Git.</p>
 <p>The book includes <code>rbac.toml</code> directly in <a href="../security/roles.html">Roles</a>. Edit <code>docs/SUMMARY.md</code> when you add a chapter. mdBook ignores Markdown pages that you omit from that file. Verify documented commands against their current profiles and tasks.</p>
 <h2 id="publish-the-docs"><a class="header" href="#publish-the-docs">Publish the docs</a></h2>
-<p>The site has one folder for each chart release, such as <code>v3.0.1</code>, and the folder <code>latest</code>. A chart release publishes only its own folder. The bundle contains HTML, Markdown, <code>SUMMARY.md</code> and <code>llms.txt</code>. Both publication targets preserve the other folders.</p>
+<p>The site has one folder for each chart release, such as <code>v3.0.1</code>, and the folder <code>latest</code>. A chart release replaces only its own versioned folder. The bundle contains HTML, Markdown, <code>SUMMARY.md</code> and <code>llms.txt</code>. Both publication targets preserve the other folders.</p>
+<p>The root entry page redirects to <code>latest/</code> and provides a direct link. Its source is <code>.github/pages/index.html</code>. Publication reads that file from the workflow commit, including when the documentation bundle comes from an older release tag.</p>
+<p>The book toolbar has a documentation version selector. It lists <code>latest (main)</code> and published versions, with the newest version first. Selecting a version opens its home page. The selector stays hidden if version metadata is unavailable.</p>
+<p>The Nushell script <code>docs-versions.nu</code> generates <code>versions.json</code> from <code>gh-pages</code> folders and the target that just published. It filters and sorts versions before the browser reads the list. It does not list unpublished release tags. Tagged documentation uses Markdown from the tag and the workflow commit’s shared book configuration and selector. Existing versions receive the selector when you republish them.</p>
 <p>The native path filters in <code>docs.yaml</code> select documentation source and build inputs. A matching push to <code>main</code> publishes <code>latest</code>, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls <code>docs.yaml</code> only when it creates a Helm release tag, to publish that versioned folder.</p>
 <p>The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job downloads that exact artifact and pushes the target folder to <code>gh-pages</code>. It runs no Nix, build or test commands.</p>
 <p>Configure GitHub Pages to deploy from the <code>gh-pages</code> branch and its root folder <code>/</code>. The publisher uses <code>RELEASE_DEPLOY_KEY</code> because pushes with <code>GITHUB_TOKEN</code> do not trigger branch-based Pages builds. Store the key in the GitHub <code>release</code> environment. The publishing job selects that environment directly, including when product CI calls the reusable workflow. The branch contains <code>.nojekyll</code> so Pages serves the bundle without Jekyll processing.</p>
 <p>A newer <code>latest</code> run cancels an older run for the same ref. Versioned runs use tag-specific groups without in-progress cancellation. All publishing jobs share the <code>docs-publish</code> concurrency group to serialize branch writes.</p>
-<p>To republish <code>latest</code>, run <code>docs.yaml</code> by hand on <code>main</code> with an empty <code>release_tag</code>. Set <code>release_tag</code> to an existing Helm tag, such as <code>helm-v3.0.1</code>, to republish only that version.</p>
+<p>To republish <code>latest</code>, run <code>docs.yaml</code> by hand on <code>main</code> with an empty <code>release_tag</code>. Set <code>release_tag</code> to an existing Helm tag, such as <code>helm-v3.0.2</code>, to replace that versioned folder. The same publication refreshes the root entry page without deleting other versions. Start a new run after a workflow correction because old runs retain their original workflow definition.</p>
+<p>Documentation publication does not promote the chart to production. Production promotion remains a separate operation that requires approval.</p>
 <h2 id="goose-and-the-local-api"><a class="header" href="#goose-and-the-local-api">Goose and the local API</a></h2>
 <p>Run <code>migrate up</code>, <code>migrate status</code> or <code>migrate down</code> in the console shell with <code>PG_DATABASE_URL</code> set. Use <code>--database ducklake</code> and <code>DUCKLAKE_ADMIN_URL</code> for the catalog database. <a href="../using.html#try-it-locally">Using the API</a> shows how to get a token and call the local API.</p>
 <p>Goose reads the application database files from <code>migrations/console/</code> and the catalog database files from <code>migrations/ducklake/</code>. It records applied versions in <code>public.goose_db_version</code> in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, <code>rbac.toml</code>, console schemas or a sync run stays in the chart and templates.</p>
@@ -394,6 +398,7 @@ lua-language-server --check=.
         <!-- Custom JS scripts -->
         <script src="../mermaid-eefea253.min.js"></script>
         <script src="../mermaid-init-53b67c53.js"></script>
+        <script src="../docs/version-selector-208bf104.js"></script>
 
 
 
