@@ -6,7 +6,6 @@
       cosign
       gh
       gnupg
-      google-cloud-sdk
     ];
   };
 }
