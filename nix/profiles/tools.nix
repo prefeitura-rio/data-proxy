@@ -21,7 +21,7 @@ in
 
         git-hooks.hooks = {
           ripsecrets.enable = true;
-          tools-lint = utils.mkHook {
+          tools = utils.mkHook {
             profile = "tools";
             task = "tools:lint";
             files = "^(\\.github/.*\\.ya?ml|.*\\.(go|js|lua|nix|nu|py|sql|svelte|toml|tpl|ts)|Containerfile\\..*|migrations/SHA256SUMS|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md)$";
