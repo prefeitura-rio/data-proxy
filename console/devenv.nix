@@ -1,10 +1,7 @@
 { ... }:
 {
   profiles.console = {
-    extends = [
-      "base"
-      "python"
-    ];
+    extends = [ "backend" ];
     module =
       {
         config,
@@ -21,15 +18,7 @@
         gatewayPort = data.port "gateway" "main";
         catalogDatabase = data.databases.catalog;
         s3Bucket = data.bucket;
-        postgresPort = data.port "pg" "main";
         appDatabase = data.databases.app;
-        uv = [
-          "uv"
-          "run"
-          "--frozen"
-          "--project"
-          "sync"
-        ];
         consoleEnv = {
           COOKIE_SECRET = "test-cookie-secret-test-cookie-secret";
           GRANT_TTL_SECONDS = "30";
@@ -53,46 +42,6 @@
             user = postgres.roles.signer;
             password = postgres.passwords.signer;
           };
-        };
-
-        setupEnv = {
-          AUTH_ANON_ROLE = postgres.roles.anon;
-          AUTH_SERVING_ROLE = postgres.roles.serving;
-          AUTH_SIGNER_ROLE = postgres.roles.signer;
-          AUTH_USER_ROLE = postgres.roles.user;
-          CATALOG_PORT = postgresPort;
-          DBOS_APPLICATION_NAME = "data-proxy-sync";
-          DBOS_APP_SCHEMA = "data_proxy";
-          DBOS_SYSTEM_DATABASE_URL = utils.postgresUrl { database = appDatabase; };
-          DBOS_SYSTEM_SCHEMA = "dbos";
-          DUCKDB_PASSWORD = postgres.passwords.duckdb;
-          DUCKLAKE_ADMIN_URL = utils.postgresUrl { database = catalogDatabase; };
-          DUCKLAKE_CATALOG_PATH = "ducklake";
-          DUCKLAKE_CATALOG_URL = utils.postgresUrl { database = catalogDatabase; };
-          PGDATABASE = appDatabase;
-          PGHOST = "127.0.0.1";
-          PGPASSWORD = postgres.password;
-          PGPORT = postgresPort;
-          PGUSER = postgres.user;
-          PG_DATABASE_URL = utils.postgresUrl { database = appDatabase; };
-          PROVISION_ALL = "true";
-          RBAC_FILE = "${config.devenv.root}/helm/files/config/rbac.toml";
-          S3_ACCESS_KEY = storage.admin.accessKey;
-          S3_BOOTSTRAP_RETRY = "2sec";
-          S3_BOOTSTRAP_TIMEOUT = "2min";
-          S3_BUCKET = s3Bucket;
-          S3_CORS_ORIGINS = urls.nb;
-          S3_ENDPOINT = "127.0.0.1:${toString (data.port "s3" "main")}";
-          S3_SECRET_KEY = storage.admin.secretKey;
-          S3_USE_SSL = "false";
-          SERVING_PASSWORD = postgres.passwords.serving;
-          SIGNER_PASSWORD = postgres.passwords.signer;
-          SQL_TEMPLATE_DIR = "${config.devenv.root}/helm/files/templates";
-          SYNC_CONFIG_PATH =
-            pkgs.runCommand "sync.json" { }
-              "${pkgs.writers.writeNu "sync-json" ''
-                open ${../k3d/values/data-proxy.yaml} | get sync.config | to json | save --raw $env.out
-              ''}";
         };
 
         notebookInputs = [
@@ -128,19 +77,15 @@
       in
       {
         key = "data-proxy-console";
+        tasks."devenv:git-hooks:run".exec = lib.mkForce null;
 
         packages =
           with pkgs;
           [
-            rclone
             tbls
           ]
           ++ lib.optionals stdenv.hostPlatform.isLinux [ xdg-utils ];
         imports = [
-          ../nix/services/keycloak.nix
-          ../nix/services/postgres.nix
-          ../nix/services/postgrest.nix
-          ../nix/services/seaweedfs.nix
           {
             languages = {
               javascript = {
@@ -189,56 +134,68 @@
                 cwd = "console/notebooks";
               };
               "console:lint:ui" = {
-                description = "Check and lint the console app.";
+                description = "Run console lint and type checks in parallel.";
+                before = [ "devenv:enterTest" ];
+                after = [
+                  "console:lint:code"
+                  "console:lint:types"
+                ];
+              };
+              "console:lint:code" = {
+                description = "Lint the console app.";
                 cwd = "console/ui";
                 after = [ "console:install:ui" ];
-                exec = ''
-                  pnpm check
-                  pnpm lint
-                '';
+                exec = "pnpm lint";
+                execIfModified = consoleInputs;
+              };
+              "console:lint:types" = {
+                description = "Check console types.";
+                cwd = "console/ui";
+                after = [ "console:install:ui" ];
+                exec = "pnpm check";
                 execIfModified = consoleInputs;
               };
               "console:lint:fmt" = {
                 description = "Check the format of the console app.";
                 cwd = "console/ui";
                 after = [ "console:install:ui" ];
-                exec = ''
-                  pnpm format:check
-                '';
+                before = [ "devenv:enterTest" ];
+                exec = "pnpm format:check";
                 execIfModified = consoleInputs;
               };
               "nb:lint:ts" = {
-                description = "Check and lint the notebooks.";
+                description = "Run notebook lint and type checks in parallel.";
+                before = [ "devenv:enterTest" ];
+                after = [
+                  "nb:lint:code"
+                  "nb:lint:types"
+                ];
+              };
+              "nb:lint:code" = {
+                description = "Lint the notebooks.";
                 cwd = "console/notebooks";
                 after = [ "nb:install:deps" ];
-                exec = ''
-                  pnpm check
-                  pnpm lint
-                '';
+                exec = "pnpm lint";
+                execIfModified = notebookInputs;
+              };
+              "nb:lint:types" = {
+                description = "Check notebook types.";
+                cwd = "console/notebooks";
+                after = [ "nb:install:deps" ];
+                exec = "pnpm check";
                 execIfModified = notebookInputs;
               };
               "nb:lint:fmt" = {
                 description = "Check the format of the notebooks.";
                 cwd = "console/notebooks";
                 after = [ "nb:install:deps" ];
-                exec = ''
-                  pnpm format:check
-                '';
+                before = [ "devenv:enterTest" ];
+                exec = "pnpm format:check";
                 execIfModified = notebookInputs;
               };
             };
           }
           {
-            files = utils.fileEntry "init.sql" {
-              text = ''
-                CREATE DATABASE ${appDatabase};
-                CREATE DATABASE ${catalogDatabase};
-                CREATE ROLE duckdb LOGIN PASSWORD '${postgres.passwords.duckdb}';
-                ALTER DATABASE ${appDatabase} SET duckdb.unsafe_allow_execution_inside_functions = 'on';
-                ALTER DATABASE ${appDatabase} SET duckdb.unsafe_allow_mixed_transactions = 'on';
-              '';
-            };
-
             tasks = {
               "console:build:ui" = {
                 exec = "pnpm build";
@@ -270,31 +227,6 @@
                 description = "Generate the owned-table diagrams from the local databases.";
                 cwd = config.devenv.root;
               };
-              "console:setup:stack" = {
-                description = "Initialize console databases, storage, roles, migrations and test fixtures.";
-                cwd = config.devenv.root;
-                env = lib.mapAttrs (_: toString) setupEnv;
-                after = [
-                  "devenv:files"
-                  (utils.processTask "pg")
-                  (utils.processTask "s3")
-                ];
-                before = [
-                  (utils.processTask "console")
-                  (utils.processTask "pgrest")
-                ];
-                exec = ''
-                  psql --no-psqlrc --set=ON_ERROR_STOP=1 --dbname=postgres --file=${lib.escapeShellArg (utils.stateFile "init.sql")}
-                  nu helm/files/scripts/ensure-s3-bucket.nu --create
-                  nu helm/files/scripts/configure-db.nu roles
-                  ${lib.concatStringsSep " " uv} dbos migrate --sys-db-url "''${DBOS_SYSTEM_DATABASE_URL:?}" --schema dbos
-                  goose -dir migrations/console postgres "''${PG_DATABASE_URL:?}" up
-                  goose -dir migrations/ducklake postgres "''${DUCKLAKE_ADMIN_URL:?}" up
-                  nu helm/files/scripts/configure-db.nu rules
-                  nu helm/files/scripts/provision.nu
-                  ${lib.concatStringsSep " " uv} python sync/tests/seeds/console.py
-                '';
-              };
               "console:open:browser" = lib.mkIf (!config.devenv.isTesting) ({
                 exec = lib.escapeShellArgs [
                   (if pkgs.stdenv.hostPlatform.isDarwin then "open" else "xdg-open")
@@ -306,30 +238,6 @@
             };
 
             processes = {
-              control-worker =
-                utils.mkProcess {
-                  command = uv ++ [
-                    "python"
-                    "-m"
-                    "sync.dbos.main"
-                  ];
-                  env = setupEnv // {
-                    LISTEN_QUEUES = "control,schedules";
-                  };
-                }
-                // {
-                  cwd = config.devenv.root;
-                  after = [ "console:setup:stack" ];
-                  ready = utils.probes.command [
-                    "psql"
-                    (utils.postgresUrl { database = appDatabase; })
-                    "--no-psqlrc"
-                    "--quiet"
-                    "--command"
-                    "SELECT 1 / count(*) FROM dbos.queues WHERE name = 'control'"
-                  ];
-                };
-
               console =
                 utils.mkProcess {
                   command = [

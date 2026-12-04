@@ -16,6 +16,11 @@
       let
         serverPort = config.processes.pg.ports.main.value or 15432;
         storagePort = config.processes.s3.ports.main.value or 18333;
+        pythonInputs = [
+          "sync/**/*.py"
+          "sync/pyproject.toml"
+          "sync/uv.lock"
+        ];
       in
       {
         key = "data-proxy-sync";
@@ -63,7 +68,7 @@
           sync-lint-sql = utils.mkHook {
             profile = "sync";
             task = "sync:lint:sql";
-            files = "^((sync|helm/files/templates|migrations)/.*\\.sql|migrations/\\.sqlfluff)$";
+            files = "^((sync|chart/files/templates|migrations)/.*\\.sql|migrations/\\.sqlfluff)$";
           };
         };
 
@@ -73,6 +78,7 @@
         };
 
         tasks = {
+          "devenv:git-hooks:run".exec = lib.mkForce null;
           "sync:setup:db" = {
             exec = "nu scripts/db.nu";
             description = "Create the databases of the sync tests.";
@@ -83,30 +89,41 @@
             exec = "uv run --frozen ruff format --check src tests";
             description = "Check the format of the sync code.";
             cwd = "sync";
-            execIfModified = [
-              "sync/**/*.py"
-              "sync/pyproject.toml"
-              "sync/uv.lock"
-            ];
+            before = [ "devenv:enterTest" ];
+            execIfModified = pythonInputs;
           };
           "sync:lint:py" = {
-            description = "Lint and type check the sync code.";
-            cwd = "sync";
-            exec = ''
-              uv run --frozen ruff check src tests
-              uv run --frozen pyrefly check
-              uv run --frozen vulture --min-confidence 60 src tests
-            '';
-            execIfModified = [
-              "sync/**/*.py"
-              "sync/pyproject.toml"
-              "sync/uv.lock"
+            description = "Run Python lint and type checks in parallel.";
+            before = [ "devenv:enterTest" ];
+            after = [
+              "sync:lint:ruff"
+              "sync:lint:types"
+              "sync:lint:unused"
             ];
+          };
+          "sync:lint:ruff" = {
+            description = "Lint the sync code.";
+            cwd = "sync";
+            exec = "uv run --frozen ruff check src tests";
+            execIfModified = pythonInputs;
+          };
+          "sync:lint:types" = {
+            description = "Check Python types.";
+            cwd = "sync";
+            exec = "uv run --frozen pyrefly check";
+            execIfModified = pythonInputs;
+          };
+          "sync:lint:unused" = {
+            description = "Check unused Python code.";
+            cwd = "sync";
+            exec = "uv run --frozen vulture --min-confidence 60 src tests";
+            execIfModified = pythonInputs;
           };
           "sync:lint:sql" = {
             description = "Lint the SQL templates and the migrations.";
+            before = [ "devenv:enterTest" ];
             exec = ''
-              uv run --frozen --project sync sqlfluff lint --dialect postgres sync/src/sync/templates/postgres helm/files/templates sync/tests/templates/postgres migrations
+              uv run --frozen --project sync sqlfluff lint --dialect postgres sync/src/sync/templates/postgres chart/files/templates sync/tests/templates/postgres migrations
               goose -dir migrations/console validate
               goose -dir migrations/ducklake validate
               uv run --frozen --project sync sqlfluff lint --dialect duckdb sync/src/sync/templates/duckdb sync/tests/templates/duckdb sync/tests/templates/bigquery
@@ -117,7 +134,7 @@
               ".sqlfluffignore"
               "sync/pyproject.toml"
               "sync/uv.lock"
-              "helm/files/templates/**/*.sql"
+              "chart/files/templates/**/*.sql"
               "sync/**/*.sql"
               "migrations/*/*.sql"
               "migrations/.sqlfluff"

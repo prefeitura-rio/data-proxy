@@ -31,13 +31,13 @@
                 exec ${lib.getExe pkgs.vale} --no-exit "$@"
             ''
           );
-          files = "^(sync/src/.*\\.py|scripts/.*\\.nu|helm/files/scripts/.*\\.nu)$";
+          files = "^(sync/src/.*\\.py|scripts/.*\\.nu|chart/files/scripts/.*\\.nu)$";
           require_serial = true;
         };
         git-hooks.hooks.docs-lint = utils.mkHook {
           profile = "docs";
           task = "docs:lint";
-          files = "^(docs/.*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json|helm/files/config/rbac\\.toml)$";
+          files = "^(docs/.*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json|chart/files/config/rbac\\.toml)$";
         };
 
         processes.docs =

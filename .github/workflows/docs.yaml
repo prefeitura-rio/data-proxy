@@ -1,0 +1,116 @@
+name: Docs
+on:
+  push:
+    branches: [main]
+    paths: &docs_paths
+      - docs/**
+      - README.md
+      - AGENTS.md
+      - STYLEGUIDE.md
+      - book.toml
+      - repomix.config.json
+      - lychee.toml
+      - .vale.ini
+      - .vale/**
+      - nix/**
+      - devenv.nix
+      - devenv.yaml
+      - devenv.lock
+      - "*/devenv.nix"
+      - chart/files/config/rbac.toml
+  pull_request:
+    paths: *docs_paths
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional Helm tag to republish, such as helm-v3.0.1. Leave empty to publish latest.
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: false
+      RELEASE_DEPLOY_KEY:
+        required: true
+concurrency:
+  group: docs-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: ${{ inputs.release_tag == '' }}
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  validate:
+    name: Build and check documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      destination: ${{ steps.target.outputs.destination }}
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - name: Checkout workflow history
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the publication target
+        id: target
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          destination=latest
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^helm-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid documentation release tag' >&2; exit 1; }
+            git merge-base --is-ancestor "$RELEASE_TAG" origin/main
+            destination="${RELEASE_TAG#helm-}"
+          fi
+          printf 'destination=%s\n' "$destination" >> "$GITHUB_OUTPUT"
+      - name: Checkout documentation source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.release_tag || github.sha }}
+          persist-credentials: false
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+        with:
+          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+      - name: Build and check the bundle
+        run: devenv --profile docs tasks run docs:lint
+      - name: Upload the checked bundle
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .book/html
+          include-hidden-files: true
+          if-no-files-found: error
+  publish:
+    name: Publish documentation
+    needs: validate
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: docs-publish
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download the checked bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact }}
+          merge-multiple: true
+          path: _site
+      - name: Publish the target folder
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
+        with:
+          deploy_key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          publish_branch: gh-pages
+          publish_dir: _site
+          destination_dir: ${{ needs.validate.outputs.destination }}
+          keep_files: false

@@ -1,1 +1,1 @@
-include = ["helm/files/config/*.toml"]
+include = ["chart/files/config/*.toml"]

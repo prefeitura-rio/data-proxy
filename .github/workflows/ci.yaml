@@ -1,28 +1,16 @@
 name: CI
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths: &ci_paths
-      - .github/workflows/**
-      - .github/actions/**
       - sync/**
       - console/**
       - k3d/**
       - nix/**
       - proxy/**
-      - helm/**
+      - chart/**
       - k6/**
       - migrations/**
-      - scripts/**
-      - docs/**
-      - "*.md"
-      - book.toml
-      - repomix.config.json
-      - lychee.toml
-      - .vale.ini
-      - .vale/**
-      - provider/**
       - Containerfile.*
       - cog.toml
       - .sqlfluff
@@ -33,47 +21,19 @@ on:
       - devenv.lock
       - devenv.yaml
   pull_request:
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - closed
     paths: *ci_paths
-  delete: {}
-  workflow_dispatch:
-    inputs:
-      force_full:
-        description: Compatibility alias for force_checks. Main runs always build every image.
-        type: boolean
-        default: false
-      force_checks:
-        description: Run every check and test without saved task state. Main runs always build every image. Chart releases still require product changes.
-        type: boolean
-        default: false
-      docs_tag:
-        description: Publish the docs of this chart release tag again, such as helm-v2.21.0. Leave it empty to follow the commits.
-        type: string
-        required: false
+  workflow_dispatch: {}
 concurrency:
-  group: ${{ github.event_name == 'delete' && format('cleanup-{0}', github.run_id) || (github.event.action == 'closed' && format('cleanup-pr-{0}', github.event.pull_request.number)) || format('data-proxy-{0}', github.ref) }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: false
 permissions:
   contents: read
 defaults:
   run:
-    shell: devenv --profile base shell -- nu --no-config-file {0}
+    shell: bash
 jobs:
-  checks:
-    name: Checks (${{ matrix.profile }})
-    if: github.event_name != 'delete' && github.event.action != 'closed'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - profile: chart
-            command: test
-          - profile: docs
-            command: tasks run docs:lint
+  test-chart:
+    name: Chart tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -81,190 +41,86 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
+
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
           cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
-      - name: Restore the task state
-        id: task-state
-        uses: ./.github/actions/task-state-restore
-        with:
-          force: ${{ inputs.force_full || inputs.force_checks }}
-          profile: ${{ matrix.profile }}
-      - name: Run ${{ matrix.profile }} checks
-        run: devenv --profile ${{ matrix.profile }} ${{ matrix.command }}
-      - name: Save the task state
-        if: github.ref == 'refs/heads/main'
-        uses: ./.github/actions/task-state-save
-        with:
-          profile: ${{ matrix.profile }}
-          key: ${{ steps.task-state.outputs.key }}
-          state-dir: ${{ steps.task-state.outputs.state-dir }}
+
+      - name: Run chart tests
+        run: devenv --profile chart test
+
   test-sync:
     name: Sync integration tests
-    if: github.event_name != 'delete' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
+
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
           cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
-      - name: Prewarm the container images
-        id: prewarm
-        uses: ./.github/actions/prewarm-images
+
       - name: Cache the package downloads
         uses: ./.github/actions/cache-packages
-      - name: Evaluate the environment while images warm
-        run: devenv --profile sync shell -- podman --version
-      - name: Check prewarmed images
-        uses: ./.github/actions/wait-images
-        with:
-          postgres-image: ${{ steps.prewarm.outputs.postgres-image }}
-          keycloak-image: ${{ steps.prewarm.outputs.keycloak-image }}
+
       - name: Run sync tests
         run: devenv --profile sync test
+
   test-console:
     name: Console integration tests
-    if: github.event_name != 'delete' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
+
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
           cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
-      - name: Prewarm the container images
-        id: prewarm
-        uses: ./.github/actions/prewarm-images
-        with:
-          keycloak: true
+
       - name: Cache the package downloads
         uses: ./.github/actions/cache-packages
-      - name: Evaluate the environment while images warm
-        run: devenv --profile console shell -- podman --version
-      - name: Check prewarmed images
-        uses: ./.github/actions/wait-images
-        with:
-          postgres-image: ${{ steps.prewarm.outputs.postgres-image }}
-          keycloak-image: ${{ steps.prewarm.outputs.keycloak-image }}
+
       - name: Run console tests
         run: devenv --profile console test
-      - name: Save the container images
-        if: github.ref == 'refs/heads/main'
-        uses: ./.github/actions/save-images
-        with:
-          keycloak-cache-hit: ${{ steps.prewarm.outputs.keycloak-cache-hit }}
-          keycloak-image: ${{ steps.prewarm.outputs.keycloak-image }}
-          keycloak-cache-key: ${{ steps.prewarm.outputs.keycloak-cache-key }}
+
   test-proxy:
     name: Proxy integration tests
-    if: github.event_name != 'delete' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
           cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
       - name: Run proxy tests
         run: devenv --profile proxy test
-  test-terraform:
-    name: Terraform provider tests
-    if: github.event_name != 'delete' && github.event.action != 'closed'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
-      - name: Setup devenv
-        uses: ./.github/actions/setup-devenv
-        with:
-          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
-      - name: Prewarm the container images
-        id: prewarm
-        uses: ./.github/actions/prewarm-images
-        with:
-          keycloak: true
-      - name: Cache the package downloads
-        uses: ./.github/actions/cache-packages
-      - name: Cache Go dependencies and builds
-        uses: ./.github/actions/cache-go
-      - name: Evaluate the environment while images warm
-        run: devenv --profile provider shell -- podman --version
-      - name: Check prewarmed images
-        uses: ./.github/actions/wait-images
-        with:
-          postgres-image: ${{ steps.prewarm.outputs.postgres-image }}
-          keycloak-image: ${{ steps.prewarm.outputs.keycloak-image }}
-      - name: Run provider tests
-        run: devenv --profile provider test
-  build-images:
-    name: Build ${{ matrix.name }} image
+
+  push-images:
+    name: Push ${{ matrix.name }} image
+    needs: [test-chart, test-sync, test-proxy, test-console]
     strategy:
       fail-fast: false
-      matrix: &image_matrix
+      matrix:
         include:
           - id: sync
             name: Sync
-            tag_prefix: ""
           - id: proxy
             name: Proxy
-            tag_prefix: ""
           - id: jobs
             name: Jobs
-            tag_prefix: ""
           - id: postgres
             name: PostgreSQL
             tag_prefix: 18-
           - id: console
             name: Console
-            tag_prefix: ""
-    if: github.ref == 'refs/heads/main' && github.event_name != 'delete' && github.event.action != 'closed'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Docker Setup Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - name: Build and push Docker images
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          file: Containerfile.${{ matrix.id }}
-          push: false
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
-  push-images:
-    name: Push ${{ matrix.name }} image
-    needs:
-      - build-images
-      - checks
-      - test-sync
-      - test-proxy
-      - test-console
-    strategy:
-      fail-fast: false
-      matrix: *image_matrix
-    if: always() && !cancelled() && github.ref == 'refs/heads/main' && needs.checks.result == 'success' && needs.test-sync.result == 'success' && needs.test-proxy.result == 'success' && needs.test-console.result == 'success' && needs.build-images.result == 'success'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -274,26 +130,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
-      - name: Setup devenv
-        uses: ./.github/actions/setup-devenv
+
       - name: Docker Setup Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
       - name: Docker Login
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Docker Metadata action
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}-${{ matrix.id }}
           tags: |
-            type=sha,prefix=${{ matrix.tag_prefix }},format=short
+            type=sha,prefix=${{ matrix.tag_prefix || '' }},format=short
             type=raw,value=latest
+
       - name: Build and push Docker images
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build
@@ -305,22 +161,23 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Sign the image
-        shell: devenv --profile ci shell -- nu --no-config-file {0}
+        shell: bash
         env:
           IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.id }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: .github/workflows/scripts/sign-image.nu
+        run: cosign sign --yes "$IMAGE@$DIGEST"
 
-  plan-helm:
+  plan-chart:
     name: Plan Helm release
     needs: push-images
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: read
     outputs:
       skip: ${{ steps.plan.outputs.skip }}
     steps:
@@ -328,24 +185,22 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
+
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
           cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
       - name: Decide whether release approval is necessary
         id: plan
         shell: devenv --profile ci shell -- nu --no-config-file {0}
-        env:
-          CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/workflows/scripts/plan-chart-release.nu
 
-  helm:
+  release-chart:
+    name: Release Helm chart
     defaults:
       run:
         shell: devenv --profile ci shell -- nu --no-config-file {0}
-    name: Release Helm chart
     environment: release
     permissions:
       contents: write
@@ -353,8 +208,8 @@ jobs:
     timeout-minutes: 15
     outputs:
       tag: ${{ steps.plan.outputs.skip != 'true' && steps.plan.outputs.tag || '' }}
-    needs: plan-helm
-    if: github.ref == 'refs/heads/main' && needs.plan-helm.outputs.skip == 'false'
+    needs: plan-chart
+    if: needs.plan-chart.outputs.skip == 'false'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -362,44 +217,21 @@ jobs:
         with:
           fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
+
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
           cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+
       - name: Update from main
         run: git pull --rebase origin main
-      - name: Resolve the image SHAs, read the next version and decide whether to release
+
+      - name: Read the next chart version and decide whether to release
         id: plan
-        env:
-          CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/workflows/scripts/plan-chart-release.nu
+
       - name: Pin the images, bump the version, write the changelog and tag
         if: steps.plan.outputs.skip != 'true'
-        shell: devenv --profile ci shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
-        run: |
-          use lib.nu [checked fail]
-
-          try {
-              let repository = $env.CI_REPOSITORY? | default ($env.GITHUB_REPOSITORY?)
-
-              if ($repository | is-empty) { fail 'The repository is required' }
-
-              let registry = $env.CI_REGISTRY? | default ghcr.io
-
-              let token = $env.CI_REGISTRY_TOKEN? | default ($env.GITHUB_TOKEN?)
-
-              let registry_user = $env.CI_REGISTRY_USER? | default ($env.GITHUB_ACTOR?)
-
-              $token | checked 'Authenticate chart registry' helm registry login $registry --username $registry_user --password-stdin | ignore
-
-              checked 'Configure release identity' git config user.name ($env.CI_BOT_NAME? | default 'github-actions[bot]') | ignore
-
-              checked 'Configure release email' git config user.email ($env.CI_BOT_EMAIL? | default 'github-actions[bot]@users.noreply.github.com') | ignore
-
-              checked 'Create chart release' cog bump --package helm-v --auto --skip-ci | print
-          } catch {|err| fail $'Create the chart release commit and tag: ($err.msg)' }
         env:
           SYNC_SHA: ${{ steps.plan.outputs.sync }}
           PG_SHA: ${{ steps.plan.outputs.postgres }}
@@ -408,12 +240,16 @@ jobs:
           CONSOLE_SHA: ${{ steps.plan.outputs.console }}
           CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_REGISTRY_USER: ${{ github.actor }}
+        run: nu --no-config-file .github/workflows/scripts/bump-chart.nu
+
       - name: Package chart
         if: steps.plan.outputs.skip != 'true'
-        run: helm package helm/ --destination packaged
+        run: helm package chart/ --destination packaged
+
       - name: Push the release commit and tag
         if: steps.plan.outputs.skip != 'true'
         run: git push --atomic origin HEAD:main "${{ steps.plan.outputs.tag }}"
+
       - name: Publish the chart and write the release notes
         if: steps.plan.outputs.skip != 'true'
         run: .github/workflows/scripts/publish-chart.nu
@@ -421,132 +257,20 @@ jobs:
           RELEASE_TAG: ${{ steps.plan.outputs.tag }}
           CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_REGISTRY_USER: ${{ github.actor }}
+
       - name: Create the GitHub release
         if: steps.plan.outputs.skip != 'true'
         run: gh release create "${{ steps.plan.outputs.tag }}" --title "Helm chart ${{ steps.plan.outputs.tag }}" --notes-file packaged/notes.md packaged/*.tgz
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  docs:
-    name: Publish the docs
-    needs: helm
-    if: always() && !cancelled() && github.ref == 'refs/heads/main' && ((needs.helm.result == 'success' && needs.helm.outputs.tag != '') || (github.event_name == 'workflow_dispatch' && inputs.docs_tag != ''))
-    concurrency:
-      group: docs-publish
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      contents: write
-      pages: write
-      id-token: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Setup devenv
-        uses: ./.github/actions/setup-devenv
-        with:
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-      - name: Validate the release tag
-        id: version
-        env:
-          DOCS_TAG: ${{ inputs.docs_tag || needs.helm.outputs.tag }}
-        shell: devenv --profile base shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
-        run: |
-          use lib.nu fail
 
-          try {
-              let tag = $env.DOCS_TAG
-
-              if $tag !~ '^helm-v[0-9]+\.[0-9]+\.[0-9]+$' { fail 'Invalid documentation release tag' }
-              $'version=($tag | str replace helm- "")(char nl)' | save --append $env.GITHUB_OUTPUT
-          } catch {|err| fail $'Validate the documentation release tag before checkout: ($err.msg)' }
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ inputs.docs_tag || needs.helm.outputs.tag }}
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
-      - name: Build and check the bundle
-        shell: devenv --profile docs shell -- nu --no-config-file {0}
-        run: devenv --profile docs tasks run docs:lint
-      - name: Publish the version to gh-pages
-        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: gh-pages
-          publish_dir: .book/html
-          destination_dir: ${{ steps.version.outputs.version }}
-          keep_files: false
-      - name: Replace latest with this publication
-        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: gh-pages
-          publish_dir: .book/html
-          destination_dir: latest
-          keep_files: false
-      - name: Read the complete site from gh-pages
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: gh-pages
-          path: packaged/pages
-          persist-credentials: false
-      - name: Upload the complete Pages site
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
-        with:
-          path: packaged/pages
-      - name: Deploy GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
-  cache-branch:
-    name: Delete the caches of a deleted branch
-    if: github.event_name == 'delete' && github.event.ref_type == 'branch' && github.event.ref != 'main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
-      - name: Setup devenv
-        uses: ./.github/actions/setup-devenv
-      - name: Delete the caches of a ref
-        uses: ./.github/actions/delete-caches
-        with:
-          ref: refs/heads/${{ github.event.ref }}
-          token: ${{ github.token }}
-  cache-pr:
-    name: Delete the caches of a closed pull request
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
-      - name: Setup devenv
-        uses: ./.github/actions/setup-devenv
-      - name: Delete the caches of a ref
-        uses: ./.github/actions/delete-caches
-        with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/merge
-          token: ${{ github.token }}
+  publish-docs:
+    name: Documentation
+    needs: release-chart
+    if: github.ref == 'refs/heads/main' && needs.release-chart.outputs.tag != ''
+    uses: ./.github/workflows/docs.yaml
+    with:
+      release_tag: ${{ needs.release-chart.outputs.tag }}
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}

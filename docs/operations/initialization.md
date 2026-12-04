@@ -10,7 +10,7 @@ SeaweedFS stores Parquet data in its own configured storage. The PostgreSQL data
 
 ## Database initialization and readiness
 
-Three Jobs prepare the database, and each one waits for what it needs. A migration contains what changes only when a developer changes it. A Job contains what depends on a secret, on `rbac.toml`, on the schemas of the console or on a sync run.
+Three Jobs prepare the database, and each one waits for what it needs. The database files that Goose applies contain what changes only when a developer changes it. A Job contains what depends on a secret, on `rbac.toml`, on the schemas of the console or on a sync run.
 
 ```mermaid
 {{#include ../diagrams/install-jobs-sequence.mmd}}
@@ -18,11 +18,11 @@ Three Jobs prepare the database, and each one waits for what it needs. A migrati
 
 | Job | Waits for | Work |
 | --- | --- | --- |
-| `configure-db` | Its CNPG writer, and then the `rbac` schema of the migrations. | Runs idempotent SQL with `ON_ERROR_STOP=1`, as `ops`. CNPG owns two roles, `ops` and `duckdb`. The Job creates the request roles first. After the migrations, it writes the persistent DuckDB secrets, which only a superuser may write, loads the rules of `rbac.toml` and installs the recovery procedure. |
-| `migrate-db` | The request roles, because its grants name them. | Runs in the sync image. It runs `dbos migrate`, then `goose up` on the application database with `migrations/console/` and on the catalog database with `migrations/ducklake/`. See below. |
-| `provision` | The migrations of both databases, and the rules. | Runs on every install and upgrade. See below. |
+| `configure-db` | Its CNPG writer, and then the `rbac` schema. | Runs idempotent SQL with `ON_ERROR_STOP=1`, as `ops`. CNPG owns two roles, `ops` and `duckdb`. The Job creates the request roles first. After the `rbac` schema exists, it writes the persistent DuckDB secrets, which only a superuser may write, loads the rules of `rbac.toml` and installs the recovery procedure. |
+| `migrate-db` | The request roles, because its grants name them. | Runs in the sync image. It prepares the DBOS tables, then runs Goose on the application database and on the catalog database. See [Goose and the local API](../dev/index.md#goose-and-the-local-api). |
+| `provision` | The database setup of both databases, and the rules. | Runs on every install and upgrade. See below. |
 
-The migrations make what changes only with the code:
+Goose creates what changes only with the code:
 
 - the extensions `postgis`, `pg_duckdb` and `ltree`
 - the `data_proxy` schema: the state tables, the reload functions, the pre-request function and the maintenance procedures
@@ -32,32 +32,9 @@ The migrations make what changes only with the code:
 
 `configure-db` keeps what depends on a secret or on `rbac.toml`: the request roles, the rules and the DuckDB secrets. It also keeps the recovery procedure, which takes the application name from the chart.
 
-Goose records each migration in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
+Goose records each applied file in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
 
-### Released migration history
-
-Migrations 1–19 remain byte-identical to the released files. Migration 19 validates claim names and unit types.
-Both released versions 18 and 19 upgrade directly through the canonical migration chain. No preliminary rollback or ledger edits are necessary.
-Seventeen unreleased migrations follow:
-
-| Versions | Concern |
-| --- | --- |
-| 20–21 | Configuration namespace and trigger helpers |
-| 22–24 | Physical names, validation and catalog |
-| 25–28 | Access storage, typed ranges, policy scopes and audit protections |
-| 29–31 | Configuration exports, imports, preview and row rules |
-| 32–35 | Sync control, schedules, file access and serving metadata |
-| 36 | Project-bound tokens |
-
-Migration 23 retains claim-name validation and removes the old identifier restriction on unit types.
-Its Down restores that restriction and rejects incompatible labels without changing them.
-Each unreleased migration restores its own predecessor. Full rollback restores the version-19 or version-18 catalog when the data supports that history.
-
-Recreate local databases from earlier branch builds. Their migration versions do not identify the current files.
-Never edit the ledger to reuse an old branch database. Released migrations never change.
-
-The migration Job waits for request roles before DBOS and Goose run. Workers and recovery wait for this release's database jobs.
-Normal release maintenance still requires backups and coordinated client and worker updates. This repository change does not modify existing deployments.
+The database Job waits for request roles before DBOS and Goose run. Workers and recovery wait for the database Jobs of the current release.
 
 `provision` also exists as a suspended CronJob, `<release>-provision`, that a Job comes from when a schema changes (see [Run a Job on demand](initialization.md#run-a-job-on-demand)). On install and upgrade, it does these steps:
 
@@ -68,7 +45,7 @@ Normal release maintenance still requires backups and coordinated client and wor
 
 The database waits until every standby replays the change, then sends a `NOTIFY` on the `pgrst` channel.
 
-Before reconciliation, `provision` renames legacy catalog schemas and reader roles to their physical names. It rereads configuration for up to three passes to handle edits during reconciliation. The initial import uses the administrator role for one transaction, because the Job has no end-user token. The migrations create the shared `access` schema and its policies.
+`provision` rereads configuration for up to three passes to handle edits during reconciliation. The initial import uses the administrator role for one transaction, because the Job has no end-user token.
 
 PostgREST serves a schema that an editor adds within seconds. The job removes obsolete schema files first, then the catalog and its reader role, then the application schema. The application schema marks completed removal, so another run can detect unfinished work. See [Console](../console/configuration.md#remove-a-table-or-a-schema).
 
@@ -78,28 +55,13 @@ Set `sync.replicas: 0` to stop sync workers and recovery pods and pause the sync
 
 Sync and recovery init containers wait for successful `configure-db`, `migrate-db` and `provision` Jobs from the current Helm revision. Successful Jobs from an earlier revision never release a new worker. Native Kubernetes waits have bounded timeouts. Pending or failed Jobs keep workers stopped.
 
-For an incompatible upgrade:
-
-1. Block client writes and let existing workflows finish.
-2. Stop old workers and recovery before applying database changes. On an older chart, explicitly pause KEDA and scale the deployments to zero.
-3. Apply the new chart with `sync.replicas: 0`. Wait for its database Jobs and validate preservation before resuming workers.
-4. Restore the intended positive replica value. Wait for the current-revision startup gates and serving rebuild before restoring traffic.
-
-A startup gate controls new workers only. It never stops workers from an older release. Keep deployment reconciliation from restarting old workers during maintenance.
-
-### Project-bound tokens
-
-Migration 36 requires one `project` string and a `schemas` array of short names on authenticated tokens. It does not rewrite grants or audit history. Update issuer mappers and refresh sessions during the same maintenance window. Administrators remain inside their token project. See [Required JWT claims](../security/claims.md).
+A startup gate controls new workers only. It never stops workers from an older release.
 
 ### Roll back
 
-The migration Job runs Up parts only. Deploying an older chart does not reverse database migrations or restore the previous API contract.
+The database Job applies only the forward step. Deploying an older chart does not reverse database changes or restore a previous API contract.
 
-Before an upgrade, verify database backups and review compatibility between migrations, workers, the console, the proxy and external clients. See [Backups](backups.md).
-
-Before a rollback, stop incompatible writers and select a version-specific recovery plan. Test the plan against a restored copy before changing the live database. Use Down migrations only when their data and compatibility requirements allow them.
-
-Migration 25 refuses a downgrade after grant changes. Migration 26 protects range grants and range audit history. Migration 28 refuses rollback when project audit rows exist. Do not delete grants or audit history to force it. Use a compatible release or a reviewed database restore that preserves the required history.
+Before a rollback, stop incompatible writers and test the plan against a restored copy of the database. Do not delete grants or audit history to force a downgrade. Use a compatible release or a reviewed database restore that preserves the required history. See [Backups](backups.md).
 
 ## Run a Job on demand
 

@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.provider = {
-    extends = [ "console" ];
+    extends = [ "backend" ];
     module =
       {
         config,
@@ -44,7 +44,6 @@
           go
           opentofu
           golangci-lint
-          gofumpt
           gnupg
           goreleaser
           cocogitto
@@ -61,48 +60,25 @@
             task = "tf:lint:go";
             files = "^provider/.*\\.(go|mod|sum|yaml)$";
           };
-          tf-lint-fmt = utils.mkHook {
-            profile = "provider";
-            task = "tf:lint:fmt";
-            files = "^provider/.*\\.go$";
-          };
-          console-lint-ui.enable = lib.mkForce false;
-          console-lint-fmt.enable = lib.mkForce false;
-          nb-lint-ts.enable = lib.mkForce false;
-          nb-lint-fmt.enable = lib.mkForce false;
         };
 
         tasks = {
+          "devenv:git-hooks:run".exec = lib.mkForce null;
           "tf:lint:release" = {
             description = "Validate the provider release configuration.";
+            before = [ "devenv:enterTest" ];
             exec = "goreleaser check --config provider/.goreleaser.yaml";
           };
           "tf:lint:go" = {
             exec = "golangci-lint run ./...";
-            description = "Lint the Terraform provider.";
+            description = "Lint, type check and check Go formatting.";
+            before = [ "devenv:enterTest" ];
             cwd = "provider";
-            execIfModified = sources;
-          };
-          "tf:lint:fmt" = {
-            description = "Check the format of the Terraform provider.";
-            cwd = "provider";
-            exec = ''
-              if ! diff=$(golangci-lint fmt --diff ./...); then
-                printf '%s\n' "$diff" >&2
-                exit 1
-              fi
-
-              if [[ "$diff" =~ [^[:space:]] ]]; then
-                printf '%s\n' "$diff"
-                printf 'Unformatted files. Run golangci-lint fmt ./... in provider.\n' >&2
-                exit 1
-              fi
-            '';
             execIfModified = sources;
           };
         };
 
-        enterTest = lib.mkForce ''
+        enterTest = ''
           cd provider
           env -u TF_ACC go test ./...
           go test -count=1 -v -run '^TestAcc[A-Z]' ./...

@@ -1,6 +1,6 @@
 # SQL Templates
 
-Sync templates live under `sync/src/sync/templates/<target>/`. Deployment templates live under `helm/files/templates/postgres/`. This page describes their rendering and input contracts.
+Sync templates live under `sync/src/sync/templates/<target>/`. Deployment templates live under `chart/files/templates/postgres/`. This page describes their rendering and input contracts.
 
 ## How a request becomes SQL
 
@@ -46,7 +46,7 @@ Python prepares sync context mappings. Deployment scripts render a template with
 
 ## Macros and helpers
 
-Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live in `helm/templates/_*.tpl`. Keep their inputs and result semantics understandable to callers.
+Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live in `chart/templates/_*.tpl`. Keep their inputs and result semantics understandable to callers.
 
 The existing `sql_array` helper renders SQL literal lists, and `name_array` renders plain names. Use the representation that the receiving SQL operation expects.
 

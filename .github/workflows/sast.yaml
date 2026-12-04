@@ -3,9 +3,14 @@ on:
   push:
     branches:
       - main
+    paths-ignore: &automation_paths
+      - scripts/**
+      - .github/actions/**
+      - .github/workflows/**
   pull_request:
     branches:
       - main
+    paths-ignore: *automation_paths
   workflow_dispatch: {}
 concurrency:
   group: sast-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

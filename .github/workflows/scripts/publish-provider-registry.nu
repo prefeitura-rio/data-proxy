@@ -1,36 +1,23 @@
 #!/usr/bin/env nu
 
-# Validate provider artifacts and publish static registry documents.
-
 use lib.nu [checked fail]
+use validate-provider-release.nu provider-version
 
 try {
     let fingerprint = $env.GPG_FINGERPRINT
 
-    let armor = (checked
-        'Export public provider key'
-        gpg
-        --batch
-        --armor
-        --export
-        $fingerprint
-    )
+    let armor = checked 'Export public provider key' gpg --batch --armor --export $fingerprint
 
-    let repository = $env.GITHUB_REPOSITORY
+    let releases = checked 'Read published provider releases' gh api --paginate --slurp $'repos/($env.GITHUB_REPOSITORY)/releases'
+    | from json
+    | flatten
+    | where not $it.draft and not $it.prerelease
+    | each {|release|
+            let version = provider-version $release.tag_name
 
-    let releases = (checked
-        'Read published provider releases'
-        gh
-        api
-        --paginate
-        --slurp
-        $'repos/($repository)/releases'
-    ) | from json | flatten | each {|release|
-
-        let version = $release.tag_name | parse --regex '^(?:terraform-)?v(?<version>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$' | get --optional 0.version
-
-        if $version != null and not $release.draft and not $release.prerelease { $release | insert version $version }
-    } | compact
+            if ($version | is-not-empty) { $release | insert version ($version | into string) }
+        }
+    | compact
 
     if ($releases | group-by version | values | any {|group| ($group | length) > 1 }) { fail 'Multiple provider releases contain the same semantic version' }
 
@@ -42,18 +29,7 @@ try {
 
     let root = $'v1/providers/($namespace)/data-proxy'
 
-    let documents = [
-        {
-            path: .well-known/terraform.json
-            body: {providers.v1: /v1/providers/}
-        }
-    ]
-
-    mut versions = []
-
-    mut downloads = []
-
-    for release in $releases {
+    let entries = $releases | each {|release|
         let assets = $release.assets | get name
 
         let checksums = $assets | where $it =~ '(^|_)(SHA256SUMS|checksums\.txt)$'
@@ -64,45 +40,32 @@ try {
 
         if $'($checksum).sig' not-in $assets { fail $'The checksum signature is missing for ($release.tag_name)' }
 
-        let sums = (checked
-            'Read published checksums'
-            gh
-            release
-            download
-            $release.tag_name
-            --pattern
-            $checksum
-            --output
-            -
-        )
-        | parse --regex '(?m)^(?<hash>[0-9a-f]+)\s+\*?(?<name>\S+)$'
-        | reduce --fold {} {|row, result| $result | insert $row.name $row.hash }
+        let archives = checked 'Read published checksums' gh release download $release.tag_name --pattern $checksum --output -
+            | parse --regex '(?m)^(?<hash>[0-9a-f]+)\s+\*?(?<name>\S+)$'
+            | reduce --fold {} {|row, result| $result | insert $row.name $row.hash }
+            | transpose filename sha256
+            | where filename =~ \.zip$
+            | each {|archive|
+                let platform = $archive.filename | parse --regex '_(?<os>[a-z]+)_(?<arch>[a-z0-9]+)\.zip$' | get --optional 0
 
-        let archives = $sums | transpose filename sha256 | where filename =~ \.zip$ | each {|archive|
+                if $platform == null or $archive.filename not-in $assets or $archive.sha256 !~ '^[0-9a-f]{64}$' { fail $'Invalid or missing archive: ($archive.filename)' }
 
-            let platform = $archive.filename | parse --regex '_(?<os>[a-z]+)_(?<arch>[a-z0-9]+)\.zip$' | get --optional 0
-
-            if $platform == null or $archive.filename not-in $assets or $archive.sha256 !~ '^[0-9a-f]{64}$' { fail $'Invalid or missing archive: ($archive.filename)' }
-
-            $archive | merge $platform
-        }
+                $archive | merge $platform
+            }
 
         if ($archives | is-empty) or (($archives | uniq-by os arch | length) != ($archives | length)) { fail 'Missing or duplicate provider platforms' }
 
         if ($assets | where $it =~ \.zip$ | length) != ($archives | length) { fail 'The checksum manifest omits provider archives' }
 
-        $versions ++= [
-            {
+        let base = $'($env.GITHUB_SERVER_URL)/($env.GITHUB_REPOSITORY)/releases/download/($release.tag_name)'
+
+        {
+            version: {
                 version: $release.version
                 protocols: ['6.0']
                 platforms: ($archives | select os arch)
             }
-        ]
-
-        let base = $'($env.GITHUB_SERVER_URL)/($repository)/releases/download/($release.tag_name)'
-
-        for archive in $archives {
-            $downloads ++= [
+            downloads: ($archives | each {|archive|
                 {
                     path: $'($root)/($release.version)/download/($archive.os)/($archive.arch)'
                     body: {
@@ -124,19 +87,24 @@ try {
                         }
                     }
                 }
-            ]
+            })
         }
     }
 
     let output = $env.PWD | path join packaged registry
 
     for document in [
-        ...$documents
+        {
+            path: .well-known/terraform.json
+            body: {providers.v1: /v1/providers/}
+        }
         {
             path: $'($root)/versions'
-            body: {versions: $versions}
+            body: {
+                versions: ($entries | get version)
+            }
         }
-        ...$downloads
+        ...($entries | get downloads | flatten)
     ] {
         let file = $output | path join $document.path
 
@@ -147,15 +115,6 @@ try {
 
     let sources = [.well-known v1] | each {|name| $output | path join $name }
 
-    (checked
-        'Publish registry documents'
-        gcloud
-        storage
-        cp
-        --recursive
-        --content-type=application/json
-        --cache-control=public,max-age=60
-        ...$sources
-        $'gs://($bucket)/'
-    ) | print
+    checked 'Publish registry documents' gcloud storage cp --recursive --content-type=application/json --cache-control=public,max-age=60 ...$sources $'gs://($bucket)/'
+    | print
 } catch {|err| fail $'Validate provider artifacts and publish static registry documents: ($err.msg)' }

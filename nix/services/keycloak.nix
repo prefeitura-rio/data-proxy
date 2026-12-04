@@ -1,5 +1,6 @@
 {
   pkgs,
+  config,
   data,
   utils,
   ...
@@ -9,13 +10,14 @@ let
   containerfile = ../../Containerfile.kc;
   version = builtins.substring 0 12 (builtins.hashFile "sha256" containerfile);
   image = "localhost/data-proxy-test-kc:${version}";
+  browserOrigin = if config.processes ? gateway then data.urls.console else "http://data-proxy.local";
   realm =
     pkgs.runCommand "realm" { }
       "${pkgs.writers.writeNu "realm" ''
         mkdir $env.out
         open ${../../k3d/values/keycloak.yaml}
         | get realm.configFile
-        | str replace --all 'http://data-proxy.local' '${data.urls.console}'
+        | str replace --all 'http://data-proxy.local' '${browserOrigin}'
         | save $"($env.out)/dev-realm.json"
       ''}";
 in

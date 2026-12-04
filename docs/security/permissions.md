@@ -1,6 +1,6 @@
 # Permissions
 
-A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `helm/files/config/rbac.toml`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
+A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `chart/files/config/rbac.toml`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
 
 The `configure-db` job loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.mine('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file doesn't list raises an error, so a typo in the code fails loudly.
 

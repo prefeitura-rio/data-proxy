@@ -23,7 +23,7 @@ The Helm chart sets these variables on the proxy Deployment. The Lua code reads 
 
 It collects the text of the variables in one table. Then it converts and checks that table once with the `config` schema (`proxy/src/proxy/schemas/definitions/config.lua`). A variable that isn't set uses the default of its setting.
 
-A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is `PROXY_` and the upper-case name of the setting. `helm/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
+A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is `PROXY_` and the upper-case name of the setting. `chart/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

@@ -147,7 +147,7 @@ resource "data_proxy_grant" "reader" {
 }
 ```
 
-The scope is `project`, `project.schema` or `project.schema.table`, inside the credential’s bound project. JWT credentials cannot manage the legacy global scope. A grant covers its scope and what's below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
+The scope is `project`, `project.schema` or `project.schema.table`, inside the credential’s bound project. JWT credentials cannot manage a global scope. A grant covers its scope and what's below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
 
 Manage static grants only, such as the grants of service accounts. An application that registers its own grants would delete rows that it didn't write.
 
@@ -227,6 +227,14 @@ go vet ./...
 go test ./...
 ```
 
+### Automated checks
+
+The workflow `provider.yaml` checks pull requests and pushes to `main` that change `provider/`, including changes that also affect other components. Its checks job runs `devenv --profile provider test`, which includes lint, unit tests and acceptance tests against local services.
+
+Provider-only changes do not start product CI or publish images. Check jobs use read-only repository permissions and no signing or registry credentials. Product CI never calls the provider workflow or chooses its version.
+
+After main-branch checks pass, the workflow automatically prepares and publishes provider releases without an approval gate. Cocogitto chooses versions from provider commits. Product CI never chooses a provider version. Provider versions and Helm chart versions have separate release cycles.
+
 ### Local development
 
 Terraform downloads a provider from the registry. To test your local binary, add a `dev_overrides` block to the command-line configuration file `~/.terraformrc`. The block tells Terraform to load the provider from a folder on your machine.
@@ -281,32 +289,28 @@ The client `terraform` manages the default project. Tests that create their own 
 
 Cocogitto manages provider versions, changelogs and tags. GoReleaser packages, signs and publishes the provider from standard `vX.Y.Z` tags. Both tools come from nixpkgs in the provider profile. Chart releases retain independent `helm-vX.Y.Z` tags. Registry commands use host-provided `gh` and `gcloud`, outside the provider package set.
 
-### Prepare a release
+### Automatic releases
 
-Use a clean release worktree and obtain approval before creating release commits or tags. Preview the provider version without changing the checkout:
+Merge provider changes through a pull request. The workflow runs provider checks and then uses `cog bump --package v --auto` to select a release.
 
-```bash
-devenv --profile provider shell -- cog bump --package v --auto --dry-run
-```
+- `feat` commits select a minor version.
+- `fix` commits select a patch version.
+- Breaking changes follow Cocogitto's native rules, including its pre-1.0 behavior.
+- Non-breaking `refactor`, `docs`, `chore` and `test` commits do not trigger a release.
 
-After approval, use the same command without `--dry-run`. Cocogitto writes `provider/CHANGELOG.md`, creates the version commit and adds its local tag. Review the release changes through a pull request. Merge without rewriting the release commit, then push its tag only after the commit enters main history. A squash or rebase changes commit identity and invalidates the original tag for publication. Never move a published tag.
-
-The first new-format release needs an explicit version above all historical `terraform-v*` releases. The existing history reaches `terraform-v0.2.0`, so `0.3.0` illustrates a valid next version:
-
-```bash
-devenv --profile provider shell -- cog bump --package v --version 0.3.0 --dry-run
-```
-
-Select and approve the actual version before removing `--dry-run`. Preserve every historical tag and release. Once a reviewed `v*` baseline exists, native automatic bumps use that provider history. No automatic provider bump runs on main, and CI has no `provider_version` input.
+Cocogitto considers provider history only. A product feature cannot trigger a provider release. The workflow finishes without publication when no provider commit requires a release.
 
 ### How publication works
 
-1. `provider.yaml` receives a `v*` tag push and verifies that its commit belongs to main history.
-2. Preflight rejects malformed tags, non-stable versions, reused versions and versions below a published release.
-3. The workflow runs the provider tests against the exact tagged commit.
-4. Cocogitto supplies the notes, and GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64.
-5. GoReleaser signs the checksums with the existing GPG secrets and publishes the GitHub Release.
-6. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
+1. `provider.yaml` runs checks for provider changes on `main`. Manual runs on `main` use the same checks and release procedure.
+2. Preparation rejects an advanced main branch, invalid versions and versions that do not exceed every published provider version.
+3. Cocogitto updates `provider/CHANGELOG.md` and creates the release commit and `vX.Y.Z` tag. Only the changelog can differ from the tested commit.
+4. Preparation pushes the commit and tag atomically. It never rebases onto untested changes or publishes historical tag aliases.
+5. Publication checks the exact tag, its main ancestry, the registry configuration and the version again.
+6. GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64. It signs the checksums and publishes the GitHub Release.
+7. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
+
+Provider runs on `main` execute serially. Publication needs no environment approval and never starts a product release.
 
 The GoReleaser project name is `data-proxy`. Binaries retain Terraform's required `terraform-provider-data-proxy` prefix. ZIP and checksum names follow GoReleaser defaults. Historical releases retain their original names and URLs.
 
@@ -321,9 +325,10 @@ The registry contains static JSON files, as the [registry protocol](https://deve
 | `TERRAFORM_REGISTRY_BUCKET` | GitHub repository variable | The bucket that stores public registry documents. |
 | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT` | GitHub repository variables | The identity that writes the bucket. |
 | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | GitHub secrets | The existing checksum signing key and passphrase. |
+| `RELEASE_DEPLOY_KEY` | GitHub secret | The SSH deploy key that can push release commits to `main` and create provider tags. |
 | `ingress.registry.bucket` | Chart value | The bucket behind the registry routes. An empty value adds no route. |
 
-Terraform and OpenTofu require signed checksums for registry providers. The workflow exports the public key from the isolated signing keyring. GoReleaser receives the passphrase through standard input. Cleanup removes the temporary keyring even after failure.
+Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint. The registry publisher exports that public key. GoReleaser receives the passphrase through standard input. The action removes the imported key and stops the agent after the job.
 
 ### Configure the registry
 
@@ -336,13 +341,17 @@ The route needs a chart version with `ingress.registry`. Staging receives the ch
 
 ### Recover publication
 
-A bad release needs a new version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
+If main advances during preparation, select **Run workflow** for **Provider** on `main`. The new run checks the current commit before release preparation.
+
+If preparation succeeds but GitHub publication fails before it creates a release, rerun only the failed jobs. Publication uses the exact tag from preparation.
+
+A bad release needs a new version. Merge a provider fix and let the workflow select that version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
 
 ```bash
 devenv --profile ci shell -- .github/workflows/scripts/publish-provider-registry.nu
 ```
 
-Keep the existing signing key while historical versions depend on it. Key rotation needs a separate migration for those signatures.
+Keep the existing signing key while historical versions depend on it. Key rotation needs a separate plan for those signatures.
 
 
 ## Range grants

@@ -10,7 +10,7 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 
 | Schema | Kind | Contains |
 | --- | --- | --- |
-| `rbac` | Shared rule | The functions `load()`, `can()` and `mine()` and the table `roles`, which the migrations create and the `configure-db` job fills from `rbac.toml`. Every other schema calls it. PostgREST doesn't serve it. |
+| `rbac` | Shared rule | The functions `load()`, `can()` and `mine()` and the table `roles`, which Goose creates and the `configure-db` job fills from `rbac.toml`. Every other schema calls it. PostgREST doesn't serve it. |
 | `config` | API, served | The configuration tables `projects`, `schemas`, `tables` and private `rls`, the append-only `audit`, `catalog`, and the `config` and `rules` RPCs. |
 | `console` | API, served | Sync views and the `sync`, `schedule`, `permissions` and `files` RPCs. |
 | `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, `sees()` (which workflows a token sees), and the maintenance procedures. |

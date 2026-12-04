@@ -198,7 +198,7 @@ export def role-literals []: list<string> -> string {
 }
 
 # Read the rbac.toml file and return what the load_rbac template needs: the parsed rules and the hash of the file text.
-@example "Read RBAC template inputs" { rbac-context 'helm/files/config/rbac.toml' | get source_hash }
+@example "Read RBAC template inputs" { rbac-context 'chart/files/config/rbac.toml' | get source_hash }
 export def rbac-context [file?: path]: nothing -> record {
     let file = $file | default ($env.RBAC_FILE? | default ./rbac.toml)
 

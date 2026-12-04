@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 )
 
 var (
@@ -327,24 +328,28 @@ func (r *tableResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 }
 
 // ValidateConfig refuses n and fallback for a table that is not partitioned, and an rls block that mixes its two forms.
+// Terraform validates a resource with for_each before it knows each.value, so a dynamic rls block can be an unknown list.
+// The method reads only what it checks, and it skips the rls blocks that are not known yet.
 func (r *tableResource) ValidateConfig(
 	ctx context.Context,
 	req resource.ValidateConfigRequest,
 	resp *resource.ValidateConfigResponse,
 ) {
-	var config tableModel
+	var (
+		config tableModel
+		rules  types.List
+	)
 
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("strategy"), &config.Strategy)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("n"), &config.N)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("fallback"), &config.Fallback)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("rls"), &rules)...)
 
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	for index, block := range config.RLS {
-		if problem := rlsProblem(block); problem != "" {
-			resp.Diagnostics.AddAttributeError(path.Root("rls").AtListIndex(index), "Invalid rls block", problem)
-		}
-	}
+	resp.Diagnostics.Append(validateRLSBlocks(ctx, rules)...)
 
 	if config.Strategy.IsUnknown() {
 		return
@@ -363,6 +368,41 @@ func (r *tableResource) ValidateConfig(
 			)
 		}
 	}
+}
+
+// validateRLSBlocks checks each rls block of the list. It skips a list that is not known yet, a block that is not known
+// yet, and a block whose list of conditions is not known yet, because Terraform fills them in later.
+func validateRLSBlocks(ctx context.Context, rules types.List) diag.Diagnostics {
+	var diagnostics diag.Diagnostics
+
+	if rules.IsNull() || rules.IsUnknown() {
+		return diagnostics
+	}
+
+	for index, element := range rules.Elements() {
+		block, ok := element.(types.Object)
+		if !ok || block.IsNull() || block.IsUnknown() {
+			continue
+		}
+
+		if conditions, found := block.Attributes()["condition"]; found && conditions.IsUnknown() {
+			continue
+		}
+
+		var model rlsModel
+
+		diagnostics.Append(block.As(ctx, &model, basetypes.ObjectAsOptions{})...)
+
+		if diagnostics.HasError() {
+			return diagnostics
+		}
+
+		if problem := rlsProblem(model); problem != "" {
+			diagnostics.AddAttributeError(path.Root("rls").AtListIndex(index), "Invalid rls block", problem)
+		}
+	}
+
+	return diagnostics
 }
 
 // Configure takes the client that the provider built.

@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	acc "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
@@ -512,6 +513,90 @@ func TestTableValidateConfig(t *testing.T) {
 			model := tableConfig(t)
 			model.Strategy, model.N, model.Fallback = testCase.strategy, testCase.n, testCase.fallback
 			config := tfsdk.Config{Schema: s, Raw: makePlan(t, s, model).Raw}
+			resp := resource.ValidateConfigResponse{}
+
+			as[resource.ResourceWithValidateConfig](t, res).ValidateConfig(
+				context.Background(),
+				resource.ValidateConfigRequest{Config: config},
+				&resp,
+			)
+
+			got := summaries(collectDiagnostics(resp.Diagnostics))
+			if strings.Join(got, ",") != strings.Join(testCase.want, ",") {
+				t.Errorf("diagnostics = %v, want %v", got, testCase.want)
+			}
+		})
+	}
+}
+
+// TestTableValidateConfigWithUnknownRLS checks that a table whose rls blocks are not known yet passes the validation.
+// Terraform validates a resource with for_each once, before it knows each.value, so a dynamic rls block gives an
+// unknown list, or a block whose condition list is unknown.
+func TestTableValidateConfigWithUnknownRLS(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		rules func(t *testing.T, raw tftypes.Value, rlsType tftypes.Type) tftypes.Value
+		want  []string
+	}{
+		{
+			name: "an unknown list of rls blocks",
+			rules: func(_ *testing.T, _ tftypes.Value, rlsType tftypes.Type) tftypes.Value {
+				return tftypes.NewValue(rlsType, tftypes.UnknownValue)
+			},
+		},
+		{
+			name: "an rls block with an unknown list of conditions",
+			rules: func(t *testing.T, raw tftypes.Value, rlsType tftypes.Type) tftypes.Value {
+				t.Helper()
+
+				blockType := rlsType.(tftypes.List).ElementType.(tftypes.Object)
+
+				return tftypes.NewValue(rlsType, []tftypes.Value{tftypes.NewValue(blockType, map[string]tftypes.Value{
+					"column_name": tftypes.NewValue(tftypes.String, nil),
+					"unit_type":   tftypes.NewValue(tftypes.String, nil),
+					"condition":   tftypes.NewValue(blockType.AttributeTypes["condition"], tftypes.UnknownValue),
+				})})
+			},
+		},
+		{
+			name: "a known block with both forms is still refused",
+			rules: func(t *testing.T, raw tftypes.Value, rlsType tftypes.Type) tftypes.Value {
+				t.Helper()
+
+				blockType := rlsType.(tftypes.List).ElementType.(tftypes.Object)
+				conditionType := blockType.AttributeTypes["condition"].(tftypes.List)
+				condition := tftypes.NewValue(conditionType.ElementType, map[string]tftypes.Value{
+					"column_name": tftypes.NewValue(tftypes.String, "region_id"),
+					"unit_type":   tftypes.NewValue(tftypes.String, "region"),
+				})
+
+				return tftypes.NewValue(rlsType, []tftypes.Value{tftypes.NewValue(blockType, map[string]tftypes.Value{
+					"column_name": tftypes.NewValue(tftypes.String, "unit_id"),
+					"unit_type":   tftypes.NewValue(tftypes.String, "unit"),
+					"condition":   tftypes.NewValue(conditionType, []tftypes.Value{condition}),
+				})})
+			},
+			want: []string{"Invalid rls block"},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			res := newTestTable(t, nil)
+			s := resourceSchema(t, res)
+			raw := makePlan(t, s, tableConfig(t)).Raw
+
+			var attributes map[string]tftypes.Value
+			if err := raw.As(&attributes); err != nil {
+				t.Fatalf("read the config: %v", err)
+			}
+
+			attributes["rls"] = testCase.rules(t, raw, s.Type().TerraformType(context.Background()).(tftypes.Object).AttributeTypes["rls"])
+			config := tfsdk.Config{Schema: s, Raw: tftypes.NewValue(raw.Type(), attributes)}
 			resp := resource.ValidateConfigResponse{}
 
 			as[resource.ResourceWithValidateConfig](t, res).ValidateConfig(

@@ -19,6 +19,6 @@ imports:
   - ./proxy
   - ./sync
   - ./console
-  - ./helm
+  - ./chart
   - ./docs
   - ./provider

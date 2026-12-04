@@ -9,7 +9,7 @@
 The configuration below defines the permissions, roles and inheritance. mdBook includes it directly from `rbac.toml`.
 
 ```toml
-{{#include ../../helm/files/config/rbac.toml}}
+{{#include ../../chart/files/config/rbac.toml}}
 ```
 
 `dp_policy` manages access policies and reads configuration within its claimed scopes. `dp_console` reads data, controls sync runs and schedules, and edits or imports configuration within its claimed scopes.

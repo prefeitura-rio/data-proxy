@@ -7,15 +7,25 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Cache Nix input downloads
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.cache/nix
+        key: nix-fetcher-${{ runner.os }}-${{ hashFiles('devenv.lock') }}
+        restore-keys: |
+          nix-fetcher-${{ runner.os }}-
+
     - name: Install Nix
       uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-    - name: Cachix
+
+    - name: Configure Cachix
       uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
       with:
         name: data-proxy
         extraPullNames: devenv
         authToken: ${{ inputs.cachix-auth-token }}
         skipPush: ${{ inputs.cachix-auth-token == '' }}
+
     - name: Install devenv
       shell: bash
       run: nix profile add nixpkgs#devenv

@@ -1,83 +1,132 @@
-name: Release provider
+name: Provider
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    paths: &provider_paths
+      - provider/**
+  pull_request:
+    paths: *provider_paths
+  workflow_dispatch: {}
 concurrency:
-  group: provider-release
-  cancel-in-progress: false
+  group: provider-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 defaults:
   run:
     shell: devenv --profile base shell -- nu --no-config-file {0}
 jobs:
+  checks:
+    name: Terraform provider tests
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+        with:
+          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+      - name: Cache the package downloads
+        uses: ./.github/actions/cache-packages
+      - name: Cache Go dependencies and builds
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: &go_cache
+          path: |
+            .devenv/cache/go-mod
+            .devenv/cache/go-build
+            .devenv/cache/golangci-lint
+          key: go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock') }}-${{ hashFiles('provider/go.mod', 'provider/go.sum', 'provider/.golangci.yaml') }}
+          restore-keys: |
+            go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock') }}-
+      - name: Run provider tests
+        run: devenv --profile provider test
+  prepare:
+    name: Prepare provider release
+    needs: checks
+    if: github.ref == 'refs/heads/main' && vars.TERRAFORM_REGISTRY_HOST != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Calculate and prepare the provider release
+        id: prepare
+        shell: devenv --profile ci shell -- nu --no-config-file {0}
+        run: .github/workflows/scripts/prepare-provider-release.nu
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}
+          TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
+          TERRAFORM_REGISTRY_BUCKET: ${{ vars.TERRAFORM_REGISTRY_BUCKET }}
   release:
     name: Verify and release provider
-    if: vars.TERRAFORM_REGISTRY_HOST != ''
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: write
       id-token: write
     steps:
-      - name: Checkout
+      - name: Checkout the tag
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Require reviewed main history before evaluating tagged configuration
+        shell: bash
+        run: git merge-base --is-ancestor HEAD origin/main
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
-      - name: Require reviewed main history before evaluating tagged configuration
-        shell: devenv --profile base --option packages:pkgs git shell -- nu --no-config-file {0}
-        run: git merge-base --is-ancestor $env.GITHUB_SHA refs/remotes/origin/main
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Prewarm the container images
-        id: prewarm
-        uses: ./.github/actions/prewarm-images
-        with:
-          keycloak: true
-      - name: Cache the Nix fetcher
-        uses: ./.github/actions/cache-nix
       - name: Cache the package downloads
         uses: ./.github/actions/cache-packages
       - name: Cache Go dependencies and builds
-        uses: ./.github/actions/cache-go
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: *go_cache
       - name: Validate the release tag and version
         shell: devenv --profile ci shell -- nu --no-config-file {0}
         run: .github/workflows/scripts/validate-provider-release.nu
         env:
-          PROVIDER_TAG: ${{ github.ref_name }}
+          PROVIDER_TAG: ${{ needs.prepare.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}
           TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
           TERRAFORM_REGISTRY_BUCKET: ${{ vars.TERRAFORM_REGISTRY_BUCKET }}
-      - name: Check prewarmed images
-        uses: ./.github/actions/wait-images
-        with:
-          postgres-image: ${{ steps.prewarm.outputs.postgres-image }}
-          keycloak-image: ${{ steps.prewarm.outputs.keycloak-image }}
-      - name: Test the tagged provider
-        run: devenv --profile provider test
-      - name: Prepare the signing key and Cocogitto notes
-        id: signing
-        shell: devenv --profile ci shell -- nu --no-config-file {0}
-        run: .github/workflows/scripts/prepare-provider-signing.nu
+      - name: Prepare provider release notes
+        shell: devenv --profile ci shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
         env:
-          PROVIDER_TAG: ${{ github.ref_name }}
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          PROVIDER_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          use lib.nu release-notes
+          release-notes provider/CHANGELOG.md $env.PROVIDER_TAG packaged/provider-notes.md
+      - name: Import the signing key
+        id: signing
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
       - name: Publish with GoReleaser from nixpkgs
         shell: devenv --profile provider shell -- nu --no-config-file {0}
         run: goreleaser release --clean --config provider/.goreleaser.yaml --release-notes packaged/provider-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+          GORELEASER_CURRENT_TAG: ${{ needs.prepare.outputs.tag }}
+          GPG_FINGERPRINT: ${{ steps.signing.outputs.fingerprint }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}
           TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
@@ -93,22 +142,6 @@ jobs:
         run: .github/workflows/scripts/publish-provider-registry.nu
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_FINGERPRINT: ${{ steps.signing.outputs.fingerprint }}
           TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
           TERRAFORM_REGISTRY_BUCKET: ${{ vars.TERRAFORM_REGISTRY_BUCKET }}
-      - name: Remove the isolated signing keyring
-        if: always() && contains(fromJSON('["success", "failure", "cancelled"]'), steps.signing.outcome)
-        shell: devenv --profile ci shell -- nu --no-config-file --include-path .github/workflows/scripts {0}
-        run: |
-          use lib.nu fail
-
-          try {
-              let home = $env.RUNNER_TEMP | path join data-proxy-provider-gnupg
-
-              if ($home | path exists) {
-                  gpgconf --homedir $home --kill gpg-agent | complete | ignore
-
-                  rm --recursive --force $home
-              }
-          } catch {|err|
-              fail $'Remove the isolated provider signing keyring: ($err.msg)'
-          }

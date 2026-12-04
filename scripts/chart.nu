@@ -2,11 +2,11 @@ use lib.nu [checked fail]
 
 const CRD_SCHEMA = 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-# Run the Helm unit tests, then validate the rendered manifests with kubeconform.
+# Run the chart unit tests, then validate rendered manifests with kubeconform.
 def main []: nothing -> nothing {
-    checked 'Helm unit tests' helm unittest helm/ | print
+    checked 'Chart unit tests' helm unittest chart/ | print
 
-    let rendered = checked 'Helm template' helm template data-proxy helm/ -f helm/ci/test-values.yaml
+    let rendered = checked 'Chart templates' helm template data-proxy chart/ -f chart/ci/test-values.yaml
     try {
         $rendered | from yaml
     } catch {|err|

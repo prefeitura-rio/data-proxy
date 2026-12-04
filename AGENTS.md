@@ -27,7 +27,7 @@ When `devenv` or Podman is missing, run the lint and the unit tests of each comp
 cd sync && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pyrefly check
 cd sync && uv run --frozen pytest tests/unit
 cd console/ui && pnpm install --frozen-lockfile && pnpm test && pnpm lint && pnpm format:check && pnpm check
-cd provider && test -z "$(golangci-lint fmt --diff ./...)" && go build ./... && go vet ./... && go test ./...
+cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go test ./...
 ```
 
 - `pytest` reads its settings from the environment. `devenv` sets them in the `env` block of `sync/devenv.nix`. Without `devenv`, export the keys of that block with placeholder values. The unit tests connect to no service. Database tests live in `sync/tests/database/`.
@@ -42,7 +42,7 @@ cd provider && test -z "$(golangci-lint fmt --diff ./...)" && go build ./... && 
 | `proxy/`                            | OpenResty and Lua, the request path              |
 | `sync/`                             | Python, DBOS workflows, DuckLake sync            |
 | `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site          |
-| `helm/`                             | The chart, the job scripts and the SQL templates |
+| `chart/`                             | The chart, the job scripts and the SQL templates |
 | `k6/`                               | Load and end-to-end tests                        |
 | `provider/`                         | Go, the Terraform provider of Data Proxy         |
 | `nix/`, `*/devenv.nix`              | The devenv profiles, processes and tasks         |
@@ -55,7 +55,7 @@ cd provider && test -z "$(golangci-lint fmt --diff ./...)" && go build ./... && 
 | ----------------------------------------- | ---------------------------------------------------------------------- |
 | `proxy/**`                                | [Lua](STYLEGUIDE.md#lua)                                               |
 | `sync/**/*.py`                            | [Python](STYLEGUIDE.md#python)                                         |
-| `scripts/*.nu`, `helm/files/scripts/*.nu` | [Nushell](STYLEGUIDE.md#nushell)                                       |
+| `scripts/*.nu`, `chart/files/scripts/*.nu` | [Nushell](STYLEGUIDE.md#nushell)                                       |
 | `**/*.nix`, `devenv.*`                    | [Nix](STYLEGUIDE.md#nix)                                               |
 | `**/*.sql`, `rbac.toml`                   | [SQL](STYLEGUIDE.md#sql)                                               |
 | `provider/**`                             | [Go](STYLEGUIDE.md#go)                                                 |

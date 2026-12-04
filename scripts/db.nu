@@ -34,14 +34,14 @@ def main []: nothing -> nothing {
 
     render-template ($templates | path join fixture.sql) | run-sql (test-url test_template $port)
 
-    let rules_text = read-text ($env.DEVENV_ROOT | path join helm files config rbac.toml)
+    let rules_text = read-text ($env.DEVENV_ROOT | path join chart files config rbac.toml)
     let rules = try {
         $rules_text | from toml
     } catch {|err|
         fail $'Cannot parse rbac.toml: ($err.msg)'
     }
 
-    let rbac_sql = render-template ($env.DEVENV_ROOT | path join helm files templates postgres load_rbac.sql) {
+    let rbac_sql = render-template ($env.DEVENV_ROOT | path join chart files templates postgres load_rbac.sql) {
         rules: $rules
         anonymous_role: '"anon"'
         source_hash: ($rules_text | hash sha256)

@@ -106,6 +106,7 @@
             ports = lib.mapAttrs (_: base: { allocate = base; }) instance.ports;
             after = [
               (utils.processTask "redis")
+              "proxy:install:rocks"
             ]
             ++ lib.optional (instance ? startAfter) (utils.processTask instance.startAfter);
             ready = utils.probes.http {
@@ -186,6 +187,7 @@
         };
 
         tasks = setupTasks // {
+          "devenv:git-hooks:run".exec = lib.mkForce null;
           "proxy:install:rocks" = {
             exec = "lx --no-luarc --no-prompt true --lua-version jit sync";
             description = "Synchronize the Lua dependencies of the proxy.";
@@ -200,6 +202,7 @@
           "proxy:lint:fmt" = {
             exec = "stylua --check src tests";
             description = "Check Lua formatting with StyLua.";
+            before = [ "devenv:enterTest" ];
             cwd = "${config.devenv.root}/proxy";
             execIfModified = [
               "proxy/**/*.lua"
@@ -209,6 +212,7 @@
           "proxy:lint:lua" = {
             exec = "selene src tests";
             description = "Lint Lua with Selene.";
+            before = [ "devenv:enterTest" ];
             cwd = "${config.devenv.root}/proxy";
             execIfModified = [
               "proxy/src/**/*.lua"
@@ -220,6 +224,8 @@
           "proxy:lint:types" = {
             exec = "lua-language-server --check=.";
             description = "Check Lua types with LuaLS.";
+            before = [ "devenv:enterTest" ];
+            after = [ "proxy:install:rocks" ];
             cwd = "${config.devenv.root}/proxy";
             execIfModified = [
               "proxy/**/*.lua"

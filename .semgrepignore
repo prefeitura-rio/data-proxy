@@ -2,8 +2,8 @@
 scripts/
 k3d/
 k6/
-helm/ci/
-helm/tests/
+chart/ci/
+chart/tests/
 console/ui/tests/
 sync/tests/
 proxy/tests/

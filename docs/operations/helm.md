@@ -33,7 +33,7 @@ helm install data-proxy \
   --values my-values.yaml
 ```
 
-See [`helm/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml) for all values.
+See [`chart/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml) for all values.
 
 ## Chart tests
 
@@ -45,7 +45,7 @@ The command runs Helm lint and the RBAC checks first. Then it runs the Helm unit
 
 ## Images
 
-The chart pins repository images in `helm/values.yaml`. Released chart values don't use `latest` for Data Proxy images.
+The chart pins repository images in `chart/values.yaml`. Released chart values don't use `latest` for Data Proxy images.
 
 ## Proxy
 
@@ -55,7 +55,7 @@ The chart passes these values to the proxy Deployment as `PROXY_*` environment v
 
 ## Serving values
 
-These values tune the serving layer. The defaults are in [`helm/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/helm/values.yaml). The columns of the tables are the value, its default and what it does.
+These values tune the serving layer. The defaults are in [`chart/values.yaml`](https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml). The columns of the tables are the value, its default and what it does.
 
 ### PostgREST
 
@@ -94,8 +94,8 @@ These values tune the serving layer. The defaults are in [`helm/values.yaml`](ht
 
 Images and the chart have separate versions. Successful image publication on `main` tags all five images with the short commit hash, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
 
-A chart release pins the newest tag of each image in `helm/values.yaml`. A released chart doesn't use `latest` for a repository image.
+A chart release pins the newest tag of each image in `chart/values.yaml`. A released chart doesn't use `latest` for a repository image.
 
-The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Don't change `helm/Chart.yaml` by hand.
+The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Don't change `chart/Chart.yaml` by hand.
 
 ---

@@ -77,11 +77,11 @@ in
             ];
           };
           "tools:lint:nu" = {
-            exec = "nu-lint --format compact --config .nu-lint.toml .github/workflows/scripts helm/files scripts k3d/manifests/files console/notebooks";
+            exec = "nu-lint --format compact --config .nu-lint.toml .github/workflows/scripts chart/files scripts k3d/manifests/files console/notebooks";
             description = "Lint the Nushell scripts.";
             execIfModified = [
               ".github/workflows/scripts/**/*.nu"
-              "helm/files/**/*.nu"
+              "chart/files/**/*.nu"
               "k3d/manifests/files/**/*.nu"
               "console/notebooks/**/*.nu"
               "scripts/**/*.nu"
