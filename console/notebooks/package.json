@@ -11,7 +11,7 @@
 		"format": "oxfmt"
 	},
 	"dependencies": {
-		"@duckdb/duckdb-wasm": "1.29.0",
+		"@duckdb/duckdb-wasm": "1.32.0",
 		"apache-arrow": "^21.0.0",
 		"valibot": "^1.5.0"
 	},
