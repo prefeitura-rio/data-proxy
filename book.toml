@@ -17,7 +17,7 @@ default-theme = "coal"
 preferred-dark-theme = "coal"
 git-repository-url = "https://github.com/prefeitura-rio/data-proxy"
 edit-url-template = "https://github.com/prefeitura-rio/data-proxy/edit/main/{path}"
-additional-js = ["mermaid.min.js", "mermaid-init.js"]
+additional-js = ["mermaid.min.js", "mermaid-init.js", "docs/version-selector.js"]
 
 [output.html.fold]
 enable = true

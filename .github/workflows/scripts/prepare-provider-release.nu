@@ -18,58 +18,74 @@ try {
 
     if $main != $source { fail 'Main advanced after provider checks. Start a new run on main' }
 
-    let tags = checked 'Read provider tags' git tag | lines
+    let requested = $env.PROVIDER_RELEASE_TAG?
 
-    let current = $tags
-    | each {|tag| provider-version $tag }
-    | compact
-    | sort --reverse
-    | get --optional 0
+    let outputs = if ($requested | is-not-empty) {
+        validate-version $requested
 
-    let baseline = if ($current | is-empty) { null } else if $'v($current)' in $tags { $'v($current)' } else { $'terraform-v($current)' }
+        let ref = $'refs/tags/($requested)'
 
-    if $baseline != null {
-        checked 'Require provider baseline in main history' git merge-base --is-ancestor $baseline HEAD | ignore
-    }
+        checked 'Require an existing provider recovery tag' git show-ref --verify --quiet $ref | ignore
 
-    if $baseline != null and ($baseline | str starts-with terraform-) {
-        checked 'Set local provider version baseline' git tag $'v($current)' $'($baseline)^{commit}' | ignore
-    }
+        checked 'Require reviewed provider recovery history' git merge-base --is-ancestor $ref origin/main | ignore
 
-    let range = if $baseline == null { 'HEAD' } else { $'($baseline)..HEAD' }
+        checked 'Require matching provider files in the recovery tag and tested commit' git diff --quiet $ref $source -- provider | ignore
 
-    let changes = checked 'Read provider history' git log --no-merges --format=%h $range -- provider | str trim
-
-    let tag = if ($changes | is-empty) { null } else {
-        checked 'Calculate provider version' cog bump --package v --auto --dry-run
-        | lines
-        | where (provider-version $it | is-not-empty)
-        | get --optional 0
-    }
-
-    let outputs = if $tag == null {
-        {skip: 'true', tag: ''}
+        {skip: 'false', tag: $requested}
     } else {
-        validate-version $tag
+        let tags = checked 'Read provider tags' git tag | lines
 
-        checked 'Configure release identity' git config user.name 'github-actions[bot]' | ignore
+        let current = $tags
+        | each {|tag| provider-version $tag }
+        | compact
+        | sort --reverse
+        | get --optional 0
 
-        checked 'Configure release email' git config user.email 'github-actions[bot]@users.noreply.github.com' | ignore
+        let baseline = if ($current | is-empty) { null } else if $'v($current)' in $tags { $'v($current)' } else { $'terraform-v($current)' }
 
-        checked 'Create provider release' cog bump --package v --auto --skip-ci | print
+        if $baseline != null {
+            checked 'Require provider baseline in main history' git merge-base --is-ancestor $baseline HEAD | ignore
+        }
 
-        let tagged = checked 'Read prepared provider commit' git rev-parse $'($tag)^{commit}' | str trim
+        if $baseline != null and ($baseline | str starts-with terraform-) {
+            checked 'Set local provider version baseline' git tag $'v($current)' $'($baseline)^{commit}' | ignore
+        }
 
-        let prepared = checked 'Read release commit' git rev-parse HEAD | str trim
+        let range = if $baseline == null { 'HEAD' } else { $'($baseline)..HEAD' }
 
-        let parent = checked 'Read release parent' git rev-parse HEAD^ | str trim
+        let changes = checked 'Read provider history' git log --no-merges --format=%h $range -- provider | str trim
 
-        let files = checked 'Check release changes' git diff-tree --no-commit-id --name-only -r HEAD | lines
+        let tag = if ($changes | is-empty) { null } else {
+            checked 'Calculate provider version' cog bump --package v --auto --dry-run
+            | lines
+            | where (provider-version $it | is-not-empty)
+            | get --optional 0
+        }
 
-        if $tagged != $prepared or $parent != $source or $files != [provider/CHANGELOG.md] { fail 'Provider preparation must change only the changelog on the tested commit' }
+        if $tag == null {
+            {skip: 'true', tag: ''}
+        } else {
+            validate-version $tag
 
-        checked 'Push provider release commit and tag' git push --atomic origin HEAD:main $tag | print
-        {skip: 'false', tag: $tag}
+            checked 'Configure release identity' git config user.name 'github-actions[bot]' | ignore
+
+            checked 'Configure release email' git config user.email 'github-actions[bot]@users.noreply.github.com' | ignore
+
+            checked 'Create provider release' cog bump --package v --auto --skip-ci | print
+
+            let tagged = checked 'Read prepared provider commit' git rev-parse $'($tag)^{commit}' | str trim
+
+            let prepared = checked 'Read release commit' git rev-parse HEAD | str trim
+
+            let parent = checked 'Read release parent' git rev-parse HEAD^ | str trim
+
+            let files = checked 'Check release changes' git diff-tree --no-commit-id --name-only -r HEAD | lines
+
+            if $tagged != $prepared or $parent != $source or $files != [provider/CHANGELOG.md] { fail 'Provider preparation must change only the changelog on the tested commit' }
+
+            checked 'Push provider release commit and tag' git push --atomic origin HEAD:main $tag | print
+            {skip: 'false', tag: $tag}
+        }
     }
 
     let destination = $env.CI_OUTPUT_FILE? | default ($env.GITHUB_OUTPUT?)
@@ -79,4 +95,6 @@ try {
     | append ''
     | str join (char nl)
     | if ($destination | is-empty) { print } else { save --append $destination }
-} catch {|err| fail $'Prepare automatic provider release: ($err.msg)' }
+} catch {|err|
+    fail $'Prepare automatic provider release: ($err.msg)'
+}
