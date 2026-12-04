@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, ClassVar, Literal, Self, override
+from typing import Annotated, ClassVar, Literal, Self, cast, override
 
 from pydantic import (
     BaseModel,
@@ -17,8 +17,8 @@ from pydantic import (
 from .constants import DEFAULT_SOURCE
 from .sources.partitions import PhysicalPartition, TaskSelection
 from .sources.registry import sources
-from .types import NonEmptyString
-from .utils import sha256_hex
+from .types import ClaimName, NonEmptyString, UnitType
+from .utils import destination_name, sha256_hex
 
 
 class Strategy(StrEnum):
@@ -34,7 +34,7 @@ class UnitMapping(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
     column: NonEmptyString
-    unit_type: NonEmptyString
+    unit_type: UnitType
 
 
 class RlsRule(BaseModel):
@@ -242,7 +242,7 @@ class SchemaConfig(BaseModel):
     """A PostgreSQL schema, its ingestion source, and its synced tables."""
 
     source: SourceConfig = Field(default_factory=SourceConfig)
-    claim: NonEmptyString | None = None
+    claim: ClaimName | None = None
     ducklake: DuckLakeSchemaConfig = Field(default_factory=DuckLakeSchemaConfig)
     tables: list[TableConfig] = Field(default_factory=list)
 
@@ -261,6 +261,23 @@ class SyncConfig(BaseModel):
 
     schemas: dict[str, SchemaConfig] = Field(default_factory=dict)
 
+    @model_validator(mode="before")
+    @classmethod
+    def read_projects(cls, data: object) -> object:
+        """Resolve the project-grouped export at the sync boundary, retaining legacy flat inputs."""
+        if not isinstance(data, dict) or "projects" not in data:
+            return data
+        projects = cast(dict[str, object], data)["projects"]
+        if not isinstance(projects, dict) or "schemas" in data:
+            raise ValueError("Use a projects object or a schemas object, not both")
+        schemas: dict[str, object] = {}
+        for project, body in cast(dict[str, object], projects).items():
+            if not isinstance(body, dict) or not isinstance(body.get("schemas"), dict):
+                raise ValueError("Each project needs a schemas object")
+            for name, schema in cast(dict[str, object], body["schemas"]).items():
+                schemas[f"{project}__{name}"] = schema
+        return {"schemas": schemas}
+
     def scoped(self, scope: SyncScope) -> SyncConfig:
         """Return the config reduced to the tables in scope, without schemas that have none."""
         if len(scope.schemas) == 0 and len(scope.tables) == 0:
@@ -274,7 +291,7 @@ class SyncConfig(BaseModel):
                     table
                     for table in schema.tables
                     if name in scope.schemas
-                    or f"{name}.{table.table_name}" in scope.tables
+                    or destination_name(name, table.table_name) in scope.tables
                 ]
             )
             > 0
@@ -321,7 +338,8 @@ class SyncConfig(BaseModel):
     def reject_duplicate_destination_table_names(self) -> Self:
         """Require each schema to map every destination table name once."""
         destinations = [
-            f"{table.resolved_schema}.{table.table_name}" for table in self.tables
+            destination_name(table.resolved_schema, table.table_name)
+            for table in self.tables
         ]
         duplicates = sorted(
             {name for name in destinations if destinations.count(name) > 1}
@@ -404,6 +422,22 @@ class DumpStatus(StrEnum):
 
     SUCCESS = "success"
     FAILURE = "error"
+
+
+class DumpResult(BaseModel):
+    """Result of one extraction task."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
+
+    status: DumpStatus = DumpStatus.SUCCESS
+    failed_paths: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def require_failed_paths_on_failure(self) -> Self:
+        """Require at least one failed path when the status is failure."""
+        if self.status == DumpStatus.FAILURE and len(self.failed_paths) == 0:
+            raise ValueError("Failed extraction must have failed paths")
+        return self
 
 
 class PartitionChange(BaseModel):

@@ -109,7 +109,7 @@ releases:
 
   - name: data-proxy
     namespace: data-proxy
-    chart: ../helm
+    chart: ../chart
     waitForJobs: true
     needs:
       - cnpg-system/cnpg

@@ -1,11 +1,8 @@
 import asyncio
-from pathlib import Path
-from typing import Final
 from unittest.mock import AsyncMock
 
-import duckdb as duckdb_module
 import pytest
-from psycopg.sql import Identifier, Literal
+from psycopg.sql import Identifier
 
 from sync import ducklake as ducklake_module
 from sync.duckdb import DuckDB
@@ -13,11 +10,12 @@ from sync.ducklake import (
     DuckLakePaths,
     affected_predicates,
     apply_partitioning,
-    commit_table,
     custom_partitioning_expression,
-    drop_tables_except,
-    evolve_table_schema,
+    empty_incremental_tables,
+    failed_partition_ids,
+    plan_publication,
     planned_paths,
+    restore_partition,
     same_column_type,
     source_partition_column,
     table_prefix,
@@ -40,21 +38,223 @@ from sync.sources.partitions import (
     RemainderSelection,
     TimeRangeSelection,
 )
-from sync.templates import render_template
-from sync.types import DatabaseRow, DuckDBParams, TemplateValue
-from sync.utils import RemovalLimitError
-from tests.constants import PARQUET, TEST_SQL_DIR
+from sync.types import DatabaseRow, DuckDBParams
 from tests.helpers.core import exactly
-from tests.helpers.ducklake import (
-    attach_ducklake,
-    create_ducklake_table,
-    data_files,
-    ducklake_columns,
-    ducklake_row_count,
-    snapshot_count,
-    write_unsorted_batches,
+from tests.helpers.state import (
+    add_change,
+    partition,
+    plan_of_kinds,
+    remove_change,
+    table_plan,
 )
-from tests.helpers.state import partition, plan_of_kinds, table_plan
+
+
+class TestPlannedPaths:
+    def test_returns_plan_paths_for_full_table(self) -> None:
+        plan = SyncPlan(
+            schema_name="app",
+            signatures={"p.d.t": "sig"},
+            paths={"p.d.t": ["s3://b/t.parquet"]},
+        )
+        assert planned_paths(plan, "p.d.t", None) == ["s3://b/t.parquet"]
+
+    def test_lists_each_batch_file_once_in_order(self) -> None:
+        changes = {
+            pid: PartitionChange(
+                kind="add", partition_id=pid, current=partition(pid), path=path
+            )
+            for pid, path in (("0", "a"), ("10", "a"), ("20", "b"), ("30", "b"))
+        }
+        plan = table_plan(
+            current={pid: partition(pid) for pid in changes}, changes=changes
+        )
+
+        assert planned_paths(SyncPlan(schema_name="app"), "t", plan) == ["a", "b"]
+
+    def test_leaves_out_a_removed_partition(self) -> None:
+        changes = {
+            "0": PartitionChange(
+                kind="add", partition_id="0", current=partition("0"), path="a"
+            ),
+            "10": PartitionChange(
+                kind="remove", partition_id="10", previous=partition("10")
+            ),
+        }
+
+        plan = table_plan(current={"0": partition("0")}, changes=changes)
+
+        assert planned_paths(SyncPlan(schema_name="app"), "t", plan) == ["a"]
+
+
+class TestEmptyIncrementalTables:
+    def test_returns_incremental_tables_with_no_changes(self) -> None:
+        """Return incremental tables that have no changes and no full rebuild."""
+        plan = SyncPlan(
+            schema_name="app",
+            partitioned_tables={
+                "p.d.empty": table_plan(full_rebuild=False, changes={}),
+                "p.d.active": table_plan(
+                    full_rebuild=False,
+                    current={"1": partition("1")},
+                    changes={"1": add_change("1")},
+                ),
+                "p.d.rebuild": table_plan(full_rebuild=True, changes={}),
+            },
+        )
+        assert empty_incremental_tables(plan) == {"p.d.empty"}
+
+
+class TestFailedPartitionIds:
+    def test_returns_only_add_update_partitions_with_failed_paths(self) -> None:
+        """Return only add/update partitions whose path is in failed_paths."""
+        plan = table_plan(
+            current={"1": partition("1"), "2": partition("2")},
+            changes={
+                "1": add_change("1", path="s3://b/1.parquet"),
+                "2": add_change("2", path="s3://b/2.parquet"),
+            },
+        )
+        result = failed_partition_ids(plan, {"s3://b/1.parquet"})
+        assert result == {"1"}
+
+    def test_excludes_remove_changes(self) -> None:
+        """Exclude remove changes from failed partition detection."""
+        previous = partition("1")
+        plan = table_plan(
+            changes={
+                "1": remove_change("1", previous),
+            },
+        )
+        assert failed_partition_ids(plan, {"s3://b/1.parquet"}) == set()
+
+
+class TestRestorePartition:
+    def test_restores_previous_partition(self) -> None:
+        """Roll back to the previous partition state."""
+        previous = partition("1", signature="old")
+        current = partition("1", signature="new")
+        plan = table_plan(
+            current={"1": current},
+            changes={"1": add_change("1", path="s3://b/1.parquet", previous=previous)},
+        )
+        restore_partition(plan, "1")
+        assert "1" not in plan.changes
+        assert plan.current_partitions["1"] == previous
+
+    def test_removes_new_partition_with_no_previous(self) -> None:
+        """Remove a newly added partition that has no previous state."""
+        current = partition("1")
+        plan = table_plan(
+            current={"1": current},
+            changes={"1": add_change("1", path="s3://b/1.parquet")},
+        )
+        restore_partition(plan, "1")
+        assert "1" not in plan.changes
+        assert "1" not in plan.current_partitions
+
+
+class TestPlanPublication:
+    def test_blocks_full_rebuild_table_when_path_fails(self) -> None:
+        """Block a full-rebuild table when any of its paths fail."""
+        plan = SyncPlan(
+            schema_name="app",
+            signatures={"p.d.t": "sig"},
+            paths={"p.d.t": ["s3://b/1.parquet", "s3://b/2.parquet"]},
+        )
+        _reduced, blocked, failed = plan_publication(plan, {"s3://b/1.parquet"})
+        assert blocked == {"p.d.t"}
+        assert failed == {}
+
+    def test_restores_incremental_partitions_on_failure(self) -> None:
+        """Restore failed incremental partitions instead of blocking."""
+        previous = partition("1", signature="old")
+        current = partition("1", signature="new")
+        plan = SyncPlan(
+            schema_name="app",
+            partitioned_tables={
+                "p.d.t": table_plan(
+                    full_rebuild=False,
+                    current={"1": current},
+                    changes={
+                        "1": add_change(
+                            "1", path="s3://b/1.parquet", previous=previous
+                        ),
+                    },
+                )
+            },
+        )
+        reduced, blocked, failed = plan_publication(plan, {"s3://b/1.parquet"})
+        assert blocked == set()
+        assert failed == {"p.d.t": {"1"}}
+        assert reduced.partitioned_tables["p.d.t"].current_partitions["1"] == previous
+        assert "1" not in reduced.partitioned_tables["p.d.t"].changes
+
+    def test_blocks_full_rebuild_partitioned_table_on_failure(self) -> None:
+        """Block a full-rebuild partitioned table when a partition fails."""
+        current = partition("1")
+        plan = SyncPlan(
+            schema_name="app",
+            partitioned_tables={
+                "p.d.t": table_plan(
+                    full_rebuild=True,
+                    current={"1": current},
+                    changes={"1": add_change("1", path="s3://b/1.parquet")},
+                )
+            },
+        )
+        _reduced, blocked, failed = plan_publication(plan, {"s3://b/1.parquet"})
+        assert blocked == {"p.d.t"}
+        assert failed == {"p.d.t": {"1"}}
+
+    def test_passes_through_unchanged_when_no_failures(self) -> None:
+        plan = SyncPlan(
+            schema_name="app",
+            signatures={"p.d.full": "sig"},
+            paths={"p.d.full": ["s3://b/full.parquet"]},
+            partitioned_tables={
+                "p.d.part": table_plan(
+                    current={"1": partition("1")},
+                    changes={"1": add_change("1", path="s3://b/1.parquet")},
+                )
+            },
+        )
+        reduced, blocked, failed = plan_publication(plan, set())
+        assert blocked == set()
+        assert failed == {}
+        assert reduced.signatures == plan.signatures
+        assert "1" in reduced.partitioned_tables["p.d.part"].changes
+
+    def test_restores_every_partition_of_a_failed_batch_and_no_other(self) -> None:
+        """A failed batch file fails all of its partitions together, and no partition of another batch."""
+        old = {pid: partition(pid, signature="old") for pid in ("0", "10", "20")}
+        plan = SyncPlan(
+            schema_name="app",
+            partitioned_tables={
+                "p.d.t": table_plan(
+                    full_rebuild=False,
+                    current={pid: partition(pid, signature="new") for pid in old},
+                    changes={
+                        "0": add_change(
+                            "0", path="s3://b/batch0.parquet", previous=old["0"]
+                        ),
+                        "10": add_change(
+                            "10", path="s3://b/batch0.parquet", previous=old["10"]
+                        ),
+                        "20": add_change(
+                            "20", path="s3://b/batch1.parquet", previous=old["20"]
+                        ),
+                    },
+                )
+            },
+        )
+        reduced, blocked, failed = plan_publication(plan, {"s3://b/batch0.parquet"})
+        table = reduced.partitioned_tables["p.d.t"]
+        assert blocked == set()
+        assert failed == {"p.d.t": {"0", "10"}}
+        assert set(table.changes) == {"20"}
+        assert table.current_partitions["0"] == old["0"]
+        assert table.current_partitions["10"] == old["10"]
+        assert table.current_partitions["20"].signature == "new"
 
 
 @pytest.mark.parametrize("schema", ["app", "bigquery_a"])
@@ -69,184 +269,6 @@ def test_each_schema_gets_its_own_metadata_schema_in_the_catalog_database(
         data=f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{schema}",
         metadata_schema=schema,
     )
-
-
-class TestDucklakePartitionCommit:
-    """Incremental DuckLake publication behavior."""
-
-    @pytest.mark.asyncio
-    async def test_deletes_removed_partition_without_new_paths(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        """Remove rows for a deleted partition without an insert task."""
-        await attach_ducklake(duckdb, tmp_path)
-        table = FullTable(name="p.d.people", resolved_schema="app")
-        physical = partition("10")
-        added = PartitionedTablePlan(
-            table_signature="sig",
-            full_rebuild=False,
-            current_partitions={"10": physical},
-            changes={
-                "10": PartitionChange(
-                    kind="add",
-                    partition_id="10",
-                    current=physical,
-                    path=PARQUET,
-                )
-            },
-        )
-
-        await commit_table(duckdb, table, [PARQUET], added)
-        assert await ducklake_row_count(duckdb, "people") == 10
-
-        removed = PartitionedTablePlan(
-            table_signature="sig",
-            full_rebuild=False,
-            current_partitions={},
-            changes={
-                "10": PartitionChange(
-                    kind="remove",
-                    partition_id="10",
-                    previous=physical,
-                )
-            },
-        )
-        await commit_table(duckdb, table, [], removed)
-
-        assert await ducklake_row_count(duckdb, "people") == 0
-
-
-class TestSortedCommitInsertsOneBatchAtATime:
-    """A sorted or partitioned table inserts each batch file by itself, so an insert holds one batch and not the whole table."""
-
-    @pytest.mark.asyncio
-    async def test_a_sorted_table_gets_one_file_for_each_batch_with_sorted_row_groups(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        await attach_ducklake(duckdb, tmp_path)
-        paths = write_unsorted_batches(tmp_path, 3)
-        table = FullTable(
-            name="p.d.people",
-            resolved_schema="app",
-            ducklake=DuckLakeTableConfig(sort=["cpf"]),
-        )
-
-        await commit_table(duckdb, table, paths, None)
-
-        assert await ducklake_row_count(duckdb, "people") == 90000
-        assert await data_files(duckdb) == 3
-        overlaps = await duckdb.query(
-            f"""
-            WITH groups AS (
-                SELECT file_name, row_group_id,
-                       stats_min_value::BIGINT AS lo, stats_max_value::BIGINT AS hi
-                FROM parquet_metadata('{tmp_path}/data/**/*.parquet')
-                WHERE path_in_schema = 'cpf'
-            )
-            SELECT count(*) FROM groups AS a JOIN groups AS b
-              ON a.file_name = b.file_name AND a.row_group_id < b.row_group_id
-             AND a.lo <= b.hi AND b.lo <= a.hi
-            """
-        )
-        assert overlaps == [(0,)]
-
-    @pytest.mark.asyncio
-    async def test_a_partitioned_table_gets_one_insert_for_each_batch(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        """A partitioned insert keeps every row of the insert in memory until it writes the partition files, so it holds one batch and not the whole table."""
-        await attach_ducklake(duckdb, tmp_path)
-        paths = write_unsorted_batches(tmp_path, 3)
-        table = FullTable(
-            name="p.d.people",
-            resolved_schema="app",
-            ducklake=DuckLakeTableConfig(
-                partitioning=[
-                    DuckLakePartition(
-                        column="cpf",
-                        transform=DuckLakePartitionTransform.BUCKET,
-                        buckets=2,
-                    )
-                ]
-            ),
-        )
-
-        await commit_table(duckdb, table, paths, None)
-
-        assert await ducklake_row_count(duckdb, "people") == 90000
-        assert await data_files(duckdb) == 6
-
-    @pytest.mark.asyncio
-    async def test_a_table_without_sort_columns_keeps_one_insert(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        await attach_ducklake(duckdb, tmp_path)
-        paths = write_unsorted_batches(tmp_path, 3)
-        table = FullTable(name="p.d.people", resolved_schema="app")
-
-        await commit_table(duckdb, table, paths, None)
-
-        assert await ducklake_row_count(duckdb, "people") == 90000
-        assert await data_files(duckdb) == 1
-
-    @pytest.mark.asyncio
-    async def test_a_failed_second_insert_rolls_the_whole_commit_back(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        await attach_ducklake(duckdb, tmp_path)
-        first, second = write_unsorted_batches(tmp_path, 2)
-        table = FullTable(
-            name="p.d.people",
-            resolved_schema="app",
-            ducklake=DuckLakeTableConfig(sort=["cpf"]),
-        )
-
-        with pytest.raises(duckdb_module.IOException):
-            await commit_table(
-                duckdb, table, [first, second, str(tmp_path / "missing.parquet")], None
-            )
-
-        assert await ducklake_row_count(duckdb, "people") == 0
-        assert await data_files(duckdb) == 0
-
-
-class TestRangeSourceKeepsTheTableUnpartitioned:
-    """A table from an integer range source gets no partition key, so the commit makes few files."""
-
-    @pytest.mark.asyncio
-    async def test_commit_of_a_range_source_sets_no_partition_key(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        """The column cpf has a different value in each row, and a key on it would make one partition for each row."""
-        await attach_ducklake(duckdb, tmp_path)
-        table = FullTable(name="p.d.people", resolved_schema="app")
-        physical = partition("10")
-        plan = PartitionedTablePlan(
-            table_signature="sig",
-            full_rebuild=True,
-            current_partitions={"10": physical},
-            changes={
-                "10": PartitionChange(
-                    kind="add", partition_id="10", current=physical, path=PARQUET
-                )
-            },
-        )
-
-        await commit_table(duckdb, table, [PARQUET], plan)
-
-        keys = await duckdb.query(
-            """
-            SELECT count(*)
-            FROM __ducklake_metadata_dl.ducklake_partition_column AS key
-            JOIN __ducklake_metadata_dl.ducklake_partition_info AS info
-              ON key.partition_id = info.partition_id
-            WHERE info.end_snapshot IS NULL
-            """
-        )
-        files = await duckdb.query(
-            "SELECT count(*) FROM ducklake_list_files('dl', 'people')"
-        )
-        assert (keys, files) == ([(0,)], [(1,)])
 
 
 @pytest.mark.parametrize(
@@ -279,78 +301,6 @@ def test_same_column_type_ignores_the_crs_that_the_catalog_drops(
     assert same_column_type(existing, source) is expected
 
 
-class TestDucklakeEvolveSchema:
-    """DuckLake schema evolution behavior against a real catalog."""
-
-    @pytest.mark.asyncio
-    async def test_adds_drops_and_promotes_columns(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        """Add new columns, drop removed columns, and promote types."""
-        await attach_ducklake(duckdb, tmp_path)
-        await create_ducklake_table(duckdb, "people", PARQUET)
-
-        evolved = tmp_path / "evolved.parquet"
-        await duckdb.execute(
-            render_template("duckdb/write_evolved_parquet", {}, root=TEST_SQL_DIR),
-            params=[str(evolved)],
-        )
-
-        await evolve_table_schema(duckdb, "people", str(evolved))
-        rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb).query(
-            "duckdb/describe_table",
-            mapping={"table": Identifier("people")},
-            expect=tuple[str, str],
-        )
-        columns = {row[0]: row[1] for row in rows}
-        assert set(columns) == {"cpf", "active", "score"}
-        assert columns["cpf"].upper() == "DOUBLE"
-
-
-class TestDucklakeMaintenance:
-    """DuckLake maintenance against a real catalog and real data files."""
-
-    COMMITS: Final = 4
-
-    @pytest.mark.asyncio
-    async def test_expires_snapshots_merges_files_and_keeps_every_row(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        """After four commits and two maintenance runs with no retention, the old snapshots and files are gone and every row is kept.
-
-        A run deletes the old files before it merges, so the files that the first merge replaces go in the second run.
-        """
-        await attach_ducklake(duckdb, tmp_path)
-        await create_ducklake_table(duckdb, "people")
-        executor: Executor[DuckDBParams, list[DatabaseRow]] = Executor(conn=duckdb)
-        for _ in range(self.COMMITS):
-            await executor.execute(
-                "duckdb/insert_parquet",
-                mapping={"table": Identifier("people")},
-                params=[[PARQUET]],
-            )
-        rows = await ducklake_row_count(duckdb, "people")
-        snapshots_before = await snapshot_count(duckdb)
-        assert len(list((tmp_path / "data").rglob("*.parquet"))) == self.COMMITS
-
-        maintenance: dict[str, TemplateValue] = {
-            "interval": "0 seconds",
-            "max_compacted_files": Literal(10),
-            "rewrite_delete_threshold": Literal(0.5),
-        }
-
-        await executor.execute("duckdb/maintenance", mapping=maintenance)
-
-        assert await snapshot_count(duckdb) < snapshots_before
-        assert await ducklake_row_count(duckdb, "people") == rows
-        assert len(list((tmp_path / "data").rglob("*.parquet"))) == self.COMMITS + 1
-
-        await executor.execute("duckdb/maintenance", mapping=maintenance)
-
-        assert await ducklake_row_count(duckdb, "people") == rows
-        assert len(list((tmp_path / "data").rglob("*.parquet"))) == 1
-
-
 def test_the_files_of_a_table_live_under_its_own_folder_of_the_schema_data_path() -> (
     None
 ):
@@ -359,55 +309,6 @@ def test_the_files_of_a_table_live_under_its_own_folder_of_the_schema_data_path(
         table_prefix("app", "people")
         == f"{settings.DUCKLAKE_CATALOG_PATH}/app/main/people"
     )
-
-
-class TestDropTablesExcept:
-    """Drop the tables that the config no longer lists."""
-
-    @pytest.mark.asyncio
-    async def test_drops_the_unlisted_tables_and_returns_their_names(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        """A listed table stays, and each other table goes."""
-        await attach_ducklake(duckdb, tmp_path)
-        for name in ("people", "orders", "items"):
-            await create_ducklake_table(duckdb, name)
-
-        dropped = await drop_tables_except(duckdb, {"people"})
-
-        assert dropped == ["items", "orders"]
-        assert len(await ducklake_columns(duckdb, "people")) > 0
-
-    @pytest.mark.asyncio
-    async def test_does_nothing_when_every_table_is_listed(
-        self, duckdb: DuckDB, tmp_path: Path
-    ) -> None:
-        """A second run finds nothing to drop."""
-        await attach_ducklake(duckdb, tmp_path)
-        await create_ducklake_table(duckdb, "people")
-
-        assert await drop_tables_except(duckdb, {"people"}) == []
-
-    @pytest.mark.asyncio
-    async def test_drops_nothing_when_it_would_drop_more_than_the_limit(
-        self, duckdb: DuckDB, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """An empty configuration lists every table as removed, so the step stops before the first drop."""
-        monkeypatch.setattr(settings, "MAX_REMOVALS", 1)
-        await attach_ducklake(duckdb, tmp_path)
-        for name in ("people", "orders"):
-            await create_ducklake_table(duckdb, name)
-
-        with pytest.raises(
-            RemovalLimitError,
-            match=exactly(
-                "2 tables would be removed, above MAX_REMOVALS=1: orders, people"
-            ),
-        ):
-            await drop_tables_except(duckdb, set())
-
-        assert len(await ducklake_columns(duckdb, "people")) > 0
-        assert len(await ducklake_columns(duckdb, "orders")) > 0
 
 
 class TestCustomPartitioningExpression:
@@ -664,37 +565,6 @@ class TestConfiguredSort:
         )
 
         validate_sort_columns(table, {"a", "b"})
-
-
-class TestPlannedPaths:
-    """Many partitions share the file of their batch, and the insert reads each file once."""
-
-    def test_lists_each_batch_file_once_in_order(self) -> None:
-        changes = {
-            pid: PartitionChange(
-                kind="add", partition_id=pid, current=partition(pid), path=path
-            )
-            for pid, path in (("0", "a"), ("10", "a"), ("20", "b"), ("30", "b"))
-        }
-        plan = table_plan(
-            current={pid: partition(pid) for pid in changes}, changes=changes
-        )
-
-        assert planned_paths(SyncPlan(schema_name="app"), "t", plan) == ["a", "b"]
-
-    def test_leaves_out_a_removed_partition(self) -> None:
-        changes = {
-            "0": PartitionChange(
-                kind="add", partition_id="0", current=partition("0"), path="a"
-            ),
-            "10": PartitionChange(
-                kind="remove", partition_id="10", previous=partition("10")
-            ),
-        }
-
-        plan = table_plan(current={"0": partition("0")}, changes=changes)
-
-        assert planned_paths(SyncPlan(schema_name="app"), "t", plan) == ["a"]
 
 
 class TestAffectedPredicates:

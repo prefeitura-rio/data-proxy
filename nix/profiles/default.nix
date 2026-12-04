@@ -2,73 +2,54 @@
 {
   profiles.default = {
     extends = [
-      "repo"
       "console"
       "sync"
       "proxy"
+      "provider"
+      "chart"
+      "docs"
+      "tools"
     ];
-    module =
-      {
-        config,
-        data,
-        utils,
-        ...
-      }:
-      {
-        env = {
-          KUBECONFIG = "k3d/.kubeconfig";
-        };
-
-        packages = with pkgs; [
-          kubecolor
-          kubectl
-          marksman
-          k6
-          k3d
-          (google-cloud-sdk.withExtraComponents (
-            with google-cloud-sdk.components; [ gke-gcloud-auth-plugin ]
-          ))
-        ];
-
-        scripts = {
-          cluster = {
-            description = "Run the commands of the local cluster.";
-            package = pkgs.nushell;
-            binary = "nu";
-            exec = ../../scripts/cluster.nu;
-            packages = with pkgs; [
-              git
-              helmfile
-            ];
-          };
-          token = {
-            description = "Fetch an access token from a Keycloak realm.";
-            package = pkgs.nushell;
-            binary = "nu";
-            exec = ../../scripts/token.nu;
+    module = {
+      languages = {
+        go = {
+          enable = true;
+          delve.enable = true;
+          lsp = {
+            enable = true;
+            package = pkgs.gopls;
           };
         };
-
-        processes.docs =
-          utils.mkProcess {
-            command = [
-              "mkdocs"
-              "serve"
-              "--dev-addr"
-              "127.0.0.1:${toString (data.port "docs" "main")}"
-            ];
-            packages = [ pkgs.mkdocs ];
-          }
-          // {
-            cwd = config.devenv.root;
-            ports.main.allocate = 18200;
-            ready = utils.probes.http { port = data.port "docs" "main"; };
-          };
-
-        tasks = {
-          "docs:build:nav".before = [ (utils.processTask "docs") ];
-          "docs:build:roles".before = [ (utils.processTask "docs") ];
+        python.lsp = {
+          enable = true;
+          package = pkgs.pyrefly;
         };
+        javascript.lsp.enable = true;
+        typescript.lsp.enable = true;
+        helm.lsp.enable = true;
       };
+
+      env = {
+        KUBECONFIG = "k3d/.kubeconfig";
+      };
+
+      packages = with pkgs; [
+        kubecolor
+        kubectl
+        k6
+        k3d
+        (google-cloud-sdk.withExtraComponents (
+          with google-cloud-sdk.components; [ gke-gcloud-auth-plugin ]
+        ))
+      ];
+
+      scripts.cluster = {
+        description = "Run the commands of the local cluster.";
+        package = pkgs.nushell;
+        binary = "nu";
+        exec = ../../scripts/cluster.nu;
+        packages = with pkgs; [ helmfile ];
+      };
+    };
   };
 }

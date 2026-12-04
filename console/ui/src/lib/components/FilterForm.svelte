@@ -1,7 +1,5 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
-
-	/** The wait after the last key, in milliseconds, before the form applies its filters. */
 	const DEBOUNCE_MS = 300;
 
 	let {
@@ -16,9 +14,7 @@
 		action: string;
 		label: string;
 		params: { toString(): string };
-		/** The parameters that this form sets. The form keeps every other parameter of the address in hidden fields. */
 		own: string[];
-		/** The page parameters that a new filter resets. */
 		pages?: string[];
 		submit?: string;
 		children: Snippet;
@@ -61,8 +57,6 @@
 	}
 
 	let seen = untrack(() => params.toString());
-
-	/** A text field that the reader is not typing in follows the address when it changes, for example after the back button. */
 	$effect(() => {
 		const current = params.toString();
 

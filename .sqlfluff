@@ -8,7 +8,7 @@ exclude_rules = LT02,RF04
 
 [sqlfluff:templater:jinja]
 apply_dbt_builtins = False
-loader_search_path = sync/src/sync/templates,helm/files/templates
+loader_search_path = sync/src/sync/templates,chart/files/templates
 
 [sqlfluff:templater:jinja:context]
 schema = pic
@@ -32,7 +32,6 @@ predicate = true
 
 app_schema = data_proxy
 dl_function = people_dl_fn
-dl_view = ducklake_pic_people
 bq_function = people_bq_fn
 source_table = "'project.dataset.people'"
 fallback = true
@@ -50,6 +49,7 @@ data_path = "'s3://bucket/ducklake/pic'"
 encrypted = false
 type = INTEGER
 max_compacted_files = 10
+max_snapshots = 5
 rewrite_delete_threshold = 0.95
 option = target_file_size
 value = "'512MB'"
@@ -97,3 +97,6 @@ grace_seconds = 120
 schema_argument = "'pic'"
 schema_literal = "'pic'"
 max_rows = "1000"
+scope_path = "'pic.people'"
+old = "'people_old'"
+new = "'people_new'"

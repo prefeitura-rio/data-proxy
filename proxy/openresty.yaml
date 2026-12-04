@@ -1,0 +1,30 @@
+base: lua51
+lua_versions:
+  - luajit
+globals:
+  package.searchpath:
+    args:
+      - type: string
+      - type: string
+      - type: string
+        required: false
+      - type: string
+        required: false
+  ngx:
+    any: true
+  assert:
+    any: true
+  describe:
+    args:
+      - type: string
+      - type: function
+  it:
+    args:
+      - type: string
+      - type: function
+  before_each:
+    args:
+      - type: function
+  after_each:
+    args:
+      - type: function

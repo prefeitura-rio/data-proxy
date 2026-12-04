@@ -9,6 +9,11 @@
     {
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["docker.io/pgduckdb/pgduckdb"],
+      "enabled": false
     }
   ]
 }

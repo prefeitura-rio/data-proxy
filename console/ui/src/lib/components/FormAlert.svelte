@@ -9,7 +9,6 @@
 		<CircleAlert size={18} />{form.message}
 	</p>
 {/if}
-<!-- A browser without JavaScript gets no toast, so the page says what happened. -->
 <noscript
 	>{#if form?.toast}<p class="mb-4 alert alert-soft alert-success text-base-content">{form.toast}</p>{/if}</noscript
 >

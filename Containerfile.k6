@@ -7,7 +7,7 @@ WORKDIR /build
 
 RUN xk6 build --with github.com/grafana/xk6-kubernetes@v0.12.0 -o /build/k6
 
-COPY helm/files/config/rbac.toml /build/rbac.toml
+COPY chart/files/config/rbac.toml /build/rbac.toml
 
 RUN tomljson rbac.toml > rbac.json
 

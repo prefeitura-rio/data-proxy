@@ -1,17 +1,21 @@
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from asyncio import to_thread
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import duckdb
 import psycopg
 import pytest
 from dbos._migration import ensure_dbos_schema, run_dbos_migrations
+from psycopg import AsyncConnection
 from psycopg.sql import SQL, Identifier, Literal
 from pydantic import SecretStr
 from sqlalchemy import create_engine
 
 from sync.duckdb import DuckDB
-from sync.ducklake import DuckLakePaths
+from sync.ducklake import DuckLakePaths, data_path
 from sync.models import (
     FullTable,
     SchemaConfig,
@@ -70,44 +74,43 @@ def dbos_database(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 @pytest.fixture
 async def postgres(storage: Storage, database: str) -> AsyncIterator[Postgres]:
-    """Provide the async PostgreSQL boundary for one isolated schema."""
-    namespace = PostgresTestNamespace(f"test_{secrets.token_hex(8)}")
+    """Own one schema and restore connection settings on every exit path."""
+    namespace = PostgresTestNamespace(f"default__test_{secrets.token_hex(8)}")
     dsn = f"{POSTGRES_URL}/{database}"
 
-    setup = await psycopg.AsyncConnection.connect(dsn)
-    await setup.execute(SQL("CREATE SCHEMA {}").format(namespace.identifier))
-    await setup.commit()
-    await setup.close()
-
-    fixture = FILES / "people_partition_10.parquet"
-    storage.client.fput_object(
-        "test-bucket", f"{namespace.schema}/people/data.parquet", str(fixture)
-    )
-
-    connection = await psycopg.AsyncConnection.connect(dsn, autocommit=True)
-    await connection.execute(
-        render_template(
-            "postgres/create_s3_secret",
-            S3_SECRET_INPUTS,
-            root=TEST_SQL_DIR,
-        ).encode()
-    )
-    settings.DBOS_SYSTEM_DATABASE_URL = SecretStr(dsn)
-    await connection.set_autocommit(False)
-    try:
-        yield Postgres(connection=connection, dsn=dsn, namespace=namespace)
-    finally:
-        await connection.rollback()
-        await connection.execute("RESET ROLE")
-        await connection.commit()
-        await connection.close()
-
-        cleanup = await psycopg.AsyncConnection.connect(dsn)
-        await cleanup.execute(
-            SQL("DROP SCHEMA {} CASCADE").format(namespace.identifier)
-        )
-        await cleanup.commit()
-        await cleanup.close()
+    async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as owner:
+        await owner.execute(SQL("CREATE SCHEMA {}").format(namespace.identifier))
+        try:
+            fixture = FILES / "people_partition_10.parquet"
+            await to_thread(
+                storage.client.fput_object,
+                "test-bucket",
+                f"{namespace.schema}/people/data.parquet",
+                str(fixture),
+            )
+            async with await psycopg.AsyncConnection.connect(
+                dsn, autocommit=True
+            ) as connection:
+                await connection.execute(
+                    render_template(
+                        "postgres/create_s3_secret", S3_SECRET_INPUTS, root=TEST_SQL_DIR
+                    ).encode()
+                )
+                await connection.set_autocommit(False)
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(dsn))
+                    try:
+                        yield Postgres(
+                            connection=connection, dsn=dsn, namespace=namespace
+                        )
+                    finally:
+                        await connection.rollback()
+                        await connection.execute("RESET ROLE")
+                        await connection.commit()
+        finally:
+            await owner.execute(
+                SQL("DROP SCHEMA {} CASCADE").format(namespace.identifier)
+            )
 
 
 @pytest.fixture(name="duckdb")
@@ -161,7 +164,7 @@ async def ducklake_catalog(postgres: Postgres) -> Postgres:
     schema = postgres.namespace.schema
     publish_people_catalog(
         schema,
-        f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{schema}",
+        data_path(schema),
     )
     writer = await psycopg.AsyncConnection.connect(postgres.dsn, autocommit=True)
     try:
@@ -241,3 +244,45 @@ def dbos_schema(tmp_path_factory: pytest.TempPathFactory, database: str) -> str:
 def psql(database: str) -> Psql:
     """Provide psql against the test database of the PostgreSQL test server."""
     return Psql(database=database)
+
+
+@asynccontextmanager
+async def _prepared_postgres(
+    factory: pytest.TempPathFactory, template: str, schema: str
+) -> AsyncGenerator[Postgres]:
+    name = f"runtime_{uuid4().hex[:8]}"
+    await to_thread(clone_database, factory, template, name, DUCKDB_DATABASE_SETTINGS)
+    dsn = f"{POSTGRES_URL}/{name}"
+    try:
+        async with await AsyncConnection.connect(dsn) as connection:
+            try:
+                yield Postgres(connection, dsn, PostgresTestNamespace(schema))
+            finally:
+                await connection.rollback()
+    finally:
+        async with await AsyncConnection.connect(
+            f"{POSTGRES_URL}/postgres", autocommit=True
+        ) as admin:
+            await admin.execute(
+                SQL("DROP DATABASE {} WITH (FORCE)").format(Identifier(name))
+            )
+
+
+@pytest.fixture
+async def isolated_postgres(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> AsyncIterator[Postgres]:
+    """Provide committed-session isolation over the prepared application schema."""
+    async with _prepared_postgres(
+        tmp_path_factory, "test_template", "data_proxy"
+    ) as pg:
+        yield pg
+
+
+@pytest.fixture
+async def catalog_postgres(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> AsyncIterator[Postgres]:
+    """Provide the prepared catalog schema without sharing rows with other tests."""
+    async with _prepared_postgres(tmp_path_factory, "catalog_template", "signer") as pg:
+        yield pg

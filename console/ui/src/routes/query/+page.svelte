@@ -14,8 +14,6 @@
 	let open = $state<{ schema: string; tables: string[] } | null>(null);
 	let frame = $state<HTMLIFrameElement>();
 	let attempt = $state(0);
-
-	/** The notebook writes one cell for each table in the address. */
 	const address = $derived(
 		`${data.notebookOrigin ?? ''}/?${(open?.tables ?? []).map((table) => `tables=${encodeURIComponent(destination(table))}`).join('&')}`
 	);
@@ -29,8 +27,6 @@
 		target: () => open,
 		attempt: () => attempt
 	});
-
-	/** The reader gets the schema of the last visit back. */
 	$effect(() => {
 		try {
 			const stored = localStorage.getItem(SCHEMA_KEY);

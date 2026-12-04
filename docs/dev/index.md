@@ -1,16 +1,11 @@
 # Development
 
-This section helps you set up the repository, run the checks and find your way in the code. [Tests](tests.md) says how to run each suite. [CI](ci.md) describes the pipeline and the release. [Production deploys](promote.md) says how a release reaches production. [Provider releases](provider.md) and [Provider development](provider-development.md) cover the provider. [Style](../style.md) has the rules for the code and the docs.
+This section helps you set up the repository, run the checks and find your way in the code. [Tests](tests.md) says how to run each suite. [Production deploys](promote.md) says how a release reaches production. [Terraform provider](../terraform.md#develop) covers the build, the tests and the releases of the provider. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md) explains engineering principles and tradeoffs.
 
 ## Code map
 
 ```mermaid
-%% Code map
-flowchart LR
-  proxy["<b>proxy/</b><br/>OpenResty and Lua.<br/>The request path."] ~~~ sync["<b>sync/</b><br/>Python and DBOS.<br/>Source to DuckLake."] ~~~ console["<b>console/</b><br/>SvelteKit app, notebook<br/>site and SQL migrations."]
-  helm["<b>helm/</b><br/>The chart, the job scripts<br/>and the SQL templates."] ~~~ k6["<b>k6/</b><br/>Load and end-to-end tests."] ~~~ nix["<b>nix/ and */devenv.nix</b><br/>Profiles, processes<br/>and tasks."]
-  scripts["<b>scripts/</b><br/>Nushell commands for<br/>developers and CI."] ~~~ k3d["<b>k3d/</b><br/>The local cluster."] ~~~ docs["<b>docs/</b><br/>This wiki."]
-  terraform["<b>terraform/</b><br/>Go. The Terraform<br/>provider of Data Proxy."]
+{{#include ../diagrams/code-map.mmd}}
 ```
 
 ## Set up the local cluster
@@ -25,56 +20,122 @@ cluster up
 
 `cluster up` stops before Helmfile when the application-default credentials are missing. It writes the credentials of the cluster to the ignored `k3d/.kubeconfig` and doesn't change your kubeconfig. It installs KEDA, k6, Istio, SeaweedFS, Keycloak, PostgreSQL with `pg_duckdb`, Valkey, PostgREST and Data Proxy.
 
-| Command | Work |
-| --- | --- |
-| `cluster sync` | Applies the current local image tag. |
-| `cluster sync --build` | Builds and pushes new local images, then applies them. |
-| `cluster down` | Stops the cluster. Run `cluster down` and `cluster up` again when the Helm install fails. |
-| `cluster` | Lists every command. |
+| Command                | Work                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `cluster sync`         | Applies the current local image tag.                                                      |
+| `cluster sync --build` | Builds and pushes new local images, then applies them.                                    |
+| `cluster down`         | Stops the cluster. Run `cluster down` and `cluster up` again when the Helm install fails. |
+| `cluster`              | Lists every command.                                                                      |
 
-`sync/` is one flat Python project. Its `pyproject.toml` has the settings of `ruff`, `pyrefly`, `complexipy`, `vulture` and `pytest`. `uv sync` prepares `sync/.venv`.
+`sync/` is one flat Python project. Its `pyproject.toml` has the settings of `ruff`, `pyrefly`, `vulture` and `pytest`. `uv sync` prepares `sync/.venv`.
 
 ## How devenv sets up the repository
 
-The root `devenv.yaml` imports the folders `proxy/`, `sync/`, `console/` and `helm/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
+The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/` and `provider/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
 
-| Profile | Use |
-| --- | --- |
-| `default` | Everything that a developer needs: the three stacks, the docs and the cluster scripts. |
-| `repo` | Every lint and unit task. The CI job `repo` runs it. |
-| `sync-unit`, `proxy-unit`, `console-unit` | The lint and unit tasks of one component. |
-| `sync`, `proxy`, `console` | One component with its test services, for `devenv test` and `devenv up`. |
-| `integration` | The three `:int` tasks, which start the service profiles. |
-| `chart` | Helm, `cog` and the `ci` script. |
-| `terraform` | Go and `golangci-lint` for `terraform/`. `terraform-acc` adds OpenTofu. |
-| `nix` | The checks of the profile sizes and of the commands in the docs. |
-| `base`, `python` | The parts that the other profiles share, in `nix/profiles/shared.nix`. |
+| Profile                                | Use                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`                              | Everything that a developer needs: the three stacks, the docs and the cluster scripts.                                                                                                                                                                                                                               |
+| `sync`, `proxy`, `console`, `provider` | One component: its lint tasks, its unit task and its services, in the `devenv.nix` of its folder. `devenv --profile <component> test` runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. `devenv up` starts the services. |
+| `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
+| `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                       |
+| `base`, `python`                       | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`.                                                                                                                                                                                                                         |
 
-A profile fetches every package that its tasks and processes name, so keep each one small. `nix:lint:closure` fails when a profile grows over its limit in `nix/profiles/nix.nix`. The processes of the test stack are in `nix/stack/`, the helpers in `nix/utils/` and the ports, addresses and test logins in `nix/data.nix`.
+The `backend` profile in `nix/profiles/backend.nix` supplies shared database, storage, authentication and API test services to `console` and `provider`. It contains no frontend tasks or processes.
 
-A task skips its work when its input files didn't change since the last green run. To force a run, change an input or delete `.devenv/profiles/<profile>/state/tasks.db`.
+The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `backend`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.
+
+The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks. The services live in `nix/services/`, and component profiles remain in their own folders.
+
+Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` groups. Keep caller references consistent when changing a task name. Native dependency resolution checks whether referenced tasks exist.
+
+- Run the lint tasks by prefix, such as `devenv --profile sync tasks run sync:lint`. devenv runs only those tasks and what they need, and starts no service.
+- The proxy profile enables LuaLS. The default profile also enables the other editor tools, including language servers and `delve`.
+- Use `stdenvNoCC`. Only `proxy` keeps the compiler, because Lux builds C rocks.
+- Use plain package names unless a specific output is necessary.
+
+The CI pushes the paths that a public cache doesn't have to the cache `data-proxy` on Cachix. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/lib.nix` and the ports, addresses and test logins in `nix/data.nix`.
+
+The chart, sync, console, proxy and provider profiles run checks as native task prerequisites of `devenv:enterTest`. Independent linters, format checks and type checks run concurrently. A failed check blocks the test suites. These profiles do not run checks again through the Git hook runner.
+
+Pre-commit hooks select the same tasks or task groups for the files that you change. A check never changes a file. Run the formatter explicitly when a format check fails.
+
+`enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. Tests are not tasks, so executing a check group never starts the suites.
+
+A source check can skip unchanged inputs through local devenv task state. CI does not restore this state across runs. Artifact builds run each time. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use `devenv --profile <profile> tasks run --refresh-task-cache <task>`.
 
 ## Run the checks
 
 ```bash
-devenv --profile repo tasks run repo:lint repo:test:unit
+devenv --profile sync test
+devenv --profile proxy test
+devenv --profile console test
+devenv --profile provider test
+devenv --profile chart test
+devenv --profile docs tasks run docs:lint
+devenv --profile tools test
 ```
 
-| Task | Checks |
-| --- | --- |
-| `sync:lint:py`, `sync:lint:sql` | Python and SQL: `ruff`, `pyrefly`, `complexipy`, `vulture`, `sqlfluff` and `goose validate`. |
-| `proxy:lint:lua` | Lua: StyLua, luacheck and the LuaLS type check. |
-| `console:lint:ui`, `nb:lint:ts` | The app and the notebooks: `svelte-check`, ESLint and Prettier. |
-| `chart:lint:helm`, `chart:lint:toml` | The chart and `rbac.toml`. |
-| `ci:lint:wf`, `ctr:lint:files`, `nu:lint:scripts` | Workflows, container files and Nushell scripts. |
-| `tf:lint:go`, `tf:test:unit` | The provider: `gofmt`, `golangci-lint` and `go test`. |
-| `docs:lint:code` | The style rules that a pattern can check, and the last 50 commit subjects. |
-| `docs:lint:style`, `docs:lint:links`, `docs:lint:nav`, `docs:lint:llms` | The style page, the links, the page order and `llms.txt`. |
-| `nix:lint:closure`, `nix:lint:cmd` | The profile sizes and the `devenv` commands in the docs. |
+Product CI runs chart, sync, proxy and console checks. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
 
-The git hooks run when you commit. `eslint`, `prettier`, `lx-fmt`, `ruff` and `ruff-format` fix files, so stage the result and commit again. `ripsecrets` blocks a secret, and `vale` checks the prose of the docs. CI doesn't run Vale. Run `vale <file>` for a quick check.
+Docs-only and provider-only changes use their independent workflows. Changes limited to `scripts/`, `.github/actions/` and `.github/workflows/` start no automatic workflow. Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
 
-Before a release, run the checks that CI can't run, with a valid Google login. `cluster k6 e2e` tests the whole system. `cluster k6 load` tests the latency gates and KEDA. `cluster upgrade --from <previous chart version>` tests the upgrade path.
+| Task                                                               | Checks                                                                                                                                           |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sync:lint:py`, `sync:lint:sql`, `sync:lint:fmt`                   | Python and SQL: `ruff`, `pyrefly`, `vulture`, `sqlfluff`, `goose validate` and `ruff format --check`.                                            |
+| `proxy:lint:lua`, `proxy:lint:types`, `proxy:lint:fmt`             | Lua: Selene, LuaLS typechecking and `stylua --check`.                                                                                            |
+| `console:lint:ui`, `console:lint:fmt`, `nb:lint:ts`, `nb:lint:fmt` | The app and the notebooks: `svelte-check --tsgo`, Oxlint, ESLint for `.svelte` files and `oxfmt --check`.                                        |
+| `chart:lint:templates`, `chart:lint:toml`                               | The chart and `rbac.toml`.                                                                                                                       |
+| `tools:lint:wf`, `tools:lint:ctr`, `tools:lint:nu`                 | Workflows, container files and Nushell scripts.                                                                                                  |
+| `tf:lint:go`                                        | The provider: lint, type and formatting checks through `golangci-lint run`.                                                                |
+| `tools:lint:commits`                                               | Recent commit syntax, with `cog check`.                                                                                                          |
+| `docs:lint:prose`, `docs:lint:book`                                | Vale provides prose feedback. mdBook builds the bundle, and Lychee validates its file and heading links. A missing chapter file fails the build. |
+
+The git hooks run when you commit. They only check and never change a file, so fix the file by hand and commit again. `ripsecrets` blocks a secret. The docs task checks Markdown with Vale, while the direct Vale hook checks code comments. CI checks Markdown as `docs:lint:prose`. Run `vale <file>` in the docs shell to check a file.
+
+### Blocking checks and advisory feedback
+
+Compiler, type, security, resource-handling and repository-integrity failures block checks. Formatters validate consistent formatting without changing source. Diagnostic choices come from each tool configuration rather than a second style catalog.
+
+NuLint checks Nushell syntax and runtime hazards. Errors and process failures block the check. Naming, layout and simplification suggestions remain advisory.
+
+Pass the project configuration explicitly when running NuLint directly. NuLint does not discover it automatically:
+
+```bash
+nu-lint --config .nu-lint.toml scripts/
+```
+
+The configuration keeps runtime checks active. It disables advice that would change literal matching, discard exit-status checks or redesign established command interfaces.
+
+Vale wording findings remain advisory. Invalid configuration and failed tools still fail the task. Book builds and link validation remain blocking.
+
+Commit checks validate syntax in the recent history window and ignore merge commits.
+
+Before a release, run the checks that CI can't run, with a valid Google login. `cluster k6 e2e` tests the whole system. `cluster k6 load` tests the latency gates and KEDA.
+
+## Lua dependencies and types
+
+The proxy declares dependencies in `proxy/lux.toml` and pins them in `proxy/lux.lock`. Use `lx add` or `lx update` in the proxy shell for dependency changes. OpenResty already supplies its runtime modules, so inspect those before adding another dependency.
+
+`proxy:install:rocks` runs `lx sync` before the proxy shell starts. Lux can update `proxy/lux.lock` when dependencies change. Review lock updates before committing them. The container build still rejects lock changes.
+
+The environment supplies Nix-backed types through `LPEG_TYPES`, `PENLIGHT_TYPES`, `OPENRESTY_TYPES`, `BUSTED_TYPES` and `LUASSERT_TYPES`. Necessary local dependency contracts and module interfaces have adjacent `.d.lua` files. The schema registry loads definitions from `proxy/src/proxy/schemas/definitions/`. Keep matching registry declarations with those definitions.
+
+Run each check directly from `proxy/` inside the proxy or default devenv shell:
+
+```bash
+selene src tests
+stylua --check src tests
+lua-language-server --check=.
+```
+
+Use `stylua src tests` to format files. Selene owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS owns typechecking. Its strict settings follow the environment-backed configuration in `.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
+
+Lux owns package management and test execution, not formatting or linting. Managed Lux commands use `--no-luarc` to prevent generated dependency paths from replacing the type configuration. Use that flag with manual `lx add` and `lx update` commands too.
+
+## Script deployment boundaries
+
+Developer commands live in `scripts/`. Helm jobs ship their own library and commands under `chart/files/scripts/`. Imports must remain inside the files available to each deployment. [SQL templates](../sql.md) describes the deployment rendering and execution contract.
 
 ## Run the console locally
 
@@ -97,18 +158,61 @@ No sync worker runs, so a sync run that you start stays `ENQUEUED`. A worker for
 
 ## Write the docs
 
-`devenv --profile default up docs` writes the page footers and the sidebar, then serves the wiki. devenv prints the address. The port is 18200, or the next free port when 18200 is busy. The page order is in `docs/.nav.json`.
+`devenv --profile docs up docs` serves the book with mdBook. The page order and the sidebar come from `docs/SUMMARY.md`, which you edit by hand. No script generates it. The Mermaid scripts come from the `mdbook-mermaid` package, so the preview loads nothing from the internet. devenv prints the address. The port is 18200, or the next free port when 18200 is busy.
 
-The diagrams of [Data model](../model.md) come from the database. Run `devenv --profile repo tasks run docs:build:model`. The task starts the databases, writes `docs/diagrams/` and the page, and stops the databases. Commit both after a migration.
+The sidebar starts with nested sections collapsed. Use the arrow beside a chapter to expand or collapse its section. The settings are in `[output.html.fold]` in `book.toml`.
 
-`llms.txt` has every page except Style as plain text for an LLM. After a docs change, run `devenv --profile repo tasks run docs:build:llms` and commit the file.
+### Move a page
 
-## Database migrations and the local API
+Update `docs/SUMMARY.md` and the links to the page. Add a native redirect in `book.toml` when the old address needs to keep working. For example, if `old-usage.md` moves to `using.md`, add:
 
-The header of `scripts/migrate.nu` explains the migrations. Run `migrate up`, `migrate status` or `migrate down` in the console shell with `PG_DATABASE_URL` set. [Using the API](../using.md#try-it-locally) shows how to get a token and call the local API.
+```toml
+[output.html.redirect]
+"/old-usage.html" = "using.html"
+"/old/usage.html" = "../using.html"
+```
 
-<!-- nav:start -->
----
+These mappings are examples, not active redirects. Each key starts with `/` and names an old path inside the book. Each destination is relative to its old page. Never prefix a destination with `/`, `latest/` or a version number. This keeps the redirect inside the current publication, under both `latest/` and version folders. Add a mapping only for a real page move.
 
-[Previous: Style](../style.md) | [Next: Tests](./tests.md) | [Home](../index.md)
-<!-- nav:end -->
+### Diagrams and exports
+
+Each diagram has one `.mmd` source file in `docs/diagrams/`. Its owner page includes the file inside a `mermaid` fence through native mdBook inclusion. Keep the diagram name in a `%%` comment on the first line of its source.
+
+The diagrams of [Data model](../model.md) describe the local databases. Start the console stack with `devenv --profile console up`. In another terminal, run `devenv --profile console tasks run docs:diagrams`. The task writes two `.mmd` files without starting or stopping services. The application diagram covers our tables, and the catalog diagram contains only `signer.keys`. Both diagrams omit DBOS and DuckLake internal tables.
+
+`docs/.tbls.yaml` contains two named sections, `application` and `catalog`. Each section is a tbls configuration for its database connection. The generator passes each section to tbls through standard input. It creates no temporary configuration files. Commit the generated files after a schema change.
+
+Run `devenv --profile docs tasks run docs:build:site` to build the complete bundle in `.book/html/`. mdBook writes HTML and Markdown, then Repomix packs the Markdown into `llms.txt`. The bundle also contains `SUMMARY.md`, the chapter Markdown and the assets. `repomix.config.json` controls the export. The preview serves the book without the Repomix export. Nothing of this goes into Git.
+
+The book includes `rbac.toml` directly in [Roles](../security/roles.md). Edit `docs/SUMMARY.md` when you add a chapter. mdBook ignores Markdown pages that you omit from that file. Verify documented commands against their current profiles and tasks.
+
+## Publish the docs
+
+The site has one folder for each chart release, such as `v3.0.1`, and the folder `latest`. A chart release publishes only its own folder. The bundle contains HTML, Markdown, `SUMMARY.md` and `llms.txt`. Both publication targets preserve the other folders.
+
+The native path filters in `docs.yaml` select documentation source and build inputs. A matching push to `main` publishes `latest`, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls `docs.yaml` only when it creates a Helm release tag, to publish that versioned folder.
+
+The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job downloads that exact artifact and pushes the target folder to `gh-pages`. It runs no Nix, build or test commands.
+
+Configure GitHub Pages to deploy from the `gh-pages` branch and its root folder `/`. The publisher uses `RELEASE_DEPLOY_KEY` because pushes with `GITHUB_TOKEN` do not trigger branch-based Pages builds. Store the key in the GitHub `release` environment. The publishing job selects that environment directly, including when product CI calls the reusable workflow. The branch contains `.nojekyll` so Pages serves the bundle without Jekyll processing.
+
+A newer `latest` run cancels an older run for the same ref. Versioned runs use tag-specific groups without in-progress cancellation. All publishing jobs share the `docs-publish` concurrency group to serialize branch writes.
+
+To republish `latest`, run `docs.yaml` by hand on `main` with an empty `release_tag`. Set `release_tag` to an existing Helm tag, such as `helm-v3.0.1`, to republish only that version.
+
+## Goose and the local API
+
+Run `migrate up`, `migrate status` or `migrate down` in the console shell with `PG_DATABASE_URL` set. Use `--database ducklake` and `DUCKLAKE_ADMIN_URL` for the catalog database. [Using the API](../using.md#try-it-locally) shows how to get a token and call the local API.
+
+Goose reads the application database files from `migrations/console/` and the catalog database files from `migrations/ducklake/`. It records applied versions in `public.goose_db_version` in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, `rbac.toml`, console schemas or a sync run stays in the chart and templates.
+
+Create a file with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied. Add a file instead. `sync:lint:sql` checks SQLFluff rules and `goose validate`. `tools:lint:migrations` rejects changed, missing and unlisted SQL files with `sha256sum` and `diff`.
+
+Append only the checksum of the new file after the existing checksums pass. Replace the example path with the path of the new file:
+
+```bash
+sha256sum --check --strict migrations/SHA256SUMS &&
+  sha256sum migrations/console/00037_example.sql >> migrations/SHA256SUMS
+```
+
+Goose substitutes role names between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`. Quote each role name and keep `$$` function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS, Goose, then rules and schema provisioning. See [Initialization](../operations/initialization.md).

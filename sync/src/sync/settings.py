@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     DUCKLAKE_MAX_COMPACTED_FILES: int = Field(default=10, gt=0)
     DUCKLAKE_REWRITE_DELETE_THRESHOLD: float = Field(default=0.95, gt=0, le=1)
     DUCKLAKE_SNAPSHOT_EXPIRATION: str = "7d"
+    DUCKLAKE_MAX_SNAPSHOTS: int = Field(default=5, gt=0)
     DUCKLAKE_TARGET_FILE_SIZE: str = "512MB"
     DUCKDB_MEMORY_LIMIT: str = "1GB"
     DUCKDB_TEMP_DIRECTORY: str = "/tmp/duckdb"  # ruff: ignore[hardcoded-temp-file]

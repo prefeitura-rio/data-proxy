@@ -23,7 +23,7 @@ The Helm chart sets these variables on the proxy Deployment. The Lua code reads 
 
 It collects the text of the variables in one table. Then it converts and checks that table once with the `config` schema (`proxy/src/proxy/schemas/definitions/config.lua`). A variable that isn't set uses the default of its setting.
 
-A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is `PROXY_` and the upper-case name of the setting. `helm/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
+A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting. A variable name is `PROXY_` and the upper-case name of the setting. `chart/files/config/nginx.conf` lists every variable with an `env` directive, because nginx removes the other variables.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -35,11 +35,5 @@ A missing required variable, a value of the wrong type or a value outside the li
 | `PROXY_REDIS_PASSWORD` | unset | Redis password. Omit it for no login. |
 | `PROXY_POSTGREST` | required | Base address of the PostgREST service. |
 | `PROXY_MAX_INFLIGHT` | `0` | Most requests that wait for PostgREST at the same time in one proxy pod. More get a `503` with `Retry-After`. `0` means no limit. The chart sets `32`. |
-| `PROXY_CONFIG_URL` | unset | Address of the configuration function of PostgREST, for example `http://postgrest:3000/rpc/config`. The proxy sends the profile `console` with it. When it's set, the proxy takes its table settings from there. The chart sets it. |
+| `PROXY_CONFIG_URL` | unset | Address of the configuration function of PostgREST, for example `http://postgrest:3000/rpc/config`. The proxy sends the profile `config` and the JSON query `{"view":"proxy"}` with it. When it's set, the proxy takes its table settings from there. The chart sets it. |
 | `PROXY_CONFIG_REFRESH_SECONDS` | `60` | Seconds between two checks of PostgREST for a new document. The check is a safety net: the sync workers also call the reload endpoint immediately after a change. |
-
-<!-- nav:start -->
----
-
-[Previous: Environment Variables](./environment.md) | [Next: Console variables](./console.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

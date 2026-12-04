@@ -2,6 +2,7 @@ import * as v from 'valibot';
 import { error } from '@sveltejs/kit';
 import { can } from '#lib/permissions.js';
 import { api, need } from '#lib/server/api.js';
+import { CONFIG } from '#lib/server/postgrest.js';
 import { queryView } from '#lib/server/query-view.js';
 import { querySettings } from '#lib/server/settings.js';
 import { SchemaFlags, TableName } from '#lib/types.js';
@@ -16,8 +17,8 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 
 	const client = api(locals.session);
 	const [schemas, tables] = await Promise.all([
-		client.get('/schemas?select=name,encrypted&order=name', v.array(SchemaFlags)),
-		client.get('/tables?select=name,schema&order=schema,name', v.array(TableName))
+		client.get('/schemas?select=name,encrypted&order=name', v.array(SchemaFlags), CONFIG),
+		client.get('/tables?select=name,schema&order=schema,name', v.array(TableName), CONFIG)
 	]);
 
 	return {

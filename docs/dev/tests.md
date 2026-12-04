@@ -1,55 +1,73 @@
 # Tests
 
-Each component has two test tasks. `<component>:test:unit` needs no service. `<component>:test:int` starts the services that it needs. The rules for a test are in [Style](../style.md#tests).
+`devenv --profile <component> test` runs every hook of the component in parallel. Each hook runs one lint or format-check task. Then `enterTest` runs the component suites. Sync separates Python unit tests, database tests and cross-component integration tests. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md#tests) explains test design principles.
 
-| Component | `:unit` (no service) | `:int` (services) |
+| Component | Unit tests (no service) | Service-backed tests |
 | --- | --- | --- |
-| `sync` | `pytest tests/unit -m "not postgres"` | `pytest tests/integration` and `pytest tests/unit -m postgres`, with PostgreSQL and SeaweedFS |
+| `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
-| `console` | Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
-| `chart`, `nu` | The Helm chart tests and the Nushell tests | None |
+| `console` | Notebook HTTP server tests with `node --test`, then Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
+| `chart` | The Helm chart tests | None |
+| `tools` | Lint, format and repository integrity checks only | None |
 
 ## Run the suites
 
 ```bash
-devenv --profile repo tasks run repo:test:unit                      # every :unit task
-devenv --profile integration tasks run proxy:test:int               # one suite
-devenv --profile integration tasks run sync:test:int console:test:int
+devenv --profile proxy test    # one component
+devenv --profile sync test
 ```
 
 Run one suite at a time on one machine. The suites share `.devenv/test-state`, and two runs can pick the same port. CI runs each suite on its own runner.
 
-devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in `sync/src` runs the sync suite and the console suite, because the console tests seed their data with the sync code. To force a run, change an input or delete `.devenv/profiles/integration/state/tasks.db`. Every input is a file or a glob over files, because devenv compares a folder by its metadata, and a fresh checkout changes every folder. `utils.mkInputs` throws for a folder, and `utils.mkGlobs` throws for a file with an unlisted extension.
+devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in `sync/src` runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use `devenv --profile <profile> tasks run --refresh-task-cache <task>` to force cached checks. Use file paths or file globs in `execIfModified`. Update the input patterns when new file types affect a check.
 
 ## The test stack
 
-Each `:int` task runs `devenv test` for a profile. devenv starts the processes, waits for their `ready` checks and setup tasks and runs the tests.
+`devenv test` starts the processes and waits for their readiness checks and setup tasks. Native lint, format and type-check prerequisites must pass before `enterTest` runs the suites.
+
+Console and provider tests share the `backend` profile. Its sequential task, `backend:setup:stack`, starts after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, Goose, rules, provisioning and fixtures, in that order. PostgREST and the control worker wait for this task. The console also waits for PostgREST. A failed command stops setup before dependent services start.
 
 | Profile | Processes |
 | --- | --- |
-| `sync` | PostgreSQL in Podman (the image of `Containerfile.pg`), SeaweedFS |
-| `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another, because each `lx exec` rewrites `proxy/lux.lock`. |
+| `sync` | PostgreSQL in Podman (the image of `Containerfile.postgres`), SeaweedFS |
+| `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another. Each `lx exec` uses the shared Lux installation tree. |
 | `console` | The `sync` processes, Keycloak (the test image of `Containerfile.kc`), PostgREST, the console with its gateway, and a worker for the `control` queue |
 
-Every process asks devenv for its port with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers are in `nix/stack/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
+Every process asks devenv for its port with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
 
-Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first PostgreSQL build is slow, and the engine keeps the layers. The image installs the `ducklake` extension while it builds, and an old layer fails the DuckLake tests. Refresh it with `podman build --no-cache`. To add a test container, declare a process with `utils.mkProcess { command = utils.podmanRun { ... }; }`, as `nix/stack/postgres.nix` does.
+`scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
+
+Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first PostgreSQL build is slow, and the engine keeps the layers. Test images use content-derived tags, and their tasks check image presence each time. Removing an image therefore triggers a rebuild even when task state remains cached. The image installs the `ducklake` extension while it builds, and an old layer fails the DuckLake tests. Refresh it with `podman build --no-cache`. To add a test container, declare a process with `utils.mkProcess { command = utils.podmanRun { ... }; }`, as `nix/services/postgres.nix` does.
 
 ## Sync tests
 
-The suite runs with `pytest-xdist` on up to four workers. Each worker clones its own database from `test_template`. A setup that every worker runs takes a file lock (`one_worker_at_a_time` in `sync/tests/helpers/core.py`). A new test uses only its own schema, so it runs on any worker.
+The suite runs with `pytest-xdist` on up to four workers. Each worker clones its own database from `test_template`. Tests that need committed sessions use isolated application or catalog clones. A setup that every worker runs takes a file lock (`one_worker_at_a_time` in `sync/tests/helpers/core.py`). A new test uses only its own schema, so it runs on any worker.
 
-- **Unit tests** check one function or template with every input. The template tests are in `sync/tests/unit/test_templates_*.py`, one file for each family: `duckdb`, `routing`, `filter`, `serving`, `access`, `maintenance` and `roles`. All but `duckdb` run on the real test server. The `rbac` tests also use Hypothesis, with 300 examples (`RBAC_EXAMPLES` sets another number).
-- **Console SQL tests** build the console from the real migrations and templates with the fixture `console_api`. They cover the functions, the views, the import and the migrations on older data. `proxy/tests/unit/fixtures/console_config.json` is the document that `console.config()` writes, and a pytest case and the Lua specs both check it.
-- **Integration tests** (`sync/tests/integration/`) check behavior across units. `test_pipeline.py` runs the body of `run_sync` with its real steps, a fake source and the real PostgreSQL, S3 and DuckLake.
+- **Unit tests** mirror Python owners under `sync/tests/unit/`. For example, `dbos/test_workflows.py` owns workflow decisions and `views/test_mappings.py` owns view mappings. They connect to no service.
+- **Database tests** live under `sync/tests/database/`. They exercise owned SQL behavior with PostgreSQL or DuckDB. Subdirectories follow SQL owners, including `routing`, `postgres`, `duckdb` and `views`. Configuration and access behavior have named owner modules. RBAC property tests use 300 examples by default (`RBAC_EXAMPLES` changes the count).
+- **Integration tests** live under `sync/tests/integration/`. They exercise cross-component pipeline, catalog, storage, worker shutdown and PostgreSQL/DuckDB aggregate compatibility.
 
-These tests don't cover the API schemas, the database roles or what a token may do. The end-to-end suite covers those.
+`devenv --profile sync test` runs unit, database and integration suites in that order. Run a focused case with `uv run --directory sync --frozen pytest tests/<level>/<owner>/test_<module>.py`. Database and integration cases need the relevant test services.
+
+Put a new case in its existing owner file. Mirror Python package boundaries rather than creating a file for each feature or regression. Use classes for related functions within an owner. SQL behavior belongs with its SQL owner, not an unrelated Python wrapper. Shared fixtures and helpers stay in `tests/fixtures` and `tests/helpers`. Keep one-off setup local instead of adding universal factories.
+
+Prefer observable results, permissions, state changes and cleanup guarantees over constructor echoes or scans of incidental names. Preserve important stored-format golden cases and real-engine comparisons. Remove a case only when it adds no distinct contract or duplicates stronger coverage.
+
+The fixture `console_api` uses the application schema that native test setup prepares. `proxy/tests/unit/fixtures/console_config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
+
+Database tests verify SQL permissions and scope. The e2e suite additionally verifies HTTP profile exposure and signed-token behavior.
 
 ## Browser and proxy tests
 
-`devenv --profile console test` runs the `playwright-bdd` features in `console/ui/tests/features/`: 94 scenarios in about 30 seconds, after about 25 seconds for the processes. The header of `console/ui/playwright.config.ts` explains the projects and the tags. Set `PLAYWRIGHT_GREP` to run some scenarios.
+`devenv --profile console test` runs the notebook HTTP server tests and console unit tests before the browser suite. The server tests exercise HTTP responses, not notebook execution. Run them alone with `pnpm --dir console/notebooks test` in the console shell.
 
-The proxy unit specs run with `nu scripts/lux.nu test`. The Hurl files in `proxy/tests/integration/` run through `devenv --profile proxy test` against the four proxies.
+The browser suite runs the `playwright-bdd` features in `console/ui/tests/features/` against the local test stack. The header of `console/ui/playwright.config.ts` explains the projects and the tags. Set `PLAYWRIGHT_GREP` to run some scenarios.
+
+The notebook site needs a Chromium for the export of marimo. The notebooks pin the same Playwright version as the console, so the `console` shell has the matching headless shell, and `nu console/notebooks/build.nu notebooks/query.py site` works in it. `Containerfile.console` uses the Playwright image of the same version. marimo starts Chromium without a path option, so a Chromium of your system needs a link in the folder layout that Playwright expects under `PLAYWRIGHT_BROWSERS_PATH`. Keep that link outside the repository.
+
+Proxy checks use Selene for linting, StyLua for formatting and LuaLS for typechecking. Run their direct commands from `proxy/`, as [Development](index.md#lua-dependencies-and-types) describes.
+
+From `proxy/` in the proxy shell, run `lx --no-luarc --lua-version jit test` for the unit specs. The Hurl files in `proxy/tests/integration/` run through `devenv --profile proxy test` against the four proxies.
 
 ## End-to-end and load tests
 
@@ -60,19 +78,3 @@ The k6 suites need the k3d cluster, so CI doesn't run them. Run `cluster k6 e2e`
 | `cluster k6 e2e` | Validates the deployed release. `--build` builds fresh images first, and `--scenarios a,b` runs a subset. |
 | `cluster k6 smoke` | One virtual user for 40 seconds. |
 | `cluster k6 load` | Ramps to `K6_PEAK_RATE` and has it. `--capacity` widens the gates. |
-
-## Coverage
-
-Each suite prints the lines that no test runs. There is no minimum. Read the report to find a branch of your own code that no test reaches.
-
-| Suite | Command |
-| --- | --- |
-| `sync` | `PYTEST_ADDOPTS='--cov=sync --cov-branch --cov-report=term-missing:skip-covered' devenv --profile sync test` |
-| Console | `pnpm --dir console/ui coverage` |
-| Proxy | `nu scripts/lux.nu coverage` |
-
-<!-- nav:start -->
----
-
-[Previous: Development](./index.md) | [Next: CI and releases](./ci.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

@@ -125,6 +125,8 @@ export const SchemaRow = v.object({
 });
 
 export const SchemaName = v.pick(SchemaRow, ['name']);
+export const CatalogPath = v.object({ path: v.string() });
+export const CatalogEntry = v.object({ table_name: nullableString, path: nullableString });
 export const SchemaFlags = v.pick(SchemaRow, ['name', 'encrypted']);
 
 export const TableRow = v.object({
@@ -144,16 +146,15 @@ export const TableName = v.pick(TableRow, ['name', 'schema']);
 
 const Condition = v.object({ column: v.string(), unit_type: v.string() });
 
-/** The rules of one table, as `console.rules()` gives them: each rule holds its conditions, in order, with no number. */
+/** The rules of one table, as `config.rules()` gives them: each rule holds its conditions, in order, with no number. */
 export const RulesRow = v.object({
-	table_name: v.string(),
+	table: v.string(),
 	groups: v.array(v.object({ conditions: v.array(Condition) }))
 });
 
 export const Health = v.object({
 	name: v.string(),
 	schema_exists: v.boolean(),
-	access_policy: v.boolean(),
 	view_count: v.number()
 });
 
@@ -165,10 +166,20 @@ export const Synced = v.object({
 	partition_count: v.number()
 });
 
+export const GrantRange = v.object({
+	type: v.picklist(['number', 'date', 'timestamp', 'timestamptz']),
+	lower: v.optional(v.string()),
+	upper: v.optional(v.string()),
+	bounds: v.optional(v.picklist(['[]', '[)', '(]', '()']), '[]')
+});
+export type GrantRange = v.InferOutput<typeof GrantRange>;
+
 export const PolicyRow = v.object({
 	subject: v.string(),
+	scope: v.string(),
 	unit_type: nullableString,
-	unit_id: nullableString
+	unit_id: nullableString,
+	range: v.optional(v.nullable(GrantRange), null)
 });
 
 export const AccessLogRow = v.object({

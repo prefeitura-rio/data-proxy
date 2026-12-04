@@ -5,4 +5,4 @@
   "inputs": {}
 }
 #}
-SELECT console.sync_config()::text;
+SELECT config.config()::text;

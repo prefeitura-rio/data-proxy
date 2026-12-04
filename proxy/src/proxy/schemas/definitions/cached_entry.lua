@@ -1,6 +1,6 @@
 -- The fields of the cached_entry schema: an answer that the cache stored in Redis.
 
-local types = require("tableshape").types
+local types = (require("tableshape") --[[@as tableshape]]).types
 
 return {
 	body = types.string,

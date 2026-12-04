@@ -2,6 +2,69 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v3.0.1 - 2026-12-04
+
+### Fixes
+
+- notebooks parquet extension version (#71) (dd42b83)
+
+
+- - -
+
+## helm-v3.0.0 - 2026-12-04
+
+### Breaking changes
+
+- add projects and modernize development tooling (#58) (48ef041)
+
+
+- - -
+
+## helm-v2.20.6 - 2026-12-02
+
+### Fixes
+
+- **sync**: quote the claim and the unit type of the generated functions [DEV-933] (#69) (a9551c8)
+
+
+- - -
+
+## helm-v2.20.5 - 2026-12-02
+
+### Fixes
+
+- **sync**: refuse a nulls placement other than first or last in the DuckLake order [DEV-934] (#68) (b162407)
+
+
+- - -
+
+## helm-v2.20.4 - 2026-12-02
+
+### Fixes
+
+- **console**: answer 416 to a malformed byte range of a notebook file [DEV-930] (#67) (31212ba)
+
+
+- - -
+
+## helm-v2.20.3 - 2026-12-02
+
+### Fixes
+
+- **console**: answer 416 to a range that the notebook file can't satisfy [DEV-925] (#66) (eecfade)
+
+
+- - -
+
+## helm-v2.20.2 - 2026-12-01
+
+### Fixes
+
+- **sync**: run the DuckLake maintenance also when the commit publishes nothing or fails [DEV-811] (#63) (10e9d3b)
+
+
+- - -
+
 ## helm-v2.20.1 - 2026-11-26
 
 ### Fixes

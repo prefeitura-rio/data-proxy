@@ -11,7 +11,7 @@
 ---@field version integer|nil The version of the settings that the worker parsed last.
 ---@field value SyncConfig|nil The settings that the worker parsed last.
 
---- The answer of the console to a request for sync.json.
+--- The answer of the console to a request for proxy configuration.
 ---@class SettingsResponse
 ---@field status integer HTTP status.
 ---@field body string The text of the answer.

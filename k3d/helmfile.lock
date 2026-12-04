@@ -1,4 +1,4 @@
-version: 1.8.0
+version: v1.8.0
 dependencies:
   - name: base
     repository: https://istio-release.storage.googleapis.com/charts
@@ -21,5 +21,5 @@ dependencies:
   - name: keycloak
     repository: https://cloudpirates-io.github.io/helm-charts/
     version: 0.22.4
-digest: sha256:4760eb0b71e5f49107c11cec9a238eef1a268580d3448f6f9d81c0f91c8af0d7
-generated: "2026-11-30T06:11:36.606175026Z"
+digest: sha256:a3aa62654b73775d79bb80dfacce9a04475f58dff49216061784dc6fd2f2c6dd
+generated: "2026-12-04T16:52:10.055441112-03:00"

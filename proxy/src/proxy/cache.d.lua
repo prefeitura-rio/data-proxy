@@ -3,7 +3,7 @@
 --- The answer that the cache stores: the body and the headers to keep.
 ---@class CachedEntry
 ---@field body string Response body that was stored.
----@field headers HeaderMap The stored response headers (X-Source, X-DuckLake-Snapshot).
+---@field headers HeaderMap|nil The stored response headers (X-Source, X-DuckLake-Snapshot).
 
 --- A store that reads and writes cached answers. Tests use a fake store.
 ---@class CacheStore
@@ -13,7 +13,7 @@
 --- A lock of one cache key, from resty.lock. Tests use a fake lock.
 ---@class CacheLock
 ---@field lock fun(self: CacheLock, key: string): number|nil, string|nil Takes the lock. Gives the wait in seconds.
----@field unlock fun(self: CacheLock): boolean|nil, string|nil Frees the lock.
+---@field unlock fun(self: CacheLock): integer|nil, string|nil Frees the lock.
 
 --- The resty.lock module, as the cache uses it. Tests use a fake module.
 ---@class CacheLocks

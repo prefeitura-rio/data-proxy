@@ -1,11 +1,9 @@
----@diagnostic disable: missing-fields
-
 local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
 local helpers = require("tests.unit.helpers")
 local parser = require("proxy.parser.main")
 local request = require("proxy.request")
-local tablex = require("pl.tablex") --[[@as pl.tablex]]
+local tablex = require("pl.tablex") --[[@as Tablex]]
 
 local check = helpers.check(describe, it)
 
@@ -13,9 +11,55 @@ local check = helpers.check(describe, it)
 ---@param claims table
 ---@return string
 local function bearer(claims)
+	if claims.project == nil and claims.projects == nil then claims.project = "default" end
+	if claims.schemas == nil then claims.schemas = cjson.empty_array end
+	if type(claims.schemas) == "table" and next(claims.schemas) == nil then
+		setmetatable(claims.schemas, cjson.array_mt)
+	end
 	local payload = helpers.encode_url(assert(cjson.encode(claims)))
 	return "Bearer header." .. payload .. ".signature"
 end
+
+check("request.normalize_headers", function(case) return request.normalize_headers(case.value) end, {
+	{
+		name = "keeps one Accept value",
+		value = { Accept = "application/json" },
+		expected = { Accept = "application/json" },
+	},
+	{
+		name = "joins repeated Accept values",
+		value = { Accept = { "application/json", "text/csv" } },
+		expected = { Accept = "application/json, text/csv" },
+	},
+	{
+		name = "joins repeated preferences",
+		value = { Prefer = { "count=exact", "tx=commit" } },
+		expected = { Prefer = "count=exact, tx=commit" },
+	},
+	{
+		name = "accepts a singleton array",
+		value = { Authorization = { "Bearer token" } },
+		expected = { Authorization = "Bearer token" },
+	},
+	{
+		name = "refuses repeated authorization",
+		value = { Authorization = { "Bearer one", "Bearer two" } },
+		expected = helpers.NULL,
+	},
+	{
+		name = "refuses repeated profiles",
+		value = { ["Accept-Profile"] = { "default__test", "console" } },
+		expected = helpers.NULL,
+	},
+	{
+		name = "refuses repeated snapshots",
+		value = { ["X-DuckLake-Snapshot"] = { "1", "2" } },
+		expected = helpers.NULL,
+	},
+	{ name = "refuses repeated ranges", value = { Range = { "0-1", "2-3" } }, expected = helpers.NULL },
+	{ name = "ignores unforwarded headers", value = { Other = { "one", "two" } }, expected = {} },
+	{ name = "reads lowercase header names", value = { accept = "text/csv" }, expected = { Accept = "text/csv" } },
+})
 
 check("request.normalize_accept", function(case) return request.normalize_accept(case.value) end, {
 	{ name = "keeps a plain media type", value = "text/csv", expected = "text/csv" },
@@ -82,7 +126,7 @@ check("request.make_headers", function(case) return request.make_headers(case.in
 	{
 		name = "does not push the limit when the Prefer header lists a count among other preferences",
 		input = { method = "GET", args = "limit=5", headers_in = { Prefer = "tx=commit, count=estimated" } },
-		expected = { Prefer = "tx=commit, count=estimated" },
+		expected = { Prefer = "tx=commit, count=exact" },
 	},
 	{
 		name = "does not push the limit for a range request",
@@ -99,6 +143,27 @@ check("request.make_headers", function(case) return request.make_headers(case.in
 		expected = { Accept = "application/vnd.pgrst.object+json" },
 	},
 	{ name = "accepts a missing query string", input = { method = "GET", headers_in = {} }, expected = {} },
+	{
+		name = "asks PostgREST for the exact count when the client asked for a planned one",
+		input = { method = "GET", args = "id=gt.1", headers_in = { Prefer = "count=planned" } },
+		expected = {
+			Prefer = "count=exact",
+			["X-DuckLake-Filter"] = cjson.encode(parser.parse("id=gt.1")),
+		},
+	},
+	{
+		name = "keeps the other preferences when it replaces an estimated count",
+		input = { method = "GET", args = "id=gt.1", headers_in = { Prefer = "tx=commit, count=estimated" } },
+		expected = {
+			Prefer = "tx=commit, count=exact",
+			["X-DuckLake-Filter"] = cjson.encode(parser.parse("id=gt.1")),
+		},
+	},
+	{
+		name = "leaves the preference of a write as it is",
+		input = { method = "POST", args = "", headers_in = { Prefer = "count=planned" } },
+		expected = { Prefer = "count=planned" },
+	},
 })
 
 check("request.make_headers with an aggregate", function(case) return request.make_headers(case.input) end, {
@@ -119,18 +184,22 @@ check("request.make_headers with an aggregate", function(case) return request.ma
 	},
 })
 
-check("request.aggregate_path", function(case) return request.aggregate_path(case.input, case.filter) end, {
+check("request.aggregate_call", function(case)
+	local path, args = request.aggregate_call(case.input, case.filter)
+	if path == nil then return nil end
+	return path .. "?" .. args
+end, {
 	{
 		name = "gives the function of the table for an aggregate",
 		input = { method = "GET", uri = "/people", headers_in = {} },
 		filter = { aggregate = { items = { { fn = "count", alias = "count" } } } },
-		expected = "/rpc/people_aggregate",
+		expected = "/rpc/agg?table=people",
 	},
 	{
 		name = "gives the function for an Accept header of JSON",
 		input = { method = "GET", uri = "/people", headers_in = { Accept = "application/json; charset=utf-8" } },
 		filter = { aggregate = { items = { { fn = "count", alias = "count" } } } },
-		expected = "/rpc/people_aggregate",
+		expected = "/rpc/agg?table=people",
 	},
 	{
 		name = "gives nothing without a filter",
@@ -178,19 +247,19 @@ check("request.aggregate_path", function(case) return request.aggregate_path(cas
 		name = "gives nothing for a path that is not a table name",
 		input = { method = "GET", uri = "/rpc", headers_in = {} },
 		filter = { aggregate = { items = { { fn = "count", alias = "count" } } } },
-		expected = "/rpc/rpc_aggregate",
+		expected = "/rpc/agg?table=rpc",
 	},
 	{
-		name = "gives nothing when the name of the function is longer than PostgreSQL keeps",
-		input = { method = "GET", uri = "/" .. string.rep("a", 60), headers_in = {} },
+		name = "gives the function for a table whose name is as long as PostgreSQL allows",
+		input = { method = "GET", uri = "/" .. string.rep("a", 63), headers_in = {} },
+		filter = { aggregate = { items = { { fn = "count", alias = "count" } } } },
+		expected = "/rpc/agg?table=" .. string.rep("a", 63),
+	},
+	{
+		name = "gives nothing for a name that holds a character outside a table name",
+		input = { method = "GET", uri = "/people%3Bdrop", headers_in = {} },
 		filter = { aggregate = { items = { { fn = "count", alias = "count" } } } },
 		expected = helpers.NULL,
-	},
-	{
-		name = "gives the function for the longest name that fits",
-		input = { method = "GET", uri = "/" .. string.rep("a", 53), headers_in = {} },
-		filter = { aggregate = { items = { { fn = "count", alias = "count" } } } },
-		expected = "/rpc/" .. string.rep("a", 53) .. "_aggregate",
 	},
 })
 
@@ -198,10 +267,16 @@ check("request.aggregate_path", function(case) return request.aggregate_path(cas
 ---@param args string
 ---@param headers table<string, string>|nil
 ---@param overrides table|nil
----@return table
+---@return NgxRequest
 local function count_input(args, headers, overrides)
-	local input = { method = "GET", uri = "/people", args = args, headers_in = headers or { Prefer = "count=exact" } }
-	return tablex.update(input, overrides or {})
+	local input = helpers.request({
+		method = "GET",
+		uri = "/people",
+		args = args,
+		headers_in = headers or { Prefer = "count=exact" },
+	})
+	tablex.update(input, overrides or {})
+	return input
 end
 
 check(
@@ -232,8 +307,18 @@ check(
 			expected = false,
 		},
 		{
-			name = "keeps another count mode",
+			name = "plans the planned count, which a function-backed view cannot estimate",
 			input = count_input("limit=20", { Prefer = "count=planned" }),
+			expected = true,
+		},
+		{
+			name = "plans the estimated count, which a function-backed view cannot estimate",
+			input = count_input("limit=20", { Prefer = "count=estimated" }),
+			expected = true,
+		},
+		{
+			name = "keeps a count mode that PostgREST does not know",
+			input = count_input("limit=20", { Prefer = "count=guessed" }),
 			expected = false,
 		},
 		{
@@ -271,12 +356,23 @@ check(
 	}
 )
 
+describe("request.count_plan modes", function()
+	it("keeps the mode that the client asked for, to report it in Preference-Applied", function()
+		assert.same("count=exact", request.count_plan(count_input("limit=20", { Prefer = "count=exact" })).applied)
+		assert.same("count=planned", request.count_plan(count_input("limit=20", { Prefer = "count=planned" })).applied)
+		assert.same(
+			"count=estimated",
+			request.count_plan(count_input("limit=20", { Prefer = " count=estimated " })).applied
+		)
+	end)
+end)
+
 describe("request.count_plan", function()
 	local plan = assert(request.count_plan(count_input("id=gt.5&order=id.desc&limit=20&offset=40&select=id,name")))
 
 	it(
 		"sends the count to the aggregate function of the table",
-		function() assert.same("/rpc/people_aggregate", plan.path) end
+		function() assert.same({ "/rpc/agg", "table=people" }, { plan.path, plan.args }) end
 	)
 
 	it("counts with the filter of the page and no limit, order or columns", function()
@@ -299,7 +395,10 @@ describe("request.count_plan", function()
 	end)
 
 	it("leaves the headers of the original request as they are", function()
-		local context = request.make_context(count_input("limit=20"), { config = { tables = {} }, now = 0 })
+		local context = request.make_context(
+			count_input("limit=20"),
+			{ config = { tables = {}, schemas = {}, disabled_endpoints = {} }, now = 0 }
+		)
 
 		assert.same("count=exact", context.headers.Prefer)
 		assert.same(plan.path, context.count.path)
@@ -315,6 +414,7 @@ describe("request.make_headers", function()
 	end)
 
 	describe("when a read with a filter is the first call", function()
+		---@type string[]
 		local forwarded
 
 		before_each(function()
@@ -338,82 +438,87 @@ describe("request.make_headers", function()
 	end)
 end)
 
-check("request.asks_for_console", function(case) return request.asks_for_console(case.headers) end, {
+check("request.asks_for_internal_profile", function(case) return request.asks_for_internal_profile(case.headers) end, {
 	{ name = "lets a request without a profile pass", headers = {}, expected = false },
 	{ name = "lets a data schema pass", headers = { ["Accept-Profile"] = "alpha" }, expected = false },
 	{ name = "refuses the console profile on a read", headers = { ["Accept-Profile"] = "console" }, expected = true },
 	{ name = "refuses the console profile on a write", headers = { ["Content-Profile"] = "console" }, expected = true },
+	{ name = "refuses the config profile on a read", headers = { ["Accept-Profile"] = "config" }, expected = true },
+	{ name = "refuses the config profile on a write", headers = { ["Content-Profile"] = "config" }, expected = true },
+	{ name = "refuses the access profile on a read", headers = { ["Accept-Profile"] = "access" }, expected = true },
+	{ name = "refuses the access profile on a write", headers = { ["Content-Profile"] = "access" }, expected = true },
 })
 
 check("request.jwt_identity", function(case) return request.jwt_identity(case.header) end, {
 	{
 		name = "uses preferred_username first",
 		header = bearer({ preferred_username = "alice", sub = "x" }),
-		expected = { sub = "alice", schemas = "", projects = "", role = "" },
+		expected = { sub = "alice", schemas = "", project = "default", role = "" },
 	},
 	{
 		name = "uses sub when there is no preferred_username",
 		header = bearer({ sub = "bob" }),
-		expected = { sub = "bob", schemas = "", projects = "", role = "" },
+		expected = { sub = "bob", schemas = "", project = "default", role = "" },
 	},
 	{
 		name = "joins a schemas array with commas",
 		header = bearer({ sub = "bob", schemas = { "a", "b" } }),
-		expected = { sub = "bob", schemas = "a,b", projects = "", role = "" },
+		expected = { sub = "bob", schemas = "a,b", project = "default", role = "" },
 	},
 	{
-		name = "joins a projects array with commas",
-		header = bearer({ sub = "bob", projects = { "sales:*", "hr" } }),
-		expected = { sub = "bob", schemas = "", projects = "sales:*,hr", role = "" },
+		name = "rejects a project array",
+		header = bearer({ sub = "bob", project = { "sales:*", "hr" } }),
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
-		name = "keeps a projects text",
-		header = bearer({ sub = "bob", projects = "sales" }),
-		expected = { sub = "bob", schemas = "", projects = "sales", role = "" },
+		name = "keeps a project text",
+		header = bearer({ sub = "bob", project = "sales" }),
+		expected = { sub = "bob", schemas = "", project = "sales", role = "" },
 	},
 	{
-		name = "keeps a schemas text",
+		name = "rejects a schemas text",
 		header = bearer({ sub = "bob", schemas = "a" }),
-		expected = { sub = "bob", schemas = "a", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "keeps the role claim",
 		header = bearer({ sub = "bob", role = "dp_admin" }),
-		expected = { sub = "bob", schemas = "", projects = "", role = "dp_admin" },
+		expected = { sub = "bob", schemas = "", project = "default", role = "dp_admin" },
 	},
 	{
 		name = "ignores a claim that it does not read",
 		header = bearer({ sub = "bob", role = "dp_api", permissions = { "read_api" } }),
-		expected = { sub = "bob", schemas = "", projects = "", role = "dp_api" },
+		expected = { sub = "bob", schemas = "", project = "default", role = "dp_api" },
 	},
 	{
 		name = "is anonymous if sub is not a text",
 		header = bearer({ sub = 5 }),
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous without a header",
 		header = nil,
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous for a header that is not a bearer token",
 		header = "Basic abc",
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous when the payload is not JSON",
 		header = "Bearer header.not-json.signature",
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous when the payload is JSON but not an object",
 		header = "Bearer header.5.signature",
-		expected = { sub = "anon", schemas = "", projects = "", role = "" },
+		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 })
 
 local cfg = {
+	schemas = {},
 	tables = { people = { cache_ttl = 42 } },
 	disabled_endpoints = { "/private" },
 	revision = 9,
@@ -422,14 +527,14 @@ local cfg = {
 --- Make the context of one request with the config and the fixed clock of the cases.
 ---@param input table
 ---@return RequestContext
-local function context_of(input) return request.make_context(input, { config = cfg, now = 1234.5 }) end
+local function make_context(input) return request.make_context(helpers.request(input), { config = cfg, now = 1234.5 }) end
 
-check("request.make_context", function(case) return context_of(case.input)[case.field] end, {
+check("request.make_context", function(case) return make_context(case.input)[case.field] end, {
 	{
 		name = "sets the aggregate path for an aggregate query",
 		input = { method = "GET", uri = "/people", args = "select=a,n:b.sum()", headers_in = {} },
-		field = "aggregate_path",
-		expected = "/rpc/people_aggregate",
+		field = "aggregate_args",
+		expected = "table=people",
 	},
 	{
 		name = "sets no aggregate path for a query without an aggregate",
@@ -540,7 +645,7 @@ local function key_parts()
 		args = "id=eq.1",
 		sub = "user",
 		schemas = "test",
-		projects = "sales",
+		project = "sales",
 		role = "dp_api",
 		profile = "test",
 		generation = 0,
@@ -633,13 +738,13 @@ describe("request.cache_identity", function()
 	it("keeps a subject without a scope apart from every other subject", function()
 		local alice = identity_with(function(parts) parts.sub = "alice" end)
 		local bob = identity_with(function(parts) parts.sub = "bob" end)
-		assert.not_same(alice, bob)
+		assert.is_not.same(alice, bob)
 	end)
 
 	it("does not let a subject that is named like a scope read the entries of that scope", function()
 		local scoped = identity_with(function(parts) parts.scope = "9e1c" end)
 		local named = identity_with(function(parts) parts.sub = "9e1c" end)
-		assert.not_same(scoped, named)
+		assert.is_not.same(scoped, named)
 	end)
 
 	check("request.cache_identity changes", function(case)
@@ -653,7 +758,7 @@ describe("request.cache_identity", function()
 		{ name = "the user", change = function(parts) parts.sub = "other" end, not_expected = base },
 		{ name = "the scope", change = function(parts) parts.scope = "9e1c" end, not_expected = base },
 		{ name = "the schemas", change = function(parts) parts.schemas = "other" end, not_expected = base },
-		{ name = "the projects", change = function(parts) parts.projects = "other" end, not_expected = base },
+		{ name = "the project", change = function(parts) parts.project = "other" end, not_expected = base },
 		{
 			name = "the role",
 			change = function(parts) parts.role = "dp_admin" end,
@@ -699,5 +804,100 @@ describe("request.cache_key", function()
 		local key = request.cache_key(key_parts())
 		assert.matches("^%x+$", key)
 		assert.equal(64, #key)
+	end)
+end)
+
+local SCHEMAS = { sales__orders = true, default__legacy = true }
+
+check("request.route", function(case) return request.route(case.uri, case.known or SCHEMAS) end, {
+	{
+		name = "gives the profile and the path of a table",
+		uri = "/sales/orders/people",
+		expected = { profile = "sales__orders", path = "/people" },
+	},
+	{
+		name = "keeps the rest of the path, and an RPC path with it",
+		uri = "/sales/orders/rpc/people_agg",
+		expected = { profile = "sales__orders", path = "/rpc/people_agg" },
+	},
+	{
+		name = "gives the root path for a schema alone",
+		uri = "/sales/orders",
+		expected = { profile = "sales__orders", path = "/" },
+	},
+	{
+		name = "gives the root path for a schema with a slash",
+		uri = "/sales/orders/",
+		expected = { profile = "sales__orders", path = "/" },
+	},
+	{
+		name = "names the project default like any other",
+		uri = "/default/legacy/people",
+		expected = { profile = "default__legacy", path = "/people" },
+	},
+	{
+		name = "gives nil for a schema that the configuration does not list",
+		uri = "/sales/other/people",
+		expected = helpers.NULL,
+	},
+	{
+		name = "gives nil for a project that the configuration does not list",
+		uri = "/hr/orders/people",
+		expected = helpers.NULL,
+	},
+	{ name = "gives nil for a path with one segment", uri = "/people", expected = helpers.NULL },
+	{ name = "gives nil for the root", uri = "/", expected = helpers.NULL },
+	{
+		name = "gives nil for a reserved project, also when a schema has its name",
+		uri = "/console/orders/people",
+		known = { console__orders = true },
+		expected = helpers.NULL,
+	},
+	{
+		name = "gives nil for the project access",
+		uri = "/access/policy/people",
+		known = { access__policy = true },
+		expected = helpers.NULL,
+	},
+	{
+		name = "gives nil for a schema name that is cut by a character that is not part of it",
+		uri = "/sales/orders-x/people",
+		expected = helpers.NULL,
+	},
+	{
+		name = "gives nil when the configuration lists no schema",
+		uri = "/sales/orders/people",
+		known = {},
+		expected = helpers.NULL,
+	},
+	{
+		name = "gives nil for a physical name in the first segment",
+		uri = "/sales__orders/people",
+		known = { sales__orders = true },
+		expected = helpers.NULL,
+	},
+})
+
+describe("project-bound token identity", function()
+	for _, case in ipairs({
+		{ name = "accepts an empty schema array", schemas = "[]", project = "alpha" },
+		{ name = "rejects an empty schema object", schemas = "{}", project = "" },
+	}) do
+		it(case.name, function()
+			local payload = string.format('{"role":"dp_admin","project":"alpha","schemas":%s}', case.schemas)
+			local identity = request.jwt_identity("Bearer header." .. helpers.encode_url(payload) .. ".signature")
+			assert.same(case.project, identity.project)
+		end)
+	end
+	it("keeps the project and short schemas", function()
+		local identity =
+			request.jwt_identity(bearer({ project = "alpha", schemas = { "orders" }, sub = "ana", role = "dp_api" }))
+		assert.same("alpha", identity.project)
+		assert.same("orders", identity.schemas)
+	end)
+	it("separates project in cache identity", function()
+		local one = helpers.context({ project = "alpha" })
+		local two = helpers.context({ project = "beta" })
+		assert.is_not.same(request.cache_identity(one), request.cache_identity(two))
 	end)
 end)

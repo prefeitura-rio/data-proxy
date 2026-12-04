@@ -1,11 +1,9 @@
----@diagnostic disable: missing-fields
 local helpers = require("tests.unit.helpers")
 local log = require("proxy.log")
 
 local check = helpers.check(describe, it)
 
----@type RequestContext
-local context = { method = "GET", uri = "/people", started = 100 }
+local context = helpers.context({ method = "GET", uri = "/people", started = 100 })
 
 check("log.render_fields", function(case) return log.render_fields(case.fields, case.names):join(" ") end, {
 	{
@@ -73,6 +71,12 @@ check("log.format_note", function(case) return log.format_note(case.event, case.
 		event = "redis-failed",
 		fields = { operation = "write", status = 500 },
 		expected = "Proxy Redis cache failed: operation=write",
+	},
+	{
+		name = "writes the method, the path and the user of a request that names no schema",
+		event = "schema-unknown",
+		fields = { method = "GET", path = "/people", sub = "alice" },
+		expected = "Proxy path names no known schema: method=GET path=/people sub=alice",
 	},
 	{
 		name = "uses the fallback message for an unknown event",

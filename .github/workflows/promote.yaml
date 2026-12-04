@@ -1,22 +1,24 @@
 name: Promote
 on:
   workflow_run:
-    workflows:
-      - CI
-    types:
-      - completed
-    branches:
-      - main
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
-        description: The chart version that production runs, such as 2.13.0. Use an older version for a rollback.
+        description: The chart version that production runs, such as 3.0.1. Use an older version for a rollback.
         type: string
         required: true
+concurrency:
+  group: promote
+  cancel-in-progress: true
 permissions:
-  actions: write
   contents: read
   packages: write
+defaults:
+  run:
+    shell: devenv --profile ci shell -- nu --no-config-file {0}
 jobs:
   next:
     name: Find the version to promote
@@ -28,22 +30,17 @@ jobs:
       current: ${{ steps.next.outputs.current }}
       pending: ${{ steps.next.outputs.pending }}
     steps:
-      - name: Cancel the other Promote runs that wait
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+      - name: Find the version to promote
+        id: next
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh run list --workflow promote.yaml --status waiting --json databaseId \
-            --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" |
-            xargs --no-run-if-empty -n1 gh run cancel
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - id: next
-        uses: ./.github/actions/chart-promote
-        with:
-          command: next
-          version: ${{ inputs.version }}
-          registry-token: ${{ secrets.GITHUB_TOKEN }}
-          registry-user: ${{ github.actor }}
+          VERSION: ${{ inputs.version }}
+          CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_REGISTRY_USER: ${{ github.actor }}
+        run: nu --no-config-file .github/workflows/scripts/promote.nu next
   promote:
     name: Promote to production (${{ needs.next.outputs.current }} to ${{ needs.next.outputs.version }})
     needs: next
@@ -51,15 +48,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
-    concurrency:
-      group: promote-production
-      cancel-in-progress: true
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: ./.github/actions/chart-promote
-        with:
-          command: promote
-          version: ${{ needs.next.outputs.version }}
-          latest-only: ${{ github.event_name == 'workflow_run' }}
-          registry-token: ${{ secrets.GITHUB_TOKEN }}
-          registry-user: ${{ github.actor }}
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+      - name: Promote the approved chart
+        env:
+          VERSION: ${{ needs.next.outputs.version }}
+          LATEST_ONLY: ${{ github.event_name == 'workflow_run' }}
+          CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_REGISTRY_USER: ${{ github.actor }}
+        run: nu --no-config-file .github/workflows/scripts/promote.nu promote

@@ -1,26 +1,11 @@
 # Identity provider
 
-This page shows how to set up the `role` and `schemas` claims in your identity provider. It also says what another provider needs, and how to check the roles when you deploy.
+This page shows how to set up the `role`, `project` and `schemas` claims in your identity provider. It also says what another provider needs, and how to check the roles when you deploy.
 
 The diagram shows what happens to a token on its way to the data.
 
 ```mermaid
-%% API client token
-sequenceDiagram
-  participant c as API client
-  participant idp as Identity provider
-  participant gw as Istio gateway
-  participant pgrst as PostgREST
-  participant db as PostgreSQL
-  c->>idp: ask for a token
-  idp-->>c: JWT with role, schemas<br/>and preferred_username
-  c->>gw: request with Authorization: Bearer
-  gw->>idp: signing keys (JWKS), cached
-  gw->>gw: check signature, issuer,<br/>audience and expiry
-  gw->>pgrst: request
-  pgrst->>db: switch to the role claim
-  db-->>pgrst: rows allowed by the policy
-  pgrst-->>c: answer
+{{#include ../diagrams/api-client-token.mmd}}
 ```
 
 ## Set up the role claim in an identity provider
@@ -40,11 +25,13 @@ In Keycloak, do these steps:
 | Several values | Off |
 | Add to access token | On |
 
-Add a second mapper for the `schemas` claim (a user attribute with several values) and a third for `preferred_username`. Another identity provider needs the same three claims.
+Add a required single-valued `project` mapper from a fixed client setting or an administrator-controlled attribute. Users must not edit this value.
+
+Add a multivalued mapper for `schemas` and another mapper for `preferred_username`. With another provider, use role and scope claims plus the identity claim that the schema configures.
 
 A user who needs two roles takes a role that inherits both in `rbac.toml`, because a token has one.
 
-An older Keycloak writes the single client role as the text `[dp_admin]`, even when *Multivalued* is off. PostgREST then finds no role. In that case replace the mapper with a *User Attribute* mapper: the user attribute `role`, the claim name `role` and the type String. Then give each user the attribute `role` with the name of one role. `nu scripts/kc.nu check` reports this case.
+An older Keycloak writes the single client role as the text `[dp_admin]`, even when *Multi-valued* is off. PostgREST then finds no role. In that case replace the mapper with a *User Attribute* mapper: the user attribute `role`, the claim name `role` and the type String. Then give each user the attribute `role` with the name of one role.
 
 The `k3d` test realm has one client, `idp`, that's set up like this recipe:
 
@@ -55,29 +42,26 @@ The `k3d` test realm has one client, `idp`, that's set up like this recipe:
 
 The `idp` scenario of the end-to-end suite reads their tokens and uses them on the data API and on the console. The other test clients carry a fixed `role` claim.
 
-Use that token and the target schema profile:
+Use that token and the profile `access`. Send the request to the address of PostgREST, because the data proxy refuses the profile `access`:
 
 ```bash
 curl --request POST \
   --header "Authorization: Bearer ${POLICY_WRITER_TOKEN}" \
   --header "Content-Type: application/json" \
-  --header "Accept-Profile: test" \
+  --header "Accept-Profile: access" \
+  --header "Content-Profile: access" \
   --header "Prefer: resolution=merge-duplicates" \
   --data '[
-    {"subject": "test_user_1", "unit_type": "region", "unit_id": "region_1"}
+    {"scope": "default.test", "subject": "test_user_1", "unit_type": "region", "unit_id": "region_1"}
   ]' \
-  "${BASE_URL}/access_policy"
+  "${POSTGREST_URL}/policy"
 ```
 
 The access policy subject must equal the configured identity claim in the end-user JSON Web Token (JWT).
 
-## Create the console client
-
-`scripts/kc.nu` prints the document for the Keycloak partial import and checks a token. The header of the script has the steps. Print the document with `nu scripts/kc.nu client --host <host> > console-client.json`, import it in the realm and check a token with `nu scripts/kc.nu check <access_token> --issuer <issuer>`.
-
 ## Use another identity provider
 
-The gateway, PostgREST and the proxy need the same three claims from any provider that issues JWTs and publishes a JWKS. Set these values, and then give each client the claims:
+Use a provider that issues JWTs and publishes a JWKS. Configure role and scope claims, plus the identity claim that the schema selects. Set these values, and then give each client the claims:
 
 | Value | What it sets |
 | --- | --- |
@@ -88,10 +72,13 @@ The gateway, PostgREST and the proxy need the same three claims from any provide
 | Claim | Value | How to add it |
 | --- | --- | --- |
 | `role` | One role of `rbac.toml`, as text. | Keycloak: a mapper that sets a fixed claim on a service client, or a *User Client Role* mapper for users. Auth0: an Action that sets a custom claim. `Entra ID`: an app role, with a claims mapping policy that renames it. |
-| `schemas` | A list of schema names, or one name as text. | A user attribute with several values, or a fixed list on a service client. An empty list reads nothing. The name `*` stands for every schema and every row. Give it only to a debugging account. The element `<schema>:*` names one schema and reads every row of it. |
-| `preferred_username` | The subject of the access policy. | The default claim of most providers. If yours doesn't set it, the access policy subject must be the `sub` value. |
+| `schemas` | Required array of short schema names. | Use a multivalued attribute or fixed JSON array. An empty list grants no schema to ordinary readers. `schema:*` and `*` lift row filters only inside the token project. |
+| `project` | Required string naming one project. | Use a fixed client mapper or an administrator-controlled attribute. Arrays, wildcards and a `projects` claim are invalid. |
+| `preferred_username` | The subject of the access policy. | The usual identity claim. To use `sub` instead, set the schema configuration `claim` to `sub` and match policy subjects to that value. |
 
-The token must also carry the audience that the gateway expects. Get a token with `nu scripts/token.nu --issuer <issuer> --client-id <client> --client-secret <secret>`, and decode its payload. Check that `role`, `schemas` and `preferred_username` are there, and that `aud` and `iss` match your values. Then call `/<table>?limit=1`. A token with an unknown role gets 400 or 403, and a token without a role reads nothing.
+The schema configuration selects the identity claim. No automatic fallback changes a schema from `preferred_username` to `sub`. See [Required JWT claims](claims.md).
+
+The token must also carry the audience that the gateway expects. Use the [token request examples](../using.md#try-it-locally), then decode the token payload. Check `role`, the scope claims and the identity claim that the schema configures. Check that `aud` and `iss` match your values. Then call `/<project>/<schema>/<table>?limit=1`. A token with an unknown role gets 400 or 403, and a token without a role reads nothing.
 
 A claim that names a role that isn't in `rbac.toml` never gains rights. PostgREST can switch only to the roles that the serving login is a member of. `verify-rbac` makes sure that this list is the list of the file.
 
@@ -100,9 +87,3 @@ A claim that names a role that isn't in `rbac.toml` never gains rights. PostgRES
 Two checks keep `rbac.toml` and the database in step. `chart:lint:toml` checks `rbac.toml` against `rbac.schema.json`: each object has a description and an action, and each role has a name. The `configure-db` Job runs `verify-rbac` after it loads the rules. It fails in three cases. A role is missing. A request role can log in or is a superuser. The serving login belongs to a role that the file doesn't list. A role that left the file can't keep its rights without a failed upgrade.
 
 A permission that the SQL asks for and the file lacks ends as an HTTP 500 at run time. The `roles` scenario of the end-to-end suite checks this.
-
-<!-- nav:start -->
----
-
-[Previous: Requests](./requests.md) | [Next: Tokens](./tokens.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

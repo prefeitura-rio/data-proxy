@@ -3,26 +3,7 @@
 Kubernetes Event-driven Autoscaling (KEDA) scales the DBOS sync Deployment from the DBOS system database. The sync workers share the `data-proxy-duckdb` PersistentVolumeClaim (PVC). They publish through one `publish` queue that's partitioned by schema, so each schema runs one publish task at a time.
 
 ```mermaid
-%% Scaling triggers
-flowchart LR
-  subgraph keda["KEDA"]
-    sync_trigger["Count of active DBOS workflows<br/>every 30 seconds"]
-    cpu["CPU 70% and memory 90%"]
-    cpu_proxy["CPU 70%"]
-    sessions["Active PostgREST sessions<br/>for each instance"]
-  end
-  subgraph targets["Scaled workloads"]
-    sync["Sync workers<br/>3 to 15 pods"]
-    postgrest["PostgREST<br/>1 to 6 pods"]
-    proxy["Proxy<br/>1 to 6 pods"]
-    cnpg["CNPG instances<br/>2 to 6"]
-  end
-  pgdog["PgDog<br/>fixed: pgdog.replicas"]
-  style pgdog stroke-dasharray: 3
-  sync_trigger --> sync
-  cpu --> postgrest
-  cpu_proxy --> proxy
-  sessions --> cnpg
+{{#include ../diagrams/scaling-triggers.mmd}}
 ```
 
 KEDA also scales PostgREST, the proxy and the CloudNativePG (CNPG) standbys. [Topology](topology.md) describes how.
@@ -32,7 +13,10 @@ triggers:
   - type: postgresql
     metadata:
       connectionFromEnv: DBOS_SYSTEM_DATABASE_URL
-      query: "SELECT ceil(COUNT(*)::decimal / 16) FROM dbos.workflow_status WHERE application_name = 'data-proxy-sync' AND status IN ('PENDING', 'ENQUEUED', 'DELAYED', 'RUNNING');
+      query: >-
+        SELECT ceil(COUNT(*)::decimal / 16) FROM dbos.workflow_status
+        WHERE application_name = 'data-proxy-sync'
+        AND status IN ('PENDING', 'ENQUEUED', 'DELAYED', 'RUNNING');
       targetQueryValue: "1.1"
       activationTargetQueryValue: "5"
 ```
@@ -78,7 +62,7 @@ An out-of-memory error in the commit step points first to the partitioning of th
 
 The DBOS sync workers write the catalogs in the `ducklake` database, through the primary. PostgreSQL replication copies them to every standby.
 
-Publishing remains parallel across schemas because each schema has a separate metadata schema in the catalog database. Publishing remains sequential within one schema because its DBOS queue has global concurrency one.
+Publishing remains parallel across schemas because each schema has a separate metadata schema in the catalog database. The publish queue has partition concurrency one, with the schema name as its partition key. Publication and scheduled maintenance share that partition. Different schema partitions can execute concurrently on the same worker.
 
 ## Disruption budgets
 
@@ -106,9 +90,3 @@ sync:
 DBOS deduplicates the scheduled workflow across orchestrator replicas. The sync Deployment never scales below `minReplicaCount`, so a new schedule always reaches a worker. The chart doesn't set `idleReplicaCount`, because KEDA supports only `0` for it and any other value makes KEDA and the HPA fight.
 
 ---
-
-<!-- nav:start -->
----
-
-[Previous: Console variables](./console.md) | [Next: DuckDB Memory and Spill](./duckdb.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

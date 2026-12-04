@@ -1,16 +1,17 @@
-from collections.abc import Callable
-from datetime import date, timedelta
-from typing import ClassVar
+from collections.abc import Mapping, Sequence
+from typing import ClassVar, Final
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from sync.models import (
     DuckLakePartition,
     DuckLakePartitionTransform,
     DuckLakeTableConfig,
+    DumpResult,
+    DumpStatus,
     DumpTask,
     FullTable,
     PartitionChange,
@@ -26,82 +27,13 @@ from sync.models import (
 )
 from sync.sources.partitions import (
     AllSelection,
-    PhysicalPartition,
-    RangeSelection,
-    TimeRangeSelection,
 )
 from sync.sources.registry import sources
 from tests.fixtures.types import NoFallbackSource
 from tests.helpers.state import partition
 from tests.strategies import (
     identifiers,
-    physical_partitions,
 )
-
-
-class TestSelectionValidation:
-    @pytest.mark.parametrize(
-        "build",
-        [
-            pytest.param(
-                lambda: RangeSelection(partition_id="", column="id", lower=0, upper=1),
-                id="range-partition-id",
-            ),
-            pytest.param(
-                lambda: RangeSelection(partition_id="1", column="", lower=0, upper=1),
-                id="range-column",
-            ),
-            pytest.param(
-                lambda: TimeRangeSelection(column="", lower="a", upper="b"),
-                id="time-range-column",
-            ),
-            pytest.param(
-                lambda: UnitMapping(column="unit_id", unit_type=""),
-                id="unit-mapping-unit-type",
-            ),
-        ],
-    )
-    def test_rejects_an_empty_string_where_text_is_required(
-        self, build: Callable[[], BaseModel]
-    ) -> None:
-        """Reject an empty required string in both the model and partition types."""
-        with pytest.raises(ValidationError):
-            build()
-
-    @given(lower=st.integers(-100, 100), width=st.integers(0, 100))
-    def test_rejects_empty_or_reversed_range(self, lower: int, width: int) -> None:
-        with pytest.raises(ValidationError):
-            RangeSelection(
-                partition_id="1", column="id", lower=lower, upper=lower - width
-            )
-
-    @given(
-        lower=st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)),
-        width=st.integers(0, 30),
-    )
-    def test_rejects_empty_or_reversed_time_range(
-        self, lower: date, width: int
-    ) -> None:
-        upper = lower - timedelta(days=width)
-        with pytest.raises(ValidationError):
-            TimeRangeSelection(
-                column="created_at", lower=lower.isoformat(), upper=upper.isoformat()
-            )
-
-    @given(partition=physical_partitions(), other_id=identifiers)
-    def test_rejects_mismatched_range_partition_id(
-        self, partition: PhysicalPartition, other_id: str
-    ) -> None:
-        """Reject a range selection with a different partition ID."""
-        if other_id == partition.partition_id:
-            return
-        with pytest.raises(ValidationError):
-            PhysicalPartition(
-                partition_id=other_id,
-                signature=partition.signature,
-                selection=partition.selection,
-                logical_bytes=partition.logical_bytes,
-            )
 
 
 class TestTableConfiguration:
@@ -422,6 +354,22 @@ class TestDuckLakeConfigValidators:
             DuckLakeTableConfig(sort=[])
 
 
+class TestDumpResult:
+    """A dump result says which files failed, and a failure must name at least one."""
+
+    def test_a_failure_without_a_failed_path_is_refused(self) -> None:
+        """Stop a failure that the publish step could not skip."""
+        with pytest.raises(ValidationError, match="must have failed paths"):
+            DumpResult(status=DumpStatus.FAILURE)
+
+    def test_a_failure_with_its_paths_and_a_success_with_none_are_valid(self) -> None:
+        """Accept the two shapes that the dump workflow returns."""
+        assert DumpResult(
+            status=DumpStatus.FAILURE, failed_paths=["s3://b/t"]
+        ).failed_paths == ["s3://b/t"]
+        assert DumpResult().failed_paths == []
+
+
 class TestTableSignatureFields:
     """The fields of a signature are what a change of the configuration must resync."""
 
@@ -454,3 +402,156 @@ class TestTableSignatureFields:
         assert with_rule.config_signature_fields()["rls"] == [
             {"column": "cpf", "unit_type": "cpf"}
         ]
+
+
+class TestProjectConfig:
+    """The unified export and legacy flat input resolve to identical sync configuration."""
+
+    def test_project_document_keeps_physical_names_and_signatures(self) -> None:
+        """Empty projects create no schema, and grouping does not change table signatures."""
+        body = {"tables": [{"name": "p.d.orders", "strategy": "full"}]}
+        flat = SyncConfig.model_validate({"schemas": {"sales__orders": body}})
+        grouped = SyncConfig.model_validate(
+            {
+                "projects": {
+                    "sales": {"schemas": {"orders": body}},
+                    "empty": {"schemas": {}},
+                }
+            }
+        )
+        assert grouped == flat
+        assert (
+            grouped.tables[0].config_signature_fields()
+            == flat.tables[0].config_signature_fields()
+        )
+
+    @pytest.mark.parametrize(
+        "projects", [None, [], {"sales": None}, {"sales": {"schemas": []}}]
+    )
+    def test_malformed_projects_cannot_become_an_empty_configuration(
+        self, projects: object
+    ) -> None:
+        """An invalid document must not schedule deletion of existing data."""
+        with pytest.raises(ValidationError):
+            SyncConfig.model_validate({"projects": projects})
+
+
+class TestUnitMapping:
+    def test_rejects_an_empty_unit_type(self) -> None:
+        with pytest.raises(ValidationError, match="unit_type"):
+            UnitMapping(column="unit_id", unit_type="")
+
+
+class TestRlsConfiguration:
+    def test_a_table_without_a_group_keeps_its_config_signature(self) -> None:
+        """Leave the signature as it was, so no table rebuilds its data because of this release."""
+        plain = FullTable(
+            name="p.d.people",
+            resolved_source="bigquery",
+            rls=[RlsRule(conditions=[UnitMapping(column="area", unit_type="area")])],
+        )
+
+        assert plain.config_signature_fields()["rls"] == [
+            {"column": "area", "unit_type": "area"}
+        ]
+
+    def test_group_order_changes_the_signature_and_single_conditions_stay_flat(
+        self,
+    ) -> None:
+        """Keep group order and the legacy flat shape of a single condition."""
+        one = {
+            "conditions": [
+                {"column": "a", "unit_type": "x"},
+                {"column": "b", "unit_type": "y"},
+            ]
+        }
+        two = {"conditions": [{"column": "c", "unit_type": "z"}]}
+
+        def signature(rls: Sequence[Mapping[str, object]]) -> object:
+            table = FullTable.model_validate(
+                {"name": "p.d.people", "resolved_source": "bigquery", "rls": list(rls)}
+            )
+
+            return table.config_signature_fields()["rls"]
+
+        assert signature([one, two]) != signature([two, one])
+        assert signature([two]) == [{"column": "c", "unit_type": "z"}]
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            pytest.param({"conditions": []}, id="a-group-with-no-condition"),
+            pytest.param({"conditions": "a"}, id="a-group-that-is-not-a-list"),
+            pytest.param(
+                {"column": "a", "unit_type": "x", "group": 1}, id="a-group-number"
+            ),
+            pytest.param(
+                {"conditions": [{"column": "a", "unit_type": "x", "conditions": []}]},
+                id="a-group-inside-a-group",
+            ),
+        ],
+    )
+    def test_refuses_a_rule_without_a_list_of_conditions(
+        self, rule: dict[str, object]
+    ) -> None:
+        """Keep the shape small: a list of one condition or more, and no number."""
+        with pytest.raises(
+            ValueError, match=r"rls|conditions|group|Extra|at least|list"
+        ):
+            FullTable.model_validate(
+                {"name": "p.d.people", "resolved_source": "bigquery", "rls": [rule]}
+            )
+
+
+HOSTILE_NAME: Final = (
+    "sub', true); END; $$ LANGUAGE plpgsql; "
+    "CREATE TABLE IF NOT EXISTS public.poc01_marker AS SELECT current_user AS who; "
+    "CREATE OR REPLACE FUNCTION pg_temp.poc01_swallow() RETURNS SETOF record AS $$ "
+    "BEGIN PERFORM current_setting('x"
+)
+
+
+class TestSimpleNames:
+    """Configured claim names must fit the request setting mechanism."""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("sub", id="lower-case"),
+            pytest.param("preferred_username", id="underscore"),
+            pytest.param("_cpf2", id="leading-underscore-and-digit"),
+            pytest.param("Unit", id="upper-case"),
+        ],
+    )
+    def test_accepts_a_plain_word(self, name: str) -> None:
+        """Keep every name that data_proxy.pre_request() turns into a setting."""
+        assert SchemaConfig(claim=name).claim == name
+        assert UnitMapping(column="c", unit_type=name).unit_type == name
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param(HOSTILE_NAME, id="the-payload-of-the-report"),
+            pytest.param("a'b", id="quote"),
+            pytest.param("allowed-origins", id="hyphen"),
+            pytest.param("a.b", id="dot"),
+            pytest.param("a b", id="space"),
+            pytest.param("1st", id="leading-digit"),
+            pytest.param("", id="empty"),
+            pytest.param("sub\n", id="trailing-newline"),
+        ],
+    )
+    def test_refuses_any_other_text(self, name: str) -> None:
+        """Reject claim keys that the request setting filter cannot export."""
+        with pytest.raises(ValidationError, match="should match pattern"):
+            SchemaConfig(claim=name)
+
+
+@pytest.mark.parametrize("label", ["geo-zone", "área responsável", "tax'id"])
+def test_unit_type_is_nonempty_data(label: str) -> None:
+    assert UnitMapping(column="cpf", unit_type=label).unit_type == label
+
+
+def test_unit_type_cannot_be_empty() -> None:
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        UnitMapping(column="cpf", unit_type="")

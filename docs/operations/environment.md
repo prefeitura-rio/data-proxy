@@ -30,7 +30,8 @@ These variables set the object store and the DuckLake catalogs.
 | `DUCKLAKE_CATALOG_URL` | required | Connection URI of the catalog database, with the `ops` role. The chart builds it from the password Secret of `ops`. Each schema writes to its own metadata schema. |
 | `DUCKLAKE_CATALOG_PATH` | `ducklake` | S3 prefix for the per-schema Parquet data. |
 | `DUCKLAKE_TARGET_FILE_SIZE` | `512MB` | Target Parquet file size for DuckLake writes. |
-| `DUCKLAKE_SNAPSHOT_EXPIRATION` | `7d` | Age at which old snapshots are expired and files become eligible for cleanup. |
+| `DUCKLAKE_SNAPSHOT_EXPIRATION` | `7d` | Snapshot age limit and the existing physical-file cleanup age policy. |
+| `DUCKLAKE_MAX_SNAPSHOTS` | `5` | Positive count limit per schema catalog after successful DuckLake maintenance. |
 | `DUCKLAKE_COMMIT_MAX_ATTEMPTS` | `60` | How many times the commit and the maintenance of a schema retry while the catalog is locked. |
 | `DUCKLAKE_COMMIT_RETRY_SECONDS` | `1.0` | Seconds between two of those retries. |
 | `DUCKLAKE_MAX_COMPACTED_FILES` | `10` | Maximum compacted files per table in one maintenance call. |
@@ -68,7 +69,7 @@ These variables set the first values of the DBOS queues and of the sync schedule
 | `DUMP_BATCH_BYTES` | `268435456` | Logical size of the source data of one dump task. The planner joins contiguous changed partitions into one query and one file up to this size. |
 | `DUMP_QUEUE_MAX_ATTEMPTS` | `3` | Dump workflow retry attempts. |
 
-The engine creates the queues and the schedule when they don't exist, and never overwrites them. These values are only the first ones, because a restart keeps the stored values. The console shows the queues and the schedules and doesn't edit them. See [Control a run and a schedule](../console/runs.md) for what a schedule allows.
+The engine creates the queues and the schedule when they don't exist, and never overwrites them. These values are only the first ones, because a restart keeps the stored values. The console reads queue settings and can edit, pause or resume schedules. It does not edit queues. See [Control a run and a schedule](../console/runs.md) for what a schedule allows.
 
 ## Observability
 
@@ -82,9 +83,3 @@ These variables set the log level and the OpenTelemetry Protocol (OTLP) endpoint
 | `OTLP_METRICS_ENDPOINT` | unset | OTLP metrics endpoint. |
 
 See [Proxy variables](proxy.md) for the variables of the roles and of the OpenResty proxy.
-
-<!-- nav:start -->
----
-
-[Previous: Hardening](./hardening.md) | [Next: Proxy variables](./proxy.md) | [Index](./index.md) | [Home](../index.md)
-<!-- nav:end -->

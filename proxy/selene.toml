@@ -1,0 +1,5 @@
+std = "openresty"
+exclude = [".lux/**", ".devenv/**", "**/*.d.lua"]
+
+[lints]
+multiple_statements = "allow"

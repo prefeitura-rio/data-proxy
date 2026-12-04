@@ -3,9 +3,14 @@ on:
   push:
     branches:
       - main
+    paths-ignore: &automation_paths
+      - scripts/**
+      - .github/actions/**
+      - .github/workflows/**
   pull_request:
     branches:
       - main
+    paths-ignore: *automation_paths
   workflow_dispatch: {}
 concurrency:
   group: sast-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -13,6 +18,7 @@ concurrency:
 permissions: {}
 jobs:
   sast:
+    name: Static analysis
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,7 +27,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
-      - name: Run SAST (local action)
+      - name: Run static analysis
         uses: prefeitura-rio/actions/sast@d3859e0d4856d1f7950d5784d9f15590b5c01197 # master
         with:
           sonar_url: ${{ vars.SONARQUBE_URL }}
