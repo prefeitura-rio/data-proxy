@@ -2,8 +2,8 @@
 
 # Build the offline notebook site.
 
-# The version of the Parquet extension that matches DuckDB-WASM 1.29.0
-const EXTENSION_VERSION = 'v1.1.1'
+# The version of the Parquet extension that matches DuckDB-WASM 1.32.0 (DuckDB 1.5.6)
+const EXTENSION_VERSION = 'v1.5.6'
 
 # Report an error with caller context.
 def fail [message: string]: nothing -> error {
