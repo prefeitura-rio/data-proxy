@@ -72,7 +72,14 @@ def "main up" [
     k3d kubeconfig get $CLUSTER_NAME | write-text $kubecfg --force
 
     log info 'Waiting for the K3s metrics-server...'
-    if not (poll {|| ((wrap-kubectl $kubecfg get --raw /apis/metrics.k8s.io/v1beta1/nodes | complete).exit_code == 0) } {
+    if not (poll {||
+        try {
+            wrap-kubectl $kubecfg get --raw /apis/metrics.k8s.io/v1beta1/nodes | ignore
+            true
+        } catch {
+            false
+        }
+    } {
         interval: 5sec
         max_attempts: 60
     }) {

@@ -4,6 +4,7 @@ import {
     clearProxyCache,
     clientToken,
     directPostgrest,
+    decodeClaims,
     FULL_TABLE,
     MIN_INSTANCES,
     MULTI_RLS_TABLE,
@@ -73,6 +74,7 @@ function catalogSync(k8s) {
 
 /**
  * Verifies every live PostgreSQL instance serves the published snapshot from its own catalog.
+ * Direct SQL sessions use the same token claims as the public snapshot request.
  * @param {Kubernetes} k8s
  * @param {string} token
  */
@@ -88,7 +90,16 @@ function instanceCatalogs(k8s, token) {
         runCommandJob(
             k8s,
             `instance-snapshot-${instance.metadata.name}`,
-            `test "$(psql "${dsn}" -tAc ${JSON.stringify(`SELECT ${SCHEMA}.snapshot()`)})" = ${JSON.stringify(snapshot)}`,
+            `test "$(printf '%s' "$SQL_STATEMENT" | psql "${dsn}" -qAt -v ON_ERROR_STOP=1 -v claims="$REQUEST_CLAIMS")" = ${JSON.stringify(snapshot)}`,
+            {
+                env: [
+                    { name: "REQUEST_CLAIMS", value: JSON.stringify(decodeClaims(token)).replace(/\$/g, () => "$$") },
+                    {
+                        name: "SQL_STATEMENT",
+                        value: `BEGIN; SET LOCAL request.jwt.claims = :'claims'; DO 'BEGIN PERFORM data_proxy.pre_request(); END;'; SELECT ${SCHEMA}.snapshot(); COMMIT;`,
+                    },
+                ],
+            },
         );
     }
 }

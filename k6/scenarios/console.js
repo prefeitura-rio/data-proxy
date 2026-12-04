@@ -359,7 +359,7 @@ function behaviour() {
         consoleCall("POST", "/schemas", "admin", { project: "default", short_name: "Bad-Name" }).status,
         consoleCall("POST", "/schemas", "admin", schemaIdentity(alpha)).status,
         consoleCall("POST", "/tables", "admin", { name: "p.d.two", schema: alpha, strategy: "nope" }).status,
-        consoleCall("POST", "/tables", "admin", { name: "p.d.three", schema: "none_such" }).status,
+        consoleCall("POST", "/tables", "admin", { name: "p.d.three", schema: "default__none_such" }).status,
         consoleCall("POST", "/tables", "admin", { name: "p.d.four", schema: alpha, strategy: "full", n: 4 }).status,
         replaceRules("p.d.beta", [UNIT_RULE]).status,
         consoleCall("DELETE", `/schemas?name=eq.${alpha}`, "admin").status,

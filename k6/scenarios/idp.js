@@ -51,8 +51,9 @@ export function idp() {
         (claims) => typeof claims.role === "string",
     );
 
+    const scope = SCHEMA.replace("__", ".");
     const policy = postgrestCall("access", "POST", "/policy", "admin", {
-        scope: SCHEMA.split("__")[1],
+        scope,
         subject: VIEWER,
         unit_type: "unit",
         unit_id: "unit_1",
@@ -81,7 +82,7 @@ export function idp() {
             readRows(read).every((row) => row.unit_id === "unit_1"),
         );
     } finally {
-        postgrestCall("access", "DELETE", `/policy?subject=eq.${VIEWER}`, "admin");
+        postgrestCall("access", "DELETE", `/policy?scope=eq.${scope}&subject=eq.${VIEWER}`, "admin");
     }
 
     const overview = postgrestRequest("console", "GET", "/overview", operator);
