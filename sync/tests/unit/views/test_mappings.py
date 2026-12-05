@@ -201,16 +201,18 @@ class TestSourceMappings:
         assert column["exact_numeric"] is exact
         assert column["ordered"] is ordered
 
-    def test_marks_nested_columns_as_json(self) -> None:
+    @pytest.mark.parametrize("duckdb_type", ["STRUCT(id BIGINT)", "VARIANT"])
+    def test_marks_nested_columns_as_json(self, duckdb_type: str) -> None:
         """The table function returns nested columns as text, and the boundary view converts them to jsonb."""
         columns = utils.function_columns(
-            [("payload", "STRUCT(id BIGINT)"), ("count", "BIGINT")],
+            [("payload", duckdb_type), ("count", "BIGINT")],
             raw_json=False,
         )
 
         assert columns[0]["is_json"] is True
         assert columns[0]["pg_type"] == "text"
         assert columns[0]["return_type"] == "text"
+        assert columns[0]["countable"] is False
         assert columns[1]["is_json"] is False
         assert columns[1]["pg_type"] == "bigint"
 
@@ -218,6 +220,8 @@ class TestSourceMappings:
         "duckdb_type",
         [
             pytest.param("JSON", id="json"),
+            pytest.param("VARIANT", id="variant"),
+            pytest.param(" variant ", id="variant-normalized"),
             pytest.param("STRUCT(id BIGINT)", id="struct"),
             pytest.param("BIGINT[]", id="list"),
             pytest.param("VARCHAR[]", id="list-of-text"),
@@ -234,6 +238,7 @@ class TestSourceMappings:
         "duckdb_type",
         [
             pytest.param("JSON", id="json"),
+            pytest.param("VARIANT", id="variant"),
             pytest.param("STRUCT(id BIGINT)", id="struct"),
             pytest.param("BIGINT[]", id="list"),
             pytest.param("MAP(VARCHAR, BIGINT)", id="map"),
@@ -280,7 +285,12 @@ class TestSourceMappings:
     def test_asks_duckdb_for_valid_json_of_every_nested_column(self) -> None:
         """DuckDB prints a STRUCT as {'a': 1} and a LIST as [t1, x], which PostgreSQL rejects as json. to_json prints valid JSON."""
         columns = utils.function_columns(
-            [("doc", "STRUCT(a BIGINT)"), ("tags", "VARCHAR[]"), ("n", "BIGINT")],
+            [
+                ("doc", "STRUCT(a BIGINT)"),
+                ("tags", "VARCHAR[]"),
+                ("payload", "VARIANT"),
+                ("n", "BIGINT"),
+            ],
             raw_json=True,
         )
 
@@ -288,6 +298,7 @@ class TestSourceMappings:
 
         assert 'CAST(to_json("doc") AS VARCHAR) AS "doc"' in sql
         assert 'CAST(to_json("tags") AS VARCHAR) AS "tags"' in sql
+        assert 'CAST(to_json("payload") AS VARCHAR) AS "payload"' in sql
         assert 'to_json("n")' not in sql
 
     @pytest.mark.parametrize(

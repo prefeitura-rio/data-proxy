@@ -23,7 +23,7 @@ CREATE OR REPLACE SECRET test_s3 (
     ENDPOINT '{{ endpoint }}', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1'
 );
 ATTACH 'ducklake:postgres:{{ catalog_url }}' AS lake (
-    DATA_PATH '{{ data_path }}', DATA_INLINING_ROW_LIMIT 0,
+    DATA_PATH '{{ data_path }}', DATA_INLINING_ROW_LIMIT 0, DUCKLAKE_VERSION '1.1',
     METADATA_SCHEMA '{{ metadata_schema }}'
 );
 BEGIN;

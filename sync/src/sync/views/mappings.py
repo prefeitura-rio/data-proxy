@@ -29,14 +29,14 @@ if TYPE_CHECKING:
 
 
 def is_nested_or_json(duckdb_type: str) -> bool:
-    """Return true when a DuckDB type is JSON or holds nested values: a struct, a map, a union, or a list.
+    """Return true for JSON, VARIANT and nested values: structs, maps, unions and lists.
 
     DuckDB names a list `BIGINT[]` and a fixed-size array `INTEGER[3]`, so a type that ends in `]` is nested too.
     """
     upper = duckdb_type.strip().upper()
-    return upper.startswith(("STRUCT", "MAP", "UNION", "ARRAY", "LIST", "JSON")) or (
-        upper.endswith("]")
-    )
+    return upper.startswith(
+        ("STRUCT", "MAP", "UNION", "ARRAY", "LIST", "JSON", "VARIANT")
+    ) or upper.endswith("]")
 
 
 def is_list(duckdb_type: str) -> bool:

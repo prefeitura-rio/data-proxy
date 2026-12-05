@@ -13,7 +13,7 @@
     {
       "matchDatasources": ["docker"],
       "matchPackageNames": ["docker.io/pgduckdb/pgduckdb"],
-      "enabled": false
+      "versioning": "regex:^(?<compatibility>18)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     }
   ]
 }

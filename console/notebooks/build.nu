@@ -2,9 +2,6 @@
 
 # Build the offline notebook site.
 
-# The version of the Parquet extension that matches DuckDB-WASM 1.32.0 (DuckDB 1.5.6)
-const EXTENSION_VERSION = 'v1.5.6'
-
 # Report an error with caller context.
 def fail [message: string]: nothing -> error {
     error make {
@@ -43,16 +40,20 @@ def main [
 
     uv run --frozen marimo export html-wasm $notebook --output $output --mode $mode --offline --force --no-sandbox
 
+    let bundle = node bundle.ts $output | complete
+
+    if $bundle.exit_code != 0 { fail $bundle.stderr }
+
+    let extension_version = $bundle.stdout | str trim
+
     let duckdb = [$output duckdb] | path join
-    let extension_folder = [$duckdb ext $EXTENSION_VERSION wasm_eh] | path join
+    let extension_folder = [$duckdb ext $extension_version wasm_eh] | path join
 
     try {
         mkdir $extension_folder
     } catch {|err|
         fail $'Cannot create ($extension_folder): ($err.msg)'
     }
-
-    node bundle.ts $output
 
     try {
         cp src/hide.css $output
@@ -70,7 +71,7 @@ def main [
 
     let extension = 'parquet.duckdb_extension.wasm'
     try {
-        http get $'https://extensions.duckdb.org/($EXTENSION_VERSION)/wasm_eh/($extension)'
+        http get $'https://extensions.duckdb.org/($extension_version)/wasm_eh/($extension)'
         | save --force ([$extension_folder $extension] | path join)
     } catch {|err|
         fail $'Cannot download ($extension): ($err.msg)'

@@ -35,6 +35,7 @@ from sync.settings import settings
 from sync.state import read_table_signature
 from sync.types import DatabaseRow, DuckDBParams
 from tests.constants import PARQUET
+from tests.helpers.core import helm_sql
 from tests.helpers.dbos import workflow_body
 from tests.helpers.ducklake import attach_ducklake, write_tagged_rows
 from tests.helpers.state import partition, sync_config
@@ -78,6 +79,83 @@ async def test_each_schema_writes_to_its_own_metadata_schema(tmp_path: Path) -> 
                 await catalog.execute(
                     SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(Identifier(name))
                 )
+
+
+async def test_migration_preserves_scoped_metadata_reader_grants(
+    duckdb: DuckDB, catalog_paths: DuckLakePaths
+) -> None:
+    """Default privileges cover migrated metadata without granting another schema."""
+    schema = catalog_paths.metadata_schema
+    reader = f"schema_{schema}"
+    async with await psycopg.AsyncConnection.connect(
+        settings.DUCKLAKE_CATALOG_URL.get_secret_value(), autocommit=True
+    ) as catalog:
+        await catalog.execute(
+            helm_sql(
+                "create_schema_reader",
+                {
+                    "name": Literal(schema),
+                    "signer": Literal("test"),
+                    "writer": Literal("test"),
+                },
+            ).encode()
+        )
+        try:
+            await duckdb.execute(
+                SQL(
+                    "ATTACH {catalog} AS dl (DATA_PATH {data}, METADATA_SCHEMA {schema}, "
+                    "DATA_INLINING_ROW_LIMIT 0, DUCKLAKE_VERSION '1.0')"
+                )
+                .format(
+                    catalog=Literal(catalog_paths.catalog),
+                    data=Literal(catalog_paths.data),
+                    schema=Literal(schema),
+                )
+                .as_string(None)
+            )
+            await duckdb.execute("CREATE TABLE dl.items AS SELECT 1 AS id")
+            await duckdb.execute("DETACH dl")
+            await attach_catalog(duckdb, catalog_paths, encrypted=False)
+            await duckdb.execute("DETACH dl")
+            cursor = await catalog.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname = %s", [schema]
+            )
+            tables = await cursor.fetchall()
+            await catalog.execute(
+                SQL("CREATE SCHEMA {}; CREATE TABLE {}.private (id int)").format(
+                    Identifier(f"{schema}_other"), Identifier(f"{schema}_other")
+                )
+            )
+            await catalog.execute(SQL("SET ROLE {}").format(Identifier(reader)))
+            cursor = await catalog.execute(
+                SQL(
+                    "SELECT value FROM {}.ducklake_metadata WHERE key = 'version'"
+                ).format(Identifier(schema))
+            )
+            assert await cursor.fetchall() == [("1.1",)]
+            for (table,) in tables:
+                await catalog.execute(
+                    SQL("SELECT count(*) FROM {}.{}").format(
+                        Identifier(schema), Identifier(table)
+                    )
+                )
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                await catalog.execute(
+                    SQL("SELECT * FROM {}.private").format(
+                        Identifier(f"{schema}_other")
+                    )
+                )
+        finally:
+            await catalog.execute("RESET ROLE")
+            await catalog.execute(
+                SQL(
+                    "DROP OWNED BY {}; DROP ROLE {}; DROP SCHEMA IF EXISTS {} CASCADE"
+                ).format(
+                    Identifier(reader),
+                    Identifier(reader),
+                    Identifier(f"{schema}_other"),
+                )
+            )
 
 
 async def test_configure_catalog_sets_the_row_group_size(

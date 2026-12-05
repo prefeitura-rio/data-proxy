@@ -85,12 +85,16 @@ postgresql://{{ $user }}:$(PASSWORD)@{{ $cluster }}-rw.{{ .Release.Namespace }}.
   "subPath" "duckdb/secrets"
   "readOnly" false
 -}}
+{{- $repositoryFile := "/var/lib/postgresql/.duckdb/extension_repositories/query.farm.duckdb_extension.repo.json" -}}
 {{- $prepareSecrets := dict
   "name" "prepare-duckdb-secrets"
   "image" .Values.cnpg.image
   "imagePullPolicy" "IfNotPresent"
-  "command" (list "install" "-d" "-m" "0700" "/shared/duckdb" "/shared/duckdb/secrets")
-  "volumeMounts" (list (dict "name" "duckdb" "mountPath" "/shared"))
+  "command" (list "sh" "-ec" (printf "install -d -m 0700 /shared/duckdb /shared/duckdb/secrets; if [ -f %s ]; then install -D -m 0644 %s %s/.duckdb/extension_repositories/query.farm.duckdb_extension.repo.json; fi" $repositoryFile $repositoryFile (include "data-proxy.postgresHome" .)))
+  "volumeMounts" (list
+    (dict "name" "duckdb" "mountPath" "/shared")
+    (dict "name" "pgdata" "mountPath" (include "data-proxy.postgresHome" .))
+  )
 -}}
 {{- $tmpfsVolume := dict
   "name" "duckdb-tmpfs"

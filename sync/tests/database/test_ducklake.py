@@ -3,10 +3,12 @@ from typing import Final
 
 import duckdb as duckdb_module
 import pytest
-from psycopg.sql import Identifier, Literal
+from psycopg.sql import SQL, Identifier, Literal
 
 from sync.duckdb import DuckDB
 from sync.ducklake import (
+    DuckLakePaths,
+    attach_catalog,
     commit_table,
     drop_tables_except,
     evolve_table_schema,
@@ -36,6 +38,97 @@ from tests.helpers.ducklake import (
     write_unsorted_batches,
 )
 from tests.helpers.state import partition
+
+
+async def test_writer_creates_ducklake_1_1(duckdb: DuckDB, tmp_path: Path) -> None:
+    """New catalogs use the format that the upgraded readers support."""
+    await attach_ducklake(duckdb, tmp_path)
+
+    assert await duckdb.query(
+        "SELECT value FROM __ducklake_metadata_dl.ducklake_metadata WHERE key = 'version'"
+    ) == [("1.1",)]
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+async def test_writer_migrates_legacy_catalog_without_rewriting_data(
+    duckdb: DuckDB, tmp_path: Path, catalog_paths: DuckLakePaths, backend: str
+) -> None:
+    """Migration preserves rows, deletions and historical snapshots, even without a new publish."""
+    paths = (
+        catalog_paths
+        if backend == "postgres"
+        else DuckLakePaths(
+            catalog=f"ducklake:sqlite:{tmp_path / 'catalog.sqlite'}",
+            data=str(tmp_path / "data"),
+            metadata_schema="main",
+        )
+    )
+    await duckdb.execute(
+        SQL(
+            "ATTACH {catalog} AS dl (DATA_PATH {data}, METADATA_SCHEMA {schema}, "
+            "DATA_INLINING_ROW_LIMIT 0, DUCKLAKE_VERSION '1.0')"
+        )
+        .format(
+            catalog=Literal(paths.catalog),
+            data=Literal(paths.data),
+            schema=Literal(paths.metadata_schema),
+        )
+        .as_string(None)
+    )
+    await duckdb.execute("CREATE TABLE dl.items AS SELECT 1 AS id")
+    await duckdb.execute("INSERT INTO dl.items VALUES (2), (3)")
+    await duckdb.execute("DELETE FROM dl.items WHERE id = 2")
+    snapshots = await duckdb.query(
+        "SELECT snapshot_id FROM ducklake_snapshots('dl') ORDER BY snapshot_id"
+    )
+    files = await duckdb.query(
+        "SELECT filename, sha256(content) FROM read_blob(?) ORDER BY filename",
+        params=[str(tmp_path / "**/*.parquet")],
+    )
+    assert await duckdb.query(
+        "SELECT value FROM __ducklake_metadata_dl.ducklake_metadata WHERE key = 'version'"
+    ) == [("1.0",)]
+    await duckdb.execute("DETACH dl")
+
+    for _ in range(2):
+        await attach_catalog(duckdb, paths, encrypted=False)
+        assert await duckdb.query(
+            "SELECT value FROM __ducklake_metadata_dl.ducklake_metadata WHERE key = 'version'"
+        ) == [("1.1",)]
+        assert await duckdb.query("SELECT id FROM dl.items ORDER BY id") == [(1,), (3,)]
+        assert await duckdb.query("SELECT id FROM dl.items AT (VERSION => 1)") == [(1,)]
+        assert (
+            await duckdb.query(
+                "SELECT snapshot_id FROM ducklake_snapshots('dl') ORDER BY snapshot_id"
+            )
+            == snapshots
+        )
+        assert (
+            await duckdb.query(
+                "SELECT filename, sha256(content) FROM read_blob(?) ORDER BY filename",
+                params=[str(tmp_path / "**/*.parquet")],
+            )
+            == files
+        )
+        await duckdb.execute("DETACH dl")
+
+
+async def test_writer_keeps_positional_deletes_readable_as_parquet(
+    duckdb: DuckDB, tmp_path: Path
+) -> None:
+    """Notebook readers require positional Parquet deletes, not deletion vectors."""
+    await attach_ducklake(duckdb, tmp_path)
+    await duckdb.execute("CREATE TABLE dl.items AS SELECT i AS id FROM range(10) t(i)")
+    await duckdb.execute("DELETE FROM dl.items WHERE id = 0")
+    files = await duckdb.query(
+        "SELECT delete_file FROM ducklake_list_files('dl', 'items')"
+    )
+    assert len(files) == 1
+    deleted = files[0][0]
+    assert isinstance(deleted, str)
+    assert await duckdb.query("SELECT pos FROM read_parquet(?)", params=[deleted]) == [
+        (0,)
+    ]
 
 
 class TestDucklakePartitionCommit:

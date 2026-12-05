@@ -29,6 +29,39 @@ SELECT count(*) FROM duckdb.query(
 class TestServingFunctions:
     """The functions that read the DuckLake catalog for the requests."""
 
+    async def test_snapshot_opens_bucket_catalog_without_extension_autoload(
+        self, ducklake_catalog: Postgres
+    ) -> None:
+        """A fresh serving backend loads its file-system extension before attaching S3 data."""
+        schema = ducklake_catalog.namespace.schema
+        async with await psycopg.AsyncConnection.connect(
+            ducklake_catalog.dsn, autocommit=True
+        ) as connection:
+            await connection.execute("SET duckdb.autoload_known_extensions = off")
+            await connection.execute("SET duckdb.autoinstall_known_extensions = off")
+            await connection.execute(
+                render_template(
+                    "postgres/create_snapshot",
+                    {
+                        "schema": Identifier(schema),
+                        "schema_literal": Literal(schema),
+                        "function": Identifier("cold_snapshot"),
+                        "metadata_schema": schema,
+                        "data_path": data_path(schema),
+                        "user_role": Identifier("dp_api"),
+                    },
+                ).encode()
+            )
+            await connection.execute(
+                f'GRANT USAGE ON SCHEMA "{schema}" TO dp_api'.encode()
+            )
+            cold = Postgres(
+                connection, ducklake_catalog.dsn, ducklake_catalog.namespace
+            )
+            await act_as_token(cold, "dp_api", schema)
+
+            assert await scalar(cold, f'SELECT "{schema}".cold_snapshot()') == 2
+
     @pytest.mark.parametrize("role", ["dp_api", "dp_admin"])
     async def test_data_does_not_cross_the_token_project(
         self, ducklake_view: Postgres, role: str
@@ -367,7 +400,7 @@ class TestServingFunctions:
         )
         assert await cursor.fetchall() == [
             ("allocator_background_threads", "true"),
-            ("allocator_flush_threshold", "16.0 MiB"),
+            ("allocator_flush_threshold", "16MiB"),
         ]
 
 

@@ -25,7 +25,7 @@ BASE_MAPPING: Final[dict[str, str | list[str]]] = {
 }
 
 
-COPY_ROW: Final = ("s3://b/t", 10, 2048, 100, None, None)
+COPY_ROW: Final = ("s3://b/t", 10, 2048, 100, None, None, {"row_group_count": 1})
 
 
 class TestExtractionStatements:

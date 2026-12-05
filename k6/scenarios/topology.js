@@ -31,10 +31,24 @@ const TOPOLOGY_TIMEOUT_SECONDS = Number(__ENV.TOPOLOGY_TIMEOUT_SECONDS || "900")
 const SERVING = "serving";
 
 /**
+ * Capture pod identities and restart counts before the sync changes serving definitions.
+ * @param {Kubernetes} k8s
+ * @returns {string}
+ */
+export function postgrestState(k8s) {
+    return JSON.stringify(k8s.list("Pod", NAMESPACE)
+        .filter((pod) => pod.metadata.labels?.["app.kubernetes.io/component"] === "postgrest")
+        .map((pod) => [pod.metadata.uid, (pod.status?.containerStatuses ?? [])
+            .reduce((total, status) => total + (status.restartCount ?? 0), 0)])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+}
+
+/**
  * Verifies that PostgREST reloaded its schema after the views changed, without a restart, and is available.
  * @param {Kubernetes} k8s
+ * @param {string} baseline
  */
-function servingReload(k8s) {
+function servingReload(k8s, baseline) {
     const deployments = k8s.list("Deployment.apps", NAMESPACE);
 
     const postgrests = deployments.filter(
@@ -45,9 +59,7 @@ function servingReload(k8s) {
 
     expect(
         "PostgREST reloaded without a restart",
-        postgrests.every(
-            (item) => item.spec.template.metadata?.annotations?.["kubectl.kubernetes.io/restartedAt"] === undefined,
-        ),
+        baseline !== "[]" && postgrestState(k8s) === baseline,
     );
 
     expect(
@@ -181,6 +193,6 @@ export function topology(k8s) {
 
 /** @type {Step[]} */
 export const steps = [
-    { scenario: "topology", name: "servingReload", stage: 150, run: ({ k8s }) => servingReload(k8s) },
+    { scenario: "topology", name: "servingReload", stage: 150, run: ({ k8s, postgrestBaseline }) => servingReload(k8s, postgrestBaseline) },
     { scenario: "topology", name: "topology", stage: 330, needsData: false, run: ({ k8s }) => topology(k8s) },
 ];
