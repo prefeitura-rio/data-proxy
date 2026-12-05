@@ -44,7 +44,7 @@ provider "data-proxy" {
 Every resource of the provider needs `provider = data-proxy`. A refused write names the permission that it needed, such as `create_config`.
 
 
-A provider credential belongs to one project. Resource project fields must match its JWT `project`. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical `project__schema` names.
+A provider credential belongs to one project. Only a `dp_operator` credential can carry the project `*`, and the provider doesn't use it. Resource project fields must match its JWT `project`. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical `project__schema` names.
 
 ### `data_proxy_project`
 

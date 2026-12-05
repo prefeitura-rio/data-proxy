@@ -2469,6 +2469,135 @@ class TestProjectBoundTokens:
         ] == [True, hidden, False, False]
 
     @pytest.mark.parametrize(
+        ("project", "schemas", "expected"),
+        [
+            pytest.param(
+                "*",
+                ["*"],
+                [True, True, True, True],
+                id="operator-reaches-every-project",
+            ),
+            pytest.param(
+                "alpha",
+                ["*"],
+                [True, True, False, False],
+                id="operator-bound-to-a-project",
+            ),
+        ],
+    )
+    async def test_operator_reaches_projects_by_its_token(
+        self,
+        rbac: Postgres,
+        project: str,
+        schemas: list[str],
+        expected: list[bool],
+    ) -> None:
+        """Only the project * of a dp_operator crosses projects. Any other project stays bound."""
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps(
+                {
+                    "sub": "ops",
+                    "role": "dp_operator",
+                    "project": project,
+                    "schemas": schemas,
+                }
+            ),
+        )
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        assert [
+            await scalar(rbac, "SELECT rbac.mine('alpha__orders')"),
+            await scalar(rbac, "SELECT rbac.mine('alpha__hidden')"),
+            await scalar(rbac, "SELECT rbac.mine('beta__orders')"),
+            await scalar(rbac, "SELECT rbac.whole('beta__orders')"),
+        ] == expected
+
+    @pytest.mark.parametrize(
+        ("role", "project", "projects", "schemas", "cross_project"),
+        [
+            pytest.param(
+                "dp_operator",
+                "*",
+                ["alpha", "beta", "default"],
+                ["alpha__orders", "beta__orders"],
+                True,
+                id="operator-all-projects",
+            ),
+            pytest.param(
+                "dp_operator",
+                "alpha",
+                ["alpha"],
+                ["alpha__orders"],
+                False,
+                id="operator-bound-project",
+            ),
+            pytest.param(
+                "dp_admin",
+                "alpha",
+                ["alpha"],
+                ["alpha__orders"],
+                False,
+                id="administrator-bound-project",
+            ),
+        ],
+    )
+    async def test_project_scope_controls_configuration_rows_and_writes(
+        self,
+        console_api: Postgres,
+        role: str,
+        project: str,
+        projects: list[str],
+        schemas: list[str],
+        cross_project: bool,
+    ) -> None:
+        """Exercise row policies with the request role, not only the scope predicates."""
+        await add_projects(console_api, "alpha", "beta")
+        await add_schemas(console_api, ("alpha", "orders"), ("beta", "orders"))
+        await as_token(console_api, role, ["*"], project=project, database_role=True)
+
+        assert (
+            await names(console_api, "SELECT name FROM config.projects ORDER BY name")
+            == projects
+        )
+        assert (
+            await names(console_api, "SELECT name FROM config.schemas ORDER BY name")
+            == schemas
+        )
+        assert await refusal(console_api, ADD_SCHEMA, "beta", "added") == (
+            None if cross_project else INSUFFICIENT
+        )
+        assert await names(
+            console_api,
+            "UPDATE config.schemas SET claim = 'sub' WHERE name = 'beta__orders' RETURNING name",
+        ) == (["beta__orders"] if cross_project else [])
+        assert await names(
+            console_api,
+            "DELETE FROM config.schemas WHERE name = 'beta__orders' RETURNING name",
+        ) == (["beta__orders"] if cross_project else [])
+
+    @pytest.mark.parametrize(
+        "role",
+        [
+            pytest.param("dp_admin", id="administrator"),
+            pytest.param("dp_console", id="console"),
+            pytest.param("dp_api", id="reader"),
+        ],
+    )
+    async def test_refuses_the_project_wildcard_without_the_permission(
+        self, rbac: Postgres, role: str
+    ) -> None:
+        """A role without reach_projects cannot carry the project *."""
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps({"sub": "ana", "role": role, "project": "*", "schemas": ["*"]}),
+        )
+        with pytest.raises(psycopg.Error) as error:
+            await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        assert error.value.sqlstate == "PT403"
+
+    @pytest.mark.parametrize(
         "scope",
         [
             pytest.param({"schemas": ["orders"]}, id="missing-project"),
@@ -2476,7 +2605,6 @@ class TestProjectBoundTokens:
             pytest.param(
                 {"project": ["alpha"], "schemas": ["orders"]}, id="project-array"
             ),
-            pytest.param({"project": "*", "schemas": ["orders"]}, id="global-project"),
             pytest.param({"project": "alpha", "schemas": "orders"}, id="schema-string"),
             pytest.param(
                 {"project": "alpha", "schemas": ["beta.orders"]}, id="qualified-schema"
@@ -2503,7 +2631,16 @@ class TestProjectBoundTokens:
     async def test_reused_connection_replaces_project_scope(
         self, rbac: Postgres
     ) -> None:
-        """A second request cannot inherit the first request's namespace or administrator role."""
+        """A second request cannot inherit the first request's namespace or operator permissions."""
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps(
+                {"role": "dp_operator", "sub": "ana", "project": "*", "schemas": ["*"]}
+            ),
+        )
+        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is True
         for project in ["alpha", "beta"]:
             await set_setting(
                 rbac,

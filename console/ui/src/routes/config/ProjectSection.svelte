@@ -56,9 +56,15 @@
 		{/each}
 	</Table>
 
-	{#if can.create && boundProject !== null && !rows.some((row) => row.name === boundProject)}
+	{#if can.create && boundProject !== null && (boundProject === '*' || !rows.some((row) => row.name === boundProject))}
 		<form method="POST" action="?/createProject" use:enhance={create.submit} class="toolbar">
-			<Field label="Name" name="name" value={boundProject} readonly required />
+			<Field
+				label="Name"
+				name="name"
+				value={boundProject === '*' ? '' : boundProject}
+				readonly={boundProject !== '*'}
+				required
+			/>
 			<SubmitButton class="btn-primary btn-sm" pending={create.pending}><Plus size={14} /> Add project</SubmitButton>
 		</form>
 	{/if}

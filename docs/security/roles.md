@@ -1,6 +1,6 @@
 # Roles
 
-`rbac.toml` defines four roles, and each inherits the permissions of the roles that it lists. The identity provider and the database use the same names. A token has one role.
+`rbac.toml` defines five roles, and each inherits the permissions of the roles that it lists. The identity provider and the database use the same names. A token has one role.
 
 ```mermaid
 {{#include ../diagrams/role-inheritance.mmd}}
@@ -16,7 +16,9 @@ The configuration below defines the permissions, roles and inheritance. mdBook i
 
 `dp_admin` inherits both roles and adds `grant_all`, `read_files` and `read_ducklake`. `grant_all` reaches every schema inside the token project, never another project. It does not bypass row authorization. Wildcard schema claims or matching wildcard grants can allow every row.
 
-A user has one role. Use `dp_admin` only when the user needs its unrestricted scope and operator permissions.
+`dp_operator` inherits `dp_admin` and adds `reach_projects`. A token with this role can carry the project `*`, and then it reaches every project. A token of any other role that carries `*` gets a 403 from the database. A `dp_operator` token with a project name stays inside that project. Give this role only to the people who run the whole system.
+
+A user has one role. Use `dp_admin` only when the user needs its unrestricted scope inside one project, and `dp_operator` when the user needs every project.
 
 ## How the rules are tested
 
