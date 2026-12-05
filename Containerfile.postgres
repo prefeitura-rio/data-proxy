@@ -1,4 +1,4 @@
-FROM docker.io/pgduckdb/pgduckdb:18-main@sha256:2571e91fc307fc2e15b7dec44f25e05dd6c9f62bd78da19825a12dc544c1f84e
+FROM docker.io/pgduckdb/pgduckdb:18-v1.2.2@sha256:057e58e05e6390913561e60635ef211fb21f20e399fbba3f91973930d238aeef
 
 USER root
 
@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-18-postgis-3-scripts=3.7.0+dfsg-1.pgdg12+1 && \
   apt-get clean && rm -rf /var/lib/apt/lists/*
 
-RUN groupmod --gid 998 tape && \
+RUN groupdel tape && \
   groupmod --gid 26 postgres && \
   usermod --uid 26 --gid 26 postgres && \
   mkdir -p /usr/local/lib/pg_duckdb/extensions && \
@@ -18,6 +18,6 @@ USER postgres
 
 RUN initdb -D /tmp/pgdata --auth=trust && \
   pg_ctl -D /tmp/pgdata -o "-c shared_preload_libraries=pg_duckdb -c duckdb.allow_unsigned_extensions=on -c duckdb.allow_community_extensions=on -c duckdb.extension_directory=/usr/local/lib/pg_duckdb/extensions -c unix_socket_directories=/tmp" start && \
-  psql -h /tmp -d postgres -c "CREATE EXTENSION IF NOT EXISTS pg_duckdb; SELECT duckdb.install_extension('postgres'); SELECT duckdb.install_extension('ducklake'); SELECT duckdb.install_extension('bigquery', 'community'); SELECT duckdb.install_extension('datasketches', 'community');" && \
+  psql -h /tmp -d postgres -c "CREATE EXTENSION IF NOT EXISTS pg_duckdb; SELECT duckdb.install_extension('postgres'); SELECT duckdb.install_extension('ducklake'); SELECT duckdb.install_extension('bigquery', 'community'); SELECT duckdb.raw_query('CREATE EXTENSION REPOSITORY IF NOT EXISTS query.farm; INSTALL datasketches FROM query.farm; LOAD datasketches FROM query.farm');" && \
   pg_ctl -D /tmp/pgdata stop -m immediate && \
   rm -rf /tmp/pgdata

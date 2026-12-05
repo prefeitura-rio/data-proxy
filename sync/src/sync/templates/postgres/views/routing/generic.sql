@@ -283,6 +283,7 @@ DECLARE
   v_result text;
   v_rows jsonb;
   v_sql text;
+  v_legacy boolean;
 BEGIN
   v_meta := {{ schema }}.require_table(p_schema, p_table, 'read_api');
   IF p_lg_k IS NULL OR p_lg_k NOT BETWEEN 4 AND 21 THEN
@@ -327,7 +328,13 @@ BEGIN
   EXECUTE format('SELECT %I.%I($1, $2, $3, NULL, NULL)', p_schema, p_table || '_dl_fn')
     USING v_where, v_snapshot::text, v_pinned IS NOT NULL;
 
-  PERFORM duckdb.raw_query('LOAD datasketches');
+  SELECT r['legacy']::boolean INTO v_legacy
+  FROM duckdb.query('SELECT starts_with(version(), ''v1.'') AS legacy') r;
+  IF v_legacy THEN
+    PERFORM duckdb.raw_query('LOAD datasketches');
+  ELSE
+    PERFORM duckdb.raw_query('LOAD datasketches FROM query.farm');
+  END IF;
   v_sql := format(
     'SELECT CAST(json_group_array(to_json(t)) AS VARCHAR) AS j FROM ('
     || 'SELECT %s CAST(round(datasketch_hll_estimate(datasketch_hll(%s, CAST(%s AS VARCHAR)))) AS BIGINT) AS estimate '

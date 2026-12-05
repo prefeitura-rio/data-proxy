@@ -225,6 +225,7 @@ type RbacRules = {
 
 type Context = {
     k8s: import("k6/x/kubernetes").Kubernetes;
+    postgrestBaseline: string;
 };
 
 type Step = {

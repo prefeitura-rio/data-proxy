@@ -38,7 +38,8 @@
 A PostgreSQL backend keeps one DuckDB connection for all of its requests, so each schema needs an alias of its own.
 With one shared alias, a backend that attached the catalog of one schema would read that catalog for every other schema.
 The DuckDB secret ducklake_catalog holds the catalog address and credentials.
-The block first sets the allocator of DuckDB to purge freed memory in the background, with a flush threshold of 16 MiB.
+The block loads the installed extensions in each backend before attaching S3 data.
+It sets the allocator of DuckDB to purge freed memory in the background, with a flush threshold of 16 MiB.
 A backend that serves for an hour then keeps about 30 MB after a heavy answer, and not 300 MB.
 #}
 
@@ -56,7 +57,8 @@ A backend that serves for an hour then keeps about 30 MB after a heavy answer, a
 #}
 {% macro ducklake_attach(metadata_schema, data_path) -%}
   PERFORM duckdb.raw_query(
-    'SET allocator_background_threads = true; SET allocator_flush_threshold = ''16MiB'''
+    'LOAD httpfs; LOAD postgres_scanner; LOAD ducklake; '
+    || 'SET allocator_background_threads = true; SET allocator_flush_threshold = ''16MiB'''
   );
   PERFORM duckdb.raw_query(
     'ATTACH IF NOT EXISTS ''ducklake:ducklake_catalog'' AS "dl_{{ metadata_schema }}" '

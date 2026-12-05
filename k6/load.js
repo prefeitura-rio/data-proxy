@@ -76,6 +76,7 @@ import {
     tokenWithExpiry,
     uniqueLimit,
     visibleIds,
+    waitForAccessPolicyReplication,
     waitForLocalTables,
     warn,
 } from "./lib/index.js";
@@ -422,6 +423,7 @@ function prepare() {
     verifyNoAccess();
     verifyConsole(otherTokens);
     seedAccessPolicy(SECOND_ACCESS_POLICY_ROWS);
+    tokens.forEach(({ token }) => waitForAccessPolicyReplication(token));
 
     /** @type {Record<string, string[]>} */
     const idsByClient = {};

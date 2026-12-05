@@ -72,7 +72,7 @@ FIRST_REQUEST = threading.Lock()
 
 
 # DESCRIBE returns the name, the type, null, key, default and extra of each column. A COPY with RETURN_STATS returns
-# the file name, the rows, the file size, the footer size, the column statistics and the partition keys of each file.
+# the file name, the rows, the file size, the footer size, the column statistics, the partition keys and file metadata.
 async def run_extraction(duckdb_conn: DuckDB, task: DumpTask, report: Report) -> None:
     """Extract each selection to its own scratch Parquet file, and report each step."""
     executor: Executor[DuckDBParams, list[DatabaseRow]] = Executor(conn=duckdb_conn)
@@ -98,14 +98,14 @@ async def run_extraction(duckdb_conn: DuckDB, task: DumpTask, report: Report) ->
         written = await executor.query(
             template,
             mapping,
-            expect=tuple[str, int, int, int, object, object],
+            expect=tuple[str, int, int, int, object, object, object],
         )
         await report(
             "Partition written",
             path=path,
             partition_number=index,
             partition_count=total,
-            rows=sum(rows for _, rows, _, _, _, _ in written),
-            bytes=sum(size for _, _, size, _, _, _ in written),
+            rows=sum(row[1] for row in written),
+            bytes=sum(row[2] for row in written),
             seconds=round(monotonic() - started, 1),
         )
