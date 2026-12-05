@@ -44,6 +44,8 @@ Use dedicated quoting for identifiers and bound parameters for data values. Dyna
 
 Python prepares sync context mappings. Deployment scripts render a template with one context record and execute it through `execute-sql` in the deployment library. That boundary preserves SQL error handling and the template context.
 
+Write a dollar quote of a sync template that holds a value of the config with the tag `dollar_tag`, as `${{ dollar_tag }}$` or `$ducklake_{{ dollar_tag }}$`, never with `$$` or a fixed tag. A name of the config can hold `$$` or any fixed tag, and that copy would end the quote. `render_template` makes the tag from the digest of the values, so no value holds it. The routing templates get only the name of the routing schema, so their quotes keep `$$`.
+
 ## Macros and helpers
 
 Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live in `chart/templates/_*.tpl`. Keep their inputs and result semantics understandable to callers.

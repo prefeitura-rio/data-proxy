@@ -8,13 +8,14 @@
     "function": "PostgreSQL function being created.",
     "duckdb_view": "DuckDB intermediate view name.",
     "load": "DuckDB extension load statement, e.g. 'LOAD bigquery'.",
-    "source": "FROM clause body, e.g. bigquery_scan('project.dataset.table')."
+    "source": "FROM clause body, e.g. bigquery_scan('project.dataset.table').",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
 {% from "postgres/macros.sql" import column_projection %}
 CREATE OR REPLACE FUNCTION {{ schema }}.{{ function }}(p_where text, p_arg text)
-RETURNS void AS $$
+RETURNS void AS ${{ dollar_tag }}$
 BEGIN
   PERFORM duckdb.raw_query(
     '{{ load }}; CREATE OR REPLACE VIEW {{ duckdb_view }} AS ' ||
@@ -22,7 +23,7 @@ BEGIN
     'FROM {{ source }} ' || {{ app_schema }}.and_where(p_where, p_arg)
   );
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER
+${{ dollar_tag }}$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 REVOKE ALL ON FUNCTION {{ schema }}.{{ function }}(text, text) FROM public

@@ -3,13 +3,14 @@
   "kind": "template",
   "description": "Describe an ingestion source table through DuckDB from PostgreSQL.",
   "inputs": {
-    "source": "Source-generated DuckDB FROM expression."
+    "source": "Source-generated DuckDB FROM expression.",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
 SELECT *
 FROM duckdb.query(
-    $duck$
+    ${{ dollar_tag }}$
     DESCRIBE SELECT * FROM {{ source }}
-    $duck$
+    ${{ dollar_tag }}$
 )

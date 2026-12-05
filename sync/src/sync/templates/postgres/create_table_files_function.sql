@@ -6,14 +6,15 @@
     "schema": "PostgreSQL schema that owns the function.",
     "function": "PostgreSQL function being created.",
     "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
-    "data_path": "S3 data path for the DuckLake attachment."
+    "data_path": "S3 data path for the DuckLake attachment.",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
 -- noqa: disable=CP02,LT05
 {% from "postgres/macros.sql" import ducklake_attach %}
 CREATE OR REPLACE FUNCTION {{ schema }}.{{ function }}("table" text)
-RETURNS TABLE (path text, size_bytes bigint, delete_file text) AS $$
+RETURNS TABLE (path text, size_bytes bigint, delete_file text) AS ${{ dollar_tag }}$
 BEGIN
 {{ ducklake_attach(metadata_schema, data_path) }}
 
@@ -41,7 +42,7 @@ BEGIN
   SELECT r['data_file']::text, r['data_file_size_bytes']::bigint, r['delete_file']::text
   FROM duckdb.query('SELECT data_file, data_file_size_bytes, delete_file FROM dl_table_listing') r;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER
+${{ dollar_tag }}$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 REVOKE ALL ON FUNCTION {{ schema }}.{{ function }}(text) FROM PUBLIC;

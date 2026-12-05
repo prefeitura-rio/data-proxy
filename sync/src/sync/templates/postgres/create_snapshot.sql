@@ -8,13 +8,14 @@
     "function": "PostgreSQL function being created or called.",
     "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
     "data_path": "S3 data path for the DuckLake attachment.",
-    "user_role": "Role allowed to execute the function."
+    "user_role": "Role allowed to execute the function.",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
 {% from "postgres/macros.sql" import ducklake_attach %}
 CREATE OR REPLACE FUNCTION {{ schema }}.{{ function }}()
-RETURNS bigint AS $$
+RETURNS bigint AS ${{ dollar_tag }}$
 BEGIN
   -- Project token boundary.
   IF NOT rbac.mine({{ schema_literal }}) THEN RETURN NULL; END IF;
@@ -25,7 +26,7 @@ BEGIN
     FROM duckdb.query('SELECT id FROM "dl_{{ metadata_schema }}".current_snapshot()') r
   );
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER
+${{ dollar_tag }}$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 GRANT EXECUTE ON FUNCTION {{ schema }}.{{ function }}() TO {{ user_role }};

@@ -10,13 +10,16 @@ import pytest
 from psycopg import AsyncCursor
 from psycopg.sql import SQL, Identifier
 
-from sync.constants import SQL_DIR
+from sync.constants import DOLLAR_TAG_DIGITS, SQL_DIR
+from sync.models import PartitionedTable
+from sync.sources.registry import sources
 from sync.templates import jinja_environment, render_template
 from sync.types import (
     DatabaseRow,
     DatabaseValue,
     TemplateValue,
 )
+from sync.views import mappings
 from tests.constants import (
     HELM_SQL,
     POSTGRES_URL,
@@ -196,3 +199,36 @@ def render_macro(expression: str, **values: object) -> str:
 def exactly(message: str) -> str:
     """Return a `match` pattern that accepts only this whole message."""
     return f"^{re.escape(message)}$"
+
+
+def dollar_quote(sql: str, opener: str, name: str = "") -> tuple[str, list[str]]:
+    """Return the tag of the dollar quote that opens after `opener`, and the SQL split at each copy of the tag.
+
+    PostgreSQL ends the quote at the first copy, so a quote that a value doesn't end gives three parts.
+    """
+    pattern = f"{re.escape(opener)}(\\${name}q[0-9a-f]{{{DOLLAR_TAG_DIGITS}}}\\$)"
+    found = re.search(pattern, sql)
+    if found is None:
+        raise AssertionError(f"No dollar quote opens after {opener!r}")
+    tag = found.group(1)
+    return tag, sql.split(tag)
+
+
+def render_quoted_template(template: str, table: PartitionedTable) -> str:
+    """Render one template that puts a name of the table in a dollar quote, with the mapping of the sync."""
+    columns = [("id", "BIGINT")]
+    source = sources.configure("bigquery", None)
+    match template:
+        case "postgres/views/create_function":
+            mapping = mappings.table_function_mapping("app", table, columns, "sub")
+        case "postgres/views/ducklake":
+            mapping = mappings.ducklake_function_mapping("app", table, columns)
+        case "postgres/views/fallbacks/bigquery":
+            mapping = mappings.source_function_mapping("app", table, columns, source)
+        case "postgres/describe_source":
+            mapping = {"source": source.scan(table.name)}
+        case _:
+            raise AssertionError(f"No mapping for {template!r}")
+    if mapping is None:
+        raise AssertionError(f"The table {table.name!r} has no {template!r}")
+    return render_template(template, mapping)
