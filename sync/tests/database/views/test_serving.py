@@ -39,6 +39,16 @@ class TestServingFunctions:
         await act_as_token(ducklake_view, role, "*", project="other")
         assert await scalar(ducklake_view, query) == 0
 
+    async def test_operator_reaches_data_without_bypassing_subject_grants(
+        self, ducklake_view: Postgres
+    ) -> None:
+        """Without a wildcard schema claim, operator reach still requires subject grants."""
+        await act_as_token(ducklake_view, "dp_operator", "", project="*")
+        query = f'SELECT count(*) FROM "{ducklake_view.namespace.schema}".people'
+        assert await scalar(ducklake_view, query) == 20
+        await set_setting(ducklake_view, "app.claim_sub", "operator_without_grants")
+        assert await scalar(ducklake_view, query) == 0
+
     async def test_snapshot_does_not_cross_the_token_project(
         self, ducklake_view: Postgres
     ) -> None:

@@ -36,6 +36,10 @@ delete = "Delete a rule"
 description = "Every schema inside the token project"
 grant = "Reach every schema of that project"
 
+[permissions.projects]
+description = "The projects of the system"
+reach = "Reach every project with the project * in the token"
+
 [[roles]]
 name = "dp_api"
 description = "Clients that read the synced data"
@@ -69,6 +73,12 @@ permissions = [
 
 [[roles]]
 name = "dp_admin"
-description = "Operators: every project and schema, the files and the catalog"
+description = "Operators of a project: every schema inside the token project, the files and the catalog"
 inherits = ["dp_console", "dp_policy"]
 permissions = ["grant_all", "read_files", "read_ducklake"]
+
+[[roles]]
+name = "dp_operator"
+description = "Operators of the whole system: every project, with the project * in the token"
+inherits = ["dp_admin"]
+permissions = ["reach_projects"]

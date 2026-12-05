@@ -41,7 +41,7 @@
       }
     },
     "roles": {
-      "description": "The roles of the identity provider. A role has the permissions that it inherits plus its own. A token carries one role: a user or a client holds the role that covers what it needs. Roles that don't inherit each other, such as console and policy, are never combined in one token, and admin covers both. The schemas claim of the token limits every role to its own schemas, and no role and no token can reach all schemas. The whole system is administered through Terraform and the owner login, not through a role.",
+      "description": "The roles of the identity provider. A role has the permissions that it inherits plus its own. A token carries one role: a user or a client holds the role that covers what it needs. Roles that don't inherit each other, such as console and policy, are never combined in one token, and admin covers both. The schemas claim of the token limits every role to its own schemas, and the project claim limits it to one project. Only a role with reach_projects can carry the project *, and then it reaches every project. The whole system is administered through Terraform and the owner login, not through a role.",
       "type": "array",
       "minItems": 1,
       "items": {

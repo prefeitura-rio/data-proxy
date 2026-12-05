@@ -117,6 +117,13 @@ async function documentText(form: FormData): Promise<string | null> {
 	return typeof kept === 'string' && kept !== '' ? kept : null;
 }
 
+/** The token reaches a project when it is bound to it, or when it holds the project `*` of an operator. */
+function reaches(accessToken: string, project: string): boolean {
+	const bound = decodeIdentity(accessToken)?.project;
+
+	return bound === '*' || bound === project;
+}
+
 function parseJson(text: string): unknown {
 	try {
 		return JSON.parse(text);
@@ -128,7 +135,7 @@ function parseJson(text: string): unknown {
 export const actions: Actions = {
 	createProject: async ({ locals, request }) => {
 		const name = text(await request.formData(), 'name');
-		if (name !== decodeIdentity(locals.session.accessToken)?.project) {
+		if (!reaches(locals.session.accessToken, name)) {
 			return fail(403, { message: 'The project must match the token.' });
 		}
 		const problem = projectProblem(name);
@@ -139,7 +146,7 @@ export const actions: Actions = {
 	},
 	deleteProject: async ({ locals, request }) => {
 		const raw = text(await request.formData(), 'name');
-		if (raw !== decodeIdentity(locals.session.accessToken)?.project) {
+		if (!reaches(locals.session.accessToken, raw)) {
 			return fail(403, { message: 'The project must match the token.' });
 		}
 		const name = encodeURIComponent(raw);
@@ -148,7 +155,7 @@ export const actions: Actions = {
 	},
 	createSchema: async ({ locals, request }) => {
 		const payload = schemaPayload(await request.formData());
-		if (payload.project !== decodeIdentity(locals.session.accessToken)?.project) {
+		if (!reaches(locals.session.accessToken, payload.project)) {
 			return fail(403, { message: 'The project must match the token.' });
 		}
 		const problem = schemaProblem(payload.project, payload.short_name);

@@ -4,7 +4,7 @@ const Claims = v.object({
 	preferred_username: v.optional(v.string()),
 	sub: v.optional(v.string()),
 	role: v.optional(v.string()),
-	project: v.pipe(v.string(), v.regex(/^[a-z][a-z0-9]{0,29}$/)),
+	project: v.pipe(v.string(), v.regex(/^([a-z][a-z0-9]{0,29}|\*)$/)),
 	schemas: v.optional(v.array(v.string()), [])
 });
 
