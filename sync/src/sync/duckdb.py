@@ -1,7 +1,7 @@
 """Async view of a synchronous DuckDB connection.
 
-A DuckDB connection serves one query at a time, so concurrent calls on one
-instance serialize. Open one instance per concurrent task to run in parallel.
+A DuckDB connection serves one query at a time. Concurrent calls on one
+instance raise ResourceInUseException. Open one instance per concurrent task.
 """
 
 import shutil

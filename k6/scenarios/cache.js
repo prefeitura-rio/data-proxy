@@ -12,6 +12,8 @@ import {
     MULTI_RLS_TABLE,
     OIDC_NO_POLICY_CLIENT_ID,
     PARTITIONED_TABLE,
+    PROBE_SUBJECT,
+    postgrestRows,
     proxyGet,
     reloadProxy,
     runSqlJob,
@@ -189,6 +191,15 @@ function policyInvalidation() {
 
     try {
         requirePrecondition("the policy write skips the proxy", createPolicy().status === 201, {});
+        requirePrecondition(
+            "the policy write reaches the read replica before reload",
+            waitUntil(
+                Math.min(2, CACHE_TTL_SECONDS / 2),
+                () => postgrestRows("access", `/policy?subject=eq.${PROBE_SUBJECT}`, "policy") === 1,
+                "the policy row to reach the read replica",
+            ),
+            {},
+        );
         const reload = reloadProxy();
         expect("the proxy reloads its settings", reload.status === 200);
 

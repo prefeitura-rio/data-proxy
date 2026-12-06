@@ -141,7 +141,7 @@ tests:
                 dbName: data-proxy
                 sslmode: require
                 query: SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND backend_type = 'client backend' AND usename = 'serving'
-                targetQueryValue: "4"
+                targetQueryValue: "2"
         documentSelector:
           path: metadata.name
           value: data-proxy-cluster-autoscaler
@@ -152,6 +152,19 @@ tests:
       cnpg.resources.limits.cpu: 4000m
       cnpg.resources.limits.memory: 8Gi
       cnpg.duckdb.threads: 4
+    asserts:
+      - equal:
+          path: spec.triggers[0].metadata.targetQueryValue
+          value: "1"
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-cluster-autoscaler
+        template: scaledobjects.yaml
+
+  - it: preserves the active-session budget for a smaller reader override
+    set:
+      cnpg.resources.limits.cpu: "2"
+      cnpg.duckdb.threads: 2
     asserts:
       - equal:
           path: spec.triggers[0].metadata.targetQueryValue

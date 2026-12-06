@@ -249,6 +249,8 @@ export function readableSnapshots(token) {
             const response = setupGet(`${POSTGREST_URL}/big_table?select=id&limit=1`, {
                 headers: { ...headers, "X-DuckLake-Snapshot": snapshot },
                 tags: { name: "load_setup:snapshot_probe" },
+                // Retention can remove older snapshots. A 404 is an expected discovery result.
+                responseCallback: http.expectedStatuses(200, 404),
             });
 
             const body = safeJson(response);

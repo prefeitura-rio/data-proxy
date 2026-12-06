@@ -51,6 +51,20 @@ def test_limits_set_the_memory_the_threads_and_the_spill_folder_of_the_settings(
     ]
 
 
+def test_limits_preserve_native_async_io_and_memory_budgeted_read_ahead(
+    tmp_path: Path,
+) -> None:
+    query = (
+        "SELECT current_setting('async_threads'), current_setting('read_ahead_depth')"
+    )
+    with closing(duckdb.connect()) as connection:
+        expected = connection.execute(query).fetchall()
+
+        connection.execute(limits_sql(tmp_path / "spill"))
+
+        assert connection.execute(query).fetchall() == expected
+
+
 async def test_atomic_commits_on_success() -> None:
     with closing(duckdb.connect(":memory:")) as connection:
         connection.execute("CREATE TABLE items (id INTEGER)")

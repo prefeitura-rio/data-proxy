@@ -2,11 +2,12 @@ import json
 
 import psycopg
 import pytest
-from psycopg.sql import Identifier, Literal
+from psycopg.sql import SQL, Identifier, Literal
 
 from sync.ducklake import data_path
 from sync.settings import settings
 from sync.templates import render_template
+from tests.constants import S3_SECRET_INPUTS, TEST_SQL_DIR
 from tests.fixtures.types import Postgres
 from tests.helpers.core import (
     fetch_all,
@@ -28,6 +29,113 @@ SELECT count(*) FROM duckdb.query(
 @pytest.mark.postgres
 class TestServingFunctions:
     """The functions that read the DuckLake catalog for the requests."""
+
+    async def test_reader_links_httpfs_statically(self, postgres: Postgres) -> None:
+        """The prebuilt reader needs no external httpfs binary on first use."""
+        cursor = await postgres.connection.execute(
+            "SELECT r['install_mode']::text "
+            "FROM duckdb.query('SELECT install_mode FROM duckdb_extensions() "
+            "WHERE extension_name = ''httpfs''') r"
+        )
+        assert await cursor.fetchall() == [("STATICALLY_LINKED",)]
+
+    async def test_snapshot_opens_bucket_catalog_without_extension_autoload(
+        self, ducklake_catalog: Postgres
+    ) -> None:
+        """A fresh serving backend loads its file-system extension before attaching S3 data."""
+        schema = ducklake_catalog.namespace.schema
+        async with await psycopg.AsyncConnection.connect(
+            ducklake_catalog.dsn, autocommit=True
+        ) as connection:
+            await connection.execute("SET duckdb.autoload_known_extensions = off")
+            await connection.execute("SET duckdb.autoinstall_known_extensions = off")
+            await connection.execute(
+                render_template(
+                    "postgres/create_snapshot",
+                    {
+                        "schema": Identifier(schema),
+                        "schema_literal": Literal(schema),
+                        "function": Identifier("cold_snapshot"),
+                        "metadata_schema": schema,
+                        "data_path": data_path(schema),
+                        "user_role": Identifier("dp_api"),
+                    },
+                ).encode()
+            )
+            await connection.execute(
+                f'GRANT USAGE ON SCHEMA "{schema}" TO dp_api'.encode()
+            )
+            cold = Postgres(
+                connection, ducklake_catalog.dsn, ducklake_catalog.namespace
+            )
+            await act_as_token(cold, "dp_api", schema)
+
+            assert await scalar(cold, f'SELECT "{schema}".cold_snapshot()') == 2
+
+    async def test_generic_attach_loads_extensions_on_a_fresh_backend(
+        self, ducklake_catalog: Postgres
+    ) -> None:
+        """A first aggregate request can attach S3 without a preceding table read."""
+        schema = ducklake_catalog.namespace.schema
+        async with await psycopg.AsyncConnection.connect(
+            ducklake_catalog.dsn, autocommit=True
+        ) as connection:
+            await connection.execute("SET duckdb.autoload_known_extensions = off")
+            await connection.execute("SET duckdb.autoinstall_known_extensions = off")
+            await connection.execute(
+                render_template(
+                    "postgres/views/routing/generic",
+                    {"schema": Identifier(settings.DBOS_APP_SCHEMA)},
+                ).encode()
+            )
+            await connection.execute(
+                "SELECT data_proxy.attach_ducklake(%s, %s)",
+                (schema, data_path(schema)),
+            )
+            query = (
+                SQL("SELECT count(*) AS n FROM {}.people")
+                .format(Identifier(f"dl_{schema}"))
+                .as_string(None)
+            )
+            cursor = await connection.execute(
+                SQL("SELECT r['n']::bigint FROM duckdb.query({}) r").format(
+                    Literal(query)
+                )
+            )
+            assert await cursor.fetchall() == [(20,)]
+
+    @pytest.mark.parametrize(
+        ("pinned", "expected"),
+        [
+            pytest.param(None, 20, id="latest"),
+            pytest.param("1", 10, id="pinned"),
+        ],
+    )
+    async def test_fresh_reader_opens_latest_and_pinned_snapshots(
+        self, ducklake_view: Postgres, pinned: str | None, expected: int
+    ) -> None:
+        """A fresh backend serves either snapshot without automatic extension loading."""
+        async with await psycopg.AsyncConnection.connect(
+            ducklake_view.dsn, autocommit=True
+        ) as connection:
+            await connection.execute("SET duckdb.autoload_known_extensions = off")
+            await connection.execute("SET duckdb.autoinstall_known_extensions = off")
+            await connection.execute(
+                render_template(
+                    "postgres/create_s3_secret", S3_SECRET_INPUTS, root=TEST_SQL_DIR
+                ).encode()
+            )
+            cold = Postgres(connection, ducklake_view.dsn, ducklake_view.namespace)
+            await act_as_token(cold, "dp_api", "*", project="default")
+            if pinned is not None:
+                await set_request_headers(cold, {"x-ducklake-snapshot": pinned})
+            count = await scalar(
+                cold,
+                SQL("SELECT count(*) FROM {}.people")
+                .format(ducklake_view.namespace.identifier)
+                .as_string(None),
+            )
+            assert count == expected
 
     @pytest.mark.parametrize("role", ["dp_api", "dp_admin"])
     async def test_data_does_not_cross_the_token_project(
@@ -377,7 +485,7 @@ class TestServingFunctions:
         )
         assert await cursor.fetchall() == [
             ("allocator_background_threads", "true"),
-            ("allocator_flush_threshold", "16.0 MiB"),
+            ("allocator_flush_threshold", "16MiB"),
         ]
 
 

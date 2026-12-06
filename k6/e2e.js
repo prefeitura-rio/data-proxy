@@ -54,6 +54,7 @@ import {
 } from "./lib/index.js";
 import { contract } from "./scenarios/fixture.js";
 import { STEPS } from "./scenarios/index.js";
+import { postgrestState } from "./scenarios/topology.js";
 
 const MAX_DURATION = __ENV.MAX_DURATION || "10m";
 const SYNC_TIMEOUT_SECONDS = 600;
@@ -103,8 +104,10 @@ export const options = {
  */
 export function setup() {
     const k8s = new Kubernetes();
+    const baseline = postgrestState(k8s);
     const jobName = triggerSync(k8s);
     waitForJob(k8s, jobName);
+    return baseline;
 }
 
 /**
@@ -114,8 +117,9 @@ export function setup() {
  * sync pods, the partition manifests, the access policy), and a later step
  * relies on what an earlier step left.
  * @param {Kubernetes} k8s
+ * @param {string} postgrestBaseline
  */
-function verifyEndToEnd(k8s) {
+function verifyEndToEnd(k8s, postgrestBaseline) {
     contract();
     seedAccessPolicy();
     const completed = waitForSync(SYNC_TIMEOUT_SECONDS);
@@ -130,7 +134,7 @@ function verifyEndToEnd(k8s) {
         if (!SELECTED.has(step.scenario) || !(completed || step.needsData === false)) continue;
 
         try {
-            inStep(step.scenario, step.name, () => step.run({ k8s }));
+            inStep(step.scenario, step.name, () => step.run({ k8s, postgrestBaseline }));
         } catch {
             scenario("setup").checks({
                 [`the step ${step.scenario}/${step.name} ends without an exception`]: () => false,
@@ -148,12 +152,13 @@ export function teardown() {
     waitForJob(k8s, runCronJob(k8s, "manifests-cleanup"));
 }
 
-export default function() {
+/** @param {string} postgrestBaseline */
+export default function(postgrestBaseline) {
     const k8s = new Kubernetes();
     info("run_started", { scenarios: SELECTED.size, steps: STEPS.length });
 
     try {
-        verifyEndToEnd(k8s);
+        verifyEndToEnd(k8s, postgrestBaseline);
     } catch (error) {
         scenario("setup").checks({ "the suite ends without an exception": () => false });
         throw error;
