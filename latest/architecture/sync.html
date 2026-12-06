@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-4d21a7e6.js";
+            window.path_to_searchindex_js = "../searchindex-cebed717.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -231,6 +231,7 @@
 <p>KEDA reads the length of the DBOS queues in the application database and scales the sync workers. The sync ServiceAccount can read pods and CronJobs, and it can create and watch Jobs, in its namespace. When the Swagger UI is on, it can also read and patch one ConfigMap, the schema list of that page. It has no other rights. The workflow recovery needs the pod list, the provision step needs the CronJob and the Jobs, and the step <code>publish_swagger_schemas</code> needs the ConfigMap.</p>
 <h2 id="release-and-recovery"><a class="header" href="#release-and-recovery">Release and recovery</a></h2>
 <p>The release raises <code>DBOS_APPLICATION_VERSION</code> (<code>sync.dbos.applicationVersion</code>) when the code in <code>sync/src/sync/</code> changed since the last release. The version starts at <code>1.0.0</code>. A hook of <code>cog.toml</code> compares that folder with the last <code>helm-v*</code> tag. A change raises the major number. A release with no change there keeps the version, so any new pod continues the workflows of a dead pod. A new version leaves the queued workflows of the old version to the old pods. Raise the version by hand for a change outside that folder that alters a workflow.</p>
+<p>Each worker marks its own version as the latest when it starts. DBOS gives the workflows without a version, such as the ones that the database triggers queue, only to the latest version. A release or a rollback therefore takes over those workflows, and no operator has to promote the version by hand.</p>
 <h2 id="sync-sequence"><a class="header" href="#sync-sequence">Sync sequence</a></h2>
 <p>The diagram shows one sync run, from the start to the cleanup. It covers provisioning, planning, the dump tasks, the views, publication and the reload of PostgREST.</p>
 <pre class="mermaid">%% Sync run sequence

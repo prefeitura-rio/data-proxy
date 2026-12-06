@@ -453,6 +453,8 @@ KEDA reads the length of the DBOS queues in the application database and scales 
 
 The release raises `DBOS_APPLICATION_VERSION` (`sync.dbos.applicationVersion`) when the code in `sync/src/sync/` changed since the last release. The version starts at `1.0.0`. A hook of `cog.toml` compares that folder with the last `helm-v*` tag. A change raises the major number. A release with no change there keeps the version, so any new pod continues the workflows of a dead pod. A new version leaves the queued workflows of the old version to the old pods. Raise the version by hand for a change outside that folder that alters a workflow.
 
+Each worker marks its own version as the latest when it starts. DBOS gives the workflows without a version, such as the ones that the database triggers queue, only to the latest version. A release or a rollback therefore takes over those workflows, and no operator has to promote the version by hand.
+
 ## Sync sequence
 
 The diagram shows one sync run, from the start to the cleanup. It covers provisioning, planning, the dump tasks, the views, publication and the reload of PostgREST.
@@ -1512,7 +1514,7 @@ This release creates DuckLake 1.1 catalogs and automatically migrates an existin
 6. Require a verified 1.1 result for every existing configured catalog, including idle schemas. Reconcile serving definitions for all configured schemas, even without source changes. The sweep below performs both operations. Resolve unmanaged catalogs before migration. Do not delete a catalog solely to pass the inventory check.
 7. Restart every PostgreSQL serving backend before resuming traffic. Cached DuckLake attachments reject a catalog that another connection migrated. A PostgreSQL cluster restart clears attachments on all instances. Closing only PostgREST client connections does not clear a transaction pool's server backends.
 8. Verify scoped catalog-reader grants, console query grants, snapshot reads, row policies, counts, aggregates, HLL estimates, partition changes and notebook reads.
-9. Restore the intended worker replicas. After the new workers register, promote their DBOS application version with the command below. Verify that queued work starts before resuming traffic and schedules.
+9. Restore the intended worker replicas. The new workers promote their own DBOS application version when they start. Verify with the command below that it's the latest. Check that queued work starts before you resume traffic and schedules.
 
 Keep data inlining and deletion vectors disabled. Notebooks retain DuckDB-WASM 1.32.0. The build reads its bundled engine version and downloads the matching Parquet extension. Verify ordinary Parquet reads and deleted rows after migration. The format upgrade does not convert existing JSON columns to VARIANT or enable notebook VARIANT support.
 
@@ -1583,7 +1585,7 @@ The catalog reader needs SELECT on all migrated metadata tables and no access to
 
 ### Select the registered worker version
 
-A previous rollback can leave an older DBOS version as the default. New workers alone do not correct that default. Run this command with the new sync image and environment after its workers register:
+A worker marks its own DBOS version as the latest when it starts, also after a rollback. Run this command with the sync image and environment of the workers. It checks the result, and it promotes the version when the workers didn't start:
 
 ```python
 from dbos import DBOSClient
@@ -1668,7 +1670,7 @@ These variables set the DBOS application and its system database.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DBOS_APPLICATION_NAME` | `data-proxy-sync` | DBOS application name. |
-| `DBOS_APPLICATION_VERSION` | `4.0.0` | DBOS application version. |
+| `DBOS_APPLICATION_VERSION` | `5.0.0` | DBOS application version. |
 | `DBOS_SHUTDOWN_TIMEOUT_SECONDS` | `300` | Seconds that a worker waits for its running workflows after SIGTERM. The chart gives the pod 30 more seconds. |
 | `DBOS_SYSTEM_SCHEMA` | `dbos` | DBOS metadata schema. |
 | `DBOS_APP_SCHEMA` | `data_proxy` | Application state schema. |
