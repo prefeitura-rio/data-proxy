@@ -22,7 +22,6 @@
           cocogitto
           go-containerregistry
           kubeconform
-          nodejs
           taplo
         ];
 
