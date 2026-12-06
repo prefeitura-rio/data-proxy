@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.0.5 - 2026-12-06
+
+### Fixes
+
+- **sync**: enqueue DuckLake maintenance without deduplication on the partitioned queue (#82) (734c50e)
+
+
+- - -
+
 ## helm-v4.0.4 - 2026-12-06
 
 ### Fixes
