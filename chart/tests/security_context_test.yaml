@@ -3,6 +3,7 @@ templates:
   - deployment-console.yaml
   - deployment-notebooks.yaml
   - configmap-pgdog.yaml
+  - configmap-swagger-ui.yaml
   - deployment-pgdog.yaml
   - deployment-postgrest.yaml
   - deployment-proxy.yaml
