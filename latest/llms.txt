@@ -1670,7 +1670,7 @@ These variables set the DBOS application and its system database.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DBOS_APPLICATION_NAME` | `data-proxy-sync` | DBOS application name. |
-| `DBOS_APPLICATION_VERSION` | `5.0.0` | DBOS application version. |
+| `DBOS_APPLICATION_VERSION` | `6.0.0` | DBOS application version. |
 | `DBOS_SHUTDOWN_TIMEOUT_SECONDS` | `300` | Seconds that a worker waits for its running workflows after SIGTERM. The chart gives the pod 30 more seconds. |
 | `DBOS_SYSTEM_SCHEMA` | `dbos` | DBOS metadata schema. |
 | `DBOS_APP_SCHEMA` | `data_proxy` | Application state schema. |
@@ -3311,7 +3311,7 @@ The table maps each result of a request to its meaning.
 | `403`           | PostgreSQL/PostgREST permission or role configuration isn't valid.        |
 | `404`           | The schema profile, the table, or the snapshot is unknown or unpublished. |
 
-With `ingress.auth.enabled`, the Istio policy of the proxy needs a valid token for each request. It allows only `GET` and `HEAD` on `/health` without a token, and on `/` when the Swagger UI is on. Any other request without the `Authorization` header gets `403` with the body `RBAC: access denied`, and not `401`. It never reaches the proxy.
+With `ingress.auth.enabled`, the Istio policy of the proxy needs a valid token for each request. It allows only `GET` and `HEAD` on `/health` without a token, and on each path that ends in `/` when the Swagger UI is on. Any other request without the `Authorization` header gets `403` with the body `RBAC: access denied`, and not `401`. It never reaches the proxy.
 ````
 
 ## File: security/roles.md
@@ -3476,7 +3476,7 @@ Use this page when a request fails or returns no rows. [Request outcomes](permis
 | Symptom                                       | Check                                                                                                   |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `401 Unauthorized`                            | Check the JSON Web Token (JWT) signature, issuer, audience, expiry, and `role` claim.                                    |
-| `403` with the body `RBAC: access denied`     | Istio refused a request without a token. Send the header `Authorization: Bearer <token>`. Only `GET` and `HEAD` on `/health`, and on `/` with the Swagger UI, need no token. |
+| `403` with the body `RBAC: access denied`     | Istio refused a request without a token. Send the header `Authorization: Bearer <token>`. Only `GET` and `HEAD` on `/health`, and on each path that ends in `/` with the Swagger UI, need no token. |
 | `403` with `permission denied to set role`    | Check that `configure-db` completed: the `auth.servingRole` login must be a member of `anon` and of every `dp_*` role. |
 | `403` with `permission denied for schema data_proxy` | Check `GRANT USAGE ON SCHEMA data_proxy TO anon/user`.                                             |
 | `200 []` for every table                      | Check `schemas`, the project and the schema in the path, the configured subject claim, and the rows of `access.policy`.    |
@@ -4721,7 +4721,7 @@ When `swaggerUi.enabled` is true, the OpenAPI page is available at:
 ${BASE_URL}/docs
 ```
 
-The page can list table and column names without exposing data. Use its Authorize control with the token value only. The page adds `Bearer `.
+The page loads the document of each schema without a token. The document lists table and column names and exposes no data. Use the Authorize control with the token value only to send test requests. The page adds `Bearer `.
 
 The schema selector lists the schemas of the console as `<project>__<schema>`. The page calls the path `/<project>/<schema>/` of the chosen schema. A sync worker updates the list after each schema change and at the start of every sync run. Reload the page to see the change, which takes about a minute.
 
