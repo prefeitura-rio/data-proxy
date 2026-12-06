@@ -1,32 +1,9 @@
 /**
- * @file Project-aware Swagger UI for /docs/<project>/<schema>/.
+ * @file Swagger UI for /docs/<project>/<schema>/ and legacy query links.
  *
- * Deployment and runtime inputs:
- * - configmap-swagger-ui.yaml embeds this file and prepends window.dataProxyApiUrl
- *   from postgrest.proxyUri, including its trailing slash.
- * - The Swagger deployment serves this script at /docs/swagger.js through Istio.
- * - swagger.conf serves nested documentation paths through index.html. Istio
- *   forwards /docs/ with a prefix match, without interpreting project names.
- * - /docs/schemas/schemas.js defines window.dataProxySchemas as an array of
- *   physical schema names, such as pic__app_pequenos_cariocas. The sync worker
- *   publishes that list independently of this script.
- * - The index page loads SwaggerUIBundle and SwaggerUIStandalonePreset first.
- *   Its absolute asset URLs let nested pages load without a <base> element,
- *   which would send operation anchors to another documentation URL.
- *
- * URL contract:
- * - /docs/pic/app_pequenos_cariocas/ displays the documentation page.
- * - /pic/app_pequenos_cariocas/ supplies its PostgREST OpenAPI document.
- * - The path selects the schema before the legacy ?schema=project__schema query.
- *   /docs/ selects the first available schema. Unknown selections show an error.
- * - Canonicalization preserves other query parameters and operation anchors.
- *   Selector changes navigate to another page and discard the old operation anchor.
- *
- * PostgREST describes paths within one schema. The response interceptor prefixes
- * those paths with /<project>/<schema>/ in the browser, so labels and requests
- * use the same public URLs. It does not change the document on the server.
- * The request interceptor accepts raw tokens and complete Bearer headers.
- * Istio and PostgREST enforce authentication and authorization.
+ * Helm supplies window.dataProxyApiUrl. The sync worker supplies
+ * window.dataProxySchemas as project__schema names.
+ * The page prefixes OpenAPI paths so labels and requests use the same public URLs.
  */
 
 /**
