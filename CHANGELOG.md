@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.0.0 - 2026-12-06
+
+### Breaking changes
+
+- upgrade DuckDB and DuckLake catalogs (#76) (3286ea2)
+
+
+- - -
+
 ## helm-v3.1.0 - 2026-12-06
 
 ### Features
