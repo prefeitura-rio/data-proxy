@@ -1,0 +1,389 @@
+<!DOCTYPE HTML>
+<html lang="en" class="coal sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>DuckDB Memory and Spill - Data Proxy</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "coal";
+            const default_dark_theme = "coal";
+            window.path_to_searchindex_js = "../searchindex-37ec3bd6.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-a0a06f92.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('coal')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Data Proxy</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/prefeitura-rio/data-proxy" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/prefeitura-rio/data-proxy/edit/main/docs/operations/duckdb.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <span class=fa-svg id="git-edit-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M421.7 220.3l-11.3 11.3-22.6 22.6-205 205c-6.6 6.6-14.8 11.5-23.8 14.1L30.8 511c-8.4 2.5-17.5 .2-23.7-6.1S-1.5 489.7 1 481.2L38.7 353.1c2.6-9 7.5-17.2 14.1-23.8l205-205 22.6-22.6 11.3-11.3 33.9 33.9 62.1 62.1 33.9 33.9zM96 353.9l-9.3 9.3c-.9 .9-1.6 2.1-2 3.4l-25.3 86 86-25.3c1.3-.4 2.5-1.1 3.4-2l9.3-9.3H112c-8.8 0-16-7.2-16-16V353.9zM453.3 19.3l39.4 39.4c25 25 25 65.5 0 90.5l-14.5 14.5-22.6 22.6-11.3 11.3-33.9-33.9-62.1-62.1L314.3 67.7l11.3-11.3 22.6-22.6 14.5-14.5c25-25 65.5-25 90.5 0z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="duckdb-memory-and-spill"><a class="header" href="#duckdb-memory-and-spill">DuckDB Memory and Spill</a></h1>
+<p>These values tune the memory and the spill of the sync workers. The defaults are in <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/chart/values.yaml"><code>chart/values.yaml</code></a>. <a href="keda.html">KEDA Scaling</a> describes the scale of the workers.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Value</th><th>Default</th><th>Effect</th></tr>
+</thead>
+<tbody>
+<tr><td><code>sync.duckdb.memoryLimit</code></td><td><code>1GB</code></td><td>The memory of each DuckDB connection of a sync worker. DuckDB spills to the disk beyond it.</td></tr>
+<tr><td><code>sync.duckdb.threads</code></td><td><code>2</code></td><td>The threads of each DuckDB connection.</td></tr>
+<tr><td><code>sync.duckdb.tempDirectory</code></td><td><code>/tmp/duckdb</code></td><td>The folder where DuckDB spills beyond <code>memoryLimit</code>. Each connection makes a folder of its own in it.</td></tr>
+<tr><td><code>sync.duckdb.tempVolume.enabled</code></td><td><code>false</code></td><td>Mounts a volume at <code>tempDirectory</code>. When it’s off, the spill uses the filesystem of the container, which is the disk of the node.</td></tr>
+<tr><td><code>sync.duckdb.tempVolume.type</code></td><td><code>ephemeral</code></td><td><code>ephemeral</code> makes a claim for each pod and deletes it with the pod. <code>emptyDir</code> uses the disk of the node.</td></tr>
+<tr><td><code>sync.duckdb.tempVolume.size</code></td><td><code>50Gi</code></td><td>The size of the claim, or the size limit of the <code>emptyDir</code>.</td></tr>
+<tr><td><code>sync.duckdb.tempVolume.storageClassName</code></td><td>empty</td><td>The StorageClass of the claim. Empty uses the default StorageClass.</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="memory"><a class="header" href="#memory">Memory</a></h2>
+<p>Without explicit limits, DuckDB can use 80% of available memory and every available thread. Concurrent task connections compete for that memory. Set per-connection limits and leave process headroom to reduce <code>OOMKilled</code> failures.</p>
+<p><code>sync.duckdb.memoryLimit</code> limits each connection. Each connection has its own spill folder, because two connections in one folder overwrite the files of each other and DuckDB crashes. Dump concurrency limits only the dump queue. Publication and scheduled maintenance serialize within each schema partition, not across the worker. Several schema partitions can use connections on one worker at the same time.</p>
+<p>Budget memory for every expected concurrent DuckDB connection, plus Python, extension and query overhead. Keep that budget below <code>sync.resources.limits.memory</code> with headroom. <code>memoryLimit</code> is not a limit for the whole process. Do not assume that dump concurrency plus two bounds the connection count. Measure peak memory with the intended number of active schemas.</p>
+<p>A row group is in memory while DuckDB writes it. The default of 122880 rows needs more than 3 GB for a table with wide JSON columns. The dump writes row groups of 10000 rows. The publish writes row groups of 122880 rows and stops a row group at 32 MB. The limit in bytes, not the rows, bounds the memory of wide tables. The two widest tables took 1.1 GB with it, and they ran out of memory at 1 GB without it. A narrow table keeps the large row groups, which DuckDB reads about twice as fast as groups of 10000 rows.</p>
+<h2 id="duckdb-2-migration"><a class="header" href="#duckdb-2-migration">DuckDB 2 migration</a></h2>
+<p>The sync worker uses DuckDB 2.0.1. PostgreSQL uses pg_duckdb 1.2.2, which embeds the same engine version. The PostgreSQL image uses a release tag and digest, not the moving <code>18-main</code> tag.</p>
+<p>DuckDB keeps its native asynchronous I/O defaults. The <code>threads</code> setting limits query-processing threads, not asynchronous I/O threads. Automatic read-ahead shares the engine memory budget. Measure peak memory, thread counts and latency with concurrent sync tasks and PostgreSQL backends before production promotion.</p>
+<p>The datasketches extension comes from Query.Farm’s signed repository. The image installs the extension and pins its public signing keys. The PostgreSQL init container copies those keys into the instance home before DuckDB starts. Serving requests load the installed extension without fetching repository keys or disabling signature checks. Each backend explicitly loads <code>httpfs</code>, <code>postgres_scanner</code> and <code>ducklake</code> before attaching a catalog.</p>
+<h3 id="reader-latency"><a class="header" href="#reader-latency">Reader latency</a></h3>
+<p>Each PostgreSQL backend owns a DuckDB engine. Its first data query loads extensions and verifies their signatures. Opening a pooled PostgreSQL connection does not initialize DuckDB. Pool growth, recycling and failover can therefore place this work on a request.</p>
+<p>DuckDB 2 hashes extension segments through its task scheduler. Older versions create separate hashing threads. The larger 2.0.1 extension files also increase the verification work. Keeping long-lived backends reduces the frequency, but not the cost, of first-use requests. Do not disable signature verification to remove that cost.</p>
+<p>A controlled test uses eight CPU cores, one million identical Parquet rows, an S3 endpoint and authenticated PostgREST requests. It compares the same queries and data through PostgreSQL-backed catalogs:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Reader and processing threads</th><th style="text-align: right">Cold p95</th><th style="text-align: right">Warm sequential median</th><th style="text-align: right">Warm concurrent p95</th></tr>
+</thead>
+<tbody>
+<tr><td>DuckDB 1.5.4, two threads, catalog 1.0</td><td style="text-align: right">172 ms</td><td style="text-align: right">13.8 ms</td><td style="text-align: right">25.0 ms</td></tr>
+<tr><td>DuckDB 2.0.1, two threads, catalog 1.0</td><td style="text-align: right">540 ms</td><td style="text-align: right">18.1 ms</td><td style="text-align: right">35.9 ms</td></tr>
+<tr><td>DuckDB 2.0.1, two threads, catalog 1.1</td><td style="text-align: right">539 ms</td><td style="text-align: right">18.2 ms</td><td style="text-align: right">35.2 ms</td></tr>
+<tr><td>DuckDB 2.0.1, four threads, catalog 1.1</td><td style="text-align: right">275 ms</td><td style="text-align: right">20.3 ms</td><td style="text-align: right">37.1 ms</td></tr>
+</tbody>
+</table>
+</div>
+<p>The test records 24 cold backends per configuration and 1000 requests per warm workload. The concurrent workload uses four clients and includes new-backend requests. Every request above 100 ms corresponds to the first data query on its backend. Catalog migration does not explain the measured spike.</p>
+<p>On an eight-core reader, the existing <code>cnpg.duckdb.threads: 4</code> setting reduces cold latency in this workload. This changes processing threads, not <code>async_threads</code> or automatic read-ahead. It also increases warm-request cost and changes the CPU budget per active backend. Keep the default until measurements establish enough CPU and memory headroom for the intended concurrency.</p>
+<p>Four threads do not eliminate simultaneous first-use spikes: three new backends reach 458 ms in this test. A two-core reader also misses the 300 ms cold threshold with four threads. Do not apply this setting without a capacity test. Removing the remaining first-use cost needs faster verified extension loading or pool initialization before traffic admission. The current PgDog configuration has no DuckDB initialization hook. Raising the minimum connection count alone does not initialize its engines.</p>
+<h3 id="coordinated-engine-and-catalog-upgrade"><a class="header" href="#coordinated-engine-and-catalog-upgrade">Coordinated engine and catalog upgrade</a></h3>
+<p>This release creates DuckLake 1.1 catalogs and automatically migrates an existing catalog when a writer attaches it. An older engine cannot read a migrated catalog. Do not perform an unattended rolling upgrade with old readers or writers still active.</p>
+<ol>
+<li>Schedule a maintenance window. Pause API and console traffic. Stop new sync work and drain existing requests, publication, maintenance and provisioning jobs.</li>
+<li>Set <code>sync.replicas: 0</code> through Helm. This stops workers and recovery and pauses KEDA. Confirm that no old worker remains.</li>
+<li>Create a fresh CNPG backup and preserve its referenced object-store files. Verify restore before production migration. Do not expire snapshots or delete objects during recovery preparation.</li>
+<li>Upgrade every CNPG instance to the new PostgreSQL image while workers remain stopped. Wait for every instance to become healthy. Check DuckDB 2.0.1 on the primary and each reader with <code>SELECT * FROM duckdb.query('SELECT version() AS engine_version')</code>.</li>
+<li>Deploy the new sync image with zero replicas. Run the attachment sweep below in a one-off Job with that image and the sync Deployment’s environment, service account, volumes and resource limits. Use <code>restartPolicy: Never</code> and <code>backoffLimit: 0</code>. Never start the normal worker command in that Job.</li>
+<li>Require a verified 1.1 result for every existing configured catalog, including idle schemas. Reconcile serving definitions for all configured schemas, even without source changes. The sweep below performs both operations. Resolve unmanaged catalogs before migration. Do not delete a catalog solely to pass the inventory check.</li>
+<li>Restart every PostgreSQL serving backend before resuming traffic. Cached DuckLake attachments reject a catalog that another connection migrated. A PostgreSQL cluster restart clears attachments on all instances. Closing only PostgREST client connections does not clear a transaction pool’s server backends.</li>
+<li>Verify scoped catalog-reader grants, console query grants, snapshot reads, row policies, counts, aggregates, HLL estimates, partition changes and notebook reads.</li>
+<li>Restore the intended worker replicas. The new workers promote their own DBOS application version when they start. Verify with the command below that it’s the latest. Check that queued work starts before you resume traffic and schedules.</li>
+</ol>
+<p>Keep data inlining and deletion vectors disabled. Notebooks retain DuckDB-WASM 1.32.0. The build reads its bundled engine version and downloads the matching Parquet extension. Verify ordinary Parquet reads and deleted rows after migration. The format upgrade does not convert existing JSON columns to VARIANT or enable notebook VARIANT support.</p>
+<h3 id="migrate-existing-catalogs-without-publishing"><a class="header" href="#migrate-existing-catalogs-without-publishing">Migrate existing catalogs without publishing</a></h3>
+<p>Run this Python script only after the maintenance and backup steps. It uses the installed writer attachment, including its migration options. It inventories every existing catalog in the configured catalog database and refuses unknown schemas before changing any catalog. It includes configured catalogs with no source changes or tables. Uninitialized schemas need no migration: their first publication creates a 1.1 catalog.</p>
+<p>The script attaches each existing catalog once and checks its version. It then reconciles serving definitions across all configured schemas and notifies PostgREST. Existing generated functions also need the new extension-loading code. It does not publish data, compact files, expire snapshots or remove objects. A failed sweep can leave some catalogs migrated. Keep maintenance active, correct the failure and repeat the sweep. Repeated attachments preserve the catalog’s rows and snapshots.</p>
+<pre><code class="language-python">import asyncio
+
+from sync.duckdb import DuckDB
+from sync.ducklake import DuckLakePaths, attach_catalog
+from sync.models import SyncConfig
+from sync.postgres import Postgres
+from sync.schema import notify_postgrest
+from sync.settings import settings
+from sync.state import read_sync_config
+from sync.views.reconcile import reconcile_views
+
+
+async def migrate():
+    async with Postgres.connect(
+        settings.DBOS_SYSTEM_DATABASE_URL.get_secret_value()
+    ) as connection:
+        config = SyncConfig.model_validate_json(await read_sync_config(connection))
+
+    async with Postgres.connect(
+        settings.DUCKLAKE_CATALOG_URL.get_secret_value()
+    ) as connection:
+        rows = await connection.query(
+            "SELECT n.nspname FROM pg_namespace n JOIN pg_class c "
+            "ON c.relnamespace = n.oid WHERE c.relname = 'ducklake_metadata' "
+            "AND c.relkind = 'r'"
+        )
+    catalogs = {row[0] for row in rows}
+    unknown = catalogs - config.schemas.keys()
+    if unknown:
+        raise RuntimeError(f"Inventory unmanaged catalogs first: {sorted(unknown)}")
+
+    for name in sorted(catalogs):
+        async with DuckDB.connect() as connection:
+            await attach_catalog(
+                connection, DuckLakePaths.for_schema(name),
+                config.schemas[name].ducklake.encrypted,
+            )
+            version = await connection.query(
+                "SELECT value FROM __ducklake_metadata_dl.ducklake_metadata "
+                "WHERE key = 'version'"
+            )
+            if version != [("1.1",)]:
+                raise RuntimeError(f"Unexpected catalog version for {name}: {version}")
+        print(f"{name}: DuckLake 1.1 verified", flush=True)
+
+    async with Postgres.connect(
+        settings.PG_DATABASE_URL.get_secret_value()
+    ) as connection:
+        if await reconcile_views(connection, config):
+            await notify_postgrest(connection)
+    print("Serving definitions reconciled for every configured schema", flush=True)
+
+
+asyncio.run(migrate())
+</code></pre>
+<p>The catalog reader needs SELECT on all migrated metadata tables and no access to another schema’s metadata. The provisioning job grants these rights and sets default privileges for the catalog writer. Verify them with the scoped reader role, not a superuser.</p>
+<h3 id="select-the-registered-worker-version"><a class="header" href="#select-the-registered-worker-version">Select the registered worker version</a></h3>
+<p>A worker marks its own DBOS version as the latest when it starts, also after a rollback. Run this command with the sync image and environment of the workers. It checks the result, and it promotes the version when the workers didn’t start:</p>
+<pre><code class="language-python">from dbos import DBOSClient
+from sync.settings import settings
+
+client = DBOSClient(
+    system_database_url=settings.DBOS_SYSTEM_DATABASE_URL.get_secret_value(),
+    dbos_system_schema=settings.DBOS_SYSTEM_SCHEMA,
+)
+try:
+    client.set_latest_application_version(
+        settings.DBOS_APPLICATION_VERSION,
+        application_name=settings.DBOS_APPLICATION_NAME,
+    )
+    assert client.get_latest_application_version()["version_name"] == settings.DBOS_APPLICATION_VERSION
+finally:
+    client.destroy()
+</code></pre>
+<h3 id="recovery"><a class="header" href="#recovery">Recovery</a></h3>
+<p>Before any catalog migration, an engine rollback can restore the previous images. After migration, restoring only the images cannot work. Restore the catalog database to the backup or recovery point before migration and restore access to every referenced object-store file. Restore catalogs and object-store state together. Keep writers, maintenance and traffic stopped until readers verify that state.</p>
+<p>Use <code>DBOSClient.set_latest_application_version</code> to restore the previous worker default before restarting old workers. Preserve applied Goose migration files and checksums, including unrelated authorization migrations. Rehearse catalog restore locally. A logical catalog restore does not verify CNPG physical backup recovery: production still requires that separate check.</p>
+<h2 id="spill-volume"><a class="header" href="#spill-volume">Spill volume</a></h2>
+<p>Without a volume, the spill folder is on the filesystem of the container, which is the disk of the node. A large spill can fill that disk, and then Kubernetes evicts the pod.</p>
+<p>Set <code>sync.duckdb.tempVolume.enabled</code> to give the folder a disk of its own. Use <code>type: ephemeral</code> with a fast <code>storageClassName</code> for a large spill: the chart makes a claim for each pod and deletes it with the pod. Use <code>type: emptyDir</code> to cap the use of the node disk with <code>size</code>.</p>
+<p>A disk-backed volume belongs to root. The chart sets <code>fsGroup</code> on the sync pod to the group of the sync user, so the sync can write to the volume.</p>
+<p>Don’t mount a bucket through FUSE as the spill folder. Each connection writes and reads small blocks at random, and a bucket mount is slow for that access. Each connection also needs a folder of its own.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../operations/keda.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../operations/lookups.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../operations/keda.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../operations/lookups.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-09f2665d.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+        <script src="../mermaid-eefea253.min.js"></script>
+        <script src="../mermaid-init-53b67c53.js"></script>
+        <script src="../docs/version-selector-208bf104.js"></script>
+
+
+
+    </div>
+    </body>
+</html>
