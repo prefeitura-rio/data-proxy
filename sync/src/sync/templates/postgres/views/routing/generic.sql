@@ -130,7 +130,8 @@ CREATE OR REPLACE FUNCTION {{ schema }}.attach_ducklake(
 LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM duckdb.raw_query(
-    'SET allocator_background_threads = true; SET allocator_flush_threshold = ''16MiB'''
+    'LOAD httpfs; LOAD postgres_scanner; LOAD ducklake; '
+    || 'SET allocator_background_threads = true; SET allocator_flush_threshold = ''16MiB'''
   );
   PERFORM duckdb.raw_query(format(
     'ATTACH IF NOT EXISTS %L AS %I (DATA_PATH %L, METADATA_SCHEMA %L, READ_ONLY)',

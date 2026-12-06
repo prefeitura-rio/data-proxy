@@ -133,7 +133,7 @@ postgresql://{{ $user }}:$(PASSWORD)@{{ $cluster }}-rw.{{ .Release.Namespace }}.
 
 {{- /* Return the DuckDB threads of each PostgreSQL backend as a quoted number, with a minimum of 1. */ -}}
 {{- define "data-proxy.duckdbThreads" -}}
-{{- $threads := .Values.cnpg.duckdb.threads | default 2 | int -}}
+{{- $threads := .Values.cnpg.duckdb.threads | default 4 | int -}}
 {{- if lt $threads 1 -}}
   {{- $threads = 1 -}}
 {{- end -}}

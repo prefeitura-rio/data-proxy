@@ -14,6 +14,25 @@
       "matchDatasources": ["docker"],
       "matchPackageNames": ["docker.io/pgduckdb/pgduckdb"],
       "versioning": "regex:^(?<compatibility>18)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "matchPackageNames": [
+        "docker.io/pgduckdb/pgduckdb",
+        "duckdb/pg_duckdb"
+      ],
+      "groupName": "pg_duckdb reader packages"
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Containerfile\\.postgres$/"],
+      "matchStrings": [
+        "ARG PG_DUCKDB_(?:AMD64|ARM64)=(?<currentValue>[^@\\s]+)@(?<currentDigest>[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "duckdb/pg_duckdb",
+      "versioningTemplate": "semver-coerced"
     }
   ]
 }

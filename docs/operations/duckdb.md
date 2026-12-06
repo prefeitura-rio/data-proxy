@@ -30,6 +30,27 @@ DuckDB keeps its native asynchronous I/O defaults. The `threads` setting limits 
 
 The datasketches extension comes from Query.Farm's signed repository. The image installs the extension and pins its public signing keys. The PostgreSQL init container copies those keys into the instance home before DuckDB starts. Serving requests load the installed extension without fetching repository keys or disabling signature checks. Each backend explicitly loads `httpfs`, `postgres_scanner` and `ducklake` before attaching a catalog.
 
+### Reader latency
+
+Each PostgreSQL backend owns a DuckDB engine. Its first data query loads extensions and verifies their signatures. Opening a pooled PostgreSQL connection does not initialize DuckDB. Pool growth, recycling and failover can therefore place this work on a request.
+
+DuckDB 2 hashes extension segments through its task scheduler. Older versions create separate hashing threads. The larger 2.0.1 extension files also increase the verification work. Keeping long-lived backends reduces the frequency, but not the cost, of first-use requests. Do not disable signature verification to remove that cost.
+
+A controlled test uses eight CPU cores, one million identical Parquet rows, an S3 endpoint and authenticated PostgREST requests. It compares the same queries and data through PostgreSQL-backed catalogs:
+
+| Reader and processing threads | Cold p95 | Warm sequential median | Warm concurrent p95 |
+| --- | ---: | ---: | ---: |
+| DuckDB 1.5.4, two threads, catalog 1.0 | 172 ms | 13.8 ms | 25.0 ms |
+| DuckDB 2.0.1, two threads, catalog 1.0 | 540 ms | 18.1 ms | 35.9 ms |
+| DuckDB 2.0.1, two threads, catalog 1.1 | 539 ms | 18.2 ms | 35.2 ms |
+| DuckDB 2.0.1, four threads, catalog 1.1 | 275 ms | 20.3 ms | 37.1 ms |
+
+The test records 24 cold backends per configuration and 1000 requests per warm workload. The concurrent workload uses four clients and includes new-backend requests. Every request above 100 ms corresponds to the first data query on its backend. Catalog migration does not explain the measured spike.
+
+On an eight-core reader, the existing `cnpg.duckdb.threads: 4` setting reduces cold latency in this workload. This changes processing threads, not `async_threads` or automatic read-ahead. It also increases warm-request cost and changes the CPU budget per active backend. Keep the default until measurements establish enough CPU and memory headroom for the intended concurrency.
+
+Four threads do not eliminate simultaneous first-use spikes: three new backends reach 458 ms in this test. A two-core reader also misses the 300 ms cold threshold with four threads. Do not apply this setting without a capacity test. Removing the remaining first-use cost needs faster verified extension loading or pool initialization before traffic admission. The current PgDog configuration has no DuckDB initialization hook. Raising the minimum connection count alone does not initialize its engines.
+
 ### Coordinated engine and catalog upgrade
 
 This release creates DuckLake 1.1 catalogs and automatically migrates an existing catalog when a writer attaches it. An older engine cannot read a migrated catalog. Do not perform an unattended rolling upgrade with old readers or writers still active.

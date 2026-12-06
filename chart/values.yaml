@@ -349,8 +349,8 @@ cnpg:
     ## One heavy read took about 1.4 GiB of a standby (measured), so six of them fill a 6Gi limit. In the worst case,
     ## pgdog.poolSize x 1.4 GiB must fit cnpg.resources.limits.memory.
     maxMemory: 1GB
-    ## DuckDB threads per PostgreSQL backend. Two threads leave room for concurrent backends.
-    threads: 2
+    ## Processing threads per PostgreSQL backend for the default eight-CPU reader. Use two on smaller readers and measure concurrency.
+    threads: 4
   postgresql:
     parameters: {}
     ## Optional CNPG synchronous replication, for example {method: any, number: 1, dataDurability: preferred}.

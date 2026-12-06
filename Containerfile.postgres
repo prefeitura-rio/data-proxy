@@ -1,12 +1,35 @@
-FROM docker.io/pgduckdb/pgduckdb:18-v1.2.2@sha256:057e58e05e6390913561e60635ef211fb21f20e399fbba3f91973930d238aeef
+ARG PG_DUCKDB_IMAGE=docker.io/pgduckdb/pgduckdb:18-v1.2.2@sha256:057e58e05e6390913561e60635ef211fb21f20e399fbba3f91973930d238aeef
+FROM ${PG_DUCKDB_IMAGE}
 
 USER root
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl=7.88.1-10+deb12u15 \
     postgresql-18-postgis-3=3.7.0+dfsg-1.pgdg12+1 \
     postgresql-18-postgis-3-scripts=3.7.0+dfsg-1.pgdg12+1 && \
   apt-get clean && rm -rf /var/lib/apt/lists/*
+
+ARG PG_DUCKDB_IMAGE
+ARG PG_DUCKDB_AMD64=v1.2.2@afd0b35dfc94354f20e7c53ef2bf40cab3a7046f0185d45b826c4b29b33d5547
+ARG PG_DUCKDB_ARM64=v1.2.2@2145df55d302b0fab6b842c2f75d54f0f0f78575497b604f67349f21aeeb76ef
+
+RUN version="${PG_DUCKDB_IMAGE#*:18-}" && version="${version%@*}" && \
+  test "${PG_DUCKDB_AMD64%@*}" = "${version}" && \
+  test "${PG_DUCKDB_ARM64%@*}" = "${version}" && \
+  case "$(dpkg --print-architecture)" in \
+    amd64) arch=x86_64; package="${PG_DUCKDB_AMD64}" ;; \
+    arm64) arch=aarch64; package="${PG_DUCKDB_ARM64}" ;; \
+    *) echo 'Unsupported pg_duckdb package architecture' >&2; exit 1 ;; \
+  esac && \
+  curl -fsSL "https://github.com/duckdb/pg_duckdb/releases/download/${version}/pg_duckdb-pg18-linux-${arch}.tar.gz" -o /tmp/pg_duckdb.tar.gz && \
+  printf '%s  /tmp/pg_duckdb.tar.gz\n' "${package#*@}" | sha256sum --check --strict && \
+  mkdir /tmp/pg_duckdb && \
+  tar -xzf /tmp/pg_duckdb.tar.gz --strip-components=1 -C /tmp/pg_duckdb && \
+  install -m 755 /tmp/pg_duckdb/lib/pg_duckdb.so "$(pg_config --pkglibdir)/pg_duckdb.so" && \
+  install -m 644 /tmp/pg_duckdb/extension/pg_duckdb* "$(pg_config --sharedir)/extension/" && \
+  rm -rf /tmp/pg_duckdb /tmp/pg_duckdb.tar.gz
 
 RUN groupdel tape && \
   groupmod --gid 26 postgres && \
@@ -17,7 +40,7 @@ RUN groupdel tape && \
 USER postgres
 
 RUN initdb -D /tmp/pgdata --auth=trust && \
-  pg_ctl -D /tmp/pgdata -o "-c shared_preload_libraries=pg_duckdb -c duckdb.allow_unsigned_extensions=on -c duckdb.allow_community_extensions=on -c duckdb.extension_directory=/usr/local/lib/pg_duckdb/extensions -c unix_socket_directories=/tmp" start && \
-  psql -h /tmp -d postgres -c "CREATE EXTENSION IF NOT EXISTS pg_duckdb; SELECT duckdb.install_extension('postgres'); SELECT duckdb.install_extension('ducklake'); SELECT duckdb.install_extension('bigquery', 'community'); SELECT duckdb.raw_query('CREATE EXTENSION REPOSITORY IF NOT EXISTS query.farm; INSTALL datasketches FROM query.farm; LOAD datasketches FROM query.farm');" && \
+  pg_ctl -D /tmp/pgdata -o "-c shared_preload_libraries=pg_duckdb -c duckdb.allow_community_extensions=on -c duckdb.extension_directory=/usr/local/lib/pg_duckdb/extensions -c unix_socket_directories=/tmp" start && \
+  psql -h /tmp -d postgres -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_duckdb; SELECT duckdb.raw_query('SELECT CASE WHEN install_mode = ''STATICALLY_LINKED'' THEN true ELSE error(''httpfs must be statically linked'') END FROM duckdb_extensions() WHERE extension_name = ''httpfs'''); SELECT duckdb.install_extension('postgres'); SELECT duckdb.install_extension('ducklake'); SELECT duckdb.install_extension('bigquery', 'community'); SELECT duckdb.raw_query('CREATE EXTENSION REPOSITORY IF NOT EXISTS query.farm; INSTALL datasketches FROM query.farm; LOAD datasketches FROM query.farm');" && \
   pg_ctl -D /tmp/pgdata stop -m immediate && \
   rm -rf /tmp/pgdata

@@ -31,11 +31,30 @@ tests:
         template: cluster-cnpg.yaml
       - equal:
           path: spec.postgresql.parameters["duckdb.threads"]
-          value: "2"
+          value: "4"
         template: cluster-cnpg.yaml
       - equal:
           path: spec.postgresql.parameters["duckdb.max_memory"]
           value: 1GB
+        template: cluster-cnpg.yaml
+
+  - it: preserves a two-thread override for a smaller reader
+    set:
+      cnpg.resources.limits.cpu: "2"
+      cnpg.duckdb.threads: 2
+    asserts:
+      - equal:
+          path: spec.postgresql.parameters["duckdb.threads"]
+          value: "2"
+        template: cluster-cnpg.yaml
+
+  - it: uses the reader default when the thread value is omitted
+    set:
+      cnpg.duckdb.threads: null
+    asserts:
+      - equal:
+          path: spec.postgresql.parameters["duckdb.threads"]
+          value: "4"
         template: cluster-cnpg.yaml
 
   - it: prepares the secret folder with the PostgreSQL image
