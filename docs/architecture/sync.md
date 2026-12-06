@@ -55,6 +55,8 @@ KEDA reads the length of the DBOS queues in the application database and scales 
 
 The release raises `DBOS_APPLICATION_VERSION` (`sync.dbos.applicationVersion`) when the code in `sync/src/sync/` changed since the last release. The version starts at `1.0.0`. A hook of `cog.toml` compares that folder with the last `helm-v*` tag. A change raises the major number. A release with no change there keeps the version, so any new pod continues the workflows of a dead pod. A new version leaves the queued workflows of the old version to the old pods. Raise the version by hand for a change outside that folder that alters a workflow.
 
+Each worker marks its own version as the latest when it starts. DBOS gives the workflows without a version, such as the ones that the database triggers queue, only to the latest version. A release or a rollback therefore takes over those workflows, and no operator has to promote the version by hand.
+
 ## Sync sequence
 
 The diagram shows one sync run, from the start to the cleanup. It covers provisioning, planning, the dump tasks, the views, publication and the reload of PostgREST.
