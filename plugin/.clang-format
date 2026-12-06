@@ -1,0 +1,3 @@
+BasedOnStyle: LLVM
+# PostgreSQL requires postgres.h before other server headers.
+SortIncludes: Never

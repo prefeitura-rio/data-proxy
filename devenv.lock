@@ -106,6 +106,22 @@
         "type": "github"
       }
     },
+    "nixpkgs-stable": {
+      "locked": {
+        "lastModified": 1796288735,
+        "narHash": "sha256-T8KUB70oTLD9fjeCP0yS2gNVD4FiVTParnFUtZy42oI=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "dd3cfcafd3168dacca0c76edcb40f60247041ade",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.11",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "penlight-types": {
       "flake": false,
       "locked": {
@@ -128,7 +144,25 @@
         "git-hooks": "git-hooks",
         "lpeg-types": "lpeg-types",
         "nixpkgs": "nixpkgs",
-        "penlight-types": "penlight-types"
+        "nixpkgs-stable": "nixpkgs-stable",
+        "penlight-types": "penlight-types",
+        "xmake-types": "xmake-types"
+      }
+    },
+    "xmake-types": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1745909956,
+        "narHash": "sha256-iccKDM0QxlhEjPwVfnwjEmTCVqzZLr7dhzo4dT60PGo=",
+        "owner": "xmake-io",
+        "repo": "xmake-luals-addon",
+        "rev": "631d1af2f49a139d08d9cf43b10f197424be269e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "xmake-io",
+        "repo": "xmake-luals-addon",
+        "type": "github"
       }
     }
   },

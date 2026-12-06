@@ -8,6 +8,7 @@
     ./profiles/default.nix
     ./profiles/ci.nix
     ./profiles/python.nix
+    ./profiles/lua.nix
     ./profiles/backend.nix
     ./profiles/tools.nix
   ];

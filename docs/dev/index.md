@@ -31,27 +31,73 @@ cluster up
 
 ## How devenv sets up the repository
 
-The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/` and `provider/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
+The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`, `provider/` and `plugin/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
 
 | Profile                                | Use                                                                                                                                                                                                                                                                                                                  |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default`                              | Everything that a developer needs: the three stacks, the docs and the cluster scripts.                                                                                                                                                                                                                               |
+| `default`                              | All component tooling, including the C plugin, docs and cluster scripts.                                                                                                                                                                                                                               |
 | `sync`, `proxy`, `console`, `provider` | One component: its lint tasks, its unit task and its services, in the `devenv.nix` of its folder. `devenv --profile <component> test` runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. `devenv up` starts the services. |
+| `plugin`                               | The xmake package and C tooling. The default profile also inherits this profile. |
 | `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
 | `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                       |
-| `base`, `python`                       | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`.                                                                                                                                                                                                                         |
+| `base`, `python`, `lua`                       | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`.                                                                                                                                                                                                                         |
 
 The `backend` profile in `nix/profiles/backend.nix` supplies shared database, storage, authentication and API test services to `console` and `provider`. It contains no frontend tasks or processes.
 
 The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `backend`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.
 
-The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks. The services live in `nix/services/`, and component profiles remain in their own folders.
+The `lua` profile in `nix/profiles/lua.nix` supplies LuaJIT, LuaLS, StyLua and Selene to proxy and plugin. Each component retains its runtime-specific analysis configuration. Proxy retains Lux and OpenResty types. Plugin uses a Nix stub bundle containing the pinned official xmake LuaLS addon and compatibility declarations. Each component uses separate LuaLS output directories.
+
+The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks.
+
+The `nixpkgs-stable` input selects NixOS 26.11 for the plugin package, its PostgreSQL SDK and cmocka. Other components retain the rolling input.
+
+Build the plugin package from the repository root. Its check phase runs all C checks and cmocka tests through `xmake verify`.
+
+```bash
+devenv --profile plugin build outputs.plugin
+```
+
+For local commands, enter the environment and change to `plugin/`. The default profile supplies the same tools.
+
+```bash
+devenv --profile plugin shell
+cd plugin
+xmake
+xmake test --verbose 'unit-tests/*'
+xmake verify
+```
+
+`xmake` builds the extension. `xmake test` builds and runs the unit tests. `xmake verify` builds both targets and runs all C checks and unit tests without changing sources.
+
+For explicit formatting, run `clang-format -i` with the source filenames you want to change. The formatter reads `plugin/.clang-format`.
+
+Nix supplies xmake, the PostgreSQL SDK, cmocka, Clang tools and Cppcheck. The plugin uses only system dependencies and downloads no packages through xmake. `plugin/xmake.lua` declares the build targets and hooks.
+
+`plugin/modules/` contains the Lua implementation for the PostgreSQL SDK, unit tests, installation and LLVM bitcode artifacts. `xmake verify` exports `plugin/compile_commands.json` and invokes Clang tools and Cppcheck directly. It selects C sources and headers from both target definitions. `.clang-format` and `.clang-tidy` define their check policies.
+
+Missing tools cause a failure instead of an automatic download. Content hashes invalidate build artifacts after same-second source or header edits.
+
+Lua module checks remain local. Run them from the repository root:
+
+```bash
+devenv --profile plugin tasks run plugin:format:lua
+devenv --profile plugin tasks run plugin:lint:fmt plugin:lint:lua plugin:lint:types
+```
+
+Nix exports the read-only stub bundle as `XMAKE_TYPES`. `plugin/.luarc.json` loads it through `${env:XMAKE_TYPES}` in `workspace.library`. The bundle includes `nix/lua/xmake.d.lua`. No type declarations remain in the implementation modules. The bundle is development-only and does not enter the extension package.
+
+Lua tool configurations live directly under `plugin/`. The commands run there and explicitly target `modules/`. They never format, lint or type-check `plugin/xmake.lua`. Module Git hooks use the same scope. LuaLS excludes the DSL and disables diagnostics for ignored files.
+
+`xmake verify` and Nix package checks remain C-only. They do not invoke the local Lua checks.
+
+The default profile exposes the same package output. The services live in `nix/services/`, and component profiles remain in their own folders.
 
 Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` groups. Keep caller references consistent when changing a task name. Native dependency resolution checks whether referenced tasks exist.
 
 - Run the lint tasks by prefix, such as `devenv --profile sync tasks run sync:lint`. devenv runs only those tasks and what they need, and starts no service.
-- The proxy profile enables LuaLS. The default profile also enables the other editor tools, including language servers and `delve`.
-- Use `stdenvNoCC`. Only `proxy` keeps the compiler, because Lux builds C rocks.
+- The proxy and plugin profiles inherit LuaLS from the shared Lua profile. The default profile also enables the other editor tools, including language servers and `delve`.
+- Base uses `stdenvNoCC`. Proxy needs a compiler for Lux C rocks. Plugin selects its stable PostgreSQL Clang toolchain, which takes precedence in default.
 - Use plain package names unless a specific output is necessary.
 
 The CI pushes the paths that a public cache doesn't have to the cache `data-proxy` on Cachix. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/lib.nix` and the ports, addresses and test logins in `nix/data.nix`.
@@ -60,7 +106,7 @@ The chart, sync, console, proxy and provider profiles run checks as native task 
 
 Pre-commit hooks select the same tasks or task groups for the files that you change. A check never changes a file. Run the formatter explicitly when a format check fails.
 
-`enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. Tests are not tasks, so executing a check group never starts the suites.
+`enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. These suites are not tasks, so executing a check group never starts them. The plugin runs its SDK-only unit tests through xmake.
 
 A source check can skip unchanged inputs through local devenv task state. CI does not restore this state across runs. Artifact builds run each time. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use `devenv --profile <profile> tasks run --refresh-task-cache <task>`.
 

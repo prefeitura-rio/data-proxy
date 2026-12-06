@@ -1,0 +1,43 @@
+{
+  "diagnostics.groupFileStatus": {
+    "strong": "Any",
+    "type-check": "Any"
+  },
+  "diagnostics.groupSeverity": {
+    "strong": "Error",
+    "type-check": "Error"
+  },
+  "runtime.version": "LuaJIT",
+  "runtime.builtin": {
+    "os": "disable"
+  },
+  "workspace.checkThirdParty": false,
+  "workspace.ignoreDir": [
+    "xmake.lua",
+    ".git",
+    ".devenv",
+    ".xmake",
+    "build",
+    "src",
+    "tests"
+  ],
+  "workspace.library": ["${env:XMAKE_TYPES}"],
+  "workspace.useGitIgnore": false,
+  "diagnostics.globals": [
+    "load",
+    "before_build",
+    "after_build",
+    "after_clean",
+    "require_source",
+    "build_bitcode",
+    "install",
+    "clean",
+    "require_sources",
+    "compdb",
+    "fmt",
+    "lint",
+    "cppcheck",
+    "verify"
+  ],
+  "diagnostics.ignoredFiles": "Disable"
+}

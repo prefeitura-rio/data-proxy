@@ -1,0 +1,5 @@
+std = "lua51+xmake"
+exclude = ["xmake.lua", "src/**", "tests/**", "build/**", ".xmake/**", ".devenv/**", "**/*.d.lua"]
+
+[lints]
+multiple_statements = "allow"
