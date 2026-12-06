@@ -14,6 +14,7 @@
           "chart/**/*.nix"
           "chart/**/*.lock"
           "chart/**/*.json"
+          "chart/**/*.js"
           "chart/**/*.conf"
         ];
       in
@@ -34,7 +35,7 @@
         git-hooks.hooks.chart-lint = utils.mkHook {
           profile = "chart";
           task = "chart:lint";
-          files = "^(chart/.*\\.(yaml|tpl|sql|nu|toml|json|conf)$|\\.taplo\\.toml$)";
+          files = "^(chart/.*\\.(yaml|tpl|sql|nu|toml|json|js|conf)$|\\.taplo\\.toml$)";
         };
 
         enterTest = "nu scripts/chart.nu";
