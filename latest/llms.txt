@@ -1670,7 +1670,7 @@ These variables set the DBOS application and its system database.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DBOS_APPLICATION_NAME` | `data-proxy-sync` | DBOS application name. |
-| `DBOS_APPLICATION_VERSION` | `6.0.0` | DBOS application version. |
+| `DBOS_APPLICATION_VERSION` | `7.0.0` | DBOS application version. |
 | `DBOS_SHUTDOWN_TIMEOUT_SECONDS` | `300` | Seconds that a worker waits for its running workflows after SIGTERM. The chart gives the pod 30 more seconds. |
 | `DBOS_SYSTEM_SCHEMA` | `dbos` | DBOS metadata schema. |
 | `DBOS_APP_SCHEMA` | `data_proxy` | Application state schema. |
@@ -4723,7 +4723,7 @@ ${BASE_URL}/docs
 
 The page loads the document of each schema without a token. The document lists table and column names and exposes no data. Use the Authorize control with the token value only to send test requests. The page adds `Bearer `.
 
-The schema selector lists the schemas of the console as `<project>__<schema>`. The page calls the path `/<project>/<schema>/` of the chosen schema. A sync worker updates the list after each schema change and at the start of every sync run. Reload the page to see the change, which takes about a minute.
+The schema selector lists the schemas of the console as `<project>__<schema>`. The page calls the path `/<project>/<schema>/` of the chosen schema. A sync worker updates the list at startup, after each schema change and at the start of every sync run. Reload the page after the ConfigMap update reaches the Swagger pod, which can take about a minute.
 
 ## Querying
 
