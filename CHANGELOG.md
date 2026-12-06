@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.0.1 - 2026-12-06
+
+### Fixes
+
+- **sync**: mark the worker's DBOS version as the latest at startup (#77) (73be575)
+
+
+- - -
+
 ## helm-v4.0.0 - 2026-12-06
 
 ### Breaking changes
