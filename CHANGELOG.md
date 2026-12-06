@@ -2,6 +2,21 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v3.1.0 - 2026-12-06
+
+### Features
+
+- add cross-project operator role (#75) (699bc94)
+
+### Fixes
+
+- release recovery (#74) (5920ab1)
+- **ci**: recover releases and add documentation version navigation (#73) (dda8da4)
+- **ci**: inherit secrets in the reusable docs workflow (#72) (a45efb4)
+
+
+- - -
+
 ## helm-v3.0.2 - 2026-12-04
 
 ### Fixes
