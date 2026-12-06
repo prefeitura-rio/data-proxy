@@ -7,6 +7,8 @@ __pycache__/
 node_modules/
 dist/
 build/
+/plugin/.xmake/
+/plugin/compile_commands.json
 .ruff_cache/
 credentials.json
 *.parquet

@@ -11,6 +11,11 @@ inputs:
     flake: false
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+  nixpkgs-stable:
+    url: github:NixOS/nixpkgs/nixos-26.11
+  xmake-types:
+    url: github:xmake-io/xmake-luals-addon
+    flake: false
   penlight-types:
     url: github:goldenstein64/pl-definitions
     flake: false
@@ -22,3 +27,4 @@ imports:
   - ./chart
   - ./docs
   - ./provider
+  - ./plugin

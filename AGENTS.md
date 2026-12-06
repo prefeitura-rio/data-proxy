@@ -53,7 +53,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 
 | Files                                     | Section                                                                |
 | ----------------------------------------- | ---------------------------------------------------------------------- |
-| `proxy/**`                                | [Lua](STYLEGUIDE.md#lua)                                               |
+| `proxy/**`, `plugin/modules/**`          | [Lua](STYLEGUIDE.md#lua)                                               |
 | `sync/**/*.py`                            | [Python](STYLEGUIDE.md#python)                                         |
 | `scripts/*.nu`, `chart/files/scripts/*.nu` | [Nushell](STYLEGUIDE.md#nushell)                                       |
 | `**/*.nix`, `devenv.*`                    | [Nix](STYLEGUIDE.md#nix)                                               |

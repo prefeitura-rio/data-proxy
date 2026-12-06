@@ -5,6 +5,7 @@
       "console"
       "sync"
       "proxy"
+      "plugin"
       "provider"
       "chart"
       "docs"

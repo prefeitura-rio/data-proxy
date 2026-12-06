@@ -92,6 +92,8 @@ Follow Python conventions for imports, privacy and documentation. The project co
 
 ## Lua
 
+Apply this section to proxy Lua and `plugin/modules/`. Keep `plugin/xmake.lua` declarative and use xmake DSL indentation. Preserve the hook exports that xmake's module loader requires.
+
 Keep request decisions understandable without nginx state or network access where possible. Concentrate effects at explicit boundaries and inject them where isolation helps testing.
 
 Make shared mutable state deliberate. Keep coupled helpers local, and share values or utilities when they represent a real common concept.

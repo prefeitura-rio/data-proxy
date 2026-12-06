@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.proxy = {
-    extends = [ "base" ];
+    extends = [ "lua" ];
     module =
       {
         pkgs,
@@ -144,29 +144,13 @@
           HURL_VARIABLE_host_reload = host "proxy-reload" "main";
           HURL_VARIABLE_upstream = host "proxy" "postgrest";
           BUSTED_TYPES = "${luaTypes}/busted/library";
-          LLS_CHECK_LEVEL = "Hint";
-          LLS_LOG_PATH = utils.stateFile "luals/log";
-          LLS_META_PATH = utils.stateFile "luals/meta";
           LPEG_TYPES = "${inputs.lpeg-types}/library";
           LUASSERT_TYPES = "${luaTypes}/luassert/library";
           OPENRESTY_TYPES = "${luaTypes}/OpenResty/library";
           PENLIGHT_TYPES = "${inputs.penlight-types}/library";
         };
 
-        packages = with pkgs; [
-          lux-cli
-          stylua
-          selene
-        ];
-
-        languages.lua = {
-          enable = true;
-          package = pkgs.luajit;
-          lsp = {
-            enable = true;
-            package = pkgs.lua-language-server;
-          };
-        };
+        packages = [ pkgs.lux-cli ];
 
         git-hooks.hooks = {
           proxy-lint-lua = utils.mkHook {
@@ -182,7 +166,7 @@
           proxy-typecheck = utils.mkHook {
             profile = "proxy";
             task = "proxy:lint:types";
-            files = "^proxy/(.*\\.(lua|nix)|\\.luarc\\.json)$|^devenv\\.(yaml|lock)$";
+            files = "^proxy/(.*\\.(lua|nix)|\\.luarc\\.json)$|^devenv\\.(yaml|lock)$|^nix/profiles/lua\\.nix$";
           };
         };
 
@@ -207,6 +191,7 @@
             execIfModified = [
               "proxy/**/*.lua"
               "proxy/.stylua.toml"
+              "nix/profiles/lua.nix"
             ];
           };
           "proxy:lint:lua" = {
@@ -219,10 +204,15 @@
               "proxy/tests/**/*.lua"
               "proxy/selene.toml"
               "proxy/openresty.yaml"
+              "nix/profiles/lua.nix"
             ];
           };
           "proxy:lint:types" = {
-            exec = "lua-language-server --check=.";
+            exec = ''
+              export LLS_LOG_PATH="${utils.stateFile "luals/proxy/log"}"
+              export LLS_META_PATH="${utils.stateFile "luals/proxy/meta"}"
+              exec lua-language-server --check=.
+            '';
             description = "Check Lua types with LuaLS.";
             before = [ "devenv:enterTest" ];
             after = [ "proxy:install:rocks" ];
@@ -231,6 +221,7 @@
               "proxy/**/*.lua"
               "proxy/.luarc.json"
               "proxy/devenv.nix"
+              "nix/profiles/lua.nix"
               "devenv.yaml"
               "devenv.lock"
             ];
