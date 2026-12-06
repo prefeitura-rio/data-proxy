@@ -63,6 +63,10 @@ async def serve() -> None:
     DBOS.listen_queues(listened_queues(queues, settings.LISTEN_QUEUES))
 
     DBOS.launch()
+    await DBOS.set_latest_application_version_async(settings.DBOS_APPLICATION_VERSION)
+    logger.info(
+        "DBOS application version %s is the latest", settings.DBOS_APPLICATION_VERSION
+    )
 
     await DBOS.register_queue_async(
         SYNC_QUEUE,

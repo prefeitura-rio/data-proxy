@@ -229,6 +229,10 @@ class RecordingDbos:
         """Ignore the launch."""
 
     @classmethod
+    async def set_latest_application_version_async(cls, *_: object) -> None:
+        """Ignore the promotion of the version."""
+
+    @classmethod
     async def register_queue_async(
         cls,
         name: str,

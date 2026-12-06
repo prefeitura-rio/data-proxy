@@ -63,7 +63,7 @@ This release creates DuckLake 1.1 catalogs and automatically migrates an existin
 6. Require a verified 1.1 result for every existing configured catalog, including idle schemas. Reconcile serving definitions for all configured schemas, even without source changes. The sweep below performs both operations. Resolve unmanaged catalogs before migration. Do not delete a catalog solely to pass the inventory check.
 7. Restart every PostgreSQL serving backend before resuming traffic. Cached DuckLake attachments reject a catalog that another connection migrated. A PostgreSQL cluster restart clears attachments on all instances. Closing only PostgREST client connections does not clear a transaction pool's server backends.
 8. Verify scoped catalog-reader grants, console query grants, snapshot reads, row policies, counts, aggregates, HLL estimates, partition changes and notebook reads.
-9. Restore the intended worker replicas. After the new workers register, promote their DBOS application version with the command below. Verify that queued work starts before resuming traffic and schedules.
+9. Restore the intended worker replicas. The new workers promote their own DBOS application version when they start. Verify with the command below that it's the latest. Check that queued work starts before you resume traffic and schedules.
 
 Keep data inlining and deletion vectors disabled. Notebooks retain DuckDB-WASM 1.32.0. The build reads its bundled engine version and downloads the matching Parquet extension. Verify ordinary Parquet reads and deleted rows after migration. The format upgrade does not convert existing JSON columns to VARIANT or enable notebook VARIANT support.
 
@@ -134,7 +134,7 @@ The catalog reader needs SELECT on all migrated metadata tables and no access to
 
 ### Select the registered worker version
 
-A previous rollback can leave an older DBOS version as the default. New workers alone do not correct that default. Run this command with the new sync image and environment after its workers register:
+A worker marks its own DBOS version as the latest when it starts, also after a rollback. Run this command with the sync image and environment of the workers. It checks the result, and it promotes the version when the workers didn't start:
 
 ```python
 from dbos import DBOSClient
