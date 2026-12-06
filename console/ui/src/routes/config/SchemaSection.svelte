@@ -72,7 +72,7 @@
 		{#each groups as group (group.project)}
 			{#each group.schemas as schema (schema.name)}
 				<tr>
-					<td>{schema.short_name}</td>
+					<td>{schema.name}</td>
 					<td>{schema.project}</td>
 					<td>{schema.source}</td>
 					<td>{schema.claim ?? ''}</td>

@@ -1,18 +1,15 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { RUN_STATUSES } from '#lib/runs.js';
-	import { shortName } from '#lib/projects.js';
 	import Field from '#lib/components/Field.svelte';
 	import FilterForm from '#lib/components/FilterForm.svelte';
 
 	let {
 		params,
-		schemas,
-		project = null
+		schemas
 	}: {
 		params: { get(name: string): string | null; toString(): string };
 		schemas: string[];
-		project?: string | null;
 	} = $props();
 </script>
 
@@ -34,8 +31,7 @@
 		<span>Schema</span>
 		<select class="select select-sm" name="schema" value={params.get('schema') ?? ''}>
 			<option value="">Any</option>
-			{#each schemas as schema (schema)}<option value={schema}>{project ? shortName(schema, project) : schema}</option
-				>{/each}
+			{#each schemas as schema (schema)}<option value={schema}>{schema}</option>{/each}
 		</select>
 	</label>
 	<Field label="From" name="from" type="date" defaultValue={params.get('from') ?? ''} />

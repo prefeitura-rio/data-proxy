@@ -7,8 +7,7 @@ import {
 	projectProblem,
 	schemaPayload,
 	schemaPattern,
-	schemaProblem,
-	shortName
+	schemaProblem
 } from './projects';
 
 const form = (entries: Record<string, string>) => {
@@ -143,14 +142,13 @@ describe('chooseProject', () => {
 	});
 });
 
-describe('inProject and shortName', () => {
+describe('inProject', () => {
 	it.each([
-		['a schema of the project', 'crm__dashboard', 'crm', true, 'dashboard'],
-		['a project that only shares the first letters', 'crmx__dashboard', 'crm', false, 'crmx__dashboard'],
-		['a schema of another project', 'pic__orders', 'crm', false, 'pic__orders']
-	])('%s', (_name, schema, project, member, short) => {
+		['a schema of the project', 'crm__dashboard', 'crm', true],
+		['a project that only shares the first letters', 'crmx__dashboard', 'crm', false],
+		['a schema of another project', 'pic__orders', 'crm', false]
+	])('%s', (_name, schema, project, member) => {
 		expect(inProject(schema, project)).toBe(member);
-		expect(shortName(schema, project)).toBe(short);
 	});
 });
 

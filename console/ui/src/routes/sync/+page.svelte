@@ -15,7 +15,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import Table from '#lib/components/Table.svelte';
 	import { poll } from '#lib/poll.svelte.js';
-	import { shortName, withProject } from '#lib/projects.js';
+	import { withProject } from '#lib/projects.js';
 	import { Submission } from '#lib/enhance.svelte.js';
 	import RunFilters from './RunFilters.svelte';
 	import ScheduleSection from './ScheduleSection.svelte';
@@ -33,7 +33,7 @@
 	{#each data.overview as card (card.name)}
 		<div class="card bg-base-100 card-border">
 			<div class="card-body gap-2">
-				<h2 class="card-title">{data.project ? shortName(card.name, data.project) : card.name}</h2>
+				<h2 class="card-title">{card.name}</h2>
 				<p class="text-sm text-base-content/70">{card.synced_tables} of {card.tables} tables synced</p>
 				<progress class="progress progress-primary" value={card.synced_tables} max={Math.max(card.tables, 1)}
 				></progress>
@@ -57,11 +57,7 @@
 			<input type="hidden" name="project" value={data.project ?? ''} />
 			<fieldset class="flex flex-wrap gap-4">
 				{#each data.overview as card (card.name)}
-					<Check
-						label={data.project ? shortName(card.name, data.project) : card.name}
-						name="schemas"
-						value={card.name}
-					/>
+					<Check label={card.name} name="schemas" value={card.name} />
 				{/each}
 			</fieldset>
 			<textarea
@@ -79,7 +75,7 @@
 {/if}
 
 <Section title="Runs">
-	<RunFilters params={page.url.searchParams} schemas={data.overview.map((card) => card.name)} project={data.project} />
+	<RunFilters params={page.url.searchParams} schemas={data.overview.map((card) => card.name)} />
 	<Table
 		head={['Run', 'Status', 'Started by', 'Created', 'Tasks']}
 		caption="Runs"

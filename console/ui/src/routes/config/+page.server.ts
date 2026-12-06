@@ -65,7 +65,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 			: '') + (OBJECTS.includes(historyObject) ? `&object=eq.${historyObject}` : '');
 	const [historyAnswer, shownAnswer] = await Promise.all([
 		client.page(
-			`/audit?order=changed_at.desc,id.desc&${rangeQuery(historyPage)}${like && `&schema_name=${like}`}${historyFilter}`,
+			`/audit?order=changed_at.desc,id.desc&${rangeQuery(historyPage)}${project === null ? '' : `&or=(schema_name.${like},and(object.eq.projects,key.eq.${encodeURIComponent(project)}))`}${historyFilter}`,
 			v.array(HistoryRow),
 			CONFIG
 		),
