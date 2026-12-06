@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.0.3 - 2026-12-06
+
+### Fixes
+
+- **chart**: keep the live schema list on upgrade (#80) (03ac3a4)
+
+
+- - -
+
 ## helm-v4.0.2 - 2026-12-06
 
 ### Fixes
