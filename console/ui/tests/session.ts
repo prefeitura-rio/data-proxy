@@ -10,7 +10,8 @@ export const USERS = [
 	'web_norole',
 	'web_root',
 	'web_project',
-	'web_history'
+	'web_history',
+	'web_operator'
 ];
 
 export const PASSWORD = process.env.KEYCLOAK_USER_PASSWORD ?? 'web-test';

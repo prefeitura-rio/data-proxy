@@ -2007,6 +2007,10 @@ realm:
             {
               "name": "dp_admin",
               "description": "People who run schemas"
+            },
+            {
+              "name": "dp_operator",
+              "description": "People who run every project"
             }
           ]
         }
@@ -2352,6 +2356,35 @@ realm:
           "clientRoles": {
             "data-proxy-console-web": [
               "dp_admin"
+            ]
+          },
+          "requiredActions": []
+        },
+        {
+          "username": "web_operator",
+          "enabled": true,
+          "emailVerified": true,
+          "email": "web_operator@example.test",
+          "firstName": "web_operator",
+          "lastName": "Test",
+          "attributes": {
+            "schemas": [
+              "*"
+            ],
+            "project": [
+              "*"
+            ]
+          },
+          "credentials": [
+            {
+              "type": "password",
+              "value": "web-test",
+              "temporary": false
+            }
+          ],
+          "clientRoles": {
+            "data-proxy-console-web": [
+              "dp_operator"
             ]
           },
           "requiredActions": []

@@ -464,6 +464,18 @@ When('I add the project {string}', async ({ page, world }, project: string) => {
 	await expect(projectRows(page).getByRole('cell', { name, exact: true })).toBeVisible();
 });
 
+When('I add the new project {string}', async ({ page, world }, project: string) => {
+	world.projects.push(project);
+	await page.locator('form[action="?/createProject"] input[name=name]').fill(project);
+	await page.getByRole('button', { name: 'Add project' }).click();
+	await expect(projectRows(page).getByRole('cell', { name: project, exact: true })).toBeVisible();
+});
+
+Then('the header project is {string}', async ({ page }, project: string) => {
+	await expect(page.getByTestId('project')).toContainText(project);
+	await expect(page).toHaveURL(new RegExp(`[?&]project=${project}$`));
+});
+
 When('I add the schema {name} to the project {string}', async ({ page, world }, schema: string, project: string) => {
 	world.schemas.push(physicalName(project, schema));
 	await expect(page.locator('form[action="?/createSchema"] input[name=project]')).toHaveValue(project);

@@ -60,7 +60,13 @@
 	<ImportPreview changes={form.preview} documentText={form.documentText} />
 {/if}
 
-<ProjectSection boundProject={data.boundProject} projects={data.projects} schemas={data.schemas} can={data.can} />
+<ProjectSection
+	operator={data.operator}
+	boundProject={data.boundProject}
+	projects={data.projects}
+	schemas={data.schemas}
+	can={data.can}
+/>
 <SchemaSection
 	boundProject={data.boundProject}
 	projects={data.projects}

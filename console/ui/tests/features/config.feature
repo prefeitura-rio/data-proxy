@@ -49,6 +49,14 @@ Feature: The Config tab
     And I set "Object" to "projects" in the form "Filter the history" and submit it
     Then every row of the list with the column "Action" shows "projects"
 
+  Scenario: An operator adds a project and the header shows it
+    Given I sign in as "web_operator"
+    When I open the "Config" tab
+    And I add the new project "opsproj"
+    Then the header project is "opsproj"
+    When I delete the project "opsproj"
+    Then I see no project "opsproj"
+
   Scenario: The history pages and filters by object
     Given I sign in as "web_admin"
     When I open the "Config" tab

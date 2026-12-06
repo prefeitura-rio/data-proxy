@@ -28,7 +28,7 @@ const OBJECTS = ['projects', 'schemas', 'tables', 'rls'];
 
 export const load: PageServerLoad = async ({ locals, parent, url, depends }) => {
 	depends('app:config');
-	const { permissions, project } = await parent();
+	const { permissions, project, identity } = await parent();
 
 	if (!can(permissions, 'read_config')) {
 		error(403, "You aren't allowed to do this.");
@@ -89,6 +89,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 
 	return {
 		boundProject: project,
+		operator: identity?.project === '*',
 		projects: need(projects),
 		schemas: schemaRows,
 		tables: shown.rows,
