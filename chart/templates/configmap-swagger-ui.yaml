@@ -57,6 +57,10 @@ data:
       if (!schemas.includes(selectedSchema)) {
         selectedSchema = schemas[0];
       }
+      if (!selectedSchema) {
+        document.getElementById('swagger-ui').textContent = 'No schemas yet. Reload after the next sync run.';
+        return;
+      }
 
       var apiUrl = {{ printf "%s/" (trimSuffix "/" .Values.postgrest.proxyUri) | quote }};
       var schemaPrefix = selectedSchema ? selectedSchema.replace('__', '/') + '/' : '';
@@ -106,5 +110,11 @@ metadata:
     app.kubernetes.io/component: swagger-ui
 data:
   schemas.js: |
+    {{- /* The sync workers write the live list. An upgrade keeps it, and values seed only the first install. */}}
+    {{- $live := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-swagger-ui-schemas" (include "data-proxy.fullname" .)) }}
+    {{- if and $live $live.data (index $live.data "schemas.js") }}
+    {{ index $live.data "schemas.js" | trim }}
+    {{- else }}
     window.dataProxySchemas = {{ keys (.Values.sync.config.schemas | default dict) | sortAlpha | toJson }};
+    {{- end }}
 {{- end }}

@@ -183,3 +183,15 @@ tests:
           path: spec.template.metadata.annotations["checksum/scripts"]
           pattern: "^[0-9a-f]{64}$"
         template: deployment-swagger-ui.yaml
+
+  - it: shows a message instead of a request when the schema list is empty
+    set:
+      swaggerUi.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["initializer.js"]
+          pattern: "No schemas yet"
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
