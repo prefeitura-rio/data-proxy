@@ -2,6 +2,7 @@
 	import { NotebookText, RotateCw } from '@lucide/svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import { notebookBridge } from '#lib/notebook.svelte.js';
+	import { shortName } from '#lib/projects.js';
 	import { destination } from '#lib/tables.js';
 	import type { PageProps } from './$types';
 
@@ -72,7 +73,9 @@
 			<span class="text-base-content/70">Schema</span>
 			<select class="select select-sm" bind:value={schema} onchange={remember}>
 				<option value="" disabled>Choose a schema</option>
-				{#each data.schemas as row (row.name)}<option value={row.name}>{row.name}</option>{/each}
+				{#each data.schemas as row (row.name)}<option value={row.name}
+						>{data.project ? shortName(row.name, data.project) : row.name}</option
+					>{/each}
 			</select>
 		</label>
 		<fieldset class="flex flex-wrap items-center gap-3 pb-1">

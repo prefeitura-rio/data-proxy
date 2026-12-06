@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { withProject } from '#lib/projects.js';
 	import { ArrowLeft, Copy } from '@lucide/svelte';
 	import LogViewer from '#lib/components/LogViewer.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -33,8 +34,9 @@
 	}
 </script>
 
-<a class="mb-3 inline-flex link items-center gap-1 text-sm link-hover" href={resolve('/sync')}
-	><ArrowLeft size={14} /> Back to runs</a
+<a
+	class="mb-3 inline-flex link items-center gap-1 text-sm link-hover"
+	href={resolve(`/sync${withProject(page.url.searchParams.get('project'))}`)}><ArrowLeft size={14} /> Back to runs</a
 >
 <PageHeader title="Run {data.run.id}" label="Run {data.run.id.slice(0, 8)}">
 	<button class="btn btn-ghost btn-sm" type="button" onclick={copyId}><Copy size={14} /> Copy id</button>

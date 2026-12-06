@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { groupByProject, physicalName, projectProblem, schemaPayload, schemaProblem } from './projects';
+import {
+	chooseProject,
+	groupByProject,
+	inProject,
+	physicalName,
+	projectProblem,
+	schemaPayload,
+	schemaPattern,
+	schemaProblem,
+	shortName
+} from './projects';
 
 const form = (entries: Record<string, string>) => {
 	const data = new FormData();
@@ -118,5 +128,34 @@ describe('schemaProblem', () => {
 		]
 	])('%s', (_name, project, shortName, expected) => {
 		expect(schemaProblem(project, shortName)).toBe(expected);
+	});
+});
+
+describe('chooseProject', () => {
+	it.each([
+		['the requested project when the token reaches it', 'pic', ['crm', 'pic'], 'pic'],
+		['the first project for an unknown one', 'x', ['crm', 'pic'], 'crm'],
+		['the first project when none is requested', null, ['crm', 'pic'], 'crm'],
+		['the only project of a bound token', 'pic', ['crm'], 'crm'],
+		['nothing when the token reaches no project', 'pic', [], null]
+	])('chooses %s', (_name, requested, allowed, expected) => {
+		expect(chooseProject(requested, allowed)).toBe(expected);
+	});
+});
+
+describe('inProject and shortName', () => {
+	it.each([
+		['a schema of the project', 'crm__dashboard', 'crm', true, 'dashboard'],
+		['a project that only shares the first letters', 'crmx__dashboard', 'crm', false, 'crmx__dashboard'],
+		['a schema of another project', 'pic__orders', 'crm', false, 'pic__orders']
+	])('%s', (_name, schema, project, member, short) => {
+		expect(inProject(schema, project)).toBe(member);
+		expect(shortName(schema, project)).toBe(short);
+	});
+});
+
+describe('schemaPattern', () => {
+	it('escapes the underscores so that crm does not match crmx', () => {
+		expect(decodeURIComponent(schemaPattern('crm'))).toBe('crm\\_\\_*');
 	});
 });

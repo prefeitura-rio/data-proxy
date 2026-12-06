@@ -2,6 +2,7 @@ import * as v from 'valibot';
 import { error, fail } from '@sveltejs/kit';
 import { text } from '#lib/forms.js';
 import { can } from '#lib/permissions.js';
+import { inProject, schemaPattern } from '#lib/projects.js';
 import { api, need } from '#lib/server/api.js';
 import { containsFilter, parsePage, rangeQuery } from '#lib/list.js';
 import { startRunMessage, writeMessage } from '#lib/messages.js';
@@ -14,7 +15,7 @@ const ERRORS_PAGE = 10;
 
 export const load: PageServerLoad = async ({ locals, parent, url, depends }) => {
 	depends('app:sync');
-	const { permissions } = await parent();
+	const { permissions, project } = await parent();
 
 	if (!can(permissions, 'read_sync')) {
 		error(403, "You aren't allowed to do this.");
@@ -23,13 +24,21 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 	const client = api(locals.session);
 	const page = parsePage(url.searchParams, PAGE);
 	const errorsPage = parsePage(url.searchParams, ERRORS_PAGE, 'errors_page');
-	const [overview, runs, queues, schedules, errors] = await Promise.all([
-		client.get('/overview?order=name', v.array(Overview)),
-		client.page(`/rpc/sync?order=created_at.desc&${rangeQuery(page)}${runFilters(url.searchParams)}`, v.array(Run)),
-		client.get('/queues?order=name', v.array(Queue)),
-		client.get('/rpc/schedule?order=name', v.array(Schedule)),
+	const inside = project === null ? '' : `&name=like.${schemaPattern(project)}`;
+	const overview = await client.get(`/overview?order=name${inside}`, v.array(Overview));
+	const names = need(overview).map((card) => card.name);
+	const [runs, queues, schedules, errors] = await Promise.all([
 		client.page(
-			`/errors?${rangeQuery(errorsPage)}${containsFilter(['reason'], url.searchParams.get('reason') ?? '')}`,
+			`/rpc/sync?order=created_at.desc&${rangeQuery(page)}${runFilters(url.searchParams, project === null ? null : names)}`,
+			v.array(Run)
+		),
+		client.get('/queues?order=name', v.array(Queue)),
+		client.get(
+			`/rpc/schedule?order=name${project === null ? '' : `&schema=like.${schemaPattern(project)}`}`,
+			v.array(Schedule)
+		),
+		client.page(
+			`/errors?${rangeQuery(errorsPage)}${containsFilter(['reason'], url.searchParams.get('reason') ?? '')}${project === null ? '' : `&fields->>schema=like.${schemaPattern(project)}`}`,
 			v.array(ErrorRow)
 		)
 	]);
@@ -46,6 +55,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 		schedules: need(schedules),
 		errors: errorRows.rows,
 		errorsTotal: errorRows.total,
+		project,
 		canStart: can(permissions, 'start_sync'),
 		canControl: can(permissions, 'control_sync')
 	};
@@ -77,7 +87,10 @@ export const actions: Actions = {
 	},
 	start: async ({ locals, request }) => {
 		const form = await request.formData();
-		const schemas = form.getAll('schemas').filter((value) => typeof value === 'string');
+		const project = text(form, 'project');
+		const schemas = form
+			.getAll('schemas')
+			.filter((value): value is string => typeof value === 'string' && inProject(value, project));
 		const tables = text(form, 'tables')
 			.split('\n')
 			.map((line) => line.trim())

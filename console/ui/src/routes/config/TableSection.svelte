@@ -77,7 +77,7 @@
 			<span>Schema</span>
 			<select class="select select-sm" name="table_schema" value={paging.params.get('table_schema') ?? ''}>
 				<option value="">Any</option>
-				{#each schemas as schema (schema.name)}<option value={schema.name}>{schema.name}</option>{/each}
+				{#each schemas as schema (schema.name)}<option value={schema.name}>{schema.short_name}</option>{/each}
 			</select>
 		</label>
 		<Field label="Name contains" name="table_q" defaultValue={paging.params.get('table_q') ?? ''} />
@@ -92,7 +92,7 @@
 			{@const row = findSyncedTable(table.name)}
 			<tr>
 				<td>{table.name}</td>
-				<td>{table.schema}</td>
+				<td>{schemas.find((schema) => schema.name === table.schema)?.short_name ?? table.schema}</td>
 				<td>{table.strategy}{table.n ? `, n=${table.n}` : ''}{table.fallback ? ', fallback' : ''}</td>
 				<td>{table.cache_ttl ?? ''}</td>
 				<td>{table.sort?.join(', ') ?? ''}</td>
@@ -124,7 +124,7 @@
 			<label class="flex flex-col gap-1 text-sm">
 				<span>Schema</span>
 				<select class="select select-sm" name="schema" required>
-					{#each schemas as schema (schema.name)}<option>{schema.name}</option>{/each}
+					{#each schemas as schema (schema.name)}<option value={schema.name}>{schema.short_name}</option>{/each}
 				</select>
 			</label>
 			<label class="flex flex-col gap-1 text-sm">

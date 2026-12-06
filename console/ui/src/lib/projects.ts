@@ -62,3 +62,21 @@ export const groupByProject = <T extends { project: string; name: string }>(
 		schemas: schemas.filter((schema) => schema.project === project).sort((a, b) => a.name.localeCompare(b.name))
 	}));
 };
+
+/** The project of the address when the token reaches it, otherwise the first project that the token reaches. */
+export const chooseProject = (requested: string | null, allowed: string[]) =>
+	requested !== null && allowed.includes(requested) ? requested : (allowed[0] ?? null);
+
+/** Whether a physical schema name belongs to a project. The two underscores keep `crm` apart from `crmx`. */
+export const inProject = (schema: string, project: string) => schema.startsWith(`${project}__`);
+
+/** The short name of a schema inside its project, or the name itself for another project. */
+export const shortName = (schema: string, project: string) =>
+	inProject(schema, project) ? schema.slice(project.length + 2) : schema;
+
+/** The PostgREST `like` value for the schemas of a project. The underscores are escaped, because `_` matches any character in LIKE. */
+export const schemaPattern = (project: string) => encodeURIComponent(`${project}\\_\\_*`);
+
+/** The query string that keeps the chosen project on a link, or nothing when no project is chosen. */
+export const withProject = (project: string | null): '' | `?project=${string}` =>
+	project ? `?project=${encodeURIComponent(project)}` : '';

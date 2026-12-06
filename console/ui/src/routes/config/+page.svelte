@@ -39,7 +39,7 @@
 	});
 </script>
 
-<PageHeader title="Config">
+<PageHeader title={data.boundProject ? `Config: ${data.boundProject}` : 'Config'}>
 	<a class="btn btn-sm" href={resolve('/config/export')} data-sveltekit-reload><Download size={16} /> Export</a>
 	{#if data.can.import}<ImportPicker />{/if}
 </PageHeader>
