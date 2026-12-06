@@ -5,7 +5,7 @@ sync:
   ## A positive value restores normal autoscaling.
   replicas: 1
   ## Container image for the DBOS sync workers.
-  image: ghcr.io/prefeitura-rio/data-proxy-sync:73be575
+  image: ghcr.io/prefeitura-rio/data-proxy-sync:294f3eb
   imagePullPolicy: IfNotPresent
   ## Mount the local manifests sync-trigger ConfigMap in sync workers.
   trigger:
@@ -98,7 +98,7 @@ sync:
   ## DBOS application and system database configuration.
   dbos:
     applicationName: data-proxy-sync
-    applicationVersion: 6.0.0
+    applicationVersion: 7.0.0
     systemSchema: dbos
     appSchema: data_proxy
   ## The first sync configuration. The provision job imports it once, when the configuration
@@ -305,7 +305,7 @@ redis:
 ## Maintenance jobs: backup and maintenance.
 jobs:
   ## Shared image for maintenance jobs.
-  image: ghcr.io/prefeitura-rio/data-proxy-jobs:73be575
+  image: ghcr.io/prefeitura-rio/data-proxy-jobs:294f3eb
   ## Provision template: a suspended CronJob that never runs on a clock. A Job is made from it when an
   ## editor adds or removes a schema, and at the start of every sync run. It creates each schema and its
   ## access policy, serves the list, and removes what the console dropped.
@@ -382,7 +382,7 @@ cnpg:
     limits:
       cpu: "8"
       memory: 8Gi
-  image: ghcr.io/prefeitura-rio/data-proxy-postgres:18-73be575
+  image: ghcr.io/prefeitura-rio/data-proxy-postgres:18-294f3eb
   storage:
     size: 20Gi
     storageClass: ""
@@ -405,7 +405,7 @@ cnpg:
 ## The web console. It signs in people with OIDC, calls PostgREST with their token, and runs the query tab.
 console:
   enabled: false
-  image: ghcr.io/prefeitura-rio/data-proxy-console:73be575
+  image: ghcr.io/prefeitura-rio/data-proxy-console:294f3eb
   imagePullPolicy: IfNotPresent
   ## One replica is enough. The server keeps no state, so more replicas also work.
   resources:
@@ -486,7 +486,7 @@ proxy:
   maxCacheBodyBytes: 262144
   ## Most requests that wait for PostgREST at the same time in one proxy pod. More get a 503 with Retry-After at once. 0 means no limit.
   maxInflight: 32
-  image: ghcr.io/prefeitura-rio/data-proxy-proxy:73be575
+  image: ghcr.io/prefeitura-rio/data-proxy-proxy:294f3eb
   resources:
     requests:
       ## A large request keeps the CPU share of the proxy high when a node is busy with PostgreSQL.

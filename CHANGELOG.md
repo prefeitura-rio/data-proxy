@@ -2,6 +2,16 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.0.2 - 2026-12-06
+
+### Fixes
+
+- **sync**: install the signal handlers before DBOS launches (#79) (294f3eb)
+- **chart**: let the Swagger page load the schema documents without a token (#78) (b5bf71c)
+
+
+- - -
+
 ## helm-v4.0.1 - 2026-12-06
 
 ### Fixes
