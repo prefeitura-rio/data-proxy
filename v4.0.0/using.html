@@ -1,0 +1,412 @@
+<!DOCTYPE HTML>
+<html lang="en" class="coal sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Using the API - Data Proxy</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "coal";
+            const default_dark_theme = "coal";
+            window.path_to_searchindex_js = "searchindex-e9dbd6a5.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-a0a06f92.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('coal')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Data Proxy</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/prefeitura-rio/data-proxy" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/prefeitura-rio/data-proxy/edit/main/docs/using.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <span class=fa-svg id="git-edit-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M421.7 220.3l-11.3 11.3-22.6 22.6-205 205c-6.6 6.6-14.8 11.5-23.8 14.1L30.8 511c-8.4 2.5-17.5 .2-23.7-6.1S-1.5 489.7 1 481.2L38.7 353.1c2.6-9 7.5-17.2 14.1-23.8l205-205 22.6-22.6 11.3-11.3 33.9 33.9 62.1 62.1 33.9 33.9zM96 353.9l-9.3 9.3c-.9 .9-1.6 2.1-2 3.4l-25.3 86 86-25.3c1.3-.4 2.5-1.1 3.4-2l9.3-9.3H112c-8.8 0-16-7.2-16-16V353.9zM453.3 19.3l39.4 39.4c25 25 25 65.5 0 90.5l-14.5 14.5-22.6 22.6-11.3 11.3-33.9-33.9-62.1-62.1L314.3 67.7l11.3-11.3 22.6-22.6 14.5-14.5c25-25 65.5-25 90.5 0z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="using-the-api"><a class="header" href="#using-the-api">Using the API</a></h1>
+<p>Data Proxy exposes synced tables through <a href="https://docs.postgrest.org/">PostgREST</a>. Use a JSON Web Token (JWT) and name the project and the schema in the path: <code>/&lt;project&gt;/&lt;schema&gt;/&lt;table&gt;</code>.</p>
+<pre><code class="language-bash">curl \
+  --header "Authorization: Bearer ${TOKEN}" \
+  "${BASE_URL}/myproject/my_schema/participants?select=region_id,name&amp;limit=20"
+</code></pre>
+<h2 id="request-routing"><a class="header" href="#request-routing">Request routing</a></h2>
+<p>The proxy reads the first two segments of the path as the project and the schema. The project must match the token’s single <code>project</code> claim, even for administrators. The <code>schemas</code> claim contains short names, not qualified paths. It answers 404 when the configuration has no such schema. The segments <code>access</code>, <code>config</code>, <code>console</code>, <code>rbac</code>, <code>dbos</code>, <code>public</code>, <code>duckdb</code>, <code>rpc</code>, <code>docs</code> and <code>v1</code> never name a project. The proxy replaces any <code>Accept-Profile</code> header that the client sends.</p>
+<p>The proxy sends every request to the <code>postgrest</code> Deployment, which connects through PgDog. PgDog sends a <code>GET</code> to a standby and every write to the primary. See <a href="operations/topology.html">Topology</a>.</p>
+<p>Sync tells PostgREST to reload its schema once when generated serving PostgreSQL objects change. The database waits until every standby replayed the change, then sends a <code>NOTIFY</code> on the <code>pgrst</code> channel. No pod restarts. The workflow requires its sync metric checkpoints. A failure to record a metric fails the related workflow, so operators never treat an unobserved run as successful.</p>
+<h2 id="openapi"><a class="header" href="#openapi">OpenAPI</a></h2>
+<p>When <code>swaggerUi.enabled</code> is true, the OpenAPI page is available at:</p>
+<pre><code class="language-text">${BASE_URL}/docs
+</code></pre>
+<p>The page can list table and column names without exposing data. Use its Authorize control with the token value only. The page adds <code>Bearer </code>.</p>
+<p>The schema selector lists the schemas of the console as <code>&lt;project&gt;__&lt;schema&gt;</code>. The page calls the path <code>/&lt;project&gt;/&lt;schema&gt;/</code> of the chosen schema. A sync worker updates the list after each schema change and at the start of every sync run. Reload the page to see the change, which takes about a minute.</p>
+<h2 id="querying"><a class="header" href="#querying">Querying</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Need</th><th>Example</th></tr>
+</thead>
+<tbody>
+<tr><td>Columns</td><td><code>?select=id,name</code></td></tr>
+<tr><td>Equality</td><td><code>?id=eq.1</code></td></tr>
+<tr><td>Range</td><td><code>?updated_at=gte.2025-01-01</code></td></tr>
+<tr><td>List</td><td><code>?id=in.(1,2,3)</code></td></tr>
+<tr><td>Order and page</td><td><code>?order=updated_at.desc&amp;limit=20&amp;offset=40</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Combine filters with <code>&amp;</code>. PostgREST applies them with AND. row-level security (RLS) filters rows in the DuckDB scan. The proxy also pushes the filters, the selected columns and the <code>limit</code> into the scan, so they reduce the data that DuckDB reads. See <a href="proxy/pushdown.html">Query pushdown</a>.</p>
+<p>A <code>select</code> with <code>sum()</code>, <code>avg()</code>, <code>count()</code>, <code>min()</code> or <code>max()</code> and a group runs inside DuckDB, so it stays fast on large tables. See <a href="proxy/pushdown.html#aggregates">Query pushdown</a>.</p>
+<h2 id="distinct-count-estimate"><a class="header" href="#distinct-count-estimate">Distinct count estimate</a></h2>
+<p>Each schema has a read-only RPC named <code>hll</code>. It estimates the number of distinct values of a column with a HyperLogLog sketch, in DuckDB. It takes the table in <code>table</code> and the column in <code>column</code>. The optional <code>group_by</code> gives one estimate for each value of another column, and <code>lg_k</code> sets the precision from 4 to 21. The default is 12, which gives a mean error of about 1 percent.</p>
+<pre><code class="language-bash">curl \
+  --header "Authorization: Bearer ${TOKEN}" \
+  --get "${BASE_URL}/myproject/my_schema/rpc/hll" \
+  --data-urlencode "table=participants" \
+  --data-urlencode "column=cpf" \
+  --data-urlencode "group_by=city"
+</code></pre>
+<p>The answer is <code>[{"city": "Rio", "estimate": 18211}]</code>, or <code>[{"estimate": 18211}]</code> without <code>group_by</code>. The column and the <code>group_by</code> column must be a text, a whole number, a date or a true-or-false column. The estimate applies the row policy of the table. The function answers <code>409</code> for a table with a fallback source, because it reads only DuckLake.</p>
+<p>Use <code>Prefer: count=exact</code> to request a total. Read the total from <code>Content-Range</code>. A count reads every row, so the proxy doesn’t push the <code>limit</code> for it.</p>
+<h2 id="ducklake-change-feed"><a class="header" href="#ducklake-change-feed">DuckLake change feed</a></h2>
+<p>Each schema has a read-only RPC named <code>changes</code>. It takes the table in the argument <code>table</code>, and it accepts <code>start</code> and an optional <code>end</code>. It returns the DuckLake change type, the snapshot ID, the row ID and the row. The row is the object <code>data</code>, with one key for each column of the table.</p>
+<pre><code class="language-bash">curl \
+  --header "Authorization: Bearer ${TOKEN}" \
+  --get "${BASE_URL}/myproject/my_schema/rpc/changes" \
+  --data-urlencode "table=participants" \
+  --data-urlencode "start=12" \
+  --data-urlencode "end=15" \
+  --data-urlencode "select=change_type,cpf:data-&gt;&gt;cpf"
+</code></pre>
+<p>A client reads a column with a JSON path, for example <code>data-&gt;&gt;cpf</code>, and filters with <code>data-&gt;&gt;cpf=eq.1</code>.</p>
+<p>Use the schema RPC <code>snapshot</code> to get the current cursor before or after reading a range:</p>
+<pre><code class="language-bash">curl \
+  --header "Authorization: Bearer ${TOKEN}" \
+  --request POST \
+  "${BASE_URL}/myproject/my_schema/rpc/snapshot"
+</code></pre>
+<p>Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with <code>snapshot</code>.</p>
+<h2 id="the-configuration-schema"><a class="header" href="#the-configuration-schema">The configuration schema</a></h2>
+<p>The configuration lives in the schema <code>config</code>. The console and the Terraform provider use the same endpoints. The schema <code>console</code> keeps the run views, the schedules and their controls. Send <code>Accept-Profile: config</code> and <code>Content-Profile: config</code> for these objects:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Object</th><th>Place</th></tr>
+</thead>
+<tbody>
+<tr><td>tables <code>projects</code>, <code>schemas</code>, <code>tables</code>, <code>rls</code></td><td><code>config</code></td></tr>
+<tr><td>view <code>catalog</code></td><td><code>config</code></td></tr>
+<tr><td>audit table</td><td><code>config.audit</code></td></tr>
+<tr><td>configuration RPC</td><td><code>GET /rpc/config</code> and <code>POST /rpc/config</code></td></tr>
+<tr><td>row-rule RPC</td><td>GET and POST <code>/rpc/rules</code></td></tr>
+<tr><td>data source of the Terraform provider</td><td><code>data_proxy_audit</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>The audit records the projects too, with an empty schema name. The project name <code>config</code> is reserved.</p>
+<h3 id="one-configuration-resource"><a class="header" href="#one-configuration-resource">One configuration resource</a></h3>
+<p>Internal PostgREST serves <code>GET /rpc/config</code> and <code>POST /rpc/config</code> with the <code>config</code> profile. The public data proxy refuses this profile.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Request</th><th>Result</th></tr>
+</thead>
+<tbody>
+<tr><td>GET with no query</td><td>Full configuration grouped by project, within the caller’s scope. Includes empty projects.</td></tr>
+<tr><td>GET with <code>query={"view":"full","project":"sales","schema":"orders"}</code></td><td>The same document restricted to the named project and short schema name.</td></tr>
+<tr><td>GET with <code>query={"view":"proxy"}</code></td><td>Cache settings, policy revision and cache-sharing scopes. No source settings or row rules.</td></tr>
+<tr><td>POST with <code>{"document": {"projects": {}}}</code></td><td>Import the document in one transaction.</td></tr>
+</tbody>
+</table>
+</div>
+<p>URL-encode the JSON query:</p>
+<pre><code class="language-bash">curl --get "${POSTGREST_URL}/rpc/config" \
+  --header 'Accept-Profile: config' \
+  --data-urlencode 'query={"view":"proxy"}'
+</code></pre>
+<p>Queries accept only <code>view</code>, <code>project</code> and <code>schema</code>, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token’s scope.</p>
+<p>Full reads require <code>read_config</code>. Anonymous requests must explicitly select the restricted proxy view. Imports require <code>import_config</code> and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level <code>schemas</code> form. Imports never delete omitted schemas or tables.</p>
+<p><code>/console/config/export</code> calls this GET endpoint with the user’s token and downloads its response as <code>sync.json</code>. Set <code>preview: true</code> on POST <code>/rpc/config</code> to preview the import. Both modes return <code>{preview, changes}</code>. Preview leaves configuration, audit rows and queued workflows unchanged.</p>
+<p>See the <a href="rpc.html">RPC reference</a> for resource names, commands and arguments.</p>
+<h2 id="response-source-and-cache"><a class="header" href="#response-source-and-cache">Response source and cache</a></h2>
+<p>Read responses include:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Header</th><th>Values</th></tr>
+</thead>
+<tbody>
+<tr><td><code>X-Source</code></td><td><code>ducklake</code>, <code>&lt;adapter&gt;</code>, <code>ducklake+&lt;adapter&gt;</code></td></tr>
+<tr><td><code>X-DuckLake-Snapshot</code></td><td>The DuckLake snapshot the response was read from</td></tr>
+<tr><td><code>X-Cache</code></td><td><code>HIT</code>, <code>MISS</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>X-Source</code> lists the sources the request queried, not the sources that returned rows. <code>&lt;adapter&gt;</code> is the name of the source adapter, such as <code>bigquery</code>. A response that access control stopped has neither <code>X-Source</code> nor <code>X-DuckLake-Snapshot</code>. <code>X-DuckLake-Snapshot</code> is absent when only the source was queried. Rows from the source are always current, so they carry no snapshot.</p>
+<p>A cache hit returns the headers of the answer it stored. Use <code>X-Cache</code> to tell a hit from a miss.</p>
+<p>The proxy compresses a JSON answer with gzip when the request has <code>Accept-Encoding: gzip</code>. Browsers and the usual HTTP libraries send this header and decode the answer without a setting. A client that doesn’t send it, such as <code>curl</code> without <code>--compressed</code>, gets the plain body. A partial answer with the status <code>206</code> isn’t compressed.</p>
+<h3 id="pin-a-snapshot"><a class="header" href="#pin-a-snapshot">Pin a snapshot</a></h3>
+<p>Send <code>X-DuckLake-Snapshot</code> to read DuckLake as of one snapshot. A pinned request reads DuckLake only and never the source:</p>
+<pre><code class="language-bash">curl \
+  --header "Authorization: Bearer ${TOKEN}" \
+  --header "X-DuckLake-Snapshot: 42" \
+  "${BASE_URL}/myproject/my_schema/my_table?limit=20"
+</code></pre>
+<p>An unknown or expired snapshot returns <code>404</code>, and a value that’s not a whole number returns <code>400</code>. The default retention keeps at most five snapshots per schema catalog, with a seven-day age limit. A table that has no published data and no fallback also returns <code>404</code>.</p>
+<p>Use these headers for troubleshooting, not authorization.</p>
+<p>See <a href="security/index.html">Security</a> for token and access-policy setup.</p>
+<hr>
+<h2 id="try-it-locally"><a class="header" href="#try-it-locally">Try it locally</a></h2>
+<p>Add this entry to <code>/etc/hosts</code>:</p>
+<pre><code class="language-text">127.0.0.1 data-proxy.local
+</code></pre>
+<p>Run each port-forward command in a separate terminal. Select the local kubeconfig and context explicitly:</p>
+<pre><code class="language-bash">kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n istio-ingress port-forward svc/istio-ingressgateway 3111:80
+kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n keycloak port-forward svc/keycloak 8180:8080
+</code></pre>
+<p>Request a token in Nushell. The Host header preserves the issuer that the local gateway expects. The credentials below belong only to the test realm:</p>
+<pre><code class="language-nu">let url = "http://127.0.0.1:8180/realms/dev/protocol/openid-connect/token"
+$env.TOKEN = (http post
+    --content-type application/x-www-form-urlencoded
+    --headers {Host: "keycloak.keycloak.svc.cluster.local:8080"}
+    $url
+    {grant_type: client_credentials, client_id: api, client_secret: test-secret}
+    | get access_token)
+</code></pre>
+<p>Use the token to query the local API:</p>
+<pre><code class="language-nu">http get --headers {Host: "data-proxy.local", Authorization: $"Bearer ($env.TOKEN)"} "http://data-proxy.local:3111/default/test/full_table?limit=1"
+</code></pre>
+<p>For another realm, supply <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code> and <code>OIDC_CLIENT_SECRET</code> through your environment. Use HTTPS outside the local test realm. Native HTTP requests keep credentials out of process and Pod arguments:</p>
+<pre><code class="language-nu">let url = $"($env.OIDC_ISSUER | str trim --right --char /)/protocol/openid-connect/token"
+let form = {
+    grant_type: client_credentials
+    client_id: $env.OIDC_CLIENT_ID
+    client_secret: $env.OIDC_CLIENT_SECRET
+}
+$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $form | get access_token)
+</code></pre>
+<p>Add a <code>scope</code> field to request specific scopes. For a public client, omit <code>client_secret</code> from the form. If the client permits password grants, supply <code>OIDC_USERNAME</code> and <code>OIDC_PASSWORD</code> through your environment. Replace the previous token request with:</p>
+<pre><code class="language-nu">let password_form = ($form | merge {
+    grant_type: password
+    username: $env.OIDC_USERNAME
+    password: $env.OIDC_PASSWORD
+})
+$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $password_form | get access_token)
+</code></pre>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="sync.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="rpc.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="sync.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="rpc.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+        <script src="mermaid-eefea253.min.js"></script>
+        <script src="mermaid-init-53b67c53.js"></script>
+        <script src="docs/version-selector-208bf104.js"></script>
+
+
+
+    </div>
+    </body>
+</html>
