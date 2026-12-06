@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-0284841b.js";
+            window.path_to_searchindex_js = "../searchindex-1315cfeb.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -190,6 +190,9 @@
 <li>A schema cannot change its project or short name. Delete it and create it again.</li>
 <li>Delete a project only when it has no schema. Use another project-bound token to administer a different project.</li>
 </ul>
+<h2 id="choose-a-project"><a class="header" href="#choose-a-project">Choose a project</a></h2>
+<p>The header shows the project that the page works in. A token that has one project sees it as a fixed label. A <code>dp_operator</code> token has the project <code>*</code>, and the header then shows a menu of every project that the operator can read. The first project is the default. The choice is in the address as <code>?project=crm</code>, so a link keeps it.</p>
+<p>Every tab shows only the chosen project. Schemas appear by their short name, for example <code>dashboard_crm_whatsapp</code>. The Queues list stays global, because the queues belong to the system. The menu only narrows the view, and the database still decides what a token can read and change.</p>
 <h2 id="who-reads-what"><a class="header" href="#who-reads-what">Who reads what</a></h2>
 <p>The <code>project</code> claim selects one namespace. The <code>schemas</code> array grants short schema names inside it. <code>grant_all</code> reaches every schema inside the bound project, but never another project. Row grants still apply unless an explicit schema wildcard lifts them.</p>
 <p>The <a href="../security/claims.html">claims page</a> defines the token format. The <code>catalog</code> view lists schema and table paths that the caller can reach. A new schema needs a matching schema entry, a wildcard or project-bound administrative reach.</p>
