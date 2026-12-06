@@ -6,6 +6,12 @@ const CRD_SCHEMA = 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main
 def main []: nothing -> nothing {
     checked 'Chart unit tests' helm unittest chart/ | print
 
+    let swagger = checked 'Swagger UI template' helm template data-proxy chart/ -f chart/ci/test-values.yaml --set swaggerUi.enabled=true --show-only templates/configmap-swagger-ui.yaml
+        | from yaml
+        | first
+        | get data."initializer.js"
+    $swagger | checked 'Swagger UI script tests' node chart/tests/swagger_ui.test.mjs | print
+
     let rendered = checked 'Chart templates' helm template data-proxy chart/ -f chart/ci/test-values.yaml
     try {
         $rendered | from yaml
