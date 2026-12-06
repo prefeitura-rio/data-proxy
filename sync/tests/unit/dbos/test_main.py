@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import signal
 from collections.abc import Callable
+from typing import override
 
 import pytest
 
@@ -135,6 +136,36 @@ class TestShutdown:
         await serving
 
         assert RecordingDbos.destroyed == [42]
+
+    @pytest.mark.asyncio
+    async def test_installs_the_handlers_before_it_launches_dbos(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A SIGTERM that comes while DBOS starts must not meet the default action, which kills the worker at once."""
+        events: list[str] = []
+
+        class Dbos(RecordingDbos):
+            @classmethod
+            @override
+            def launch(cls) -> None:
+                events.append("launch")
+
+        class Loop:
+            def add_signal_handler(
+                self, _: signal.Signals, callback: Callable[[], None]
+            ) -> None:
+                events.append("handler")
+                callback()
+
+        monkeypatch.setattr(dbos_main, "DBOS", Dbos)
+        monkeypatch.setattr(dbos_main, "SetEnqueueOptions", RecordedOptions)
+        monkeypatch.setattr(dbos_main, "get_running_loop", Loop)
+
+        await dbos_main.serve()
+
+        assert events.index("launch") > max(
+            i for i, event in enumerate(events) if event == "handler"
+        )
 
 
 class TestMain:
