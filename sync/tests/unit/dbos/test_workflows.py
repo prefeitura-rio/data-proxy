@@ -441,34 +441,7 @@ async def test_dispatches_idle_schemas_on_their_publish_partitions(
         ("publish", workflows.maintain_schema, ("one",)),
         ("publish", workflows.maintain_schema, ("two",)),
     ]
-    assert options == [
-        {"queue_partition_key": "one", "deduplication_id": "maintenance:one"},
-        {"queue_partition_key": "two", "deduplication_id": "maintenance:two"},
-    ]
-
-
-async def test_a_pending_schema_does_not_prevent_dispatch_of_other_schemas(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        workflows, "load_sync_config", AsyncMock(return_value=config("one", "two"))
-    )
-    enqueue = AsyncMock(
-        side_effect=[
-            dbos_error.DBOSQueueDeduplicatedError(
-                "pending", "publish", "maintenance:one"
-            ),
-            None,
-        ]
-    )
-    monkeypatch.setattr(workflows.DBOS, "enqueue_workflow_async", enqueue)
-    monkeypatch.setattr(workflows, "SetEnqueueOptions", RecordedOptions)
-
-    await workflow_body(workflows.run_maintenance)(datetime.now(UTC), None)
-
-    assert enqueue.await_count == 2
-    assert enqueue.await_args is not None
-    assert enqueue.await_args.args == ("publish", workflows.maintain_schema, "two")
+    assert options == [{"queue_partition_key": "one"}, {"queue_partition_key": "two"}]
 
 
 @pytest.mark.parametrize("exists", [True, False], ids=["existing", "uninitialized"])

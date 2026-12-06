@@ -1,6 +1,5 @@
 """DBOS synchronization workflows."""
 
-from contextlib import suppress
 from datetime import datetime
 
 from dbos import (
@@ -190,13 +189,7 @@ async def run_maintenance(scheduled_at: datetime, context: None) -> None:
     loaded = await load_sync_config()
     schemas = SyncConfig.model_validate_json(loaded.document).schemas
     for schema in schemas:
-        with (
-            SetEnqueueOptions(
-                queue_partition_key=schema,
-                deduplication_id=f"maintenance:{schema}",
-            ),
-            suppress(dbos_error.DBOSQueueDeduplicatedError),
-        ):
+        with SetEnqueueOptions(queue_partition_key=schema):
             await DBOS.enqueue_workflow_async(PUBLISH_QUEUE, maintain_schema, schema)
 
 
