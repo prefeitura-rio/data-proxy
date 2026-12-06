@@ -404,6 +404,7 @@ async def test_keeps_one_half_hour_schedule_without_a_sync_schema(
     )
     create = AsyncMock()
     monkeypatch.setattr(workflows.DBOS, "create_schedule_async", create)
+    monkeypatch.setattr(workflows, "publish_swagger_schemas", AsyncMock())
 
     await workflow_body(workflows.reconcile_schedules)()
     await workflow_body(workflows.reconcile_schedules)()
@@ -580,6 +581,7 @@ class TestScheduleWorkflows:
         monkeypatch.setattr(DBOS, "create_schedule", create_schedule_sync)
         monkeypatch.setattr(DBOS, "delete_schedule", delete_schedule_sync)
         monkeypatch.setattr(DBOS, "pause_schedule", pause_schedule)
+        monkeypatch.setattr(workflows, "publish_swagger_schemas", AsyncMock())
         return calls
 
     @staticmethod
@@ -593,6 +595,45 @@ class TestScheduleWorkflows:
             "load_sync_config",
             AsyncMock(return_value=LoadedConfig(revision="r", document=document)),
         )
+
+    @pytest.mark.parametrize(
+        "schemas",
+        [[], ["sales__orders", "hr__people"]],
+        ids=["no-schemas", "existing-schedules"],
+    )
+    async def test_reconcile_publishes_schemas_without_waiting_for_a_sync(
+        self, monkeypatch: pytest.MonkeyPatch, schemas: list[str]
+    ) -> None:
+        """Startup restores the Swagger list even when no schedule needs a change."""
+        calls = self.stub_dbos(
+            monkeypatch, [stored_schedule(f"sync-{schema}") for schema in schemas]
+        )
+        loaded = config(*schemas)
+        monkeypatch.setattr(
+            workflows, "load_sync_config", AsyncMock(return_value=loaded)
+        )
+        publish = AsyncMock()
+        monkeypatch.setattr(workflows, "publish_swagger_schemas", publish)
+
+        await workflow_body(workflows.reconcile_schedules)()
+
+        publish.assert_awaited_once_with(loaded.document)
+        assert calls == []
+
+    async def test_reconcile_reports_a_failed_schema_publication(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed ConfigMap update must not look like a successful reconciliation."""
+        self.stub_dbos(monkeypatch, [stored_schedule("sync-hr")])
+        self.stub_config(monkeypatch, ["hr"])
+        monkeypatch.setattr(
+            workflows,
+            "publish_swagger_schemas",
+            AsyncMock(side_effect=RuntimeError("ConfigMap update failed")),
+        )
+
+        with pytest.raises(RuntimeError, match="ConfigMap update failed"):
+            await workflow_body(workflows.reconcile_schedules)()
 
     async def test_reconcile_makes_a_schedule_for_a_schema_that_has_none(
         self, monkeypatch: pytest.MonkeyPatch
