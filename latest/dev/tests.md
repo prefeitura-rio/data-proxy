@@ -19,7 +19,28 @@ devenv --profile sync test
 
 Run one suite at a time on one machine. The suites share `.devenv/test-state`, and two runs can pick the same port. CI runs each suite on its own runner.
 
-devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in `sync/src` runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use `devenv --profile <profile> tasks run --refresh-task-cache <task>` to force cached checks. Use file paths or file globs in `execIfModified`. Update the input patterns when new file types affect a check.
+devenv can skip unchanged source checks through local task state. Use `devenv --profile <profile> tasks run --refresh-task-cache <task>` to force a local cached check. Use file paths or file globs in `execIfModified`. Keep `status` checks for resources such as existing container images. Update input patterns when new file types affect a check.
+
+## CI job selection
+
+A lightweight job uses the pinned `dorny/paths-filter` action and `.github/filters.yaml` to select the four product test jobs. Unselected jobs skip before runner allocation and Nix setup. Selected jobs run their existing devenv commands and suites. Dependency downloads retain their existing GitHub and Cachix caches. CI stores no custom test-result markers or fingerprints.
+
+| Change | Product jobs selected |
+| --- | --- |
+| Chart templates or Swagger assets | Chart |
+| Sync source | Sync and console |
+| Sync unit tests | Sync |
+| Proxy source | Proxy |
+| Shared proxy fixtures | Proxy and sync |
+| SQL templates or RBAC rules in the chart | Chart, sync and console |
+| Database migrations or PostgreSQL image | Sync and console |
+| Shared Nix or product CI configuration | All four |
+
+The independent provider workflow also follows its backend dependencies. The docs workflow follows documentation, included RBAC rules and its own build and publication configuration. Docs builds produce the checked bundle that publication downloads, including when a chart release requests a versioned snapshot. Publication never consumes a missing or unchecked bundle.
+
+Pull requests use their cumulative changed-file list. Main-branch pushes use the changes since the previous push. Manual product CI dispatch runs all four suites. A new PR revision cancels its obsolete CI run, but main-branch releases continue without automatic cancellation. Release gates allow intentional test-job skips and reject failed or cancelled dependencies.
+
+This selects work by changed paths rather than remembering earlier successful runs. A component that remains in a PR diff can run again on later PR updates. Extend the filters when a new file becomes a test dependency.
 
 ## The test stack
 

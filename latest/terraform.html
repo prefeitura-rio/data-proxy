@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-e46f00f7.js";
+            window.path_to_searchindex_js = "searchindex-0284841b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a0a06f92.js"></script>
@@ -373,7 +373,7 @@ go vet ./...
 go test ./...
 </code></pre>
 <h3 id="automated-checks"><a class="header" href="#automated-checks">Automated checks</a></h3>
-<p>The workflow <code>provider.yaml</code> checks pull requests and pushes to <code>main</code> that change <code>provider/</code>, including changes that also affect other components. Its checks job runs <code>devenv --profile provider test</code>, which includes lint, unit tests and acceptance tests against local services.</p>
+<p>The workflow <code>provider.yaml</code> follows provider code and configuration, shared backend inputs, Nix configuration and its own automation. Markdown-only provider changes do not start it. Its checks job runs <code>devenv --profile provider test</code>, including lint, unit tests and acceptance tests against local services. Shared backend inputs include sync source, seed fixtures, SQL templates, migrations, authentication fixtures and container definitions.</p>
 <p>Provider-only changes do not start product CI or publish images. Check jobs use read-only repository permissions and no signing or registry credentials. Acceptance tests initialize fresh local databases with the current schema. They do not change deployed databases. Release preparation and publication do not start the test backend. Product CI never calls the provider workflow or chooses its version.</p>
 <p>After main-branch checks pass, the workflow automatically prepares and publishes provider releases without an approval gate. Cocogitto chooses versions from provider commits. Product CI never chooses a provider version. Provider versions and Helm chart versions have separate release cycles.</p>
 <h3 id="local-development"><a class="header" href="#local-development">Local development</a></h3>

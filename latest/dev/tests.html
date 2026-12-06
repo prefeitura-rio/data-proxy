@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-e46f00f7.js";
+            window.path_to_searchindex_js = "../searchindex-0284841b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -201,7 +201,29 @@
 devenv --profile sync test
 </code></pre>
 <p>Run one suite at a time on one machine. The suites share <code>.devenv/test-state</code>, and two runs can pick the same port. CI runs each suite on its own runner.</p>
-<p>devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in <code>sync/src</code> runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use <code>devenv --profile &lt;profile&gt; tasks run --refresh-task-cache &lt;task&gt;</code> to force cached checks. Use file paths or file globs in <code>execIfModified</code>. Update the input patterns when new file types affect a check.</p>
+<p>devenv can skip unchanged source checks through local task state. Use <code>devenv --profile &lt;profile&gt; tasks run --refresh-task-cache &lt;task&gt;</code> to force a local cached check. Use file paths or file globs in <code>execIfModified</code>. Keep <code>status</code> checks for resources such as existing container images. Update input patterns when new file types affect a check.</p>
+<h2 id="ci-job-selection"><a class="header" href="#ci-job-selection">CI job selection</a></h2>
+<p>A lightweight job uses the pinned <code>dorny/paths-filter</code> action and <code>.github/filters.yaml</code> to select the four product test jobs. Unselected jobs skip before runner allocation and Nix setup. Selected jobs run their existing devenv commands and suites. Dependency downloads retain their existing GitHub and Cachix caches. CI stores no custom test-result markers or fingerprints.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Change</th><th>Product jobs selected</th></tr>
+</thead>
+<tbody>
+<tr><td>Chart templates or Swagger assets</td><td>Chart</td></tr>
+<tr><td>Sync source</td><td>Sync and console</td></tr>
+<tr><td>Sync unit tests</td><td>Sync</td></tr>
+<tr><td>Proxy source</td><td>Proxy</td></tr>
+<tr><td>Shared proxy fixtures</td><td>Proxy and sync</td></tr>
+<tr><td>SQL templates or RBAC rules in the chart</td><td>Chart, sync and console</td></tr>
+<tr><td>Database migrations or PostgreSQL image</td><td>Sync and console</td></tr>
+<tr><td>Shared Nix or product CI configuration</td><td>All four</td></tr>
+</tbody>
+</table>
+</div>
+<p>The independent provider workflow also follows its backend dependencies. The docs workflow follows documentation, included RBAC rules and its own build and publication configuration. Docs builds produce the checked bundle that publication downloads, including when a chart release requests a versioned snapshot. Publication never consumes a missing or unchecked bundle.</p>
+<p>Pull requests use their cumulative changed-file list. Main-branch pushes use the changes since the previous push. Manual product CI dispatch runs all four suites. A new PR revision cancels its obsolete CI run, but main-branch releases continue without automatic cancellation. Release gates allow intentional test-job skips and reject failed or cancelled dependencies.</p>
+<p>This selects work by changed paths rather than remembering earlier successful runs. A component that remains in a PR diff can run again on later PR updates. Extend the filters when a new file becomes a test dependency.</p>
 <h2 id="the-test-stack"><a class="header" href="#the-test-stack">The test stack</a></h2>
 <p><code>devenv test</code> starts the processes and waits for their readiness checks and setup tasks. Native lint, format and type-check prerequisites must pass before <code>enterTest</code> runs the suites.</p>
 <p>Console and provider tests share the <code>backend</code> profile. Its sequential task, <code>backend:setup:stack</code>, starts after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, Goose, rules, provisioning and fixtures, in that order. PostgREST and the control worker wait for this task. The console also waits for PostgREST. A failed command stops setup before dependent services start.</p>

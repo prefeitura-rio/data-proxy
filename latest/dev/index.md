@@ -80,9 +80,9 @@ devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 ```
 
-Product CI runs chart, sync, proxy and console checks. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
+Product CI selects chart, sync, proxy and console jobs with `.github/filters.yaml` before Nix setup. Selected jobs run their existing devenv commands. CI calls `docs.yaml` after a chart release. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
 
-Docs-only and provider-only changes use their independent workflows. Changes limited to `scripts/`, `.github/actions/` and `.github/workflows/` start no automatic workflow. Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
+Docs-only and provider-only changes use their independent workflows. Every pull request starts the lightweight CI selector, but unrelated product test jobs skip. Changes to shared Nix configuration select all affected checks. The docs and provider workflow filters include their own configuration and dependencies. Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
 
 | Task                                                               | Checks                                                                                                                                           |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
