@@ -30,7 +30,7 @@ The table view gives each column the type that a native PostgreSQL table gives i
 | `DECIMAL(p,s)`                                      | `numeric`          | A number, as in `9999000.00`. |
 | `FLOAT`, `DOUBLE`                                   | `double precision` | A number.                    |
 | `DATE`, `BOOLEAN`                                   | `date`, `boolean`  | The same value.                                           |
-| `JSON`, `STRUCT`, `MAP`, `UNION`, list and array    | `jsonb`            | An object or an array.  |
+| `JSON`, `VARIANT`, `STRUCT`, `MAP`, `UNION`, list and array | `jsonb` | A JSON object, array or scalar. |
 | `TIMESTAMP`, `TIMESTAMP_MS`, `TIMESTAMP_S` | `timestamp` | A timestamp without a time zone, at microsecond precision or coarser. |
 | `TIMESTAMPTZ`, `TIMESTAMP WITH TIME ZONE` | `timestamptz` | A timestamp with a time zone. |
 | `TIMESTAMP_NS` and every other type | `text` | Text, preserving nanoseconds where present. |
@@ -38,6 +38,8 @@ The table view gives each column the type that a native PostgreSQL table gives i
 A client reads a decimal or a double as a number and a JSON column as an object. It can use a JSON path in the query, such as `select=payload->>k` or `select=n:payload->n::int.sum()`.
 
 The table function returns a nested column as JSON text, and the table view converts it to `jsonb`. `pg_duckdb` pushes a cast to `jsonb` into DuckDB, which has no such type, so the cast can't sit in the function. DuckDB prints a struct as `{'a': 1}` and a list as `[t1, x]`, which PostgreSQL does not accept as JSON, so the function asks DuckDB for `to_json(column)`.
+
+VARIANT columns use the same JSON projection. An object such as `{'age': 30, 'name': Alice}` reaches the API as `{"age":30,"name":"Alice"}`, not a display string. This projection does not convert existing JSON columns or change their storage. It cannot recover precision or null distinctions that an earlier JSON-to-VARIANT conversion lost. Non-finite VARIANT numbers, such as NaN and Infinity, fail the PostgreSQL JSONB cast rather than silently changing value.
 
 An aggregate over a JSON path, such as `select=n:payload->n::int.sum()`, runs in PostgreSQL, over the rows that the table view returns. The aggregate function declines every JSON column, so the proxy sends those requests to PostgREST.
 

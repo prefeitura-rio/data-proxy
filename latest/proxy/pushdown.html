@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-16b0f6fe.js";
+            window.path_to_searchindex_js = "../searchindex-4d21a7e6.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -215,7 +215,7 @@
 <tr><td><code>DECIMAL(p,s)</code></td><td><code>numeric</code></td><td>A number, as in <code>9999000.00</code>.</td></tr>
 <tr><td><code>FLOAT</code>, <code>DOUBLE</code></td><td><code>double precision</code></td><td>A number.</td></tr>
 <tr><td><code>DATE</code>, <code>BOOLEAN</code></td><td><code>date</code>, <code>boolean</code></td><td>The same value.</td></tr>
-<tr><td><code>JSON</code>, <code>STRUCT</code>, <code>MAP</code>, <code>UNION</code>, list and array</td><td><code>jsonb</code></td><td>An object or an array.</td></tr>
+<tr><td><code>JSON</code>, <code>VARIANT</code>, <code>STRUCT</code>, <code>MAP</code>, <code>UNION</code>, list and array</td><td><code>jsonb</code></td><td>A JSON object, array or scalar.</td></tr>
 <tr><td><code>TIMESTAMP</code>, <code>TIMESTAMP_MS</code>, <code>TIMESTAMP_S</code></td><td><code>timestamp</code></td><td>A timestamp without a time zone, at microsecond precision or coarser.</td></tr>
 <tr><td><code>TIMESTAMPTZ</code>, <code>TIMESTAMP WITH TIME ZONE</code></td><td><code>timestamptz</code></td><td>A timestamp with a time zone.</td></tr>
 <tr><td><code>TIMESTAMP_NS</code> and every other type</td><td><code>text</code></td><td>Text, preserving nanoseconds where present.</td></tr>
@@ -224,6 +224,7 @@
 </div>
 <p>A client reads a decimal or a double as a number and a JSON column as an object. It can use a JSON path in the query, such as <code>select=payload-&gt;&gt;k</code> or <code>select=n:payload-&gt;n::int.sum()</code>.</p>
 <p>The table function returns a nested column as JSON text, and the table view converts it to <code>jsonb</code>. <code>pg_duckdb</code> pushes a cast to <code>jsonb</code> into DuckDB, which has no such type, so the cast can’t sit in the function. DuckDB prints a struct as <code>{'a': 1}</code> and a list as <code>[t1, x]</code>, which PostgreSQL does not accept as JSON, so the function asks DuckDB for <code>to_json(column)</code>.</p>
+<p>VARIANT columns use the same JSON projection. An object such as <code>{'age': 30, 'name': Alice}</code> reaches the API as <code>{"age":30,"name":"Alice"}</code>, not a display string. This projection does not convert existing JSON columns or change their storage. It cannot recover precision or null distinctions that an earlier JSON-to-VARIANT conversion lost. Non-finite VARIANT numbers, such as NaN and Infinity, fail the PostgreSQL JSONB cast rather than silently changing value.</p>
 <p>An aggregate over a JSON path, such as <code>select=n:payload-&gt;n::int.sum()</code>, runs in PostgreSQL, over the rows that the table view returns. The aggregate function declines every JSON column, so the proxy sends those requests to PostgREST.</p>
 <pre class="mermaid">%% Pushdown decision
 flowchart TD

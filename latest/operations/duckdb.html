@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-16b0f6fe.js";
+            window.path_to_searchindex_js = "../searchindex-4d21a7e6.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -203,6 +203,124 @@
 <p><code>sync.duckdb.memoryLimit</code> limits each connection. Each connection has its own spill folder, because two connections in one folder overwrite the files of each other and DuckDB crashes. Dump concurrency limits only the dump queue. Publication and scheduled maintenance serialize within each schema partition, not across the worker. Several schema partitions can use connections on one worker at the same time.</p>
 <p>Budget memory for every expected concurrent DuckDB connection, plus Python, extension and query overhead. Keep that budget below <code>sync.resources.limits.memory</code> with headroom. <code>memoryLimit</code> is not a limit for the whole process. Do not assume that dump concurrency plus two bounds the connection count. Measure peak memory with the intended number of active schemas.</p>
 <p>A row group is in memory while DuckDB writes it. The default of 122880 rows needs more than 3 GB for a table with wide JSON columns. The dump writes row groups of 10000 rows. The publish writes row groups of 122880 rows and stops a row group at 32 MB. The limit in bytes, not the rows, bounds the memory of wide tables. The two widest tables took 1.1 GB with it, and they ran out of memory at 1 GB without it. A narrow table keeps the large row groups, which DuckDB reads about twice as fast as groups of 10000 rows.</p>
+<h2 id="duckdb-2-migration"><a class="header" href="#duckdb-2-migration">DuckDB 2 migration</a></h2>
+<p>The sync worker uses DuckDB 2.0.1. PostgreSQL uses pg_duckdb 1.2.2, which embeds the same engine version. The PostgreSQL image uses a release tag and digest, not the moving <code>18-main</code> tag.</p>
+<p>DuckDB keeps its native asynchronous I/O defaults. The <code>threads</code> setting limits query-processing threads, not asynchronous I/O threads. Automatic read-ahead shares the engine memory budget. Measure peak memory, thread counts and latency with concurrent sync tasks and PostgreSQL backends before production promotion.</p>
+<p>The datasketches extension comes from Query.Farm’s signed repository. The image installs the extension and pins its public signing keys. The PostgreSQL init container copies those keys into the instance home before DuckDB starts. Serving requests load the installed extension without fetching repository keys or disabling signature checks. Each backend explicitly loads <code>httpfs</code>, <code>postgres_scanner</code> and <code>ducklake</code> before attaching a catalog.</p>
+<h3 id="reader-latency"><a class="header" href="#reader-latency">Reader latency</a></h3>
+<p>Each PostgreSQL backend owns a DuckDB engine. Its first data query loads extensions and verifies their signatures. Opening a pooled PostgreSQL connection does not initialize DuckDB. Pool growth, recycling and failover can therefore place this work on a request.</p>
+<p>DuckDB 2 hashes extension segments through its task scheduler. Older versions create separate hashing threads. The larger 2.0.1 extension files also increase the verification work. Keeping long-lived backends reduces the frequency, but not the cost, of first-use requests. Do not disable signature verification to remove that cost.</p>
+<p>A controlled test uses eight CPU cores, one million identical Parquet rows, an S3 endpoint and authenticated PostgREST requests. It compares the same queries and data through PostgreSQL-backed catalogs:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Reader and processing threads</th><th style="text-align: right">Cold p95</th><th style="text-align: right">Warm sequential median</th><th style="text-align: right">Warm concurrent p95</th></tr>
+</thead>
+<tbody>
+<tr><td>DuckDB 1.5.4, two threads, catalog 1.0</td><td style="text-align: right">172 ms</td><td style="text-align: right">13.8 ms</td><td style="text-align: right">25.0 ms</td></tr>
+<tr><td>DuckDB 2.0.1, two threads, catalog 1.0</td><td style="text-align: right">540 ms</td><td style="text-align: right">18.1 ms</td><td style="text-align: right">35.9 ms</td></tr>
+<tr><td>DuckDB 2.0.1, two threads, catalog 1.1</td><td style="text-align: right">539 ms</td><td style="text-align: right">18.2 ms</td><td style="text-align: right">35.2 ms</td></tr>
+<tr><td>DuckDB 2.0.1, four threads, catalog 1.1</td><td style="text-align: right">275 ms</td><td style="text-align: right">20.3 ms</td><td style="text-align: right">37.1 ms</td></tr>
+</tbody>
+</table>
+</div>
+<p>The test records 24 cold backends per configuration and 1000 requests per warm workload. The concurrent workload uses four clients and includes new-backend requests. Every request above 100 ms corresponds to the first data query on its backend. Catalog migration does not explain the measured spike.</p>
+<p>On an eight-core reader, the existing <code>cnpg.duckdb.threads: 4</code> setting reduces cold latency in this workload. This changes processing threads, not <code>async_threads</code> or automatic read-ahead. It also increases warm-request cost and changes the CPU budget per active backend. Keep the default until measurements establish enough CPU and memory headroom for the intended concurrency.</p>
+<p>Four threads do not eliminate simultaneous first-use spikes: three new backends reach 458 ms in this test. A two-core reader also misses the 300 ms cold threshold with four threads. Do not apply this setting without a capacity test. Removing the remaining first-use cost needs faster verified extension loading or pool initialization before traffic admission. The current PgDog configuration has no DuckDB initialization hook. Raising the minimum connection count alone does not initialize its engines.</p>
+<h3 id="coordinated-engine-and-catalog-upgrade"><a class="header" href="#coordinated-engine-and-catalog-upgrade">Coordinated engine and catalog upgrade</a></h3>
+<p>This release creates DuckLake 1.1 catalogs and automatically migrates an existing catalog when a writer attaches it. An older engine cannot read a migrated catalog. Do not perform an unattended rolling upgrade with old readers or writers still active.</p>
+<ol>
+<li>Schedule a maintenance window. Pause API and console traffic. Stop new sync work and drain existing requests, publication, maintenance and provisioning jobs.</li>
+<li>Set <code>sync.replicas: 0</code> through Helm. This stops workers and recovery and pauses KEDA. Confirm that no old worker remains.</li>
+<li>Create a fresh CNPG backup and preserve its referenced object-store files. Verify restore before production migration. Do not expire snapshots or delete objects during recovery preparation.</li>
+<li>Upgrade every CNPG instance to the new PostgreSQL image while workers remain stopped. Wait for every instance to become healthy. Check DuckDB 2.0.1 on the primary and each reader with <code>SELECT * FROM duckdb.query('SELECT version() AS engine_version')</code>.</li>
+<li>Deploy the new sync image with zero replicas. Run the attachment sweep below in a one-off Job with that image and the sync Deployment’s environment, service account, volumes and resource limits. Use <code>restartPolicy: Never</code> and <code>backoffLimit: 0</code>. Never start the normal worker command in that Job.</li>
+<li>Require a verified 1.1 result for every existing configured catalog, including idle schemas. Reconcile serving definitions for all configured schemas, even without source changes. The sweep below performs both operations. Resolve unmanaged catalogs before migration. Do not delete a catalog solely to pass the inventory check.</li>
+<li>Restart every PostgreSQL serving backend before resuming traffic. Cached DuckLake attachments reject a catalog that another connection migrated. A PostgreSQL cluster restart clears attachments on all instances. Closing only PostgREST client connections does not clear a transaction pool’s server backends.</li>
+<li>Verify scoped catalog-reader grants, console query grants, snapshot reads, row policies, counts, aggregates, HLL estimates, partition changes and notebook reads.</li>
+<li>Restore the intended worker replicas. After the new workers register, promote their DBOS application version with the command below. Verify that queued work starts before resuming traffic and schedules.</li>
+</ol>
+<p>Keep data inlining and deletion vectors disabled. Notebooks retain DuckDB-WASM 1.32.0. The build reads its bundled engine version and downloads the matching Parquet extension. Verify ordinary Parquet reads and deleted rows after migration. The format upgrade does not convert existing JSON columns to VARIANT or enable notebook VARIANT support.</p>
+<h3 id="migrate-existing-catalogs-without-publishing"><a class="header" href="#migrate-existing-catalogs-without-publishing">Migrate existing catalogs without publishing</a></h3>
+<p>Run this Python script only after the maintenance and backup steps. It uses the installed writer attachment, including its migration options. It inventories every existing catalog in the configured catalog database and refuses unknown schemas before changing any catalog. It includes configured catalogs with no source changes or tables. Uninitialized schemas need no migration: their first publication creates a 1.1 catalog.</p>
+<p>The script attaches each existing catalog once and checks its version. It then reconciles serving definitions across all configured schemas and notifies PostgREST. Existing generated functions also need the new extension-loading code. It does not publish data, compact files, expire snapshots or remove objects. A failed sweep can leave some catalogs migrated. Keep maintenance active, correct the failure and repeat the sweep. Repeated attachments preserve the catalog’s rows and snapshots.</p>
+<pre><code class="language-python">import asyncio
+
+from sync.duckdb import DuckDB
+from sync.ducklake import DuckLakePaths, attach_catalog
+from sync.models import SyncConfig
+from sync.postgres import Postgres
+from sync.schema import notify_postgrest
+from sync.settings import settings
+from sync.state import read_sync_config
+from sync.views.reconcile import reconcile_views
+
+
+async def migrate():
+    async with Postgres.connect(
+        settings.DBOS_SYSTEM_DATABASE_URL.get_secret_value()
+    ) as connection:
+        config = SyncConfig.model_validate_json(await read_sync_config(connection))
+
+    async with Postgres.connect(
+        settings.DUCKLAKE_CATALOG_URL.get_secret_value()
+    ) as connection:
+        rows = await connection.query(
+            "SELECT n.nspname FROM pg_namespace n JOIN pg_class c "
+            "ON c.relnamespace = n.oid WHERE c.relname = 'ducklake_metadata' "
+            "AND c.relkind = 'r'"
+        )
+    catalogs = {row[0] for row in rows}
+    unknown = catalogs - config.schemas.keys()
+    if unknown:
+        raise RuntimeError(f"Inventory unmanaged catalogs first: {sorted(unknown)}")
+
+    for name in sorted(catalogs):
+        async with DuckDB.connect() as connection:
+            await attach_catalog(
+                connection, DuckLakePaths.for_schema(name),
+                config.schemas[name].ducklake.encrypted,
+            )
+            version = await connection.query(
+                "SELECT value FROM __ducklake_metadata_dl.ducklake_metadata "
+                "WHERE key = 'version'"
+            )
+            if version != [("1.1",)]:
+                raise RuntimeError(f"Unexpected catalog version for {name}: {version}")
+        print(f"{name}: DuckLake 1.1 verified", flush=True)
+
+    async with Postgres.connect(
+        settings.PG_DATABASE_URL.get_secret_value()
+    ) as connection:
+        if await reconcile_views(connection, config):
+            await notify_postgrest(connection)
+    print("Serving definitions reconciled for every configured schema", flush=True)
+
+
+asyncio.run(migrate())
+</code></pre>
+<p>The catalog reader needs SELECT on all migrated metadata tables and no access to another schema’s metadata. The provisioning job grants these rights and sets default privileges for the catalog writer. Verify them with the scoped reader role, not a superuser.</p>
+<h3 id="select-the-registered-worker-version"><a class="header" href="#select-the-registered-worker-version">Select the registered worker version</a></h3>
+<p>A previous rollback can leave an older DBOS version as the default. New workers alone do not correct that default. Run this command with the new sync image and environment after its workers register:</p>
+<pre><code class="language-python">from dbos import DBOSClient
+from sync.settings import settings
+
+client = DBOSClient(
+    system_database_url=settings.DBOS_SYSTEM_DATABASE_URL.get_secret_value(),
+    dbos_system_schema=settings.DBOS_SYSTEM_SCHEMA,
+)
+try:
+    client.set_latest_application_version(
+        settings.DBOS_APPLICATION_VERSION,
+        application_name=settings.DBOS_APPLICATION_NAME,
+    )
+    assert client.get_latest_application_version()["version_name"] == settings.DBOS_APPLICATION_VERSION
+finally:
+    client.destroy()
+</code></pre>
+<h3 id="recovery"><a class="header" href="#recovery">Recovery</a></h3>
+<p>Before any catalog migration, an engine rollback can restore the previous images. After migration, restoring only the images cannot work. Restore the catalog database to the backup or recovery point before migration and restore access to every referenced object-store file. Restore catalogs and object-store state together. Keep writers, maintenance and traffic stopped until readers verify that state.</p>
+<p>Use <code>DBOSClient.set_latest_application_version</code> to restore the previous worker default before restarting old workers. Preserve applied Goose migration files and checksums, including unrelated authorization migrations. Rehearse catalog restore locally. A logical catalog restore does not verify CNPG physical backup recovery: production still requires that separate check.</p>
 <h2 id="spill-volume"><a class="header" href="#spill-volume">Spill volume</a></h2>
 <p>Without a volume, the spill folder is on the filesystem of the container, which is the disk of the node. A large spill can fill that disk, and then Kubernetes evicts the pod.</p>
 <p>Set <code>sync.duckdb.tempVolume.enabled</code> to give the folder a disk of its own. Use <code>type: ephemeral</code> with a fast <code>storageClassName</code> for a large spill: the chart makes a claim for each pod and deletes it with the pod. Use <code>type: emptyDir</code> to cap the use of the node disk with <code>size</code>.</p>
