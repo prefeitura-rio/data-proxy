@@ -8,127 +8,30 @@ metadata:
     {{- include "data-proxy.labels" . | nindent 4 }}
     app.kubernetes.io/component: swagger-ui
 data:
-  initializer.js: |
-    window.createSchemaSelectors = function(schemas, selectedSchema, onChange) {
-      var schemes = document.querySelector('.schemes-server-container');
-      if (!schemes || document.getElementById('project-selector')) {
-        return;
-      }
-
-      function addSelector(name, values, selected, onSelect) {
-        var id = name.toLowerCase() + '-selector';
-        var label = document.createElement('label');
-        label.htmlFor = id;
-        label.style.marginLeft = '2rem';
-
-        var title = document.createElement('span');
-        title.className = 'schemes-title';
-        title.textContent = name;
-
-        var select = document.createElement('select');
-        select.id = id;
-        select.style.textTransform = 'lowercase';
-        values.forEach(function(value) {
-          var option = document.createElement('option');
-          option.value = value;
-          option.textContent = value;
-          option.selected = value === selected;
-          select.appendChild(option);
-        });
-        select.addEventListener('change', function() {
-          onSelect(select.value);
-        });
-
-        label.appendChild(title);
-        label.appendChild(select);
-        schemes.appendChild(label);
-      }
-
-      var project = selectedSchema.split('__')[0];
-      var projects = Array.from(new Set(schemas.map(function(schema) {
-        return schema.split('__')[0];
-      })));
-      var projectSchemas = schemas.filter(function(schema) {
-        return schema.startsWith(project + '__');
-      }).map(function(schema) {
-        return schema.slice(project.length + 2);
-      });
-
-      addSelector('Project', projects, project, function(selectedProject) {
-        onChange(schemas.find(function(schema) {
-          return schema.startsWith(selectedProject + '__');
-        }));
-      });
-      addSelector('Schema', projectSchemas, selectedSchema.slice(project.length + 2), function(schema) {
-        onChange(project + '__' + schema);
-      });
-    };
-
-    window.onload = function() {
-      var schemaScript = document.createElement('script');
-      schemaScript.src = 'schemas/schemas.js?t=' + Date.now();
-      schemaScript.onload = initializeSwagger;
-      document.head.appendChild(schemaScript);
-    };
-
-    function initializeSwagger() {
-      var schemas = window.dataProxySchemas || [];
-      var selectedSchema = new URLSearchParams(window.location.search).get('schema');
-      if (!schemas.includes(selectedSchema)) {
-        selectedSchema = schemas[0];
-      }
-      if (!selectedSchema) {
-        document.getElementById('swagger-ui').textContent = 'No schemas yet. Reload after the next sync run.';
-        return;
-      }
-
-      var apiUrl = {{ printf "%s/" (trimSuffix "/" .Values.postgrest.proxyUri) | quote }};
-      var schemaPrefix = selectedSchema ? selectedSchema.replace('__', '/') + '/' : '';
-      var openapiUrl = apiUrl + schemaPrefix;
-
-      var selectSchema = function(schema) {
-        var url = new URL(window.location.href);
-        url.searchParams.set('schema', schema);
-        url.hash = '';
-        window.location.href = url.toString();
-      };
-
-      window.ui = SwaggerUIBundle({
-        url: openapiUrl,
-        dom_id: '#swagger-ui',
-        deepLinking: true,
-        presets: [
-          SwaggerUIBundle.presets.apis,
-          SwaggerUIStandalonePreset
-        ],
-        plugins: [
-          SwaggerUIBundle.plugins.DownloadUrl
-        ],
-        layout: "StandaloneLayout",
-        onComplete: function() {
-          window.createSchemaSelectors(schemas, selectedSchema, selectSchema);
-        },
-        responseInterceptor: function(response) {
-          if (response.url === openapiUrl && response.obj && response.obj.paths) {
-            var spec = response.obj;
-            var paths = {};
-            Object.keys(spec.paths).forEach(function(path) {
-              paths['/' + schemaPrefix + path.slice(1)] = spec.paths[path];
-            });
-            spec.paths = paths;
-            response.text = JSON.stringify(spec);
-          }
-          return response;
-        },
-        requestInterceptor: function(req) {
-          var auth = req.headers.Authorization;
-          if (auth && auth.indexOf('Bearer ') !== 0) {
-            req.headers.Authorization = 'Bearer ' + auth;
-          }
-          return req;
-        }
-      });
-    };
+  default.conf.template: |
+    {{- .Files.Get "files/swagger.conf" | nindent 4 }}
+  swagger.js: |
+    window.dataProxyApiUrl = {{ printf "%s/" (trimSuffix "/" .Values.postgrest.proxyUri) | toJson }};
+    {{- .Files.Get "files/swagger.js" | nindent 4 }}
+  index.html: |
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Swagger UI</title>
+        <link rel="stylesheet" href="/docs/swagger-ui.css">
+        <link rel="stylesheet" href="/docs/index.css">
+        <link rel="icon" type="image/png" href="/docs/favicon-32x32.png" sizes="32x32">
+        <link rel="icon" type="image/png" href="/docs/favicon-16x16.png" sizes="16x16">
+      </head>
+      <body>
+        <div id="swagger-ui"></div>
+        <script src="/docs/swagger-ui-bundle.js"></script>
+        <script src="/docs/swagger-ui-standalone-preset.js"></script>
+        <script src="/docs/swagger.js"></script>
+      </body>
+    </html>
 ---
 apiVersion: v1
 kind: ConfigMap

@@ -80,7 +80,7 @@ tests:
       swaggerUi.enabled: true
     asserts:
       - matchRegex:
-          path: data["initializer.js"]
+          path: data["swagger.js"]
           pattern: "schemas/schemas.js"
         documentSelector:
           path: metadata.name
@@ -92,19 +92,97 @@ tests:
       swaggerUi.enabled: true
     asserts:
       - matchRegex:
-          path: data["initializer.js"]
+          path: data["swagger.js"]
           pattern: "selectedSchema.replace\\('__', '/'\\)"
         documentSelector:
           path: metadata.name
           value: data-proxy-swagger-ui-scripts
         template: configmap-swagger-ui.yaml
       - notMatchRegex:
-          path: data["initializer.js"]
+          path: data["swagger.js"]
           pattern: "Accept-Profile|Content-Profile"
         documentSelector:
           path: metadata.name
           value: data-proxy-swagger-ui-scripts
         template: configmap-swagger-ui.yaml
+
+  - it: serves assets from /docs without changing operation anchor URLs
+    set:
+      swaggerUi.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["index.html"]
+          pattern: 'href="/docs/swagger-ui.css"'
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
+      - matchRegex:
+          path: data["index.html"]
+          pattern: 'src="/docs/swagger.js"'
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
+      - notMatchRegex:
+          path: data["index.html"]
+          pattern: '<base\b'
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
+
+  - it: mounts the index page and custom script without replacing bundled assets
+    set:
+      swaggerUi.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: swagger-ui-scripts
+            mountPath: /usr/share/nginx/html/index.html
+            subPath: index.html
+        template: deployment-swagger-ui.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: swagger-ui-scripts
+            mountPath: /usr/share/nginx/html/swagger.js
+            subPath: swagger.js
+        template: deployment-swagger-ui.yaml
+
+  - it: serves navigation through nginx and keeps static misses as errors
+    set:
+      swaggerUi.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'try_files \$uri /index.html;'
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
+      - matchRegex:
+          path: data["default.conf.template"]
+          pattern: 'try_files \$uri =404;'
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
+      - notMatchRegex:
+          path: data["default.conf.template"]
+          pattern: 'location\s+~'
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: swagger-ui-scripts
+            mountPath: /etc/nginx/templates/default.conf.template
+            subPath: default.conf.template
+        template: deployment-swagger-ui.yaml
 
   - it: mounts the schema list as a directory, so that a change reaches the pod
     set:
@@ -167,8 +245,8 @@ tests:
       postgrest.proxyUri: https://api.example.com
     asserts:
       - matchRegex:
-          path: data["initializer.js"]
-          pattern: 'var apiUrl = "https://api.example.com/";'
+          path: data["swagger.js"]
+          pattern: 'window.dataProxyApiUrl = "https://api.example.com/";'
         documentSelector:
           path: metadata.name
           value: data-proxy-swagger-ui-scripts
@@ -189,7 +267,7 @@ tests:
       swaggerUi.enabled: true
     asserts:
       - matchRegex:
-          path: data["initializer.js"]
+          path: data["swagger.js"]
           pattern: "No schemas yet"
         documentSelector:
           path: metadata.name

@@ -32,8 +32,14 @@ spec:
               containerPort: 8080
           volumeMounts:
             - name: swagger-ui-scripts
-              mountPath: /usr/share/nginx/html/swagger-initializer.js
-              subPath: initializer.js
+              mountPath: /etc/nginx/templates/default.conf.template
+              subPath: default.conf.template
+            - name: swagger-ui-scripts
+              mountPath: /usr/share/nginx/html/index.html
+              subPath: index.html
+            - name: swagger-ui-scripts
+              mountPath: /usr/share/nginx/html/swagger.js
+              subPath: swagger.js
             - name: swagger-ui-schemas
               mountPath: /usr/share/nginx/html/schemas
           readinessProbe:
