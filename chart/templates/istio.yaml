@@ -117,7 +117,7 @@ spec:
               - GET
               - HEAD
             paths:
-              - /
+              - "*/"
     {{- end }}
     - to:
         - operation:

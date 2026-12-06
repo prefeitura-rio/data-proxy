@@ -15,6 +15,8 @@ spec:
       app.kubernetes.io/component: swagger-ui
   template:
     metadata:
+      annotations:
+        checksum/scripts: {{ include (print $.Template.BasePath "/configmap-swagger-ui.yaml") . | sha256sum }}
       labels:
         {{- include "data-proxy.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: swagger-ui

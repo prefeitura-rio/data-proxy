@@ -24,7 +24,7 @@ When `swaggerUi.enabled` is true, the OpenAPI page is available at:
 ${BASE_URL}/docs
 ```
 
-The page can list table and column names without exposing data. Use its Authorize control with the token value only. The page adds `Bearer `.
+The page loads the document of each schema without a token. The document lists table and column names and exposes no data. Use the Authorize control with the token value only to send test requests. The page adds `Bearer `.
 
 The schema selector lists the schemas of the console as `<project>__<schema>`. The page calls the path `/<project>/<schema>/` of the chosen schema. A sync worker updates the list after each schema change and at the start of every sync run. Reload the page to see the change, which takes about a minute.
 

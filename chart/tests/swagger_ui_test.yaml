@@ -160,3 +160,26 @@ tests:
             name: SWAGGER_SCHEMAS_CONFIGMAP
             value: data-proxy-swagger-ui-schemas
         template: deployment-sync.yaml
+
+  - it: builds the apiUrl of the page from postgrest.proxyUri
+    set:
+      swaggerUi.enabled: true
+      postgrest.proxyUri: https://api.example.com
+    asserts:
+      - matchRegex:
+          path: data["initializer.js"]
+          pattern: 'var apiUrl = "https://api.example.com/";'
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-swagger-ui-scripts
+        template: configmap-swagger-ui.yaml
+
+  - it: rolls the pod when postgrest.proxyUri changes
+    set:
+      swaggerUi.enabled: true
+      postgrest.proxyUri: https://api.example.com
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/scripts"]
+          pattern: "^[0-9a-f]{64}$"
+        template: deployment-swagger-ui.yaml
