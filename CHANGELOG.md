@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.2.0 - 2026-12-06
+
+### Features
+
+- **chart**: use hierarchical Swagger documentation URLs (#84) (97568c5)
+
+
+- - -
+
 ## helm-v4.1.0 - 2026-12-06
 
 ### Features
