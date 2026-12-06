@@ -15,6 +15,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import Table from '#lib/components/Table.svelte';
 	import { poll } from '#lib/poll.svelte.js';
+	import { withProject } from '#lib/projects.js';
 	import { Submission } from '#lib/enhance.svelte.js';
 	import RunFilters from './RunFilters.svelte';
 	import ScheduleSection from './ScheduleSection.svelte';
@@ -26,7 +27,7 @@
 	const refresher = poll('app:sync');
 </script>
 
-<PageHeader title="Sync"><RefreshControl {refresher} /></PageHeader>
+<PageHeader title={data.project ? `Sync: ${data.project}` : 'Sync'}><RefreshControl {refresher} /></PageHeader>
 
 <section class="mb-8 grid gap-4 md:grid-cols-3">
 	{#each data.overview as card (card.name)}
@@ -53,6 +54,7 @@
 {#if data.canStart}
 	<Section title="Start run">
 		<form method="POST" action="?/start" use:enhance={start.submit} class="toolbar flex-col items-stretch">
+			<input type="hidden" name="project" value={data.project ?? ''} />
 			<fieldset class="flex flex-wrap gap-4">
 				{#each data.overview as card (card.name)}
 					<Check label={card.name} name="schemas" value={card.name} />
@@ -82,7 +84,11 @@
 	>
 		{#each data.runs as run (run.id)}
 			<tr>
-				<td><a class="link" href={resolve('/sync/runs/[id]', { id: run.id })}>{run.id.slice(0, 8)}</a></td>
+				<td
+					><a class="link" href={resolve(`/sync/runs/[id]${withProject(data.project)}`, { id: run.id })}
+						>{run.id.slice(0, 8)}</a
+					></td
+				>
 				<td><StatusBadge status={run.status} /></td>
 				<td>{run.started_by ?? run.schedule_name ?? ''}</td>
 				<td><Time value={run.created_at} /></td>
@@ -101,7 +107,9 @@
 
 <section class="mb-8 grid gap-6 md:grid-cols-2">
 	<div>
-		<h2 class="mb-3 text-lg font-semibold">Queues</h2>
+		<h2 class="mb-3 text-lg font-semibold">
+			Queues <span class="text-sm font-normal text-base-content/70">System</span>
+		</h2>
 		<Table head={['Name', 'Enqueued', 'Pending', 'Delayed']} small>
 			{#each data.queues as queue (queue.name)}
 				<tr><td>{queue.name}</td><td>{queue.enqueued}</td><td>{queue.pending}</td><td>{queue.delayed}</td></tr>

@@ -124,7 +124,7 @@
 			<label class="flex flex-col gap-1 text-sm">
 				<span>Schema</span>
 				<select class="select select-sm" name="schema" required>
-					{#each schemas as schema (schema.name)}<option>{schema.name}</option>{/each}
+					{#each schemas as schema (schema.name)}<option value={schema.name}>{schema.name}</option>{/each}
 				</select>
 			</label>
 			<label class="flex flex-col gap-1 text-sm">

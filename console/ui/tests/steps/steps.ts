@@ -179,7 +179,7 @@ Then('the run list shows the status {string} for that run', async ({ page, world
 
 When('I open the run that started', async ({ page, world }) => {
 	await page.getByRole('link', { name: world.runId.slice(0, 8) }).click();
-	await page.waitForURL(new RegExp(`${BASE}/sync/runs/${world.runId}$`));
+	await page.waitForURL(new RegExp(`${BASE}/sync/runs/${world.runId}(\\?project=[a-z0-9]+)?$`));
 });
 
 const SEEDED_RUN = '00000000-0000-4000-8000-0000000000f1';
@@ -291,7 +291,7 @@ When('I open the first run of the list', async ({ page, world }) => {
 	const linkOfThatRun = page.locator(`a[href="${href}"]`);
 
 	await linkOfThatRun.click();
-	await page.waitForURL(new RegExp(`${BASE}/sync/runs/${world.runId}$`));
+	await page.waitForURL(new RegExp(`${BASE}/sync/runs/${world.runId}(\\?project=[a-z0-9]+)?$`));
 });
 
 When('I cancel the run', async ({ page }) => {
@@ -464,9 +464,21 @@ When('I add the project {string}', async ({ page, world }, project: string) => {
 	await expect(projectRows(page).getByRole('cell', { name, exact: true })).toBeVisible();
 });
 
+When('I add the new project {string}', async ({ page, world }, project: string) => {
+	world.projects.push(project);
+	await page.locator('form[action="?/createProject"] input[name=name]').fill(project);
+	await page.getByRole('button', { name: 'Add project' }).click();
+	await expect(projectRows(page).getByRole('cell', { name: project, exact: true })).toBeVisible();
+});
+
+Then('the header project is {string}', async ({ page }, project: string) => {
+	await expect(page.getByTestId('project')).toContainText(project);
+	await expect(page).toHaveURL(new RegExp(`[?&]project=${project}$`));
+});
+
 When('I add the schema {name} to the project {string}', async ({ page, world }, schema: string, project: string) => {
 	world.schemas.push(physicalName(project, schema));
-	await page.locator('form[action="?/createSchema"] select[name=project]').selectOption(project);
+	await expect(page.locator('form[action="?/createSchema"] input[name=project]')).toHaveValue(project);
 	await page.getByPlaceholder('short name', { exact: true }).first().fill(schema);
 	await page.getByRole('button', { name: 'Add schema' }).click();
 });

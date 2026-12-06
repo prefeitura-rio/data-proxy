@@ -2,7 +2,7 @@ import * as v from 'valibot';
 import { error, fail } from '@sveltejs/kit';
 import { list, optional, text, whole } from '#lib/forms.js';
 import { containsFilter, parsePage, rangeQuery } from '#lib/list.js';
-import { projectProblem, schemaPayload, schemaProblem } from '#lib/projects.js';
+import { projectProblem, schemaPattern, schemaPayload, schemaProblem } from '#lib/projects.js';
 import { parseRules } from '#lib/rules.js';
 import { can } from '#lib/permissions.js';
 import { decodeIdentity } from '#lib/identity.js';
@@ -28,7 +28,7 @@ const OBJECTS = ['projects', 'schemas', 'tables', 'rls'];
 
 export const load: PageServerLoad = async ({ locals, parent, url, depends }) => {
 	depends('app:config');
-	const { permissions, identity } = await parent();
+	const { permissions, project, identity } = await parent();
 
 	if (!can(permissions, 'read_config')) {
 		error(403, "You aren't allowed to do this.");
@@ -37,12 +37,21 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 	const client = api(locals.session);
 	const tablesPage = parsePage(url.searchParams, TABLES_PAGE, 'tables_page');
 	const historyPage = parsePage(url.searchParams, HISTORY_PAGE, 'history_page');
+	const like = project === null ? '' : `like.${schemaPattern(project)}`;
 	const [projects, schemas, tableNames, rls, health] = await Promise.all([
-		client.get('/projects?order=name', v.array(ProjectRow), CONFIG),
-		client.get('/schemas?order=name', v.array(SchemaRow), CONFIG),
-		client.get('/tables?select=name,schema&order=schema,name', v.array(TableName), CONFIG),
+		client.get(
+			`/projects?order=name${project === null ? '' : `&name=eq.${encodeURIComponent(project)}`}`,
+			v.array(ProjectRow),
+			CONFIG
+		),
+		client.get(
+			`/schemas?order=name${project === null ? '' : `&project=eq.${encodeURIComponent(project)}`}`,
+			v.array(SchemaRow),
+			CONFIG
+		),
+		client.get(`/tables?select=name,schema&order=schema,name${like && `&schema=${like}`}`, v.array(TableName), CONFIG),
 		client.rpc('rules', v.array(RulesRow), undefined, CONFIG),
-		client.get('/health?order=name', v.array(Health))
+		client.get(`/health?order=name${like && `&name=${like}`}`, v.array(Health))
 	]);
 	const schemaRows = need(schemas);
 	const schemaFilter = schemaRows.some((row) => row.name === url.searchParams.get('table_schema'))
@@ -56,12 +65,12 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 			: '') + (OBJECTS.includes(historyObject) ? `&object=eq.${historyObject}` : '');
 	const [historyAnswer, shownAnswer] = await Promise.all([
 		client.page(
-			`/audit?order=changed_at.desc,id.desc&${rangeQuery(historyPage)}${historyFilter}`,
+			`/audit?order=changed_at.desc,id.desc&${rangeQuery(historyPage)}${project === null ? '' : `&or=(schema_name.${like},and(object.eq.projects,key.eq.${encodeURIComponent(project)}))`}${historyFilter}`,
 			v.array(HistoryRow),
 			CONFIG
 		),
 		client.page(
-			`/tables?order=schema,name&${rangeQuery(tablesPage)}${schemaFilter}${containsFilter(['name'], url.searchParams.get('table_q') ?? '')}`,
+			`/tables?order=schema,name&${rangeQuery(tablesPage)}${like && `&schema=${like}`}${schemaFilter}${containsFilter(['name'], url.searchParams.get('table_q') ?? '')}`,
 			v.array(TableRow),
 			CONFIG
 		)
@@ -79,7 +88,8 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 				);
 
 	return {
-		boundProject: identity?.project ?? null,
+		boundProject: project,
+		operator: identity?.project === '*',
 		projects: need(projects),
 		schemas: schemaRows,
 		tables: shown.rows,
@@ -89,7 +99,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 		historyTotal: history.total,
 		historyPage,
 		tableNames: need(tableNames),
-		rls: need(rls),
+		rls: need(rls).filter((row) => need(tableNames).some((table) => table.name === row.table)),
 		health: need(health),
 		synced,
 		can: {

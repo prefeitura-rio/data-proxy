@@ -18,7 +18,7 @@ const ACCESS = 'access';
 const ProjectName = v.pick(ProjectRow, ['name']);
 
 export const load: PageServerLoad = async ({ locals, parent, url }) => {
-	const { permissions, identity } = await parent();
+	const { permissions, identity, project } = await parent();
 
 	if (!can(permissions, 'read_policy')) {
 		error(403, "You aren't allowed to do this.");
@@ -29,10 +29,11 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 		client.get('/projects?select=name&order=name', v.array(ProjectName), CONFIG),
 		client.get('/catalog?select=path&path=not.is.null&order=path', v.array(CatalogPath), CONFIG)
 	]);
+	const inside = (scope: string) => project === null || scope === project || scope.startsWith(`${project}.`);
 	const scopes = [
 		...(can(permissions, 'grant_all') || identity?.schemas.includes('*') ? need(projects).map((row) => row.name) : []),
 		...need(catalog).map((row) => row.path)
-	];
+	].filter(inside);
 	const scope = url.searchParams.get('scope') ?? scopes[0] ?? null;
 
 	if (scope === null || !scopes.includes(scope)) {

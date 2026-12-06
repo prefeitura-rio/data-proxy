@@ -70,3 +70,15 @@ describe('controlsFor', () => {
 		expect(controlsFor(status, permissions)).toEqual(expected);
 	});
 });
+
+describe('runFilters inside a project', () => {
+	const inside = ['crm__a', 'crm__b'];
+
+	it.each([
+		['no schema filter limits the runs to the project schemas', '', '&schemas=ov.%7Bcrm__a%2Ccrm__b%7D'],
+		['a schema of the project narrows to it', 'schema=crm__a', '&schemas=cs.%7Bcrm__a%7D'],
+		['a schema of another project falls back to the project', 'schema=pic__x', '&schemas=ov.%7Bcrm__a%2Ccrm__b%7D']
+	])('%s', (_, query, expected) => {
+		expect(runFilters(new URLSearchParams(query), inside)).toBe(expected);
+	});
+});
