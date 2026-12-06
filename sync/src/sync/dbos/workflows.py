@@ -263,8 +263,9 @@ def resume_schedule(name: str) -> None:
 
 @DBOS.workflow()
 async def reconcile_schedules() -> None:
-    """Give each schema one schedule, and remove the schedule of a removed schema and the old global schedule."""
+    """Publish the Swagger schema list, create missing schedules, and remove obsolete schedules."""
     loaded = await load_sync_config()
+    await publish_swagger_schemas(loaded.document)
     schemas = SyncConfig.model_validate_json(loaded.document).schemas
     stored = await DBOS.list_schedules_async()
     plan = plan_schedules(schemas, [entry["schedule_name"] for entry in stored])
