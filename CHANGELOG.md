@@ -2,6 +2,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.0.4 - 2026-12-06
+
+### Fixes
+
+- **sync**: publish Swagger schemas during startup (#81) (a7bb742)
+
+
+- - -
+
 ## helm-v4.0.3 - 2026-12-06
 
 ### Fixes
