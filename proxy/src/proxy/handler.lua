@@ -90,6 +90,7 @@ function handler.handle(loaded_config, config)
 	local identity = request.jwt_identity(ngx_request.headers_in.Authorization)
 	if
 		ngx_request.headers_in.Authorization
+		and identity.project ~= "*"
 		and routed.profile:sub(1, #identity.project + 2) ~= identity.project .. "__"
 	then
 		ngx.header["Content-Type"] = constants.http.json_type

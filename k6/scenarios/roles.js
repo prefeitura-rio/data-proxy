@@ -53,6 +53,7 @@ const CLIENTS = [
     ["policy", "dp_policy"],
     ["console", "dp_console"],
     ["admin", "dp_admin"],
+    ["operator", "dp_operator"],
 ];
 
 /**
@@ -80,6 +81,14 @@ const CATALOG_DOCUMENT = {
  * @type {Record<string, (client: string) => boolean>}
  */
 const PROBES = {
+    reach_projects: (client) => {
+        const name = "e2eoperator";
+        const created = consoleCall("POST", "/projects", client, { name });
+
+        if (created.status !== 201) return false;
+
+        return consoleCall("DELETE", `/projects?name=eq.${name}`, client).status === 200;
+    },
     read_api: (client) => proxyGet(`/${FULL_TABLE}?select=unit_id&limit=1`, clientToken(client)).status === 200,
     read_ducklake: (client) =>
         proxyGet(`/rpc/changes?table=${FULL_TABLE}&select=change_type&start=${snapshotValue(clientToken("admin"))}&limit=1`, clientToken(client))

@@ -22,13 +22,22 @@ describe('decodeIdentity', () => {
 		});
 	});
 
+	it('reads the project * of an operator', () => {
+		expect(decodeIdentity(token({ sub: 'ana', role: 'dp_operator', project: '*' }))).toEqual({
+			name: 'ana',
+			role: 'dp_operator',
+			project: '*',
+			schemas: []
+		});
+	});
+
 	it.each([
 		['a token without a payload', 'header'],
 		['a payload that is not JSON', 'a.bm90IGpzb24.c'],
 		['a payload without a name or a subject', token({ role: 'dp_admin', project: 'alpha' })],
 		['a missing project', token({ sub: 'ana', role: 'dp_admin' })],
-		['a wildcard project', token({ sub: 'ana', role: 'dp_admin', project: '*' })],
-		['a project array', token({ sub: 'ana', project: ['alpha'] })]
+		['a project array', token({ sub: 'ana', project: ['alpha'] })],
+		['a project with a wildcard and a name', token({ sub: 'ana', project: 'alpha*' })]
 	])('returns null for %s', (_, value) => {
 		expect(decodeIdentity(value)).toBeNull();
 	});

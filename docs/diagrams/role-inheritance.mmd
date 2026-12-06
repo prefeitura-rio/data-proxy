@@ -4,6 +4,8 @@ flowchart TD
   dp_policy["<b>dp_policy</b><br/>read_config<br/>read_policy<br/>create_policy<br/>edit_policy<br/>delete_policy"]
   dp_console["<b>dp_console</b><br/>read_sync, start_sync, control_sync<br/>read_config, create_config<br/>edit_config, delete_config, import_config"]
   dp_admin["<b>dp_admin</b><br/>grant_all<br/>read_files<br/>read_ducklake"]
+  dp_operator["<b>dp_operator</b><br/>reach_projects"]
   dp_api -->|"inherited by"| dp_console
   dp_console -->|"inherited by"| dp_admin
   dp_policy -->|"inherited by"| dp_admin
+  dp_admin -->|"inherited by"| dp_operator

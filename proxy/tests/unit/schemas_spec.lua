@@ -115,7 +115,12 @@ check("schemas.jwt_claims", function(case) return schemas.jwt_claims:validate(ca
 		value = { project = "sales", schemas = {}, projects = { "sales" } },
 		reason = 'field "projects"',
 	},
-	{ name = "rejects project wildcard", value = { project = "*", schemas = {} }, reason = 'field "project"' },
+	{ name = "accepts the project * of an operator", valid = true, value = { project = "*", schemas = { "*" } } },
+	{
+		name = "rejects a project that mixes a name and a wildcard",
+		value = { project = "sales*", schemas = {} },
+		reason = 'field "project"',
+	},
 	{ name = "rejects schemas as text", value = { project = "sales", schemas = "orders" }, reason = 'field "schemas"' },
 	{
 		name = "rejects qualified schemas",
