@@ -26,7 +26,9 @@ ${BASE_URL}/docs
 
 The page loads the document of each schema without a token. The document lists table and column names and exposes no data. Use the Authorize control with the token value only to send test requests. The page adds `Bearer `.
 
-The schema selector lists the schemas of the console as `<project>__<schema>`. The page calls the path `/<project>/<schema>/` of the chosen schema. A sync worker updates the list at startup, after each schema change and at the start of every sync run. Reload the page after the ConfigMap update reaches the Swagger pod, which can take about a minute.
+Select a Project, then a Schema within that project. The page groups table operations and RPCs within the selected schema. Operation paths include the project and schema, such as `/myproject/my_schema/participants` and `/myproject/my_schema/rpc/agg`. The page calls `/<project>/<schema>/` for the OpenAPI document. Existing links with `?schema=<project>__<schema>` still select that project and schema.
+
+A sync worker updates the schema list at startup, after each schema change and at the start of every sync run. Reload the page after the ConfigMap update reaches the Swagger pod, which can take about a minute.
 
 ## Querying
 

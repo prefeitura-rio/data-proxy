@@ -9,39 +9,59 @@ metadata:
     app.kubernetes.io/component: swagger-ui
 data:
   initializer.js: |
-    window.createSchemaSelector = function(schemas, selectedSchema, onChange) {
+    window.createSchemaSelectors = function(schemas, selectedSchema, onChange) {
       var schemes = document.querySelector('.schemes-server-container');
-      if (!schemes || document.getElementById('schema-selector')) {
+      if (!schemes || document.getElementById('project-selector')) {
         return;
       }
 
-      var label = document.createElement('label');
-      label.htmlFor = 'schema-selector';
-      label.style.marginLeft = '2rem';
+      function addSelector(name, values, selected, onSelect) {
+        var id = name.toLowerCase() + '-selector';
+        var label = document.createElement('label');
+        label.htmlFor = id;
+        label.style.marginLeft = '2rem';
 
-      var title = document.createElement('span');
-      title.className = 'schemes-title';
-      title.textContent = 'Schema';
+        var title = document.createElement('span');
+        title.className = 'schemes-title';
+        title.textContent = name;
 
-      var select = document.createElement('select');
-      select.id = 'schema-selector';
-      select.style.textTransform = 'lowercase';
+        var select = document.createElement('select');
+        select.id = id;
+        select.style.textTransform = 'lowercase';
+        values.forEach(function(value) {
+          var option = document.createElement('option');
+          option.value = value;
+          option.textContent = value;
+          option.selected = value === selected;
+          select.appendChild(option);
+        });
+        select.addEventListener('change', function() {
+          onSelect(select.value);
+        });
 
-      schemas.forEach(function(schema) {
-        var option = document.createElement('option');
-        option.value = schema;
-        option.textContent = schema;
-        option.selected = schema === selectedSchema;
-        select.appendChild(option);
+        label.appendChild(title);
+        label.appendChild(select);
+        schemes.appendChild(label);
+      }
+
+      var project = selectedSchema.split('__')[0];
+      var projects = Array.from(new Set(schemas.map(function(schema) {
+        return schema.split('__')[0];
+      })));
+      var projectSchemas = schemas.filter(function(schema) {
+        return schema.startsWith(project + '__');
+      }).map(function(schema) {
+        return schema.slice(project.length + 2);
       });
 
-      select.addEventListener('change', function() {
-        onChange(select.value);
+      addSelector('Project', projects, project, function(selectedProject) {
+        onChange(schemas.find(function(schema) {
+          return schema.startsWith(selectedProject + '__');
+        }));
       });
-
-      label.appendChild(title);
-      label.appendChild(select);
-      schemes.appendChild(label);
+      addSelector('Schema', projectSchemas, selectedSchema.slice(project.length + 2), function(schema) {
+        onChange(project + '__' + schema);
+      });
     };
 
     window.onload = function() {
@@ -69,6 +89,7 @@ data:
       var selectSchema = function(schema) {
         var url = new URL(window.location.href);
         url.searchParams.set('schema', schema);
+        url.hash = '';
         window.location.href = url.toString();
       };
 
@@ -85,15 +106,24 @@ data:
         ],
         layout: "StandaloneLayout",
         onComplete: function() {
-          window.createSchemaSelector(schemas, selectedSchema, selectSchema);
+          window.createSchemaSelectors(schemas, selectedSchema, selectSchema);
+        },
+        responseInterceptor: function(response) {
+          if (response.url === openapiUrl && response.obj && response.obj.paths) {
+            var spec = response.obj;
+            var paths = {};
+            Object.keys(spec.paths).forEach(function(path) {
+              paths['/' + schemaPrefix + path.slice(1)] = spec.paths[path];
+            });
+            spec.paths = paths;
+            response.text = JSON.stringify(spec);
+          }
+          return response;
         },
         requestInterceptor: function(req) {
           var auth = req.headers.Authorization;
           if (auth && auth.indexOf('Bearer ') !== 0) {
             req.headers.Authorization = 'Bearer ' + auth;
-          }
-          if (schemaPrefix && req.url.indexOf(openapiUrl) !== 0 && req.url.indexOf(apiUrl) === 0) {
-            req.url = apiUrl + schemaPrefix + req.url.slice(apiUrl.length);
           }
           return req;
         }
