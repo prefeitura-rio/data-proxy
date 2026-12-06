@@ -1,0 +1,112 @@
+%% Application database tables
+erDiagram
+
+"config.schemas" }o--|| "config.projects" : ""
+"config.tables" }o--|| "config.schemas" : ""
+"config.rls" }o--|| "config.tables" : ""
+"data_proxy.scope" }o--|| "config.schemas" : ""
+"config.audit" }o--|| "config.schemas" : ""
+
+"data_proxy.state" {
+  text table_name
+  jsonb state
+}
+"data_proxy.errors" {
+  bigint id
+  text reason
+  jsonb fields
+  timestamp_with_time_zone recorded_at
+}
+"data_proxy.scope" {
+  text workflow_id
+  text run_id
+  text schema_name
+  text table_name
+}
+"rbac.revision" {
+  boolean singleton
+  bigint value
+}
+"rbac.roles" {
+  text name
+  text__ permissions
+  text wrapped
+}
+"config.schemas" {
+  text name
+  text source
+  jsonb settings
+  text claim
+  boolean encrypted
+  timestamp_with_time_zone updated_at
+  text updated_by
+  text project
+  text short_name
+}
+"config.tables" {
+  text name
+  text schema
+  text strategy
+  integer n
+  boolean fallback
+  integer cache_ttl
+  jsonb partitioning
+  text__ sort
+  timestamp_with_time_zone updated_at
+  text updated_by
+}
+"config.rls" {
+  bigint id
+  text table_name
+  text column_name
+  text unit_type
+  timestamp_with_time_zone updated_at
+  text updated_by
+  integer rule_group
+  integer sort_order
+}
+"config.audit" {
+  bigint id
+  timestamp_with_time_zone changed_at
+  text changed_by
+  text action
+  text object
+  text schema_name
+  text key
+  jsonb old_row
+  jsonb new_row
+}
+"config.projects" {
+  text name
+  timestamp_with_time_zone updated_at
+  text updated_by
+}
+"access.policy" {
+  text subject
+  ltree scope
+  text unit_type
+  text unit_id
+  jsonb range
+}
+"access.log" {
+  text subject
+  ltree scope
+  text unit_type
+  text unit_id
+  text action
+  timestamp_with_time_zone changed_at
+  jsonb range
+}
+"data_proxy.meta" {
+  text schema_name
+  text table_name
+  text source_table
+  text scope_path
+  text claim_setting
+  text data_path
+  text view
+  bigint max_rows
+  jsonb columns
+  jsonb rls_mappings
+  jsonb fallbacks
+}

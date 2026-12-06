@@ -1,0 +1,407 @@
+<!DOCTYPE HTML>
+<html lang="en" class="coal sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Development - Data Proxy</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "coal";
+            const default_dark_theme = "coal";
+            window.path_to_searchindex_js = "../searchindex-e46f00f7.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-a0a06f92.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('coal')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Data Proxy</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/prefeitura-rio/data-proxy" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/prefeitura-rio/data-proxy/edit/main/docs/dev/index.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <span class=fa-svg id="git-edit-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M421.7 220.3l-11.3 11.3-22.6 22.6-205 205c-6.6 6.6-14.8 11.5-23.8 14.1L30.8 511c-8.4 2.5-17.5 .2-23.7-6.1S-1.5 489.7 1 481.2L38.7 353.1c2.6-9 7.5-17.2 14.1-23.8l205-205 22.6-22.6 11.3-11.3 33.9 33.9 62.1 62.1 33.9 33.9zM96 353.9l-9.3 9.3c-.9 .9-1.6 2.1-2 3.4l-25.3 86 86-25.3c1.3-.4 2.5-1.1 3.4-2l9.3-9.3H112c-8.8 0-16-7.2-16-16V353.9zM453.3 19.3l39.4 39.4c25 25 25 65.5 0 90.5l-14.5 14.5-22.6 22.6-11.3 11.3-33.9-33.9-62.1-62.1L314.3 67.7l11.3-11.3 22.6-22.6 14.5-14.5c25-25 65.5-25 90.5 0z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="development"><a class="header" href="#development">Development</a></h1>
+<p>This section helps you set up the repository, run the checks and find your way in the code. <a href="tests.html">Tests</a> says how to run each suite. <a href="promote.html">Production deploys</a> says how a release reaches production. <a href="../terraform.html#develop">Terraform provider</a> covers the build, the tests and the releases of the provider. The <a href="https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md">repository style guide</a> explains engineering principles and tradeoffs.</p>
+<h2 id="code-map"><a class="header" href="#code-map">Code map</a></h2>
+<pre class="mermaid">%% Code map
+flowchart LR
+  proxy["&lt;b&gt;proxy/&lt;/b&gt;&lt;br/&gt;OpenResty and Lua.&lt;br/&gt;The request path."] ~~~ sync["&lt;b&gt;sync/&lt;/b&gt;&lt;br/&gt;Python and DBOS.&lt;br/&gt;Source to DuckLake."] ~~~ console["&lt;b&gt;console/&lt;/b&gt;&lt;br/&gt;SvelteKit app&lt;br/&gt;and notebook site."]
+  chart["&lt;b&gt;chart/&lt;/b&gt;&lt;br/&gt;The chart, the job scripts&lt;br/&gt;and the SQL templates."] ~~~ k6["&lt;b&gt;k6/&lt;/b&gt;&lt;br/&gt;Load and end-to-end tests."] ~~~ nix["&lt;b&gt;nix/ and */devenv.nix&lt;/b&gt;&lt;br/&gt;Profiles, processes&lt;br/&gt;and tasks."]
+  scripts["&lt;b&gt;scripts/&lt;/b&gt;&lt;br/&gt;Nushell commands for&lt;br/&gt;developers and CI."] ~~~ k3d["&lt;b&gt;k3d/&lt;/b&gt;&lt;br/&gt;The local cluster."] ~~~ docs["&lt;b&gt;docs/&lt;/b&gt;&lt;br/&gt;This wiki."] ~~~ terraform["&lt;b&gt;provider/&lt;/b&gt;&lt;br/&gt;Go. The Terraform&lt;br/&gt;provider of Data Proxy."]
+</pre>
+
+<h2 id="set-up-the-local-cluster"><a class="header" href="#set-up-the-local-cluster">Set up the local cluster</a></h2>
+<p>Install k3d, Podman, <code>kubectl</code>, Helm and the Google Cloud CLI. The Podman network needs DNS, and the shell that runs k3d needs the Docker-compatible socket variables of Podman.</p>
+<pre><code class="language-bash">devenv --profile default shell
+gcloud auth application-default login
+cluster up
+</code></pre>
+<p><code>cluster up</code> stops before Helmfile when the application-default credentials are missing. It writes the credentials of the cluster to the ignored <code>k3d/.kubeconfig</code> and doesn’t change your kubeconfig. It installs KEDA, k6, Istio, SeaweedFS, Keycloak, PostgreSQL with <code>pg_duckdb</code>, Valkey, PostgREST and Data Proxy.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Command</th><th>Work</th></tr>
+</thead>
+<tbody>
+<tr><td><code>cluster sync</code></td><td>Applies the current local image tag.</td></tr>
+<tr><td><code>cluster sync --build</code></td><td>Builds and pushes new local images, then applies them.</td></tr>
+<tr><td><code>cluster down</code></td><td>Stops the cluster. Run <code>cluster down</code> and <code>cluster up</code> again when the Helm install fails.</td></tr>
+<tr><td><code>cluster</code></td><td>Lists every command.</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>sync/</code> is one flat Python project. Its <code>pyproject.toml</code> has the settings of <code>ruff</code>, <code>pyrefly</code>, <code>vulture</code> and <code>pytest</code>. <code>uv sync</code> prepares <code>sync/.venv</code>.</p>
+<h2 id="how-devenv-sets-up-the-repository"><a class="header" href="#how-devenv-sets-up-the-repository">How devenv sets up the repository</a></h2>
+<p>The root <code>devenv.yaml</code> imports <code>proxy/</code>, <code>sync/</code>, <code>console/</code>, <code>chart/</code>, <code>docs/</code> and <code>provider/</code>. Each folder has a <code>devenv.nix</code> with the profiles of its component. Run a profile with <code>devenv --profile &lt;name&gt; &lt;command&gt;</code>, where the command is <code>shell</code>, <code>up</code>, <code>test</code> or <code>tasks run &lt;task&gt;</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Profile</th><th>Use</th></tr>
+</thead>
+<tbody>
+<tr><td><code>default</code></td><td>Everything that a developer needs: the three stacks, the docs and the cluster scripts.</td></tr>
+<tr><td><code>sync</code>, <code>proxy</code>, <code>console</code>, <code>provider</code></td><td>One component: its lint tasks, its unit task and its services, in the <code>devenv.nix</code> of its folder. <code>devenv --profile &lt;component&gt; test</code> runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. <code>devenv up</code> starts the services.</td></tr>
+<tr><td><code>chart</code></td><td>Helm, <code>cog</code> and the <code>ci</code> script.</td></tr>
+<tr><td><code>tools</code></td><td><code>tools:lint</code> checks workflows, Nushell scripts, container files and recent commit syntax.</td></tr>
+<tr><td><code>base</code>, <code>python</code></td><td>The parts that the other profiles share, in <code>nix/default.nix</code> and <code>nix/profiles/python.nix</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>The <code>backend</code> profile in <code>nix/profiles/backend.nix</code> supplies shared database, storage, authentication and API test services to <code>console</code> and <code>provider</code>. It contains no frontend tasks or processes.</p>
+<p>The PostgreSQL service module supplies Goose, MiniJinja and <code>psql</code> to the <code>sync</code>, <code>backend</code>, <code>console</code>, <code>provider</code> and <code>default</code> profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.</p>
+<p>The root <code>devenv.lock</code> pins all component inputs. Keep dependency changes in that lock rather than adding component locks. The services live in <code>nix/services/</code>, and component profiles remain in their own folders.</p>
+<p>Existing tasks use <code>&lt;component&gt;:&lt;verb&gt;:&lt;target&gt;</code> names and <code>&lt;component&gt;:&lt;verb&gt;</code> groups. Keep caller references consistent when changing a task name. Native dependency resolution checks whether referenced tasks exist.</p>
+<ul>
+<li>Run the lint tasks by prefix, such as <code>devenv --profile sync tasks run sync:lint</code>. devenv runs only those tasks and what they need, and starts no service.</li>
+<li>The proxy profile enables LuaLS. The default profile also enables the other editor tools, including language servers and <code>delve</code>.</li>
+<li>Use <code>stdenvNoCC</code>. Only <code>proxy</code> keeps the compiler, because Lux builds C rocks.</li>
+<li>Use plain package names unless a specific output is necessary.</li>
+</ul>
+<p>The CI pushes the paths that a public cache doesn’t have to the cache <code>data-proxy</code> on Cachix. On your machine, run <code>devenv gc</code> to delete old environments. Set <code>auto-optimise-store = true</code> in <code>nix.conf</code>, or run <code>nix store optimise</code>, to link identical files. The services of the test stack are in <code>nix/services/</code>, the helpers in <code>nix/lib.nix</code> and the ports, addresses and test logins in <code>nix/data.nix</code>.</p>
+<p>The chart, sync, console, proxy and provider profiles run checks as native task prerequisites of <code>devenv:enterTest</code>. Independent linters, format checks and type checks run concurrently. A failed check blocks the test suites. These profiles do not run checks again through the Git hook runner.</p>
+<p>Pre-commit hooks select the same tasks or task groups for the files that you change. A check never changes a file. Run the formatter explicitly when a format check fails.</p>
+<p><code>enterTest</code> runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. Tests are not tasks, so executing a check group never starts the suites.</p>
+<p>A source check can skip unchanged inputs through local devenv task state. CI does not restore this state across runs. Artifact builds run each time. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use <code>devenv --profile &lt;profile&gt; tasks run --refresh-task-cache &lt;task&gt;</code>.</p>
+<h2 id="run-the-checks"><a class="header" href="#run-the-checks">Run the checks</a></h2>
+<pre><code class="language-bash">devenv --profile sync test
+devenv --profile proxy test
+devenv --profile console test
+devenv --profile provider test
+devenv --profile chart test
+devenv --profile docs tasks run docs:lint
+devenv --profile tools test
+</code></pre>
+<p>Product CI runs chart, sync, proxy and console checks. CI calls only <code>docs.yaml</code>, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.</p>
+<p>Docs-only and provider-only changes use their independent workflows. Changes limited to <code>scripts/</code>, <code>.github/actions/</code> and <code>.github/workflows/</code> start no automatic workflow. Tools checks remain pre-commit hooks. See <a href="../terraform.html#automated-checks">provider checks</a> and <a href="#publish-the-docs">docs publication</a>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Task</th><th>Checks</th></tr>
+</thead>
+<tbody>
+<tr><td><code>sync:lint:py</code>, <code>sync:lint:sql</code>, <code>sync:lint:fmt</code></td><td>Python and SQL: <code>ruff</code>, <code>pyrefly</code>, <code>vulture</code>, <code>sqlfluff</code>, <code>goose validate</code> and <code>ruff format --check</code>.</td></tr>
+<tr><td><code>proxy:lint:lua</code>, <code>proxy:lint:types</code>, <code>proxy:lint:fmt</code></td><td>Lua: Selene, LuaLS typechecking and <code>stylua --check</code>.</td></tr>
+<tr><td><code>console:lint:ui</code>, <code>console:lint:fmt</code>, <code>nb:lint:ts</code>, <code>nb:lint:fmt</code></td><td>The app and the notebooks: <code>svelte-check --tsgo</code>, Oxlint, ESLint for <code>.svelte</code> files and <code>oxfmt --check</code>.</td></tr>
+<tr><td><code>chart:lint:templates</code>, <code>chart:lint:toml</code></td><td>The chart and <code>rbac.toml</code>.</td></tr>
+<tr><td><code>tools:lint:wf</code>, <code>tools:lint:ctr</code>, <code>tools:lint:nu</code></td><td>Workflows, container files and Nushell scripts.</td></tr>
+<tr><td><code>tf:lint:go</code></td><td>The provider: lint, type and formatting checks through <code>golangci-lint run</code>.</td></tr>
+<tr><td><code>tools:lint:commits</code></td><td>Recent commit syntax, with <code>cog check</code>.</td></tr>
+<tr><td><code>docs:lint:prose</code>, <code>docs:lint:book</code></td><td>Vale provides prose feedback. mdBook builds the bundle, and Lychee validates its file and heading links. A missing chapter file fails the build.</td></tr>
+</tbody>
+</table>
+</div>
+<p>The git hooks run when you commit. They only check and never change a file, so fix the file by hand and commit again. <code>ripsecrets</code> blocks a secret. The docs task checks Markdown with Vale, while the direct Vale hook checks code comments. CI checks Markdown as <code>docs:lint:prose</code>. Run <code>vale &lt;file&gt;</code> in the docs shell to check a file.</p>
+<h3 id="blocking-checks-and-advisory-feedback"><a class="header" href="#blocking-checks-and-advisory-feedback">Blocking checks and advisory feedback</a></h3>
+<p>Compiler, type, security, resource-handling and repository-integrity failures block checks. Formatters validate consistent formatting without changing source. Diagnostic choices come from each tool configuration rather than a second style catalog.</p>
+<p>NuLint checks Nushell syntax and runtime hazards. Errors and process failures block the check. Naming, layout and simplification suggestions remain advisory.</p>
+<p>Pass the project configuration explicitly when running NuLint directly. NuLint does not discover it automatically:</p>
+<pre><code class="language-bash">nu-lint --config .nu-lint.toml scripts/
+</code></pre>
+<p>The configuration keeps runtime checks active. It disables advice that would change literal matching, discard exit-status checks or redesign established command interfaces.</p>
+<p>Vale wording findings remain advisory. Invalid configuration and failed tools still fail the task. Book builds and link validation remain blocking.</p>
+<p>Commit checks validate syntax in the recent history window and ignore merge commits.</p>
+<p>Before a release, run the checks that CI can’t run, with a valid Google login. <code>cluster k6 e2e</code> tests the whole system. <code>cluster k6 load</code> tests the latency gates and KEDA.</p>
+<h2 id="lua-dependencies-and-types"><a class="header" href="#lua-dependencies-and-types">Lua dependencies and types</a></h2>
+<p>The proxy declares dependencies in <code>proxy/lux.toml</code> and pins them in <code>proxy/lux.lock</code>. Use <code>lx add</code> or <code>lx update</code> in the proxy shell for dependency changes. OpenResty already supplies its runtime modules, so inspect those before adding another dependency.</p>
+<p><code>proxy:install:rocks</code> runs <code>lx sync</code> before the proxy shell starts. Lux can update <code>proxy/lux.lock</code> when dependencies change. Review lock updates before committing them. The container build still rejects lock changes.</p>
+<p>The environment supplies Nix-backed types through <code>LPEG_TYPES</code>, <code>PENLIGHT_TYPES</code>, <code>OPENRESTY_TYPES</code>, <code>BUSTED_TYPES</code> and <code>LUASSERT_TYPES</code>. Necessary local dependency contracts and module interfaces have adjacent <code>.d.lua</code> files. The schema registry loads definitions from <code>proxy/src/proxy/schemas/definitions/</code>. Keep matching registry declarations with those definitions.</p>
+<p>Run each check directly from <code>proxy/</code> inside the proxy or default devenv shell:</p>
+<pre><code class="language-bash">selene src tests
+stylua --check src tests
+lua-language-server --check=.
+</code></pre>
+<p>Use <code>stylua src tests</code> to format files. Selene owns linting, and <code>proxy/openresty.yaml</code> describes LuaJIT, OpenResty and Busted globals. LuaLS owns typechecking. Its strict settings follow the environment-backed configuration in <code>.luarc.json</code>. <code>LLS_CHECK_LEVEL=Hint</code> includes every diagnostic level. <code>LLS_LOG_PATH</code> and <code>LLS_META_PATH</code> keep generated files under devenv state.</p>
+<p>Lux owns package management and test execution, not formatting or linting. Managed Lux commands use <code>--no-luarc</code> to prevent generated dependency paths from replacing the type configuration. Use that flag with manual <code>lx add</code> and <code>lx update</code> commands too.</p>
+<h2 id="script-deployment-boundaries"><a class="header" href="#script-deployment-boundaries">Script deployment boundaries</a></h2>
+<p>Developer commands live in <code>scripts/</code>. Helm jobs ship their own library and commands under <code>chart/files/scripts/</code>. Imports must remain inside the files available to each deployment. <a href="../sql.html">SQL templates</a> describes the deployment rendering and execution contract.</p>
+<h2 id="run-the-console-locally"><a class="header" href="#run-the-console-locally">Run the console locally</a></h2>
+<pre><code class="language-bash">devenv --profile console up
+</code></pre>
+<p>This also starts the notebook server, which a test run skips.</p>
+<p>Add <code>-d</code> to run in the background, wait with <code>devenv processes wait</code> and stop with <code>devenv down</code>. Open <code>http://console.localhost:13001/console</code>, or run <code>devenv --profile console tasks run console:open:browser</code>. Sign in as <code>admin</code> (role <code>dp_admin</code>, schema <code>test</code>) with the password <code>admin</code>. The tests also use six users with the password <code>web-test</code>:</p>
+<ul>
+<li><code>web_admin</code>: role <code>dp_admin</code>, every schema.</li>
+<li><code>web_console</code>: role <code>dp_console</code>.</li>
+<li><code>web_api</code>: role <code>dp_api</code>.</li>
+<li><code>web_policy</code>: role <code>dp_policy</code>.</li>
+<li><code>web_other</code>: role <code>dp_console</code>, schema <code>other</code>.</li>
+<li><code>web_root</code>: role <code>dp_admin</code>, every schema.</li>
+</ul>
+<p>No sync worker runs, so a sync run that you start stays <code>ENQUEUED</code>. A worker for the queues <code>control</code> and <code>schedules</code> runs, so cancel, resume and the schedule actions work.</p>
+<h2 id="write-the-docs"><a class="header" href="#write-the-docs">Write the docs</a></h2>
+<p><code>devenv --profile docs up docs</code> serves the book with mdBook. The page order and the sidebar come from <code>docs/SUMMARY.md</code>, which you edit by hand. No script generates it. The Mermaid scripts come from the <code>mdbook-mermaid</code> package, so the preview loads nothing from the internet. devenv prints the address. The port is 18200, or the next free port when 18200 is busy.</p>
+<p>The sidebar starts with nested sections collapsed. Use the arrow beside a chapter to expand or collapse its section. The settings are in <code>[output.html.fold]</code> in <code>book.toml</code>.</p>
+<h3 id="move-a-page"><a class="header" href="#move-a-page">Move a page</a></h3>
+<p>Update <code>docs/SUMMARY.md</code> and the links to the page. Add a native redirect in <code>book.toml</code> when the old address needs to keep working. For example, if <code>old-usage.md</code> moves to <code>using.md</code>, add:</p>
+<pre><code class="language-toml">[output.html.redirect]
+"/old-usage.html" = "using.html"
+"/old/usage.html" = "../using.html"
+</code></pre>
+<p>These mappings are examples, not active redirects. Each key starts with <code>/</code> and names an old path inside the book. Each destination is relative to its old page. Never prefix a destination with <code>/</code>, <code>latest/</code> or a version number. This keeps the redirect inside the current publication, under both <code>latest/</code> and version folders. Add a mapping only for a real page move.</p>
+<h3 id="diagrams-and-exports"><a class="header" href="#diagrams-and-exports">Diagrams and exports</a></h3>
+<p>Each diagram has one <code>.mmd</code> source file in <code>docs/diagrams/</code>. Its owner page includes the file inside a <code>mermaid</code> fence through native mdBook inclusion. Keep the diagram name in a <code>%%</code> comment on the first line of its source.</p>
+<p>The diagrams of <a href="../model.html">Data model</a> describe the local databases. Start the console stack with <code>devenv --profile console up</code>. In another terminal, run <code>devenv --profile console tasks run docs:diagrams</code>. The task writes two <code>.mmd</code> files without starting or stopping services. The application diagram covers our tables, and the catalog diagram contains only <code>signer.keys</code>. Both diagrams omit DBOS and DuckLake internal tables.</p>
+<p><code>docs/.tbls.yaml</code> contains two named sections, <code>application</code> and <code>catalog</code>. Each section is a tbls configuration for its database connection. The generator passes each section to tbls through standard input. It creates no temporary configuration files. Commit the generated files after a schema change.</p>
+<p>Run <code>devenv --profile docs tasks run docs:build:site</code> to build the complete bundle in <code>.book/html/</code>. mdBook writes HTML and Markdown, then Repomix packs the Markdown into <code>llms.txt</code>. The bundle also contains <code>SUMMARY.md</code>, the chapter Markdown and the assets. <code>repomix.config.json</code> controls the export. The preview serves the book without the Repomix export. Nothing of this goes into Git.</p>
+<p>The book includes <code>rbac.toml</code> directly in <a href="../security/roles.html">Roles</a>. Edit <code>docs/SUMMARY.md</code> when you add a chapter. mdBook ignores Markdown pages that you omit from that file. Verify documented commands against their current profiles and tasks.</p>
+<h2 id="publish-the-docs"><a class="header" href="#publish-the-docs">Publish the docs</a></h2>
+<p>The site has one folder for each chart release, such as <code>v3.0.1</code>, and the folder <code>latest</code>. A chart release replaces only its own versioned folder. The bundle contains HTML, Markdown, <code>SUMMARY.md</code> and <code>llms.txt</code>. Both publication targets preserve the other folders.</p>
+<p>The root entry page redirects to <code>latest/</code> and provides a direct link. Its source is <code>.github/pages/index.html</code>. Publication reads that file from the workflow commit, including when the documentation bundle comes from an older release tag.</p>
+<p>The book toolbar has a documentation version selector. It lists <code>latest (main)</code> and published versions, with the newest version first. Selecting a version opens its home page. The selector stays hidden if version metadata is unavailable.</p>
+<p>The Nushell script <code>docs-versions.nu</code> generates <code>versions.json</code> from folders in the prepared publication tree. It filters and sorts versions before the browser reads the list. It does not list unpublished release tags. Tagged documentation uses Markdown from the tag and the workflow commit’s shared book configuration and selector. Existing versions receive the selector when you republish them.</p>
+<p>The native path filters in <code>docs.yaml</code> select documentation source and build inputs. A matching push to <code>main</code> publishes <code>latest</code>, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls <code>docs.yaml</code> only when it creates a Helm release tag, to publish that versioned folder.</p>
+<p>The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job copies existing <code>gh-pages</code> content and replaces only the target folder with that exact artifact. It refreshes the root entry page and version metadata, then publishes the complete tree with one Pages action. It runs no Nix, build or test commands.</p>
+<p>Configure GitHub Pages to deploy from the <code>gh-pages</code> branch and its root folder <code>/</code>. The publisher uses <code>RELEASE_DEPLOY_KEY</code> because pushes with <code>GITHUB_TOKEN</code> do not trigger branch-based Pages builds. Store the key in the GitHub <code>release</code> environment. The publishing job selects that environment directly, including when product CI calls the reusable workflow. The branch contains <code>.nojekyll</code> so Pages serves the bundle without Jekyll processing.</p>
+<p>A newer <code>latest</code> run cancels an older run for the same ref. Versioned runs use tag-specific groups without in-progress cancellation. All publishing jobs share the <code>docs-publish</code> concurrency group to serialize branch writes.</p>
+<p>To republish <code>latest</code>, run <code>docs.yaml</code> by hand on <code>main</code> with an empty <code>release_tag</code>. Set <code>release_tag</code> to an existing Helm tag, such as <code>helm-v3.0.2</code>, to replace that versioned folder. The same publication refreshes the root entry page without deleting other versions. Start a new run after a workflow correction because old runs retain their original workflow definition.</p>
+<p>Documentation publication does not promote the chart to production. Production promotion remains a separate operation that requires approval.</p>
+<h2 id="goose-and-the-local-api"><a class="header" href="#goose-and-the-local-api">Goose and the local API</a></h2>
+<p>Run <code>migrate up</code>, <code>migrate status</code> or <code>migrate down</code> in the console shell with <code>PG_DATABASE_URL</code> set. Use <code>--database ducklake</code> and <code>DUCKLAKE_ADMIN_URL</code> for the catalog database. <a href="../using.html#try-it-locally">Using the API</a> shows how to get a token and call the local API.</p>
+<p>Goose reads the application database files from <code>migrations/console/</code> and the catalog database files from <code>migrations/ducklake/</code>. It records applied versions in <code>public.goose_db_version</code> in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, <code>rbac.toml</code>, console schemas or a sync run stays in the chart and templates.</p>
+<p>Create a file with <code>goose -dir migrations/console create &lt;name&gt; sql</code>. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied. Add a file instead. <code>sync:lint:sql</code> checks SQLFluff rules and <code>goose validate</code>. <code>tools:lint:migrations</code> rejects changed, missing and unlisted SQL files with <code>sha256sum</code> and <code>diff</code>.</p>
+<p>Append only the checksum of the new file after the existing checksums pass. Replace the example path with the path of the new file:</p>
+<pre><code class="language-bash">sha256sum --check --strict migrations/SHA256SUMS &amp;&amp;
+  sha256sum migrations/console/00037_example.sql &gt;&gt; migrations/SHA256SUMS
+</code></pre>
+<p>Goose substitutes role names between <code>-- +goose ENVSUB ON</code> and <code>-- +goose ENVSUB OFF</code>. Quote each role name and keep <code>$$</code> function bodies outside that region, because substitution also changes dollar signs. The deployment order is request roles, DBOS, Goose, then rules and schema provisioning. See <a href="../operations/initialization.html">Initialization</a>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../console/query.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../dev/tests.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../console/query.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../dev/tests.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-09f2665d.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+        <script src="../mermaid-eefea253.min.js"></script>
+        <script src="../mermaid-init-53b67c53.js"></script>
+        <script src="../docs/version-selector-208bf104.js"></script>
+
+
+
+    </div>
+    </body>
+</html>
