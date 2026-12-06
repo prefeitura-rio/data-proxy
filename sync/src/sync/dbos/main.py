@@ -49,6 +49,10 @@ async def serve() -> None:
         "otlp_traces_endpoints": endpoint_list(settings.OTLP_TRACES_ENDPOINT),
     }
 
+    stop = Event()
+    for signal in (SIGTERM, SIGINT):
+        get_running_loop().add_signal_handler(signal, stop.set)
+
     DBOS(config=config)
 
     queues = [
@@ -94,10 +98,6 @@ async def serve() -> None:
     await enqueue_reconcile()
 
     logger.info("Sync application started")
-
-    stop = Event()
-    for signal in (SIGTERM, SIGINT):
-        get_running_loop().add_signal_handler(signal, stop.set)
 
     await stop.wait()
 
