@@ -1,0 +1,57 @@
+# YAML anchors share the dependencies of the four product test jobs.
+shared: &shared
+  - devenv.nix
+  - devenv.yaml
+  - devenv.lock
+  - .gitignore
+  - nix/**
+  - "*/devenv.nix"
+  - .github/actions/**
+  - .github/workflows/ci.yaml
+  - .github/filters.yaml
+
+database: &database
+  - chart/files/config/**
+  - chart/files/scripts/**
+  - chart/files/templates/**
+  - migrations/**
+  - Containerfile.postgres
+
+backend: &backend
+  - *database
+  - sync/src/**
+  - sync/tests/seeds/**
+  - sync/pyproject.toml
+  - sync/uv.lock
+  - k3d/values/data-proxy.yaml
+  - k3d/values/keycloak.yaml
+  - Containerfile.kc
+
+chart:
+  - *shared
+  - chart/**
+  - scripts/chart.nu
+  - scripts/lib.nu
+
+sync:
+  - *shared
+  - *database
+  - sync/**
+  - scripts/db.nu
+  - scripts/lib.nu
+  - proxy/tests/unit/fixtures/filters.json
+  - proxy/tests/unit/fixtures/console_config.json
+  - .sqlfluff
+  - .sqlfluffignore
+  - Containerfile.sync
+
+console:
+  - *shared
+  - *backend
+  - console/**
+  - Containerfile.console
+
+proxy:
+  - *shared
+  - proxy/**
+  - Containerfile.proxy
