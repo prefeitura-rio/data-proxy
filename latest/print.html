@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-caef0778.js";
+            window.path_to_searchindex_js = "searchindex-16b0f6fe.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a0a06f92.js"></script>
@@ -1890,16 +1890,18 @@ sync:
 <p>A rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="roles-1"><a class="header" href="#roles-1">Roles</a></h1>
-<p><code>rbac.toml</code> defines four roles, and each inherits the permissions of the roles that it lists. The identity provider and the database use the same names. A token has one role.</p>
+<p><code>rbac.toml</code> defines five roles, and each inherits the permissions of the roles that it lists. The identity provider and the database use the same names. A token has one role.</p>
 <pre class="mermaid">%% Role inheritance
 flowchart TD
   dp_api["&lt;b&gt;dp_api&lt;/b&gt;&lt;br/&gt;read_api"]
   dp_policy["&lt;b&gt;dp_policy&lt;/b&gt;&lt;br/&gt;read_config&lt;br/&gt;read_policy&lt;br/&gt;create_policy&lt;br/&gt;edit_policy&lt;br/&gt;delete_policy"]
   dp_console["&lt;b&gt;dp_console&lt;/b&gt;&lt;br/&gt;read_sync, start_sync, control_sync&lt;br/&gt;read_config, create_config&lt;br/&gt;edit_config, delete_config, import_config"]
   dp_admin["&lt;b&gt;dp_admin&lt;/b&gt;&lt;br/&gt;grant_all&lt;br/&gt;read_files&lt;br/&gt;read_ducklake"]
+  dp_operator["&lt;b&gt;dp_operator&lt;/b&gt;&lt;br/&gt;reach_projects"]
   dp_api --&gt;|"inherited by"| dp_console
   dp_console --&gt;|"inherited by"| dp_admin
   dp_policy --&gt;|"inherited by"| dp_admin
+  dp_admin --&gt;|"inherited by"| dp_operator
 </pre>
 
 <p>The configuration below defines the permissions, roles and inheritance. mdBook includes it directly from <code>rbac.toml</code>.</p>
@@ -1941,6 +1943,10 @@ delete = "Delete a rule"
 description = "Every schema inside the token project"
 grant = "Reach every schema of that project"
 
+[permissions.projects]
+description = "The projects of the system"
+reach = "Reach every project with the project * in the token"
+
 [[roles]]
 name = "dp_api"
 description = "Clients that read the synced data"
@@ -1974,13 +1980,20 @@ permissions = [
 
 [[roles]]
 name = "dp_admin"
-description = "Operators: every project and schema, the files and the catalog"
+description = "Operators of a project: every schema inside the token project, the files and the catalog"
 inherits = ["dp_console", "dp_policy"]
 permissions = ["grant_all", "read_files", "read_ducklake"]
+
+[[roles]]
+name = "dp_operator"
+description = "Operators of the whole system: every project, with the project * in the token"
+inherits = ["dp_admin"]
+permissions = ["reach_projects"]
 </code></pre>
 <p><code>dp_policy</code> manages access policies and reads configuration within its claimed scopes. <code>dp_console</code> reads data, controls sync runs and schedules, and edits or imports configuration within its claimed scopes.</p>
 <p><code>dp_admin</code> inherits both roles and adds <code>grant_all</code>, <code>read_files</code> and <code>read_ducklake</code>. <code>grant_all</code> reaches every schema inside the token project, never another project. It does not bypass row authorization. Wildcard schema claims or matching wildcard grants can allow every row.</p>
-<p>A user has one role. Use <code>dp_admin</code> only when the user needs its unrestricted scope and operator permissions.</p>
+<p><code>dp_operator</code> inherits <code>dp_admin</code> and adds <code>reach_projects</code>. A token with this role can carry the project <code>*</code>, and then it reaches every project. A token of any other role that carries <code>*</code> gets a 403 from the database. A <code>dp_operator</code> token with a project name stays inside that project. Give this role only to the people who run the whole system.</p>
+<p>A user has one role. Use <code>dp_admin</code> only when the user needs its unrestricted scope inside one project, and <code>dp_operator</code> when the user needs every project.</p>
 <h2 id="how-the-rules-are-tested"><a class="header" href="#how-the-rules-are-tested">How the rules are tested</a></h2>
 <p>The Python tests in <code>sync/tests/database/postgres/test_roles.py</code> run the <code>load_rbac</code> template on the real test server with the real <code>rbac.toml</code>.</p>
 <p>They compare <code>rbac.can()</code> for every role and permission with a reference that the test computes itself. Hypothesis tests do the same for random rules files and random names. The end-to-end suite in <code>k6/scenarios/</code> tests the console with real tokens (<code>console.js</code> and <code>roles.js</code>) on the k3d cluster. It doesn’t run in CI, because it needs the cluster. Run it before you merge a change to a permission, a role, an access policy, a view or the console schema (<code>devenv shell -- nu scripts/cluster.nu k6 e2e</code>).</p>
@@ -3858,7 +3871,7 @@ provider "data-proxy" {
 <p><code>terraform init</code> downloads the archive and checks the signature and the checksum. Don’t write the client secret in a <code>.tf</code> file. Set <code>DATA_PROXY_CLIENT_SECRET</code>, or give it to Terraform as a variable from your secret store.</p>
 <h2 id="resources"><a class="header" href="#resources">Resources</a></h2>
 <p>Every resource of the provider needs <code>provider = data-proxy</code>. A refused write names the permission that it needed, such as <code>create_config</code>.</p>
-<p>A provider credential belongs to one project. Resource project fields must match its JWT <code>project</code>. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical <code>project__schema</code> names.</p>
+<p>A provider credential belongs to one project. Only a <code>dp_operator</code> credential can carry the project <code>*</code>, and the provider doesn’t use it. Resource project fields must match its JWT <code>project</code>. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical <code>project__schema</code> names.</p>
 <h3 id="data_proxy_project"><a class="header" href="#data_proxy_project"><code>data_proxy_project</code></a></h3>
 <p>A project groups schemas. The project <code>default</code> exists already, so the resource refuses that name.</p>
 <pre><code class="language-hcl">resource "data_proxy_project" "sales" {

@@ -1,6 +1,6 @@
 # Roles
 
-`rbac.toml` defines four roles, and each inherits the permissions of the roles that it lists. The identity provider and the database use the same names. A token has one role.
+`rbac.toml` defines five roles, and each inherits the permissions of the roles that it lists. The identity provider and the database use the same names. A token has one role.
 
 ```mermaid
 %% Role inheritance
@@ -9,9 +9,11 @@ flowchart TD
   dp_policy["<b>dp_policy</b><br/>read_config<br/>read_policy<br/>create_policy<br/>edit_policy<br/>delete_policy"]
   dp_console["<b>dp_console</b><br/>read_sync, start_sync, control_sync<br/>read_config, create_config<br/>edit_config, delete_config, import_config"]
   dp_admin["<b>dp_admin</b><br/>grant_all<br/>read_files<br/>read_ducklake"]
+  dp_operator["<b>dp_operator</b><br/>reach_projects"]
   dp_api -->|"inherited by"| dp_console
   dp_console -->|"inherited by"| dp_admin
   dp_policy -->|"inherited by"| dp_admin
+  dp_admin -->|"inherited by"| dp_operator
 ```
 
 The configuration below defines the permissions, roles and inheritance. mdBook includes it directly from `rbac.toml`.
@@ -55,6 +57,10 @@ delete = "Delete a rule"
 description = "Every schema inside the token project"
 grant = "Reach every schema of that project"
 
+[permissions.projects]
+description = "The projects of the system"
+reach = "Reach every project with the project * in the token"
+
 [[roles]]
 name = "dp_api"
 description = "Clients that read the synced data"
@@ -88,16 +94,24 @@ permissions = [
 
 [[roles]]
 name = "dp_admin"
-description = "Operators: every project and schema, the files and the catalog"
+description = "Operators of a project: every schema inside the token project, the files and the catalog"
 inherits = ["dp_console", "dp_policy"]
 permissions = ["grant_all", "read_files", "read_ducklake"]
+
+[[roles]]
+name = "dp_operator"
+description = "Operators of the whole system: every project, with the project * in the token"
+inherits = ["dp_admin"]
+permissions = ["reach_projects"]
 ```
 
 `dp_policy` manages access policies and reads configuration within its claimed scopes. `dp_console` reads data, controls sync runs and schedules, and edits or imports configuration within its claimed scopes.
 
 `dp_admin` inherits both roles and adds `grant_all`, `read_files` and `read_ducklake`. `grant_all` reaches every schema inside the token project, never another project. It does not bypass row authorization. Wildcard schema claims or matching wildcard grants can allow every row.
 
-A user has one role. Use `dp_admin` only when the user needs its unrestricted scope and operator permissions.
+`dp_operator` inherits `dp_admin` and adds `reach_projects`. A token with this role can carry the project `*`, and then it reaches every project. A token of any other role that carries `*` gets a 403 from the database. A `dp_operator` token with a project name stays inside that project. Give this role only to the people who run the whole system.
+
+A user has one role. Use `dp_admin` only when the user needs its unrestricted scope inside one project, and `dp_operator` when the user needs every project.
 
 ## How the rules are tested
 

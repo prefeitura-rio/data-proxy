@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "searchindex-caef0778.js";
+            window.path_to_searchindex_js = "searchindex-16b0f6fe.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-a0a06f92.js"></script>
@@ -219,7 +219,7 @@ provider "data-proxy" {
 <p><code>terraform init</code> downloads the archive and checks the signature and the checksum. Don’t write the client secret in a <code>.tf</code> file. Set <code>DATA_PROXY_CLIENT_SECRET</code>, or give it to Terraform as a variable from your secret store.</p>
 <h2 id="resources"><a class="header" href="#resources">Resources</a></h2>
 <p>Every resource of the provider needs <code>provider = data-proxy</code>. A refused write names the permission that it needed, such as <code>create_config</code>.</p>
-<p>A provider credential belongs to one project. Resource project fields must match its JWT <code>project</code>. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical <code>project__schema</code> names.</p>
+<p>A provider credential belongs to one project. Only a <code>dp_operator</code> credential can carry the project <code>*</code>, and the provider doesn’t use it. Resource project fields must match its JWT <code>project</code>. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical <code>project__schema</code> names.</p>
 <h3 id="data_proxy_project"><a class="header" href="#data_proxy_project"><code>data_proxy_project</code></a></h3>
 <p>A project groups schemas. The project <code>default</code> exists already, so the resource refuses that name.</p>
 <pre><code class="language-hcl">resource "data_proxy_project" "sales" {
