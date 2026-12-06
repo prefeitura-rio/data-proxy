@@ -2,7 +2,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: &ci_paths
+    paths:
       - sync/**
       - console/**
       - k3d/**
@@ -20,20 +20,51 @@ on:
       - devenv.nix
       - devenv.lock
       - devenv.yaml
-  pull_request:
-    paths: *ci_paths
+      - .gitignore
+      - "*/devenv.nix"
+      - scripts/chart.nu
+      - scripts/db.nu
+      - scripts/lib.nu
+      - .github/actions/**
+      - .github/filters.yaml
+      - .github/workflows/ci.yaml
+  pull_request: {}
   workflow_dispatch: {}
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
 jobs:
+  changes:
+    name: Select affected checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      chart: ${{ steps.filter.outputs.chart }}
+      sync: ${{ steps.filter.outputs.sync }}
+      console: ${{ steps.filter.outputs.console }}
+      proxy: ${{ steps.filter.outputs.proxy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Detect changed components
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        with:
+          filters: .github/filters.yaml
+
   test-chart:
     name: Chart tests
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.chart == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -52,6 +83,8 @@ jobs:
 
   test-sync:
     name: Sync tests
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.sync == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -71,6 +104,8 @@ jobs:
 
   test-console:
     name: Console tests
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.console == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -90,6 +125,8 @@ jobs:
 
   test-proxy:
     name: Proxy tests
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.proxy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -104,7 +141,7 @@ jobs:
 
   push-images:
     name: Push ${{ matrix.name }} image
-    needs: [test-chart, test-sync, test-proxy, test-console]
+    needs: [changes, test-chart, test-sync, test-proxy, test-console]
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +157,11 @@ jobs:
             tag_prefix: 18-
           - id: console
             name: Console
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+          && needs.changes.result == 'success'
+          && !contains(needs.*.result, 'failure')
+          && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -18,6 +18,11 @@ on:
       - devenv.lock
       - "*/devenv.nix"
       - chart/files/config/rbac.toml
+      - .gitignore
+      - .github/actions/setup-devenv/**
+      - .github/workflows/docs.yaml
+      - .github/workflows/scripts/docs-versions.nu
+      - .github/pages/**
   pull_request:
     paths: *docs_paths
   workflow_dispatch:

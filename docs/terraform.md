@@ -229,7 +229,7 @@ go test ./...
 
 ### Automated checks
 
-The workflow `provider.yaml` checks pull requests and pushes to `main` that change `provider/`, including changes that also affect other components. Its checks job runs `devenv --profile provider test`, which includes lint, unit tests and acceptance tests against local services.
+The workflow `provider.yaml` follows provider code and configuration, shared backend inputs, Nix configuration and its own automation. Markdown-only provider changes do not start it. Its checks job runs `devenv --profile provider test`, including lint, unit tests and acceptance tests against local services. Shared backend inputs include sync source, seed fixtures, SQL templates, migrations, authentication fixtures and container definitions.
 
 Provider-only changes do not start product CI or publish images. Check jobs use read-only repository permissions and no signing or registry credentials. Acceptance tests initialize fresh local databases with the current schema. They do not change deployed databases. Release preparation and publication do not start the test backend. Product CI never calls the provider workflow or chooses its version.
 
