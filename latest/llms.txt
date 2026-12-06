@@ -540,7 +540,7 @@ sequenceDiagram
 - **Files first:** the writer writes the Parquet files before it commits the snapshot.
 - **State after each table:** the writer saves the signature of a table right after the commit of that table. A failed publish keeps the tables that committed, and the next run skips them.
 - **Retry:** a commit retries while the catalog is locked. `DUCKLAKE_COMMIT_MAX_ATTEMPTS` and `DUCKLAKE_COMMIT_RETRY_SECONDS` set the limit.
-- **Maintenance:** it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema's writer partition. Duplicate pending maintenance does not accumulate. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.
+- **Maintenance:** it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema's writer partition. One maintenance runs at a time for each schema, and a maintenance that waits behind a long run starts when the run ends. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.
 - **Retention:** `DUCKLAKE_MAX_SNAPSHOTS` defaults to five snapshots per schema catalog. `DUCKLAKE_SNAPSHOT_EXPIRATION` also expires snapshots older than seven days. The current snapshot remains. The CNPG backups cover the catalogs.
 
 See [DuckLake read path](serving.md#ducklake-read-path) for how a catalog reaches the readers.
@@ -1670,7 +1670,7 @@ These variables set the DBOS application and its system database.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DBOS_APPLICATION_NAME` | `data-proxy-sync` | DBOS application name. |
-| `DBOS_APPLICATION_VERSION` | `7.0.0` | DBOS application version. |
+| `DBOS_APPLICATION_VERSION` | `8.0.0` | DBOS application version. |
 | `DBOS_SHUTDOWN_TIMEOUT_SECONDS` | `300` | Seconds that a worker waits for its running workflows after SIGTERM. The chart gives the pod 30 more seconds. |
 | `DBOS_SYSTEM_SCHEMA` | `dbos` | DBOS metadata schema. |
 | `DBOS_APP_SCHEMA` | `data_proxy` | Application state schema. |

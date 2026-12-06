@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "coal";
             const default_dark_theme = "coal";
-            window.path_to_searchindex_js = "../searchindex-5822e803.js";
+            window.path_to_searchindex_js = "../searchindex-3eb98a19.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-a0a06f92.js"></script>
@@ -312,7 +312,7 @@ sequenceDiagram
 <li><strong>Files first:</strong> the writer writes the Parquet files before it commits the snapshot.</li>
 <li><strong>State after each table:</strong> the writer saves the signature of a table right after the commit of that table. A failed publish keeps the tables that committed, and the next run skips them.</li>
 <li><strong>Retry:</strong> a commit retries while the catalog is locked. <code>DUCKLAKE_COMMIT_MAX_ATTEMPTS</code> and <code>DUCKLAKE_COMMIT_RETRY_SECONDS</code> set the limit.</li>
-<li><strong>Maintenance:</strong> it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema’s writer partition. Duplicate pending maintenance does not accumulate. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.</li>
+<li><strong>Maintenance:</strong> it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema’s writer partition. One maintenance runs at a time for each schema, and a maintenance that waits behind a long run starts when the run ends. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.</li>
 <li><strong>Retention:</strong> <code>DUCKLAKE_MAX_SNAPSHOTS</code> defaults to five snapshots per schema catalog. <code>DUCKLAKE_SNAPSHOT_EXPIRATION</code> also expires snapshots older than seven days. The current snapshot remains. The CNPG backups cover the catalogs.</li>
 </ul>
 <p>See <a href="serving.html#ducklake-read-path">DuckLake read path</a> for how a catalog reaches the readers.</p>
