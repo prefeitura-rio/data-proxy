@@ -28,7 +28,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Run static analysis
-        uses: prefeitura-rio/actions/sast@d3859e0d4856d1f7950d5784d9f15590b5c01197 # master
+        uses: prefeitura-rio/actions/sast@d7bbca8f640648095fe941de5641f14d61e2387e # master
         with:
           sonar_url: ${{ vars.SONARQUBE_URL }}
           sonar_token: ${{ secrets.SONARQUBE_TOKEN }}

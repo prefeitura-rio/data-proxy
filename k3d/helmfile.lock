@@ -1,17 +1,17 @@
-version: v1.8.0
+version: 1.8.0
 dependencies:
   - name: base
     repository: https://istio-release.storage.googleapis.com/charts
-    version: 1.30.8
+    version: 1.30.9
   - name: cloudnative-pg
     repository: https://cloudnative-pg.io/charts/
     version: 0.29.2
   - name: gateway
     repository: https://istio-release.storage.googleapis.com/charts
-    version: 1.30.8
+    version: 1.30.9
   - name: istiod
     repository: https://istio-release.storage.googleapis.com/charts
-    version: 1.30.8
+    version: 1.30.9
   - name: k6-operator
     repository: https://grafana.github.io/helm-charts
     version: 4.7.0
@@ -20,6 +20,6 @@ dependencies:
     version: 2.21.1
   - name: keycloak
     repository: https://cloudpirates-io.github.io/helm-charts/
-    version: 0.22.4
-digest: sha256:a3aa62654b73775d79bb80dfacce9a04475f58dff49216061784dc6fd2f2c6dd
-generated: "2026-12-04T16:52:10.055441112-03:00"
+    version: 0.23.0
+digest: sha256:0df4380f9be25aa896452c564b9a4eddf9bed438f67f1882e0767afee158603c
+generated: "2026-12-07T06:16:23.804867238Z"
