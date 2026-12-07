@@ -44,7 +44,7 @@ releases:
   - name: valkey
     namespace: data-proxy
     chart: oci://registry-1.docker.io/cloudpirates/valkey
-    version: 0.26.1
+    version: 0.26.2
     needs:
       - data-proxy/manifests
     values:
@@ -63,19 +63,19 @@ releases:
   - name: istio-base
     namespace: istio-system
     chart: istio/base
-    version: 1.30.8
+    version: 1.30.9
 
   - name: istiod
     namespace: istio-system
     chart: istio/istiod
-    version: 1.30.8
+    version: 1.30.9
     needs:
         - istio-system/istio-base
 
   - name: istio-ingressgateway
     namespace: istio-ingress
     chart: istio/gateway
-    version: 1.30.8
+    version: 1.30.9
     needs:
       - istio-system/istio-base
       - istio-system/istiod
@@ -103,7 +103,7 @@ releases:
   - name: keycloak
     namespace: keycloak
     chart: cloudpirates/keycloak
-    version: 0.22.4
+    version: 0.23.0
     values:
       - values/keycloak.yaml
 

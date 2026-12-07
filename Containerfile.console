@@ -1,9 +1,9 @@
-FROM mcr.microsoft.com/playwright/python:v1.65.2-noble@sha256:38dd67fc654b56b3cba611e4c8eb71cd33750e1cd29eea2a5dc00b484817a75f AS notebooks
+FROM mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6 AS notebooks
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-COPY --from=docker.io/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 /usr/local /usr/local
-COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /usr/local/bin/uv
+COPY --from=docker.io/node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f /usr/local /usr/local
+COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /usr/local/bin/uv
 
 RUN curl -fsSL -o /tmp/nu.tar.gz https://github.com/nushell/nushell/releases/download/0.116.0/nu-0.116.0-x86_64-unknown-linux-gnu.tar.gz \
     && echo "9f73a6913f9515a621bd916dc91d7f3e0494e488161c2d686f6b98ffa0555945  /tmp/nu.tar.gz" | sha256sum --check - \
@@ -20,7 +20,7 @@ COPY console/notebooks/ ./
 
 RUN nu build.nu notebooks/query.py site
 
-FROM docker.io/node:24.22.3-alpine3.23@sha256:3946fb783fdce8a2812136ea694bc95c698c4f4096f3fd18568dc27a8ac389dc AS build
+FROM docker.io/node:24.23.0-alpine3.23@sha256:5628fc5dfc8988bba1d56977ef27a39c4d42e3f33f6cf59c207e19e1379c8b35 AS build
 
 RUN npm install --global pnpm@11.25.0
 
@@ -34,7 +34,7 @@ COPY console/ui/ ./
 RUN OIDC_ISSUER=build OIDC_CLIENT_ID=build OIDC_CLIENT_SECRET=build COOKIE_SECRET=build \
     POSTGREST_URL=http://build ORIGIN=http://build pnpm build
 
-FROM docker.io/node:24.22.3-alpine3.23@sha256:3946fb783fdce8a2812136ea694bc95c698c4f4096f3fd18568dc27a8ac389dc
+FROM docker.io/node:24.23.0-alpine3.23@sha256:5628fc5dfc8988bba1d56977ef27a39c4d42e3f33f6cf59c207e19e1379c8b35
 
 RUN npm install --global pnpm@11.25.0
 
