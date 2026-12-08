@@ -2,9 +2,9 @@
 
 `devenv --profile <component> test` runs every hook of the component in parallel. Each hook runs one lint or format-check task. Then `enterTest` runs the component suites. Sync separates Python unit tests, database tests and cross-component integration tests. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md#tests) explains test design principles.
 
-| Component | Unit tests (no service) | Service-backed tests |
+| Component | Checks without a service | Service-backed tests |
 | --- | --- | --- |
-| `plugin` | cmocka through `xmake verify` | Native `pg_regress`, Hurl against PostgreSQL/PostgREST, then a primary/streaming-standby SQL rollout rehearsal. See [plugin tests](plugin.md#build-and-test). |
+| `plugin` | C format, analysis and build through `xmake verify` | Native `pg_regress`, Hurl against PostgreSQL/PostgREST, then a primary/streaming-standby SQL rollout rehearsal. See [plugin tests](plugin.md#build-and-test). |
 | `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
 | `console` | Notebook HTTP server tests with `node --test`, then Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |

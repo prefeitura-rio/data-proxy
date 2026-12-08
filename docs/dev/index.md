@@ -50,11 +50,11 @@ The `lua` profile in `nix/profiles/lua.nix` supplies LuaJIT, LuaLS, StyLua and S
 
 The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks.
 
-The `nixpkgs-stable` input selects NixOS 26.11 for the plugin package, its PostgreSQL SDK and cmocka. Other components retain the rolling input.
+The `nixpkgs-stable` input selects NixOS 26.11 for the plugin package, and its PostgreSQL SDK. Other components retain the rolling input.
 
 The extension name is `pg_data_proxy`. It serves API foreign tables through trusted private readers. See [pg_data_proxy development](plugin.md) for its executor contract and backend regression gate.
 
-Build the plugin package from the repository root. Its check phase runs all C checks and cmocka tests through `xmake verify`.
+Build the plugin package from the repository root. Its check phase runs all C checks through `xmake verify`.
 
 ```bash
 devenv --profile plugin build outputs.plugin
@@ -66,17 +66,16 @@ For local commands, enter the environment and change to `plugin/`. The default p
 devenv --profile plugin shell
 cd plugin
 xmake
-xmake test --verbose 'unit-tests/*'
 xmake verify
 ```
 
-`xmake` builds the extension. `xmake test` builds and runs the unit tests. `xmake verify` builds both targets and runs all C checks and unit tests without changing sources.
+`xmake` builds the extension. `xmake verify` builds it and runs all C checks without changing sources.
 
 For explicit formatting, run `clang-format -i` with the source filenames you want to change. The formatter reads `plugin/.clang-format`.
 
-Nix supplies xmake, the PostgreSQL SDK, cmocka, Clang tools and Cppcheck. The plugin uses only system dependencies and downloads no packages through xmake. `plugin/xmake.lua` declares the build targets and hooks.
+Nix supplies xmake, the PostgreSQL SDK, Clang tools and Cppcheck. The plugin uses only system dependencies and downloads no packages through xmake. `plugin/xmake.lua` declares the build targets and hooks.
 
-`plugin/modules/` contains the Lua implementation for the PostgreSQL SDK, unit tests, installation and LLVM bitcode artifacts. `xmake verify` exports `plugin/compile_commands.json` and invokes Clang tools and Cppcheck directly. It selects C sources and headers from both target definitions. `.clang-format` and `.clang-tidy` define their check policies.
+`plugin/modules/` contains the Lua implementation for the PostgreSQL SDK, installation and LLVM bitcode artifacts. `xmake verify` exports `plugin/compile_commands.json` and invokes Clang tools and Cppcheck directly. It selects C sources and headers from the target definition. `.clang-format` and `.clang-tidy` define their check policies.
 
 Missing tools cause a failure instead of an automatic download. Content hashes invalidate build artifacts after same-second source or header edits.
 

@@ -1,0 +1,610 @@
+-- Fixtures for the PostgREST tests.
+-- Each foreign table has a plain twin with the same rows. Hurl sends one request to
+-- both and requires identical bodies. Read COMMENT ON for each object.
+-- Order in each section: tables, data, functions, foreign tables, comments, grants.
+
+
+-- 0. Setup
+
+CREATE EXTENSION pg_data_proxy;
+
+CREATE ROLE plugin_http NOLOGIN;
+COMMENT ON ROLE plugin_http IS
+$$Anonymous role of PostgREST
+PostgREST connects as this role. It reads only the objects that this file grants.$$;
+
+CREATE SCHEMA api;
+COMMENT ON SCHEMA api IS
+$$Fixture API
+The schema that PostgREST exposes. It holds each foreign table and its plain twin.$$;
+
+GRANT USAGE ON SCHEMA api, data_proxy TO plugin_http;
+
+CREATE SERVER plugin_http FOREIGN DATA WRAPPER pg_data_proxy;
+COMMENT ON SERVER plugin_http IS
+'The one server of every foreign table in this file.';
+
+
+-- 1. rows (reads.hurl, counts.hurl)
+
+CREATE TABLE api.reference (
+    id      bigint,
+    flag    boolean,
+    name    text,
+    amount  numeric,
+    payload jsonb,
+    stamp   timestamp
+);
+
+INSERT INTO api.reference (id, flag, name, amount, payload, stamp)
+VALUES
+    (1, true, 'alpha', 1.25, '{"text":"á","items":[1,null]}', '2026-01-02 03:04:05'),
+    (2, false, 'beta', NULL, NULL, NULL),
+    (3, NULL, 'charlie', -3.75, '[1,2]', '2026-01-03 03:04:05'),
+    (4, true, 'delta', 2.50, NULL, NULL),
+
+    -- The id is NULL: tests NULL in filters and in ordering.
+    (NULL, true, 'null-id', NULL, NULL, NULL),
+
+    -- The smallest and the largest bigint: tests exact 64-bit values.
+    ('-9223372036854775808', false, 'minimum', 0, NULL, NULL),
+    ('9223372036854775807', NULL, 'maximum', 0, NULL, NULL);
+
+-- Ids 10001 to 12100. Even n has flag = true.
+INSERT INTO api.reference (id, flag, name, amount, payload, stamp)
+SELECT
+    10000 + n,
+    n % 2 = 0,
+    'group-' || n,
+    0,
+    NULL,
+    NULL
+FROM generate_series(1, 2100) AS series (n);
+
+CREATE FUNCTION data_proxy.http_read(jsonb)
+RETURNS TABLE (
+    id      bigint,
+    flag    boolean,
+    name    text,
+    amount  numeric,
+    payload text,
+    stamp   timestamp
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT id, flag, name, amount, payload::text, stamp
+    FROM api.reference
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_read(jsonb) IS
+$$Reader of api.rows
+Returns every row and ignores the request, because PostgreSQL rechecks every filter.
+Returns payload as text, as the real readers do.$$;
+
+CREATE FOREIGN TABLE api.rows (
+    id      bigint,
+    flag    boolean,
+    name    text,
+    amount  numeric,
+    payload jsonb,
+    stamp   timestamp
+)
+SERVER plugin_http
+OPTIONS (
+    read_function 'data_proxy.http_read',
+    rows '1000'
+);
+
+COMMENT ON FOREIGN TABLE api.rows IS
+$$Foreign table under test
+Must answer every request as api.reference does. The rows option is the estimate that planned counts report.$$;
+
+COMMENT ON TABLE api.reference IS
+$$Plain twin of api.rows
+Seven edge-case rows, then 2,100 numbered rows. The 1,000-row PostgREST cap splits them into three pages.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.rows TO plugin_http;
+GRANT SELECT ON api.reference TO plugin_http;
+
+
+-- 2. typed (types.hurl)
+
+CREATE TABLE api.typed_reference (
+    id     bigint PRIMARY KEY,
+    n      numeric(38, 9),
+    d      double precision,
+    day    date,
+    ts     timestamp(6),
+    tz     timestamptz(6),
+    t      text,
+    j      jsonb,
+    nested jsonb
+);
+
+INSERT INTO api.typed_reference (id, n, d, day, ts, tz, t, j, nested)
+VALUES
+    -- Above 2^53: a JavaScript number cannot hold these values.
+    (
+        1,
+        9007199254740993.000000001,
+        0.1,
+        '2024-02-29',
+        '2024-02-29 12:34:56.123456',
+        '2024-02-29 12:49:56.123456+05:45',
+        'São Paulo',
+        '{"k":"value"}',
+        '{"x":{"y":"nested","items":[1,null]}}'
+    ),
+
+    -- The jsonb value null is not SQL NULL.
+    (
+        2,
+        -9007199254740993.000000001,
+        -1.25,
+        '1970-01-01',
+        '1970-01-01 00:00:00',
+        '1970-01-01 00:00:00-03',
+        'quote'' comma, slash\',
+        'null',
+        '[1,{"x":null}]'
+    ),
+
+    (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+
+    (
+        4,
+        0,
+        1e100,
+        '2025-01-01',
+        '2025-01-01 00:00:00.000001',
+        '2025-01-01 00:00:00.000001+00',
+        '',
+        '{"k":"other"}',
+        '[]'
+    );
+
+CREATE FUNCTION data_proxy.http_typed_read(jsonb)
+RETURNS TABLE (
+    id     bigint,
+    n      numeric,
+    d      double precision,
+    day    date,
+    ts     timestamp,
+    tz     timestamptz,
+    t      text,
+    j      text,
+    nested text
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT id, n, d, day, ts, tz, t, j::text, nested::text
+    FROM api.typed_reference
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_typed_read(jsonb) IS
+$$Reader of api.typed
+Returns every row. Returns the jsonb columns as text, and the foreign table converts them back.$$;
+
+CREATE FOREIGN TABLE api.typed (
+    id     bigint,
+    n      numeric(38, 9),
+    d      double precision,
+    day    date,
+    ts     timestamp(6),
+    tz     timestamptz(6),
+    t      text,
+    j      jsonb,
+    nested jsonb
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_typed_read');
+
+COMMENT ON FOREIGN TABLE api.typed IS
+$$Foreign table under test
+Must answer every request as api.typed_reference does.$$;
+
+COMMENT ON TABLE api.typed_reference IS
+$$Plain twin of api.typed
+One column of each type that PostgREST renders in its own way. The rows hold values above 2^53, a +05:45 zone, the jsonb value null, and a row of only NULL values.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_typed_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_typed_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.typed TO plugin_http;
+GRANT SELECT ON api.typed_reference TO plugin_http;
+
+
+-- 3. Aggregate helper (used by sections 4 and 5)
+
+CREATE FUNCTION data_proxy.http_aggregate(request jsonb, source regclass)
+RETURNS TABLE (result text[])
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    item          jsonb;
+    column_name   text;
+    function_name text;
+    selected      text[] := ARRAY[]::text[];
+    filters       text[] := ARRAY[]::text[];
+    groups        text[] := ARRAY[]::text[];
+BEGIN
+    IF request ->> 'operation' IS DISTINCT FROM 'aggregate' THEN
+        RAISE EXCEPTION 'The fixture aggregate reader requires an aggregate request';
+    END IF;
+
+    FOR item IN
+        SELECT jsonb_array_elements(coalesce(request -> 'predicates', '[]'::jsonb))
+    LOOP
+        IF item ->> 'column' IS DISTINCT FROM 'id'
+            OR item ->> 'operator' NOT IN ('eq', 'gt', 'gte', 'lt', 'lte')
+        THEN
+            RAISE EXCEPTION 'Unsupported fixture predicate: %', item;
+        END IF;
+
+        filters := array_append(
+            filters,
+            format(
+                'id %s %L::bigint',
+                CASE item ->> 'operator'
+                    WHEN 'eq'  THEN '='
+                    WHEN 'gt'  THEN '>'
+                    WHEN 'gte' THEN '>='
+                    WHEN 'lt'  THEN '<'
+                    WHEN 'lte' THEN '<='
+                END,
+                item ->> 'value'
+            )
+        );
+    END LOOP;
+
+    FOR item IN SELECT jsonb_array_elements(request -> 'group_by') LOOP
+        column_name := item ->> 'column';
+
+        IF column_name IS NULL OR column_name NOT IN ('id', 'flag') THEN
+            RAISE EXCEPTION 'Unsupported fixture group key: %', item;
+        END IF;
+
+        selected := array_append(selected, format('%I::text', column_name));
+        groups := array_append(groups, format('%I', column_name));
+    END LOOP;
+
+    FOR item IN SELECT jsonb_array_elements(request -> 'aggregates') LOOP
+        column_name := item ->> 'column';
+        function_name := item ->> 'function';
+
+        IF function_name IS NULL
+            OR function_name NOT IN ('count', 'sum', 'avg', 'min', 'max')
+            OR (column_name IS NULL AND function_name <> 'count')
+            OR (column_name IS NOT NULL AND column_name NOT IN ('id', 'flag'))
+            OR (column_name = 'flag' AND function_name <> 'count')
+        THEN
+            RAISE EXCEPTION 'Unsupported fixture aggregate: %', item;
+        END IF;
+
+        selected := array_append(
+            selected,
+            format(
+                '%s(%s)::text',
+                function_name,
+                CASE WHEN column_name IS NULL THEN '*' ELSE format('%I', column_name) END
+            )
+        );
+    END LOOP;
+
+    RETURN QUERY EXECUTE
+        'SELECT ARRAY[' || array_to_string(selected, ', ') || '] FROM ' || source
+        || CASE
+               WHEN cardinality(filters) = 0 THEN ''
+               ELSE ' WHERE ' || array_to_string(filters, ' AND ')
+           END
+        || CASE
+               WHEN cardinality(groups) = 0 THEN ''
+               ELSE ' GROUP BY ' || array_to_string(groups, ', ')
+           END;
+END
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_aggregate(jsonb, regclass) IS
+$$Run an aggregate request over a plain table
+Returns one text array per group: the group keys, then the aggregates.
+Applies every pushed predicate, because PostgreSQL does not recheck a complete remote aggregate.
+Accepts id predicates (eq, gt, gte, lt, lte), the group keys id and flag, and count, sum, avg, min and max.
+Count alone may omit the column, and flag supports only count.
+Raises an error for any other request, so a new FDW feature fails here.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_aggregate(jsonb, regclass) FROM public;
+
+
+-- 4. count_rows (reads.hurl)
+
+CREATE TABLE api.count_reference (
+    id    bigint,
+    flag  boolean,
+    label text
+);
+
+INSERT INTO api.count_reference (id, flag, label)
+VALUES
+    (1, true, 'one'),
+    (NULL, false, 'null-id'),
+    (NULL, NULL, NULL);
+
+CREATE FUNCTION data_proxy.http_count_read(jsonb)
+RETURNS SETOF api.count_reference
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT * FROM api.count_reference
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_count_read(jsonb) IS
+$$Reader of api.count_rows
+Returns every row and ignores the request.$$;
+
+CREATE FUNCTION data_proxy.http_count_aggregate(request jsonb)
+RETURNS TABLE (result text[])
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT * FROM data_proxy.http_aggregate(request, 'api.count_reference')
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_count_aggregate(jsonb) IS
+$$Aggregate reader of api.count_rows
+Runs the request over api.count_reference through data_proxy.http_aggregate.$$;
+
+CREATE FOREIGN TABLE api.count_rows (
+    id    bigint,
+    flag  boolean,
+    label text
+)
+SERVER plugin_http
+OPTIONS (
+    read_function      'data_proxy.http_count_read',
+    aggregate_function 'data_proxy.http_count_aggregate',
+    aggregation        'true'
+);
+
+COMMENT ON FOREIGN TABLE api.count_rows IS
+$$Foreign table under test
+Must answer every request as api.count_reference does.$$;
+
+COMMENT ON TABLE api.count_reference IS
+$$Plain twin of api.count_rows
+PostgREST writes select=n:count() as count(table.*). A row of only NULL values counts there, and count(id) skips it.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_count_read(jsonb) FROM public;
+REVOKE ALL ON FUNCTION data_proxy.http_count_aggregate(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_count_read(jsonb) TO plugin_http;
+GRANT EXECUTE ON FUNCTION data_proxy.http_count_aggregate(jsonb) TO plugin_http;
+GRANT SELECT ON api.count_rows TO plugin_http;
+GRANT SELECT ON api.count_reference TO plugin_http;
+
+
+-- 5. tally_rows (aggregates.hurl)
+
+CREATE TABLE api.tally_reference (
+    id    bigint,
+    flag  boolean,
+    label text
+);
+
+INSERT INTO api.tally_reference (id, flag, label)
+VALUES
+    (1, true, 'a'),
+    (2, true, 'b'),
+    (3, true, 'c'),
+    (4, true, 'd'),
+    (10, false, 'e'),
+    (20, false, 'f'),
+    (100, NULL, 'g'),
+
+    -- No id: count() counts these rows, id.count() and id.sum() skip them.
+    (NULL, true, 'h'),
+    (NULL, false, 'i');
+
+CREATE FUNCTION data_proxy.http_tally_read(jsonb)
+RETURNS SETOF api.tally_reference
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT * FROM api.tally_reference
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_tally_read(jsonb) IS
+$$Reader of api.tally_rows
+Returns every row and ignores the request.$$;
+
+CREATE FUNCTION data_proxy.http_tally_aggregate(request jsonb)
+RETURNS TABLE (result text[])
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT * FROM data_proxy.http_aggregate(request, 'api.tally_reference')
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_tally_aggregate(jsonb) IS
+$$Aggregate reader of api.tally_rows
+Runs the request over api.tally_reference through data_proxy.http_aggregate.$$;
+
+CREATE FOREIGN TABLE api.tally_rows (
+    id    bigint,
+    flag  boolean,
+    label text
+)
+SERVER plugin_http
+OPTIONS (
+    read_function      'data_proxy.http_tally_read',
+    aggregate_function 'data_proxy.http_tally_aggregate',
+    aggregation        'true'
+);
+
+COMMENT ON FOREIGN TABLE api.tally_rows IS
+$$Foreign table under test
+Must answer every request as api.tally_reference does.$$;
+
+COMMENT ON TABLE api.tally_reference IS
+$$Plain twin of api.tally_rows
+Groups of different sizes and sums, so a wrong order or page changes the answer.
+Group true has five rows and the id sum 10. Group false has three rows and the sum 30. Group NULL has one row and the sum 100.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_tally_read(jsonb) FROM public;
+REVOKE ALL ON FUNCTION data_proxy.http_tally_aggregate(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_tally_read(jsonb) TO plugin_http;
+GRANT EXECUTE ON FUNCTION data_proxy.http_tally_aggregate(jsonb) TO plugin_http;
+GRANT SELECT ON api.tally_rows TO plugin_http;
+GRANT SELECT ON api.tally_reference TO plugin_http;
+
+
+-- 6. parents and children (embeds.hurl)
+
+CREATE TABLE api.parent_reference (
+    id   bigint,
+    name text
+);
+
+CREATE TABLE api.child_reference (
+    id        bigint,
+    parent_id bigint,
+    label     text
+);
+
+INSERT INTO api.parent_reference (id, name)
+VALUES
+    (1, 'p1'),
+    (2, 'p2'),
+    (3, 'p3-no-children'),
+    (NULL, 'null-parent');
+
+INSERT INTO api.child_reference (id, parent_id, label)
+VALUES
+    (10, 1, 'c1'),
+    (11, 1, 'c2'),
+    (12, 2, 'c3'),
+    (14, NULL, 'null-key'),
+    (15, 99, 'orphan');
+
+CREATE FUNCTION data_proxy.http_parent_read(jsonb)
+RETURNS TABLE (
+    id   bigint,
+    name text
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT id, name FROM api.parent_reference
+$$;
+
+CREATE FUNCTION data_proxy.http_child_read(jsonb)
+RETURNS TABLE (
+    id        bigint,
+    parent_id bigint,
+    label     text
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT id, parent_id, label FROM api.child_reference
+$$;
+
+CREATE FOREIGN TABLE api.parents (
+    id   bigint,
+    name text
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_parent_read');
+
+CREATE FOREIGN TABLE api.children (
+    id        bigint,
+    parent_id bigint,
+    label     text
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_child_read');
+
+CREATE FUNCTION api.children(api.parents)
+RETURNS SETOF api.children
+LANGUAGE sql STABLE ROWS 1000
+AS $$
+    SELECT c.* FROM api.children AS c WHERE c.parent_id = $1.id
+$$;
+
+CREATE FUNCTION api.parent(api.children)
+RETURNS SETOF api.parents
+LANGUAGE sql STABLE ROWS 1
+AS $$
+    SELECT p.* FROM api.parents AS p WHERE p.id = $1.parent_id
+$$;
+
+CREATE FUNCTION api.children_ref(api.parent_reference)
+RETURNS SETOF api.child_reference
+LANGUAGE sql STABLE ROWS 1000
+AS $$
+    SELECT c.* FROM api.child_reference AS c WHERE c.parent_id = $1.id
+$$;
+
+CREATE FUNCTION api.parent_ref(api.child_reference)
+RETURNS SETOF api.parent_reference
+LANGUAGE sql STABLE ROWS 1
+AS $$
+    SELECT p.* FROM api.parent_reference AS p WHERE p.id = $1.parent_id
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_parent_read(jsonb) IS
+$$Reader of api.parents
+Returns every row and ignores the request.$$;
+
+COMMENT ON FUNCTION data_proxy.http_child_read(jsonb) IS
+$$Reader of api.children
+Returns every row and ignores the request.$$;
+
+COMMENT ON FOREIGN TABLE api.parents IS
+$$Foreign table under test
+Must answer every request as api.parent_reference does.$$;
+
+COMMENT ON FOREIGN TABLE api.children IS
+$$Foreign table under test
+Must answer every request as api.child_reference does.$$;
+
+COMMENT ON TABLE api.parent_reference IS
+$$Plain twin of api.parents
+A parent without children, and a parent with a NULL key that no child matches.$$;
+
+COMMENT ON TABLE api.child_reference IS
+$$Plain twin of api.children
+A child with a NULL parent key, and a child whose parent id does not exist.$$;
+
+COMMENT ON FUNCTION api.children(api.parents) IS
+$$Computed relationship from a parent to its children
+PostgREST uses the function name as the embed name. The function is SECURITY INVOKER, so each side applies its own reader and policy. ROWS 1000 marks it to-many.$$;
+
+COMMENT ON FUNCTION api.parent(api.children) IS
+$$Computed relationship from a child to its parent
+ROWS 1 marks it to-one, so the embed is an object and not an array.$$;
+
+COMMENT ON FUNCTION api.children_ref(api.parent_reference) IS
+$$Computed relationship from a parent to its children, on the plain tables
+Gives the reference response that api.children must match.$$;
+
+COMMENT ON FUNCTION api.parent_ref(api.child_reference) IS
+$$Computed relationship from a child to its parent, on the plain tables
+Gives the reference response that api.parent must match.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_parent_read(jsonb) FROM public;
+REVOKE ALL ON FUNCTION data_proxy.http_child_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_parent_read(jsonb) TO plugin_http;
+GRANT EXECUTE ON FUNCTION data_proxy.http_child_read(jsonb) TO plugin_http;
+
+GRANT EXECUTE ON FUNCTION api.children(api.parents) TO plugin_http;
+GRANT EXECUTE ON FUNCTION api.parent(api.children) TO plugin_http;
+GRANT EXECUTE ON FUNCTION api.children_ref(api.parent_reference) TO plugin_http;
+GRANT EXECUTE ON FUNCTION api.parent_ref(api.child_reference) TO plugin_http;
+
+GRANT SELECT ON api.parents TO plugin_http;
+GRANT SELECT ON api.children TO plugin_http;
+GRANT SELECT ON api.parent_reference TO plugin_http;
+GRANT SELECT ON api.child_reference TO plugin_http;

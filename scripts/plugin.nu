@@ -279,7 +279,7 @@ def check-postgres-log [log: string]: nothing -> nothing {
 
 # Test only the plugin/PostgreSQL/PostgREST boundary with local SQL fixtures.
 def 'main http' []: nothing -> nothing {
-    let tests = $env.DEVENV_ROOT | path join plugin tests regress http
+    let tests = $env.DEVENV_ROOT | path join plugin tests postgrest
     let output = mktemp --directory --tmpdir-path $env.DEVENV_STATE plugin-http.XXXXXX
     let pgdata = $output | path join pgdata
     let postgres_log = $output | path join postgres.log

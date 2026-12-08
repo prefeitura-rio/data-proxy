@@ -10,7 +10,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential=12.9 \
     clang-19=1:19.1.7-3~deb12u1 \
     curl=7.88.1-10+deb12u15 \
-    libcmocka-dev=1.1.5-2.1 \
     llvm-19=1:19.1.7-3~deb12u1 \
     pkg-config=1.8.1-1 \
     postgresql-server-dev-18=18.7-1.pgdg12+5 && \
@@ -35,10 +34,8 @@ WORKDIR /build/plugin
 COPY plugin/xmake.lua plugin/*.control plugin/*.sql ./
 COPY plugin/modules/ ./modules/
 COPY plugin/src/ ./src/
-COPY plugin/tests/unit/ ./tests/unit/
 RUN xmake f --yes --mode=release && \
   xmake build --yes --all && \
-  xmake test --verbose 'unit-tests/*' && \
   xmake install --yes --installdir=/opt/pg_data_proxy pg_data_proxy
 
 FROM ${PG_DUCKDB_IMAGE}

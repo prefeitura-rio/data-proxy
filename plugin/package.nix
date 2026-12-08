@@ -1,7 +1,6 @@
 {
   lib,
   postgresql_18,
-  cmocka,
   pkg-config,
   xmake,
   clang-tools,
@@ -30,7 +29,6 @@ postgresql_18.pkgs.callPackage (
       pkg-config
       llvm
     ];
-    checkInputs = [ cmocka ];
     nativeCheckInputs = [
       clang-tools
       cppcheck
@@ -66,7 +64,6 @@ postgresql_18.pkgs.callPackage (
           ./.clang-tidy
           (lib.fileset.fileFilter (file: file.hasExt "lua") ./modules)
           (cFiles ./src)
-          (cFiles ./tests)
         ]
         ++ map (name: ./. + "/${name}") dataFiles
       );

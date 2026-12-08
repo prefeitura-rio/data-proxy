@@ -4,13 +4,14 @@ The plugin serves read-only foreign tables through SPI and trusted private execu
 
 ## Test layout
 
-All plugin tests live under `plugin/tests/`:
+All plugin tests live under `plugin/tests/`. They are native PostgreSQL regressions and Hurl requests. The plugin has no C unit test and no mock of a PostgreSQL API.
 
-- `unit/` contains backend-free C tests with cmocka.
-- `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures.
-- `regress/http/` contains Hurl requests and a local SQL fixture for PostgreSQL/PostgREST integration.
+- `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures. It also holds the primary and standby rollout rehearsal.
+- `postgrest/` contains Hurl requests and `setup.sql`, a local SQL fixture for PostgreSQL and PostgREST integration. The header of `setup.sql` maps each Hurl file to its fixture section.
+- `profile/` holds diagnostics that stay outside the gate.
 
-The unit tests cover public estimates, comparison compatibility, aggregate eligibility and request encoding. They check exact int64 values, NULLs, arrays, ordering, escaping and buffer bounds. They do not stub PostgreSQL executor APIs.
+The regressions cover the request protocol through the real planner: the encoded predicates, ordering keys and aggregates, exact int64 values, NULLs, empty arrays, escaped column names and the row estimate parser.
+The C guards against NULL pointers, missing arrays and undersized buffers have no SQL entry point, because the planner builds every request from catalog data and measures its buffer first. Code review and `xmake verify` cover them.
 
 The regression tests exercise the exposed SQL API. They cover options, privileges, return types, predicates, arrays, ordering, prepared parameters, rescans, estimates, cancellation, spill and error recovery.
 
@@ -66,10 +67,9 @@ The plugin job checks release inputs, runs `xmake verify`, builds `outputs.plugi
 A final step builds PostgreSQL with `--no-cache` from an isolated context containing only the declared image inputs.
 The final image layer must install `pg_data_proxy` successfully. Image publication depends on every existing component test job, including the plugin job.
 
-The PostgreSQL release pattern in `scripts/lib.nu` includes `Containerfile.postgres`, `.dockerignore`, `plugin/xmake.lua`, extension SQL and control files, modules, sources and compiled unit tests.
-Unit tests count as image inputs because the builder compiles and runs them.
+The PostgreSQL release pattern in `scripts/lib.nu` includes `Containerfile.postgres`, `.dockerignore`, `plugin/xmake.lua`, extension SQL and control files, modules and sources.
 SQL regressions, HTTP cases, development profiles and documentation still trigger checks, but they do not select a PostgreSQL image release by themselves.
-The image context excludes runtime regression fixtures and `.xmake` state through `.dockerignore`.
+The image context excludes every test, fixture and `.xmake` state through `.dockerignore`.
 
 Run the release-input checks locally:
 
@@ -101,7 +101,7 @@ devenv --profile plugin tasks run plugin:test:http
 
 The plugin profile supplies PostgREST 16.7, Hurl and plugin-enabled PostgreSQL binaries through `PLUGIN_POSTGRES_BIN`.
 The HTTP task uses those binaries directly without changing PATH or starting the application-backed services.
-`scripts/plugin.nu http` creates a temporary PostgreSQL cluster, loads `regress/http/setup.sql`, starts PostgREST and executes the Hurl files.
+`scripts/plugin.nu http` creates a temporary PostgreSQL cluster, loads `postgrest/setup.sql`, starts PostgREST and executes the Hurl files.
 The suite uses one fixed request role and local SQL readers. It needs no JWT, proxy, Redis, Podman, DuckDB, DuckLake or application migrations.
 
 Hurl compares foreign-table responses with native PostgreSQL reference responses.

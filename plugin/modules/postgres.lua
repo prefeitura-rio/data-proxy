@@ -20,7 +20,7 @@ local function bitcode_path(target, source)
 	return path.join(target:autogendir(), "bitcode", bitcode_relative_path(source))
 end
 
---- Configure the PostgreSQL SDK and selected C helpers for a target.
+--- Configure the PostgreSQL SDK for a target.
 ---@param target Target
 function load(target)
 	local find_tool = import("lib.detect.find_tool", { anonymous = true })
@@ -47,11 +47,6 @@ function load(target)
 	target:add("ldflags", linkflags, { force = true })
 	target:add("shflags", linkflags, { force = true })
 	target:add("shflags", os.argv(pg_config("--ldflags_sl")), { force = true })
-
-	for _, source in ipairs(table.wrap(target:values("unit_test_helpers"))) do
-		assert(os.isfile(source), "Missing " .. source)
-		target:add("files", source)
-	end
 end
 
 -- xmake's timestamp checks miss edits within the same second.

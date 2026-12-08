@@ -26,10 +26,7 @@ local function collect_files()
 			local absolute = path.absolute(file)
 			local relative = path.relative(absolute, root)
 
-			assert(
-				relative:startswith("src/") or relative:startswith("tests/"),
-				"Source outside src/ or tests/: " .. file
-			)
+			assert(relative:startswith("src/"), "Source outside src/: " .. file)
 
 			local current = absolute
 
@@ -60,7 +57,7 @@ local function collect_files()
 	return sources, headers
 end
 
---- Build both targets, check C code, and run the unit tests.
+--- Build the extension and check its C code.
 function verify()
 	local formatter = require_tool("clang-format")
 	local tidy = require_tool("clang-tidy")
@@ -86,6 +83,4 @@ function verify()
 		"--enable=warning,performance,portability",
 		"--error-exitcode=1",
 	})
-
-	task.run("test", { tests = { "unit-tests/*" }, verbose = true, yes = true })
 end

@@ -1,6 +1,6 @@
 k3d/.tmp/
 plugin/.xmake/
-plugin/tests/regress/
+plugin/tests/
 **/*.d.lua
 **/node_modules
 **/.venv
