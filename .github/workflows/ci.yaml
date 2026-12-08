@@ -4,6 +4,13 @@ on:
     branches: [main]
     paths: &ci_paths
       - sync/**
+      - plugin/**
+      - scripts/plugin.nu
+      - scripts/lib.nu
+      - .github/workflows/ci.yaml
+      - .github/workflows/scripts/test-plan-chart-release.nu
+      - .dockerignore
+      - renovate.json
       - console/**
       - k3d/**
       - nix/**
@@ -49,6 +56,42 @@ jobs:
 
       - name: Run chart tests
         run: devenv --profile chart test
+
+  test-plugin:
+    name: Plugin tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+        with:
+          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+
+      - name: Check release image inputs and build-tool pins
+        run: devenv --profile tools tasks run tools:lint:images
+
+      - name: Check C formatting, analysis and unit tests
+        run: devenv --profile plugin shell -- bash -c 'cd plugin && xmake verify'
+
+      - name: Check the Nix package and PostgreSQL SDK
+        run: devenv --profile plugin build outputs.pluginRegress
+
+      - name: Check regressions, HTTP requests and SQL rollout
+        run: devenv --profile plugin test
+
+      - name: Build PostgreSQL from a clean context
+        shell: devenv --profile plugin shell -- nu --no-config-file {0}
+        run: |
+          let context = mktemp --directory
+          mkdir ($context | path join plugin tests)
+          cp Containerfile.postgres .dockerignore $context
+          cp plugin/xmake.lua ...(glob plugin/*.control) ...(glob plugin/*.sql) ($context | path join plugin)
+          cp --recursive plugin/modules plugin/src ($context | path join plugin)
+          cp --recursive plugin/tests/unit ($context | path join plugin tests)
+          podman build --layers --no-cache --file ($context | path join Containerfile.postgres) $context
 
   test-sync:
     name: Sync tests
@@ -104,7 +147,7 @@ jobs:
 
   push-images:
     name: Push ${{ matrix.name }} image
-    needs: [test-chart, test-sync, test-proxy, test-console]
+    needs: [test-chart, test-plugin, test-sync, test-proxy, test-console]
     strategy:
       fail-fast: false
       matrix:

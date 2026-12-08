@@ -18,6 +18,7 @@ on:
       - devenv.lock
       - "*/devenv.nix"
       - chart/files/config/rbac.toml
+      - plugin/tests/regress/rollout/drop-foreign-tables.sql
   pull_request:
     paths: *docs_paths
   workflow_dispatch:

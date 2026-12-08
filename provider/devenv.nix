@@ -63,7 +63,6 @@
         };
 
         tasks = {
-          "devenv:git-hooks:run".exec = lib.mkForce null;
           "tf:lint:release" = {
             description = "Validate the provider release configuration.";
             before = [ "devenv:enterTest" ];

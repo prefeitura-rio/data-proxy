@@ -77,7 +77,6 @@
       in
       {
         key = "data-proxy-console";
-        tasks."devenv:git-hooks:run".exec = lib.mkForce null;
 
         packages =
           with pkgs;

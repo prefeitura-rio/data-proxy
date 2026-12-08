@@ -6,13 +6,12 @@ inputs:
     inputs:
       nixpkgs:
         follows: nixpkgs
-  lpeg-types:
-    url: github:LuaCATS/lpeg
-    flake: false
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
   nixpkgs-stable:
     url: github:NixOS/nixpkgs/nixos-26.11
+  postgrest:
+    url: github:PostgREST/postgrest/v16.7
   xmake-types:
     url: github:xmake-io/xmake-luals-addon
     flake: false

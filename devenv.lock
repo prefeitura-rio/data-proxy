@@ -54,22 +54,6 @@
         "type": "github"
       }
     },
-    "lpeg-types": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1789147978,
-        "narHash": "sha256-/twBBdUVe4KB0y/VVKhSid0LE/wMIpz2m9BolsEz2ho=",
-        "owner": "LuaCATS",
-        "repo": "lpeg",
-        "rev": "84391d4740dce8b836154dd772cc63a884b69316",
-        "type": "github"
-      },
-      "original": {
-        "owner": "LuaCATS",
-        "repo": "lpeg",
-        "type": "github"
-      }
-    },
     "nixpkgs": {
       "inputs": {
         "nixpkgs-src": "nixpkgs-src"
@@ -122,6 +106,22 @@
         "type": "github"
       }
     },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1784115452,
+        "narHash": "sha256-BoYPdqk6jlKXy+DyUzyGV/CtRGfAhk2MmIgBhsemTGI=",
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "35d3407a3816f3b341d8cf1d60abaf2b7b8166ac",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixos",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "penlight-types": {
       "flake": false,
       "locked": {
@@ -138,15 +138,56 @@
         "type": "github"
       }
     },
+    "postgrest": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2",
+        "treefmt-nix": "treefmt-nix"
+      },
+      "locked": {
+        "lastModified": 1796438543,
+        "narHash": "sha256-yKaL+Dk6fpysFSPXJ9+q5h3rgemvfzjPKlCy8fKDUoI=",
+        "owner": "PostgREST",
+        "repo": "postgrest",
+        "rev": "61d6668d67667bfd43d1aec5cb91140f71899af5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "PostgREST",
+        "ref": "v16.7",
+        "repo": "postgrest",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "devenv": "devenv",
         "git-hooks": "git-hooks",
-        "lpeg-types": "lpeg-types",
         "nixpkgs": "nixpkgs",
         "nixpkgs-stable": "nixpkgs-stable",
         "penlight-types": "penlight-types",
+        "postgrest": "postgrest",
         "xmake-types": "xmake-types"
+      }
+    },
+    "treefmt-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "postgrest",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1786901030,
+        "narHash": "sha256-WSFCsDSE5ffgD2MqzkM2CYjeFiKhRF/dJUN8uedb6YE=",
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "rev": "27b3b12a8e6375f28ebe122f07d230ca5459bbfa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "type": "github"
       }
     },
     "xmake-types": {

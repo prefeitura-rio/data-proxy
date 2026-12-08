@@ -1,6 +1,6 @@
 {
   lib,
-  pkgs,
+  postgrestPackage,
   data,
   utils,
   ...
@@ -10,7 +10,7 @@ let
   jwks = utils.stateFile "jwks.json";
 in
 {
-  packages = [ pkgs.postgrest ];
+  packages = [ postgrestPackage ];
 
   tasks."pgrest:fetch:jwks" = {
     exec = lib.escapeShellArgs [
@@ -29,7 +29,7 @@ in
 
   processes.pgrest =
     utils.mkProcess {
-      command = [ "postgrest" ];
+      command = [ (lib.getExe postgrestPackage) ];
       env = {
         PGRST_DB_URI = utils.postgresUrl {
           database = "data_proxy";

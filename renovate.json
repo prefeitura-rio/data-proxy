@@ -21,9 +21,38 @@
         "duckdb/pg_duckdb"
       ],
       "groupName": "pg_duckdb reader packages"
+    },
+    {
+      "matchPackageNames": ["postgrest/postgrest", "PostgREST/postgrest"],
+      "groupName": "PostgREST server and development package"
+    },
+    {
+      "matchPackageNames": ["xmake-io/xmake"],
+      "groupName": "plugin build tools",
+      "pinDigests": true
     }
   ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^Containerfile\\.postgres$/"],
+      "matchStrings": [
+        "ARG XMAKE_VERSION=(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\\s+ARG XMAKE_SHA256=(?<currentDigest>[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "xmake-io/xmake",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^devenv\\.yaml$/"],
+      "matchStrings": [
+        "postgrest:\\s+url: github:PostgREST/postgrest/(?<currentValue>v[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "PostgREST/postgrest",
+      "versioningTemplate": "semver-coerced"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/^Containerfile\\.postgres$/"],

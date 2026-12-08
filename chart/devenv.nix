@@ -40,7 +40,6 @@
         enterTest = "nu scripts/chart.nu";
 
         tasks = {
-          "devenv:git-hooks:run".exec = lib.mkForce null;
           "chart:lint" = {
             description = "Run the chart checks in parallel.";
             before = [ "devenv:enterTest" ];

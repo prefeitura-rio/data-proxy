@@ -10,6 +10,7 @@
         config,
         data,
         lib,
+        postgrestPackage,
         utils,
         ...
       }:
@@ -28,6 +29,8 @@
           ../nix/services/postgres.nix
           ../nix/services/seaweedfs.nix
         ];
+
+        packages = [ postgrestPackage ];
 
         env = lib.mapAttrs (_: lib.mkDefault) {
           TEST_POSTGRES_PORT = toString serverPort;
@@ -78,7 +81,6 @@
         };
 
         tasks = {
-          "devenv:git-hooks:run".exec = lib.mkForce null;
           "sync:setup:db" = {
             exec = "nu scripts/db.nu";
             description = "Create the databases of the sync tests.";

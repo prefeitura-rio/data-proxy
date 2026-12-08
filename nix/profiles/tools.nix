@@ -8,7 +8,7 @@ in
   profiles.tools = {
     extends = [ "base" ];
     module =
-      { utils, ... }:
+      { config, utils, ... }:
       {
         packages = with pkgs; [
           actionlint
@@ -59,13 +59,21 @@ in
           };
           "tools:lint" = {
             description = "Run every tools lint task.";
+            before = [ "devenv:enterTest" ];
             after = [
               "tools:lint:wf"
               "tools:lint:nu"
               "tools:lint:ctr"
               "tools:lint:migrations"
               "tools:lint:commits"
+              "tools:lint:images"
             ];
+          };
+          "tools:lint:secrets" = {
+            description = "Run the secret-scanning hook before tests.";
+            exec = "${lib.getExe config.git-hooks.package} run ripsecrets --all-files";
+            after = [ "devenv:git-hooks:install" ];
+            before = [ "devenv:enterTest" ];
           };
           "tools:lint:wf" = {
             description = "Lint the GitHub workflows.";
@@ -87,6 +95,10 @@ in
               "scripts/**/*.nu"
               ".nu-lint.toml"
             ];
+          };
+          "tools:lint:images" = {
+            description = "Test release image inputs and paired build-tool pins.";
+            exec = "nu .github/workflows/scripts/test-plan-chart-release.nu";
           };
           "tools:lint:ctr" = {
             description = "Lint the Containerfiles.";

@@ -144,7 +144,6 @@
           HURL_VARIABLE_host_reload = host "proxy-reload" "main";
           HURL_VARIABLE_upstream = host "proxy" "postgrest";
           BUSTED_TYPES = "${luaTypes}/busted/library";
-          LPEG_TYPES = "${inputs.lpeg-types}/library";
           LUASSERT_TYPES = "${luaTypes}/luassert/library";
           OPENRESTY_TYPES = "${luaTypes}/OpenResty/library";
           PENLIGHT_TYPES = "${inputs.penlight-types}/library";
@@ -171,7 +170,6 @@
         };
 
         tasks = setupTasks // {
-          "devenv:git-hooks:run".exec = lib.mkForce null;
           "proxy:install:rocks" = {
             exec = "lx --no-luarc --no-prompt true --lua-version jit sync";
             description = "Synchronize the Lua dependencies of the proxy.";
