@@ -103,19 +103,6 @@
             description = "Run native pg_regress against the disposable pg_duckdb service.";
             exec = runtimeChecks;
           };
-          # Diagnostics, not gate checks. They need podman and stay out of enterTest.
-          "plugin:profile:scan" = {
-            description = "Profile equivalent scan paths and the text conversion of each type.";
-            exec = "nu scripts/plugin.nu profile-scan";
-          };
-          "plugin:profile:join" = {
-            description = "Profile joins and embeds over foreign tables.";
-            exec = "nu scripts/plugin.nu profile-join";
-          };
-          "plugin:profile:memory" = {
-            description = "Measure the peak memory of a one-million-row scan.";
-            exec = "nu scripts/plugin.nu profile-memory";
-          };
         }
         // lib.mapAttrs (_: task: task // { cwd = "${config.devenv.root}/plugin"; }) {
           "plugin:format:lua" = {

@@ -8,7 +8,6 @@ All plugin tests live under `plugin/tests/`. They are native PostgreSQL regressi
 
 - `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures. It also holds the primary and standby rollout rehearsal.
 - `postgrest/` contains Hurl requests and `setup.sql`, a local SQL fixture for PostgreSQL and PostgREST integration. The header of `setup.sql` maps each Hurl file to its fixture section. Each Hurl request has a `#` title directly above it. A pair of requests has one title for the native table and one for the foreign table.
-- `profile/` holds diagnostics that stay outside the gate.
 
 The regressions cover the request protocol through the real planner: the encoded predicates, ordering keys and aggregates, exact int64 values, NULLs, empty arrays, escaped column names and the row estimate parser.
 The C guards against NULL pointers, missing arrays and undersized buffers have no SQL entry point, because the planner builds every request from catalog data and measures its buffer first. Code review and `xmake verify` cover them.
@@ -144,30 +143,6 @@ A probe of the stuck backend showed every thread waiting on a futex.
 Set `duckdb.force_execution` to `off` for these tables. Foreign tables already push supported work to DuckDB.
 Other pg_duckdb queries keep their own forced-execution behavior.
 
-## Scan profile diagnostic
-
-The tasks `plugin:profile:scan`, `plugin:profile:join` and `plugin:profile:memory` run the three profile commands with their default samples. They stay out of the gate. Run one with `devenv --profile plugin tasks run plugin:profile:scan`. Pass options through the command:
-
-```bash
-devenv --profile plugin shell -- nu scripts/plugin.nu profile-scan --samples 30
-```
-
-The command profiles equivalent scan paths in a disposable container and stays outside the gate. It needs at least 20 samples per case.
-Each case runs inside one backend, because the DuckDB tables belong to that backend. The order of the cases rotates for each iteration, and three warm-up iterations are discarded.
-The shapes are a narrow table (`bigint`, `boolean`) and a wide table (bigint, boolean, text, numeric, timestamp, JSON text), each with 50,000 rows.
-The paths are the DuckDB engine alone, the reader function, a view over the reader, and the foreign table. The command fails when the paths read different values.
-A second file measures PostgreSQL text output and input per type, and the request cost of IN lists of 1 to 100,000 values.
-`result.json` and `table.md` under `/tmp/pi/plugin-profile.*` hold the median, p95, minimum, maximum and standard deviation of each case.
-
-Before the conversion change, the foreign table needed about 2.3 times the time of the view on the narrow shape, and about 2.7 times on the wide shape.
-An instrumented build attributed nearly all of the extra time to text conversion: output through `SPI_getvalue` and input through `BuildTupleFromCStrings`.
-SPI fetch matched the reader time. The tuplestore and the request encoding cost little.
-
-After the change, the same 30-sample profile gives 17.0 ms against 9.5 ms for the view on the narrow shape (ratio 1.8), and 109 ms against 91 ms on the wide shape (ratio 1.2).
-The wide foreign scan fell from 228 ms to 109 ms. The narrow scan fell from 20.9 ms to 17.0 ms.
-The remaining wide overhead is jsonb parsing. A 1,000,000-row scan keeps the same peak backend memory, about 66 MB.
-These figures describe one machine and a small fixture. They are not a production estimate.
-
 ## Joins and embeds
 
 Joins stay in PostgreSQL. The plugin offers no foreign join path and pushes no join condition into a reader.
@@ -183,15 +158,6 @@ The sync service does not generate these functions yet.
 A reader runs once for each scan execution, and a rescan discards its rows. A bare nested loop therefore calls the inner reader once per outer row.
 A correlated embed does the same. Hash join, merge join and a nested loop over Materialize call each reader once.
 No parameterized foreign path exists, so Memoize never appears and join conditions never reach a reader.
-
-`profile-join` measures this outside the gate:
-
-```bash
-devenv --profile plugin shell -- nu scripts/plugin.nu profile-join --samples 20
-```
-
-It runs a join and a correlated embed under five planner settings, with 300 parents and 10,000 children.
-The results use one machine and a small fixture. They show the call pattern, not production latency.
 
 ## Aggregate pages
 
@@ -211,14 +177,6 @@ It uses a reader that raises an error after 3,000 rows, a reader that returns a 
 After each failure the same backend must return the complete rows of a normal scan. A nested loop must rescan a spilled scan three times and return three complete reads. A `LIMIT` must stop early and leave the next scan complete.
 A repeat test runs each failure 60 times and compares the total backend memory at the tenth and last repetition. Growth of 256 kB or more fails the test.
 A scratch change that leaked 64 kB for each failed scan failed this test with a drift of about 3 MB. A scratch change that skipped the cleanup of a context that PostgreSQL frees anyway did not fail it.
-
-```bash
-devenv --profile plugin shell -- nu scripts/plugin.nu profile-memory
-```
-
-The command reads the peak resident size of a backend from `/proc` for a one-million-row scan at `work_mem` of 4 MB. It then checks a repeated scan and a cancelled scan in the same backend.
-On the development machine the peak was about 21 MB, which equals the size of an idle backend that loaded DuckDB. A second scan and a cancelled scan stayed within ten and twenty percent.
-The tuplestore spills to disk, so a scan of any size keeps backend memory flat. The limit is 60 MB.
 
 ## Trusted boundary regression
 
