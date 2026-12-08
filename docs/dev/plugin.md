@@ -111,7 +111,7 @@ Three aggregate pages verify all 2,100 groups across the 1,000-row PostgREST cap
 `types.hurl` compares numeric, double, date, timestamp, timestamptz, text, JSONB and nested values with native PostgreSQL responses.
 It includes NULLs, JSON paths, ordering and per-type filters.
 `routes.hurl` requires HTTP 404 and `PGRST202` for `/rpc/agg`, `/rpc/hll` and `/rpc/rows_fn`.
-The standalone HTTP suite contains 73 requests across five files, including whole-row count plans and an empty result with a public planned total.
+The standalone HTTP suite contains 87 requests across six files, including whole-row count plans and an empty result with a public planned total.
 
 The script stops both processes after success or failure and removes PostgreSQL data after shutdown.
 Logs remain under `$DEVENV_STATE/plugin-http.*/`. Backend crashes fail the suite.
@@ -191,6 +191,17 @@ devenv --profile plugin shell -- nu scripts/plugin.nu profile-join --samples 20
 It runs a join and a correlated embed under five planner settings, with 300 parents and 10,000 children.
 The results use one machine and a small fixture. They show the call pattern, not production latency.
 
+## Aggregate pages
+
+`aggregates.hurl` compares aggregate responses from foreign tables with plain references. A fixture with groups of distinct size holds a `true` group of five rows, a `false` group of three and a NULL group of one.
+PostgREST 16.7 orders an aggregate response only by columns of the table, so the cases sort by the group key. They use NULL placement, `limit` and `offset`, and an exact count.
+Plans show remote aggregation with complete groups and a local sort. A filter on the grouped table reaches the aggregate reader as a pushed predicate, and the plan reports it as complete remote input.
+An offset beyond the last group returns the native `416` with `PGRST103`, and the same `Content-Range` as the reference. A filter that removes every row returns an empty array.
+`count()` and `id.count()` differ by the NULL ids, and the foreign table keeps that difference.
+
+The application regression adds a second bigint maximum row. Two rows of `9223372036854775807` sum to `18446744073709551614` and average `9223372036854775807` on the pushed and the native path.
+DuckDB sums bigint into a wider integer and PostgreSQL into numeric, so neither path overflows. The test fails when the pushed sum differs.
+
 ## Scan cleanup
 
 `cleanup.sql` covers a scan that fails after it stored spilled rows, with `work_mem` at 64 kB.
@@ -228,7 +239,7 @@ Negative controls first supply a count-based estimate and a callback with a 1,00
 The assertions must reject both controls before they accept the normal implementation.
 These controls simulate the defective behaviors. They do not execute a historical pre-fix plugin binary.
 
-The full plugin gate includes all 73 HTTP requests. Run sync checks separately for changes to authorization, source routing or reconciliation.
+The full plugin gate includes all 87 HTTP requests. Run sync checks separately for changes to authorization, source routing or reconciliation.
 S14 remains partial. Live k6 execution requires the matching deployed stack.
 Application-backed HTTP security, source-lifecycle and restart coverage also remain open.
 Existing k6 publication and source-header assertions need a separate review for the documented response-header changes.

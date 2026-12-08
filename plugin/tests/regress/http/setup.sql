@@ -125,3 +125,56 @@ CREATE FUNCTION api.parent_ref(api.child_reference) RETURNS SETOF api.parent_ref
 LANGUAGE sql STABLE ROWS 1 AS $$ SELECT p.* FROM api.parent_reference p WHERE p.id = $1.parent_id $$;
 GRANT EXECUTE ON FUNCTION api.children(api.parents),api.parent(api.children),
   api.children_ref(api.parent_reference),api.parent_ref(api.child_reference) TO plugin_http;
+
+-- Groups with distinct sizes and sums, so ordering by an aggregate has a unique answer.
+CREATE TABLE api.tally_reference(id bigint,flag boolean,label text);
+INSERT INTO api.tally_reference VALUES
+  (1,true,'a'),(2,true,'b'),(3,true,'c'),(4,true,'d'),
+  (10,false,'e'),(20,false,'f'),
+  (100,NULL,'g'),
+  (NULL,true,'h'),(NULL,false,'i');
+CREATE FUNCTION data_proxy.http_tally_read(jsonb) RETURNS SETOF api.tally_reference
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$ SELECT * FROM api.tally_reference $$;
+CREATE FUNCTION data_proxy.http_tally_aggregate(request jsonb) RETURNS TABLE(result text[])
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE item jsonb; fields text[]:=ARRAY[]::text[]; groups text[]:=ARRAY[]::text[]; filters text[]:=ARRAY[]::text[];
+  column_name text; function_name text;
+BEGIN
+  IF request->>'operation' IS DISTINCT FROM 'aggregate' THEN
+    RAISE EXCEPTION 'HTTP tally fixture requires an aggregate request';
+  END IF;
+  -- Apply the pushed bigint comparisons exactly, because PostgreSQL does not recheck a complete remote aggregate.
+  FOR item IN SELECT jsonb_array_elements(coalesce(request->'predicates','[]'::jsonb)) LOOP
+    IF item->>'column' IS DISTINCT FROM 'id' OR item->>'operator' NOT IN ('eq','gte','gt','lte','lt') THEN
+      RAISE EXCEPTION 'unsupported fixture predicate';
+    END IF;
+    filters:=array_append(filters,format('id %s %L::bigint',
+      CASE item->>'operator' WHEN 'eq' THEN '=' WHEN 'gte' THEN '>=' WHEN 'gt' THEN '>' WHEN 'lte' THEN '<=' ELSE '<' END,
+      item->>'value'));
+  END LOOP;
+  FOR item IN SELECT jsonb_array_elements(request->'group_by') LOOP
+    column_name:=item->>'column';
+    IF column_name IS NULL OR column_name NOT IN ('id','flag') THEN RAISE EXCEPTION 'unsupported fixture group'; END IF;
+    fields:=array_append(fields,format('%I::text',column_name));
+    groups:=array_append(groups,format('%I',column_name));
+  END LOOP;
+  FOR item IN SELECT jsonb_array_elements(request->'aggregates') LOOP
+    column_name:=item->>'column';
+    function_name:=item->>'function';
+    IF function_name IS NULL OR function_name NOT IN ('count','sum','avg','min','max')
+      OR (column_name IS NULL AND function_name<>'count')
+      OR (column_name IS NOT NULL AND column_name NOT IN ('id','flag'))
+      OR (column_name='flag' AND function_name<>'count') THEN
+      RAISE EXCEPTION 'unsupported fixture aggregate';
+    END IF;
+    fields:=array_append(fields,format('%s(%s)::text',function_name,CASE WHEN column_name IS NULL THEN '*' ELSE format('%I',column_name) END));
+  END LOOP;
+  RETURN QUERY EXECUTE 'SELECT ARRAY[' || array_to_string(fields,',') || '] FROM api.tally_reference' || CASE WHEN cardinality(filters)=0 THEN '' ELSE ' WHERE ' || array_to_string(filters,' AND ') END ||
+    CASE WHEN cardinality(groups)=0 THEN '' ELSE ' GROUP BY ' || array_to_string(groups,',') END;
+END
+$$;
+REVOKE ALL ON FUNCTION data_proxy.http_tally_read(jsonb),data_proxy.http_tally_aggregate(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_tally_read(jsonb),data_proxy.http_tally_aggregate(jsonb) TO plugin_http;
+CREATE FOREIGN TABLE api.tally_rows(id bigint,flag boolean,label text)
+SERVER plugin_http OPTIONS(read_function 'data_proxy.http_tally_read',aggregate_function 'data_proxy.http_tally_aggregate',aggregation 'true');
+GRANT SELECT ON api.tally_rows,api.tally_reference TO plugin_http;

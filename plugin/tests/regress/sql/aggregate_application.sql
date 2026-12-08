@@ -124,6 +124,24 @@ RESET plan_cache_mode;
 -- Complete groups must reach PostgreSQL before aggregate ordering and pagination.
 SELECT plugin_test.publish_groups();
 INSERT INTO plugin_test.reference SELECT 10000+n,n%2=0,'group-'||n::text,0,NULL,NULL FROM generate_series(1,2100) n;
+-- A second bigint maximum row makes sum(id) leave the bigint range. DuckDB sums into HUGEINT, and PostgreSQL into numeric.
+SELECT plugin_test.publish_row(9223372036854775807);
+INSERT INTO plugin_test.reference VALUES(9223372036854775807,true,'boundary',9.0,NULL,NULL);
+SET ROLE dp_api;
+SELECT plugin_test.aggregate_rows('sum(id),avg(id),min(id),max(id),count(*),count(id)');
+SELECT plugin_test.aggregate_rows('flag,sum(id),avg(id),count(*)','GROUP BY flag ORDER BY flag NULLS LAST');
+SELECT plugin_test.aggregate_rows('sum(id)','WHERE id>=9223372036854775807');
+DO $$
+DECLARE total numeric; mean numeric; reference_total numeric;
+BEGIN
+  SELECT sum(id),avg(id) INTO total,mean FROM default__plugin.aggregate_rows WHERE id>=9223372036854775807;
+  SELECT sum(id) INTO reference_total FROM plugin_test.reference WHERE id>=9223372036854775807;
+  IF total IS DISTINCT FROM 18446744073709551614::numeric OR total IS DISTINCT FROM reference_total OR mean IS DISTINCT FROM 9223372036854775807::numeric THEN
+    RAISE EXCEPTION 'two bigint maximum rows summed to % with average %, native %',total,mean,reference_total;
+  END IF;
+END
+$$;
+RESET ROLE;
 SET ROLE dp_api;
 SET work_mem='64kB';
 SELECT plugin_test.aggregate_rows('id,count(*),sum(id),avg(id)','GROUP BY id ORDER BY count(*) DESC,id NULLS LAST LIMIT 3 OFFSET 2000');
@@ -133,11 +151,11 @@ RESET ROLE;
 -- Aggregate readers retain one transaction snapshot across concurrent publication.
 SELECT dblink_connect('aggregate_publisher','dbname=pg_data_proxy_regress host=127.0.0.1 port='||current_setting('port')||' user=test password=test');
 BEGIN;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>2108 THEN RAISE EXCEPTION 'wrong aggregate snapshot start'; END IF; END $$;
+DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>2109 THEN RAISE EXCEPTION 'wrong aggregate snapshot start'; END IF; END $$;
 SELECT dblink_exec('aggregate_publisher','DO $publish$ BEGIN PERFORM plugin_test.publish_next(); END $publish$');
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>2108 THEN RAISE EXCEPTION 'aggregate snapshot changed during the transaction'; END IF; END $$;
+DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>2109 THEN RAISE EXCEPTION 'aggregate snapshot changed during the transaction'; END IF; END $$;
 COMMIT;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>2109 THEN RAISE EXCEPTION 'aggregate retained an expired transaction snapshot'; END IF; END $$;
+DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>2110 THEN RAISE EXCEPTION 'aggregate retained an expired transaction snapshot'; END IF; END $$;
 SELECT dblink_disconnect('aggregate_publisher');
 DROP FOREIGN TABLE default__plugin.aggregate_rows;
 DROP SERVER plugin_aggregate_api;
