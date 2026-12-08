@@ -25,6 +25,17 @@ END
 $$;
 REVOKE ALL ON FUNCTION plugin_test.publish_next() FROM public;
 
+-- Publish one distinct row through a second backend and return nothing.
+CREATE FUNCTION plugin_test.publish_row(p_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+  PERFORM duckdb.raw_query('LOAD httpfs; LOAD postgres_scanner; LOAD ducklake');
+  PERFORM duckdb.raw_query('ATTACH IF NOT EXISTS ''ducklake:ducklake_catalog'' AS publisher (DATA_PATH ''{{ data_path }}'', METADATA_SCHEMA ''{{ schema }}'', DATA_INLINING_ROW_LIMIT 0)');
+  PERFORM duckdb.raw_query(format('INSERT INTO publisher.rows VALUES (%s,true,''boundary'',9.0,NULL,NULL)', p_id));
+END
+$$;
+REVOKE ALL ON FUNCTION plugin_test.publish_row(bigint) FROM public;
+
 -- Publish more groups than the HTTP cap without changing the plugin row boundary.
 CREATE FUNCTION plugin_test.publish_groups() RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$

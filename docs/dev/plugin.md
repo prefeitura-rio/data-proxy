@@ -191,6 +191,17 @@ devenv --profile plugin shell -- nu scripts/plugin.nu profile-join --samples 20
 It runs a join and a correlated embed under five planner settings, with 300 parents and 10,000 children.
 The results use one machine and a small fixture. They show the call pattern, not production latency.
 
+## Trusted boundary regression
+
+`boundary.sql` runs after the counterexamples. For each caller context it reads the same table through every path and compares the result with a mirror of the native reference rows.
+The paths are the foreign scan, `count(*)`, `count(table.*)`, `count(id)`, `sum(id)`, a grouped count, the scan reader called directly and the aggregate reader called directly.
+The contexts are the subjects `all`, `restricted` and `denied`, another project, a project wildcard, another schema, and a pinned snapshot with a forged filter header.
+A role without read permission must fail on every path with SQLSTATE `42501`.
+
+A second part runs in one transaction. It reads a count, a page, a grouped count and the direct reader, publishes a row from another backend, and repeats the reads. Both sets must match.
+The next transaction must read the published row. A snapshot pinned by header must stay fixed after two publications.
+The test fails if a path widens a row policy. A scratch change that made the shared `rls_where` return an empty filter failed the restricted case on the scan path.
+
 ## Counterexample regressions
 
 The application schedule includes `counterexamples.sql` after the aggregate fixtures.
