@@ -3,17 +3,6 @@ local utils = require("proxy.utils")
 
 local check = helpers.check(describe, it)
 
-check("utils.percent_decode", function(case) return utils.percent_decode(case.value) end, {
-	{ name = "decodes an escape", value = "a%20b", expected = "a b" },
-	{ name = "decodes an escape in lower case hex", value = "%2f", expected = "/" },
-	{ name = "keeps a plus character", value = "a+b", expected = "a+b" },
-	{ name = "keeps text without escapes", value = "plain", expected = "plain" },
-	{ name = "decodes an empty text", value = "", expected = "" },
-	{ name = "gives nil for a percent that ends the text", value = "100%", expected = helpers.NULL },
-	{ name = "gives nil for a percent with one digit", value = "a%2", expected = helpers.NULL },
-	{ name = "gives nil for an escape that is not hexadecimal", value = "%zz", expected = helpers.NULL },
-})
-
 check("utils.encode_path", function(case) return utils.encode_path(case.value) end, {
 	{ name = "escapes reserved characters", value = "/table?x", expected = "/table%3Fx" },
 	{ name = "escapes spaces and keeps the separators", value = "/my table/1", expected = "/my%20table/1" },
@@ -81,11 +70,4 @@ check("utils.decode_base64url", function(case) return utils.decode_base64url(cas
 	{ name = "maps the url-safe characters to the standard ones", value = "a-b_c", expected = "a+b/c" },
 	{ name = "keeps text without url-safe characters", value = "aGk", expected = "aGk" },
 	{ name = "gives nil when the decoder gives nil", value = "!!!", expected = helpers.NULL },
-})
-
-check("utils.split_parameters", function(case) return utils.split_parameters(case.args) end, {
-	{ name = "splits on &", args = "id=eq.1&name=eq.Rio", expected = { "id=eq.1", "name=eq.Rio" } },
-	{ name = "drops empty parts", args = "a=1&&b=2&", expected = { "a=1", "b=2" } },
-	{ name = "gives one part for one parameter", args = "a=1", expected = { "a=1" } },
-	{ name = "gives no parts for an empty text", args = "", expected = {} },
 })

@@ -22,8 +22,7 @@ return {
 			"X-Source",
 			"X-DuckLake-Snapshot",
 		},
-		cached = { "X-Source", "X-DuckLake-Snapshot" },
-		filter = "X-DuckLake-Filter",
+		cached = { "X-Source", "X-DuckLake-Snapshot", "Content-Range", "Preference-Applied" },
 	},
 	http = {
 		read_methods = { GET = true, HEAD = true },
@@ -82,9 +81,6 @@ return {
 		messages = {
 			request = "Proxy request completed",
 			["postgrest-retried"] = "Proxy PostgREST request retry started",
-			["aggregate-declined"] = "Proxy aggregate function declined the request, sent the original request",
-			["aggregate-failed"] = "Proxy aggregate function failed, sent the original request",
-			["count-failed"] = "Proxy count in DuckDB failed, sent the original request",
 			["lock-unavailable"] = "Proxy lock is not available",
 			["lock-failed"] = "Proxy lock failed",
 			["redis-failed"] = "Proxy Redis cache failed",
@@ -121,46 +117,6 @@ return {
 		connect_ms = 2000,
 		send_ms = 5000,
 		read_ms = 5000,
-	},
-	filter = {
-		group_keys = {
-			["and"] = true,
-			["or"] = true,
-			["not.and"] = true,
-			["not.or"] = true,
-		},
-		non_filter_keys = { fields = true },
-		skipped = { readable = true },
-		unreadable = { readable = false },
-		reserved_keys = { select = true, order = true, limit = true, offset = true },
-		max_limit_digits = 9,
-		order_modifiers = {
-			asc = { descending = false },
-			desc = { descending = true },
-			nullsfirst = { nulls = "first" },
-			nullslast = { nulls = "last" },
-		},
-		scalar_operators = { "neq", "eq", "gte", "gt", "lte", "lt", "ilike", "like" },
-		aggregate_functions = { "sum", "avg", "count", "min", "max" },
-		is_keywords = { "null", "not_null", "true", "false", "unknown" },
-		query_parameter_separator = "&",
-		list_separator = ",",
-		part_separator = ".",
-		first_modifier_index = 2,
-		percent_escape_digits = 2,
-	},
-	aggregate = {
-		path = "/rpc/agg", -- One function of the schema for every table. The table goes in the query string.
-		table_argument = "table",
-		empty_body = "null", -- The answer of the function for a request that the table function must serve.
-	},
-	count = {
-		-- The Prefer values that the proxy answers with an exact count in DuckDB. PostgreSQL has no statistics for a
-		-- table behind a function, so planned and estimated give a fixed guess there (1000 rows), and the proxy counts.
-		prefers = { "count=exact", "count=planned", "count=estimated" },
-		exact = "count=exact", -- What a count that the proxy cannot do itself asks of PostgREST.
-		alias = "total",
-		item = { fn = "count", alias = "total" },
 	},
 	config = {
 		env_prefix = "PROXY_",

@@ -13,7 +13,7 @@ import {
     readRows,
     safeJson,
     scenario,
-    snapshotHeader,
+    snapshotValue,
     stable,
     userToken,
     warn,
@@ -56,14 +56,13 @@ function jsonb() {
  */
 function filterPushdown(token, k8s) {
     clearProxyCache(k8s);
-    const baseline = directPostgrest(`/${FULL_TABLE}?select=id&order=id.asc&limit=3`, token);
-    const baselineRows = readRows(baseline);
-    const snapshot = snapshotHeader(baseline);
-
+    const snapshot = snapshotValue(token);
     /** @type {Record<string, string>} */
     const snapshotHeaders = {
         "X-DuckLake-Snapshot": snapshot,
     };
+    const baseline = directPostgrest(`/${FULL_TABLE}?select=id&order=id.asc&limit=3`, token, snapshotHeaders);
+    const baselineRows = readRows(baseline);
 
     const ids = baselineRows
         .map((row) => row.id)
@@ -73,7 +72,7 @@ function filterPushdown(token, k8s) {
     const detail = { status: baseline.status, ids, snapshot };
     requirePrecondition("the direct baseline request answers 200", baseline.status === 200, detail);
     requirePrecondition("filter pushdown has three authorized IDs", ids.length === 3, detail);
-    requirePrecondition("the baseline names the snapshot that it read", /^[0-9]+$/.test(snapshot), detail);
+    requirePrecondition("the snapshot RPC returns a snapshot ID", /^[0-9]+$/.test(snapshot), detail);
 
     const cases = [
         {
@@ -97,7 +96,7 @@ function filterPushdown(token, k8s) {
             query: `select=name&order=id.desc&limit=2`,
         },
         {
-            name: "a count runs in DuckDB and the page keeps the limit",
+            name: "an exact count preserves the page limit",
             query: `select=id,name&order=id.asc&limit=2`,
             headers: { Prefer: "count=exact" },
             statuses: [200, 206],
@@ -110,6 +109,13 @@ function filterPushdown(token, k8s) {
             statuses: [200, 206],
             sameHeaders: ["Content-Range", "Preference-Applied"],
         },
+        ...["planned", "estimated"].map((mode) => ({
+            name: `${mode} counts preserve native PostgREST preferences`,
+            query: `select=id,name&order=id.asc&limit=2`,
+            headers: { Prefer: `count=${mode}` },
+            statuses: [200, 206],
+            sameHeaders: ["Content-Range", "Preference-Applied"],
+        })),
         {
             name: "select star reads every column of the page",
             query: `select=*&order=id.asc&limit=2`,
@@ -127,6 +133,10 @@ function filterPushdown(token, k8s) {
             expect(`${name}: proxy ${header} matches direct`, proxy.headers[header] === direct.headers[header]);
         });
         if (sameHeaders.length > 0) expect(`${name}: proxy status matches direct`, proxy.status === direct.status);
+        if (headers?.Prefer) {
+            expect(`${name}: direct count preference stays unchanged`, direct.headers["Preference-Applied"] === headers.Prefer);
+            expect(`${name}: proxy count preference stays unchanged`, proxy.headers["Preference-Applied"] === headers.Prefer);
+        }
         const directRows = readRows(direct);
         const proxyRows = readRows(proxy);
         const rowsMatch = stable(proxyRows) === stable(directRows);

@@ -19,15 +19,16 @@ HTTP 200
 [Asserts]
 jsonpath "$.upstream" == "postgrest"
 
-# Multiple preferences must still prevent unsafe limit pushdown for counts.
+# Repeated list preferences remain unchanged.
 GET http://{{host}}/default/test/echo?limit=2&id=eq.1
 Prefer: count=exact
 Prefer: tx=commit
 
 HTTP 200
 [Asserts]
-jsonpath "$.where.column" == "id"
-jsonpath "$.limit" not exists
+jsonpath "$.args" == "limit=2&id=eq.1"
+jsonpath "$.prefer" == "count=exact, tx=commit"
+jsonpath "$.filter" not exists
 
 # Repeated singleton headers never reach upstream routing or the cache.
 GET http://{{host}}/default/test/people?case=repeated-profile

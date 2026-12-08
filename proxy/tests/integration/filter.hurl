@@ -1,56 +1,48 @@
-# The parsed where document crosses to PostgREST in the X-DuckLake-Filter header.
+# Forward native PostgREST syntax without a filter header.
 GET http://{{host}}/default/test/echo?id=eq.42
 
 HTTP 200
 [Asserts]
-jsonpath "$.where.kind" == "comparison"
-jsonpath "$.where.column" == "id"
-jsonpath "$.where.operator" == "eq"
-jsonpath "$.where.negated" == false
-jsonpath "$.where.value" == "42"
+jsonpath "$.args" == "id=eq.42"
+jsonpath "$.filter" not exists
 
-# The proxy builds X-DuckLake-Filter itself. A filter header that the client sends never reaches
-# PostgREST, so a client cannot choose its own filter.
+# Discard forged filter headers, with or without a native predicate.
 GET http://{{host}}/default/test/echo?case=forged-none
-X-DuckLake-Filter: {"where":{"kind":"comparison","column":"secret","operator":"eq","negated":false,"value":"1"}}
+X-DuckLake-Filter: {"where":"FALSE"}
 
 HTTP 200
 [Asserts]
-body == "none"
+jsonpath "$.args" == "case=forged-none"
+jsonpath "$.filter" not exists
 
 GET http://{{host}}/default/test/echo?id=eq.43
-X-DuckLake-Filter: {"where":{"kind":"comparison","column":"secret","operator":"eq","negated":false,"value":"1"}}
+X-DuckLake-Filter: {"limit":1}
 
 HTTP 200
 [Asserts]
-jsonpath "$.where.column" == "id"
-jsonpath "$.where.value" == "43"
+jsonpath "$.args" == "id=eq.43"
+jsonpath "$.filter" not exists
 
-# The columns, the order and the limit cross to PostgREST too, when the proxy reads the whole query.
 GET http://{{host}}/default/test/echo?select=id,name&id=eq.1&order=id.desc&limit=5&offset=2
 
 HTTP 200
 [Asserts]
-jsonpath "$.where.column" == "id"
-jsonpath "$.columns" count == 2
-jsonpath "$.columns[0]" == "id"
-jsonpath "$.columns[1]" == "name"
-jsonpath "$.limit" == 7
-jsonpath "$.order[0].column" == "id"
-jsonpath "$.order[0].descending" == true
+jsonpath "$.args" == "select=id,name&id=eq.1&order=id.desc&limit=5&offset=2"
+jsonpath "$.filter" not exists
 
-# A count needs every row, so the proxy keeps the columns and drops the limit.
 GET http://{{host}}/default/test/echo?select=id&limit=5
 Prefer: count=exact
 
 HTTP 200
 [Asserts]
-jsonpath "$.columns[0]" == "id"
-jsonpath "$.limit" not exists
+jsonpath "$.args" == "select=id&limit=5"
+jsonpath "$.prefer" == "count=exact"
+jsonpath "$.filter" not exists
 
-# A parameter that the proxy does not read stops the push of the columns and the limit.
+# Syntax outside the old parser still reaches PostgREST unchanged.
 GET http://{{host}}/default/test/echo?select=id&limit=5&name=fts.x
 
 HTTP 200
 [Asserts]
-body == "none"
+jsonpath "$.args" == "select=id&limit=5&name=fts.x"
+jsonpath "$.filter" not exists

@@ -17,20 +17,6 @@
           "source": "sha256-3rHm44vLIT9cHIQa5EHbwdmB/KVaLl/RbvLgNsnYwc4="
         }
       },
-      "53ea714ba9651ef9185052dbfa7a2492a36ccc81ed15332fb8bf1ab4c05c3ec5": {
-        "name": "lpeg",
-        "version": "1.1.0-2",
-        "constraint": "==1.1.0",
-        "source": "luarocks_rockspec+https://luarocks.org/",
-        "source_url": {
-          "type": "url",
-          "url": "https://www.inf.puc-rio.br/~roberto/lpeg/lpeg-1.1.0.tar.gz"
-        },
-        "hashes": {
-          "rockspec": "sha256-RCmG2ljJgEOWkp3Rsmty33/7a4qqLfpc0IhOHLq2Cz0=",
-          "source": "sha256-SxVdZ9IkbB/6ete8RmweqJm7xA/vAlfMnAPOy67UNSo="
-        }
-      },
       "611b19eca413e8557258c177563402d31094cde79f82d340f5648d2ac8f3b8a1": {
         "name": "luafilesystem",
         "version": "1.9.0-1",
@@ -78,7 +64,6 @@
       }
     },
     "entrypoints": {
-      "lpeg": "53ea714ba9651ef9185052dbfa7a2492a36ccc81ed15332fb8bf1ab4c05c3ec5",
       "lua-resty-http": "0d9b94fe3aff7619e872b8f48bfb4dab9e76a0b091248449096fb72194f477bf",
       "penlight": "e7dcfe8bbcd95b4c200200d107a8f36dc03aacdcab9995297e18b60b7c7fe1f8",
       "tableshape": "b5e118479d1b2120fe851103c3703feef681629613678938bdf0fea4aa9a5ca9"

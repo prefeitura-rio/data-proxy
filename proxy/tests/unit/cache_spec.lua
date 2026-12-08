@@ -52,6 +52,7 @@ describe("cache.fetch stored headers", function()
 			read = function() return { body = "[1]" } end,
 			write = function() return true end,
 		})
+
 		assert.same({ status = 200, body = "[1]", headers = {} }, result.response)
 	end)
 end)

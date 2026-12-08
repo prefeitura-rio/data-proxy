@@ -1,9 +1,7 @@
 -- Turn the nginx request into a request context and a cache key.
 
-local List = require("pl.List") --[[@as pl.ListClass]]
 local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
-local parser = require("proxy.parser.main")
 local regex = require("proxy.regex")
 local schemas = require("proxy.schemas.main")
 local stringx = require("pl.stringx") --[[@as pl.stringx]]
@@ -79,167 +77,11 @@ function request.normalize_accept(value)
 	return media_type
 end
 
---- Tell whether PostgREST can stop after the first rows that the table function returns.
---- It cannot for a HEAD, a count, a range, or a media type of PostgREST (a single object, a plan),
---- because each of them needs every row or checks the number of rows.
----@param input {method: string, headers_in: HeaderMap}
----@return boolean
-local function can_limit(input)
-	local headers = input.headers_in
-	return input.method == "GET"
-		and headers.Range == nil
-		and not (headers.Prefer or ""):find("count=", 1, true)
-		and not (headers.Accept or ""):find("vnd.pgrst", 1, true)
-end
-
---- Read the query of a read into the document of the filter header.
+--- Copy allowlisted request headers without interpreting PostgREST syntax.
 ---@param input {method: string, args: string|nil, headers_in: HeaderMap}
----@return FilterDocument|nil filter nil for a write, or if there is nothing to push.
-function request.read_filter(input)
-	if not constants.http.read_methods[input.method] then return nil end
-
-	return parser.parse(input.args or "", { limit = can_limit(input) })
-end
-
---- Ask PostgREST for the exact count where the client asked for a planned or an estimated one.
---- PostgREST reads its guess from the plan, and the plan of a table function always says 1000 rows.
----
---- ```lua
---- request.exact_count("tx=commit, count=estimated") --> "tx=commit, count=exact"
---- ```
----@param prefer string|nil The `Prefer` header.
----@return string|nil prefer The header with every planned or estimated count replaced.
-local function exact_count(prefer)
-	if prefer == nil then return nil end
-	local exact = constants.count.exact
-	return (prefer:gsub("count=planned", exact):gsub("count=estimated", exact))
-end
-
---- Make the request headers to send to PostgREST: the allowlisted ones, and the filter header for a read.
---- The function returns a new table and does not change the input.
----@param input {method: string, args: string|nil, headers_in: HeaderMap}
----@param filter FilterDocument|nil The document of the filter header. The function reads the query if it is nil.
----@return HeaderMap headers Headers for the PostgREST request.
-function request.make_headers(input, filter)
-	filter = filter or request.read_filter(input)
-	local filter_json = filter and cjson.encode(filter) or nil
-
-	local names = List(tablex.copy(constants.headers.forwarded))
-	if filter_json then names:append(constants.headers.filter) end
-	return tablex.pairmap(function(_, name)
-		if name == constants.headers.filter then return filter_json, name end
-
-		if name == "Prefer" and constants.http.read_methods[input.method] then
-			return exact_count(input.headers_in.Prefer), name
-		end
-
-		return input.headers_in[name], name
-	end, names)
-end
-
---- Make the name of the table in a path, if the path is a plain table.
----@param uri string Request path.
----@return string|nil name nil if the path is not a plain table name.
-local function whole_table_name(uri)
-	local table_name = uri:match(regex.table_path)
-	if table_name == nil or uri ~= "/" .. table_name or not table_name:match(regex.column_name) then return nil end
-
-	return table_name
-end
-
---- Make the call of the aggregate function: one function of the schema for every table, and the table in the query.
----@param uri string Request path.
----@return string|nil path The path of the function, nil if the path is not a plain table name.
----@return string|nil args The query string of the call, with the name of the table.
-local function aggregate_function_call(uri)
-	local name = whole_table_name(uri)
-	if name == nil then return nil end
-	return constants.aggregate.path, constants.aggregate.table_argument .. "=" .. name
-end
-
---- Find the call of the function that runs the aggregate of the request in DuckDB.
---- The function exists only for a plain read of a table as JSON. Any other request goes to the table.
----
---- ```lua
---- request.aggregate_call({ uri = "/people", headers_in = {} }, { aggregate = { items = { ... } } })
---- --> "/rpc/agg", "table=people"
---- request.aggregate_call({ uri = "/people", headers_in = {} }, { columns = { "id" } }) --> nil
---- ```
----@param input NgxRequest
----@param filter FilterDocument|nil The document of the filter header.
----@return string|nil path nil if the request has no aggregate function.
----@return string|nil args The query string of the call.
-function request.aggregate_call(input, filter)
-	if filter == nil or filter.aggregate == nil or not can_limit(input) then return nil end
-	if request.normalize_accept(input.headers_in.Accept) ~= constants.http.default_media_type then return nil end
-
-	return aggregate_function_call(input.uri)
-end
-
---- Read the count mode of a preference that holds only a count: `count=exact`, `count=planned` or `count=estimated`.
----
---- ```lua
---- request.count_preference(" count=planned ") --> "count=planned"
---- request.count_preference("count=exact, return=minimal") --> nil
---- ```
----@param prefer string|nil The `Prefer` header.
----@return string|nil mode nil if the header holds anything else than one of the count modes.
-function request.count_preference(prefer)
-	local value = stringx.strip(prefer or "")
-	if List(constants.count.prefers):contains(value) then return value end
-	return nil
-end
-
---- The conditions of a read that the proxy answers with a count in DuckDB. All of them must hold.
----@type (fun(input: NgxRequest): boolean)[]
-local count_rules = {
-	function(input) return input.method == "GET" end,
-	function(input) return input.headers_in.Range == nil end,
-	function(input) return request.count_preference(input.headers_in.Prefer) ~= nil end,
-	function(input) return not (input.headers_in.Accept or ""):find("vnd.pgrst", 1, true) end,
-	function(input) return request.normalize_accept(input.headers_in.Accept) == constants.http.default_media_type end,
-}
-
---- Read the page of a count: the filter of the query with the limit. The page needs a limit and no aggregate.
----@param input NgxRequest
----@return FilterDocument|nil page nil if the proxy cannot push a limit.
-local function count_page(input)
-	local page = parser.parse(input.args or "", { limit = true })
-	if page == nil or page.limit == nil or page.aggregate ~= nil then return nil end
-	return page
-end
-
---- Plan the answer of a read with `Prefer: count=exact`, `count=planned` or `count=estimated`: a count in DuckDB and a page that the proxy pins to the
---- snapshot of the count, so PostgREST does not read every row to count it.
---- The plan exists only for a plain GET of a table as JSON, with a `limit`, no `Range`, and no other preference.
----
---- ```lua
---- request.count_plan({ method = "GET", uri = "/people", args = "limit=20", headers_in = { Prefer = "count=exact" } })
---- --> { path = "/rpc/agg", args = "table=people", count_headers = { ... }, page_headers = { ... } }
---- ```
----@param input NgxRequest
----@return CountPlan|nil plan nil if the request keeps the path of PostgREST.
-function request.count_plan(input)
-	if tablex.find_if(count_rules, function(rule) return not rule(input) end) ~= nil then return nil end
-
-	local path, args = aggregate_function_call(input.uri)
-	local page = count_page(input)
-	local applied = request.count_preference(input.headers_in.Prefer)
-	if path == nil or args == nil or page == nil or applied == nil then return nil end
-
-	local page_headers = request.make_headers(input, page)
-	page_headers.Prefer = nil
-	local count = { where = page.where, aggregate = { items = { constants.count.item } } }
-	---@type HeaderMap
-	local count_headers = tablex.copy(page_headers)
-	count_headers[constants.headers.filter] = assert(cjson.encode(count))
-	return {
-		path = path,
-		args = args,
-		count_headers = count_headers,
-		page_headers = page_headers,
-		applied = applied,
-	}
+---@return HeaderMap headers
+function request.make_headers(input)
+	return tablex.pairmap(function(_, name) return input.headers_in[name], name end, constants.headers.forwarded)
 end
 
 --- Tell whether a request asks for an internal profile, which only the cluster may use.
@@ -379,8 +221,6 @@ end
 ---@return RequestContext context
 function request.make_context(input, deps)
 	local identity = request.jwt_identity(input.headers_in.Authorization)
-	local filter = request.read_filter(input)
-	local aggregate_path, aggregate_args = request.aggregate_call(input, filter)
 
 	local table_settings = sync.table_for(deps.config, input.uri)
 	local ttl_seconds = (table_settings and table_settings.cache_ttl) or input.cache_ttl or ""
@@ -398,10 +238,7 @@ function request.make_context(input, deps)
 		generation = input.generation,
 		data_generation = input.data_generation,
 		revision = deps.config.revision,
-		headers = request.make_headers(input, filter),
-		aggregate_path = aggregate_path,
-		aggregate_args = aggregate_args,
-		count = request.count_plan(input),
+		headers = request.make_headers(input),
 		postgrest = input.postgrest,
 		cache_ttl = tostring(ttl_seconds),
 		max_body = tonumber(input.max_body) or 0,

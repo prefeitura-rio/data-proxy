@@ -271,9 +271,14 @@ function accessCatalog(k8s) {
             "",
         ],
         [
-            "access-table-functions",
-            "SELECT count(*) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'default__test' AND p.proname ~ '_fn$' AND p.proname !~ '_(dl|bq)_fn$' AND NOT has_function_privilege('dp_api', p.oid, 'EXECUTE')",
+            "access-no-legacy-rpcs",
+            "SELECT count(*) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'default__test' AND (p.proname IN ('agg', 'hll') OR (p.proname ~ '_fn$' AND p.proname !~ '_(dl|bq)_fn$'))",
             "0",
+        ],
+        [
+            "access-readonly-foreign-table",
+            `SELECT c.relkind = 'f' AND has_table_privilege('dp_api', c.oid, 'SELECT') AND NOT has_table_privilege('dp_api', c.oid, 'INSERT,UPDATE,DELETE') FROM pg_class AS c INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid WHERE n.nspname = 'default__test' AND c.relname = '${FULL_TABLE}'`,
+            "t",
         ],
         [
             "access-no-old-schema-name",

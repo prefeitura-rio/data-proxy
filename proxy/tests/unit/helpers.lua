@@ -26,7 +26,7 @@ local LOG_LEVELS = { ERR = 4, WARN = 5, INFO = 7 }
 function helpers.encode_url(text) return (text:gsub("_", "%%5F"):gsub("-", "%%2D")) end
 
 --- Fill the ngx names that the proxy modules need, because the unit specs run without nginx.
---- utils.percent_decode calls ngx.unescape_uri, utils.encode_path calls ngx.escape_uri, and
+--- utils.encode_path calls ngx.escape_uri, and
 --- utils.decode_base64url calls ngx.decode_base64. The decode keeps the text, so a payload round
 --- trips, and gives nil for a "!", so a spec can test that path.
 local function install_ngx_stubs()
@@ -123,23 +123,6 @@ function helpers.check(describe, it)
 			end)
 		end)
 	end
-end
-
---- Load the cases of a fixture file.
----@param path string
----@return table[]
-function helpers.load_filter_cases(path)
-	local file, failure = io.open(path, "r")
-	if not file then error(failure) end
-	local content = file:read("*a")
-	if type(content) ~= "string" then
-		file:close()
-		error("Cannot read " .. path)
-	end
-	file:close()
-	---@type table[]
-	local cases = assert(cjson.decode(content))
-	return cases
 end
 
 --- A complete context for the request-path specs.

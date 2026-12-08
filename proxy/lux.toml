@@ -8,12 +8,12 @@
 # Add a test library with `lx add --test`. OpenResty bundles resty.redis, resty.string, resty.lock and cjson, so only
 # lua-resty-http is a runtime rock. Containerfile.proxy runs `lx build --only-deps`, so the image has no test rocks.
 #
-# Types: Nix supplies pinned Penlight and LPeg inputs, plus the LuaLS package definitions for OpenResty, Busted
-# and Luassert. devenv exports PENLIGHT_TYPES, LPEG_TYPES, OPENRESTY_TYPES, BUSTED_TYPES and LUASSERT_TYPES.
+# Types: Nix supplies pinned Penlight definitions and LuaLS package definitions for OpenResty, Busted
+# and Luassert. devenv exports PENLIGHT_TYPES, OPENRESTY_TYPES, BUSTED_TYPES and LUASSERT_TYPES.
 # .luarc.json reads these variables. Penlight definitions have no module name, so each require names its class.
 # Necessary local dependency contracts live beside their owners in .d.lua files.
 #
-# C rocks: lpeg and luafilesystem (which Penlight needs) build in one stage of the image, and the stage copies the
+# C rocks: luafilesystem (which Penlight needs) builds in one image stage. The stage copies the
 # libraries to /opt/data-proxy/lib.
 #
 # Checks run independently from proxy/: selene src tests, stylua --check src tests, and
@@ -32,7 +32,6 @@ license = "Apache-2.0"
 
 [dependencies]
 lua-resty-http = "==0.18.0"
-lpeg = "1.1.0-2"
 penlight = "1.15.0-1"
 tableshape = "2.8.0-1"
 
