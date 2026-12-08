@@ -91,6 +91,24 @@ jobs:
           cp --recursive plugin/modules plugin/src ($context | path join plugin)
           podman build --layers --no-cache --file ($context | path join Containerfile.postgres) $context
 
+  test-db:
+    name: Migration checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+        with:
+          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+
+      - name: Run migration checks
+        run: devenv --profile db test
+
   test-sync:
     name: Sync tests
     runs-on: ubuntu-latest
@@ -145,7 +163,7 @@ jobs:
 
   push-images:
     name: Push ${{ matrix.name }} image
-    needs: [test-chart, test-plugin, test-sync, test-proxy, test-console]
+    needs: [test-chart, test-plugin, test-db, test-sync, test-proxy, test-console]
     strategy:
       fail-fast: false
       matrix:

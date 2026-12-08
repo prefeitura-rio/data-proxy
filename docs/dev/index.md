@@ -36,6 +36,7 @@ The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`,
 | Profile                                | Use                                                                                                                                                                                                                                                                                                                  |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `default`                              | All component tooling, including the C plugin, docs and cluster scripts.                                                                                                                                                                                                                               |
+| `db` | The checks of the SQL migrations: checksums, squawk, tbls and the comment query. Its `devenv.nix` is in `migrations/`. `devenv --profile db test` starts the PostgreSQL test server for the database checks. |
 | `sync`, `proxy`, `console`, `provider` | One component: its lint tasks, its unit task and its services, in the `devenv.nix` of its folder. `devenv --profile <component> test` runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. `devenv up` starts the services. |
 | `plugin`                               | The xmake package and C tooling. The default profile also inherits this profile. |
 | `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
@@ -118,6 +119,7 @@ devenv --profile sync test
 devenv --profile proxy test
 devenv --profile console test
 devenv --profile provider test
+devenv --profile db test
 devenv --profile chart test
 devenv --profile docs tasks run docs:lint
 devenv --profile tools test
@@ -264,7 +266,7 @@ Run `migrate up`, `migrate status` or `migrate down` in the console shell with `
 
 Goose reads the application database files from `migrations/console/` and the catalog database files from `migrations/ducklake/`. It records applied versions in `public.goose_db_version` in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants. Configuration that depends on credentials, `rbac.toml`, console schemas or a sync run stays in the chart and templates.
 
-Create a file with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied. Add a file instead. `sync:lint:sql` checks SQLFluff rules and `goose validate`. `tools:lint:migrations` rejects changed, missing and unlisted SQL files with `sha256sum` and `diff`. Start each file with a short header that states the change and why. Add a `COMMENT ON` for each new persistent object, in the form that [Documenting SQL](../sql.md#documenting-sql) describes. The test `sync/tests/database/test_comments.py` fails when an object in the console, config, data_proxy, rbac or access schema has no comment.
+Create a file with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied. Add a file instead. `sync:lint:sql` checks SQLFluff rules and `goose validate`. `db:lint:checksums` rejects changed, missing and unlisted SQL files with `sha256sum`. `db:lint:squawk` lints the migration files that are new against `main`. `devenv --profile db tasks run db:diff` prints what the latest migration changes. Start each file with a short header that states the change and why. Add a `COMMENT ON` for each new persistent object, in the form that [Documenting SQL](../sql.md#documenting-sql) describes. `db:lint:tbls` and `db:lint:comments` fail when a table, schema, function or procedure of the console, config, data_proxy, rbac or access schema has no comment.
 
 Append only the checksum of the new file after the existing checksums pass. Replace the example path with the path of the new file:
 

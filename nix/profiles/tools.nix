@@ -24,25 +24,11 @@ in
           tools = utils.mkHook {
             profile = "tools";
             task = "tools:lint";
-            files = "^(\\.github/.*\\.ya?ml|.*\\.(go|js|lua|nix|nu|py|sql|svelte|toml|tpl|ts)|Containerfile\\..*|migrations/SHA256SUMS|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md)$";
+            files = "^(\\.github/.*\\.ya?ml|.*\\.(go|js|lua|nix|nu|py|sql|svelte|toml|tpl|ts)|Containerfile\\..*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md)$";
           };
         };
 
         tasks = {
-          "tools:lint:migrations" = {
-            description = "Check migration checksums and manifest coverage.";
-            exec = ''
-              sha256sum --check --strict migrations/SHA256SUMS
-              expected=$(sort migrations/SHA256SUMS)
-              actual=$(sha256sum migrations/*/*.sql)
-              actual=$(sort <<< "$actual")
-              diff --unified <(printf '%s\n' "$expected") <(printf '%s\n' "$actual")
-            '';
-            execIfModified = [
-              "migrations/*/*.sql"
-              "migrations/SHA256SUMS"
-            ];
-          };
           "tools:lint:commits" = {
             description = "Check recent commit syntax with Cocogitto.";
             exec = ''
@@ -64,7 +50,6 @@ in
               "tools:lint:wf"
               "tools:lint:nu"
               "tools:lint:ctr"
-              "tools:lint:migrations"
               "tools:lint:commits"
               "tools:lint:images"
             ];

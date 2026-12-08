@@ -5,6 +5,7 @@
 | Component | Checks without a service | Service-backed tests |
 | --- | --- | --- |
 | `plugin` | C format, analysis and build through `xmake verify` | Native `pg_regress`, Hurl against PostgreSQL/PostgREST, then a primary/streaming-standby SQL rollout rehearsal. See [plugin tests](plugin.md#build-and-test). |
+| `db` | Checksums and squawk on the new migrations | tbls, the comment query and the comment-only diff of migration 40, with PostgreSQL |
 | `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
 | `console` | Notebook HTTP server tests with `node --test`, then Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |

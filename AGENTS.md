@@ -11,6 +11,7 @@ devenv --profile sync test
 devenv --profile proxy test
 devenv --profile console test
 devenv --profile provider test
+devenv --profile db test
 devenv --profile chart test
 devenv --profile docs tasks run docs:lint
 devenv --profile tools test
@@ -45,6 +46,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | `chart/`                             | The chart, the job scripts and the SQL templates |
 | `k6/`                               | Load and end-to-end tests                        |
 | `provider/`                         | Go, the Terraform provider of Data Proxy         |
+| `migrations/`                       | The Goose SQL migrations and the `db` profile    |
 | `nix/`, `*/devenv.nix`              | The devenv profiles, processes and tasks         |
 | `scripts/`                          | Nushell commands for developers and CI           |
 | `docs/`                             | The documentation                                |

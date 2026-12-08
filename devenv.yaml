@@ -27,3 +27,4 @@ imports:
   - ./docs
   - ./provider
   - ./plugin
+  - ./migrations

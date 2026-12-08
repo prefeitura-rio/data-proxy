@@ -1,0 +1,9 @@
+pg_version = "18"
+excluded_rules = [
+  # Goose runs no migration inside a transaction, so a lock timeout would set a session value that leaks.
+  "require-lock-timeout",
+  "require-statement-timeout",
+  # A Down part drops what its Up part created. The rollback is the purpose of the statement.
+  "ban-drop-table",
+  "ban-drop-extension",
+]

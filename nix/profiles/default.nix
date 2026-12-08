@@ -6,6 +6,7 @@
       "sync"
       "proxy"
       "plugin"
+      "db"
       "provider"
       "chart"
       "docs"

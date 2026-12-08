@@ -146,6 +146,8 @@ Other pg_duckdb queries keep their own forced-execution behavior.
 
 ## Scan profile diagnostic
 
+The tasks `plugin:profile:scan`, `plugin:profile:join` and `plugin:profile:memory` run the three profile commands with their default samples. They stay out of the gate. Run one with `devenv --profile plugin tasks run plugin:profile:scan`. Pass options through the command:
+
 ```bash
 devenv --profile plugin shell -- nu scripts/plugin.nu profile-scan --samples 30
 ```
