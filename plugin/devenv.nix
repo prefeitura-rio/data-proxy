@@ -94,6 +94,10 @@
             description = "Run Hurl against the plugin, PostgreSQL and PostgREST.";
             exec = "nu scripts/plugin.nu http";
           };
+          "plugin:repro:forced" = {
+            description = "Reproduce the forced DuckDB execution hang with bounded deadlines. Expected to fail until B02 is fixed.";
+            exec = "nu scripts/plugin.nu reproduce-forced";
+          };
           "plugin:test:runtime" = {
             description = "Run native pg_regress against the disposable pg_duckdb service.";
             exec = runtimeChecks;

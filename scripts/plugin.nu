@@ -517,6 +517,170 @@ def 'main rollout' []: nothing -> nothing {
     print $'Native SQL primary/standby rollout and rollback passed. Logs: ($output)'
 }
 
+# Bound every observer and client command independently of PostgreSQL interrupts.
+def repro-sql [container: string, sql: string, --seconds: int = 3, --application: string = plugin_repro_observer]: nothing -> record {
+    $sql | (
+        timeout --signal=TERM $'($seconds)s' podman exec --interactive
+            --env PGCONNECT_TIMEOUT=1 --env PGOPTIONS='-c statement_timeout=2000 -c lock_timeout=1000'
+            --env $'PGAPPNAME=($application)' $container
+            psql --no-psqlrc --quiet --tuples-only --no-align --username plugin_repro --dbname postgres
+            --set=ON_ERROR_STOP=1 --set=VERBOSITY=verbose
+    ) | complete
+}
+
+# Observe only the diagnostic session, never another test or application backend.
+def repro-activity [container: string, application: string]: nothing -> list {
+    let sql = "SELECT coalesce(jsonb_agg(jsonb_build_object('pid',pid,'state',state,'wait_event_type',wait_event_type,'wait_event',wait_event,'query',query)), '[]') FROM pg_stat_activity WHERE application_name = '" + $application + "'"
+    let observed = repro-sql $container $sql | check-result 'Observing the diagnostic backend'
+    try { $observed | from json } catch {|err| fail $'Cannot parse the diagnostic backend list: ($err.msg)' }
+}
+
+# Preserve wait-event samples while the parent enforces its own deadline.
+def repro-wait [container: string, application: string, done: path, budget: duration]: nothing -> record {
+    let start = date now
+    mut samples = []
+    while (not ($done | path exists)) and ((date now) - $start < $budget) {
+        $samples ++= [{elapsed_ms: (((date now) - $start) / 1ms), activity: (repro-activity $container $application)}]
+        sleep 100ms
+    }
+    {finished: ($done | path exists), samples: $samples}
+}
+
+# Reproduce B02 outside the gate, without SIGKILL or changes to serving sessions.
+def 'main reproduce-forced' []: nothing -> nothing {
+    let output = mktemp --directory --tmpdir-path /tmp/pi plugin-forced.XXXXXX
+    let container = $'plugin-forced-(random uuid)'
+    # Reuse the pinned, built image, but never run the forced query in the service.
+    let image = checked 'Finding the plugin test image' podman inspect --format '{{.ImageName}}' $env.TEST_POSTGRES_CONTAINER | str trim
+    (
+        checked 'Starting the disposable diagnostic server' podman run --detach --name $container
+            --tmpfs /var/lib/postgresql:rw,size=512m
+            --env POSTGRES_USER=plugin_repro --env POSTGRES_PASSWORD=plugin-repro-only
+            $image postgres -c shared_preload_libraries=pg_duckdb
+            -c duckdb.unsafe_allow_execution_inside_functions=on
+    ) | ignore
+    let report = try {
+        # The image starts a socket-only init server first. Wait for the final TCP server.
+        let ready = poll {||
+            (podman exec $container pg_isready --host 127.0.0.1 --username plugin_repro | complete).exit_code == 0
+        } {interval: 200ms, max_attempts: 100}
+        assert $ready 'The diagnostic server did not start'
+        let fixture = r#'
+CREATE EXTENSION pg_duckdb;
+CREATE EXTENSION pg_data_proxy;
+CREATE FUNCTION data_proxy.repro_read(jsonb) RETURNS TABLE(id bigint, flag boolean)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, data_proxy, pg_temp AS $$
+BEGIN
+    IF current_setting('plugin_repro.slow',true) = 'on' THEN
+        PERFORM pg_sleep(30);
+    END IF;
+    RETURN QUERY SELECT (r['id'])::bigint, (r['flag'])::boolean
+    FROM duckdb.query('SELECT i::BIGINT id, i%2=0 flag FROM range(10) t(i)') r;
+END $$;
+CREATE SERVER repro_server FOREIGN DATA WRAPPER pg_data_proxy;
+CREATE FOREIGN TABLE public.repro_rows(id bigint, flag boolean) SERVER repro_server
+OPTIONS(read_function 'data_proxy.repro_read');
+'#
+        repro-sql $container $fixture --seconds 10 | check-result 'Preparing the diagnostic fixture' | ignore
+        let query = 'SELECT flag, count(*) AS n FROM public.repro_rows GROUP BY flag'
+        let control_start = date now
+        let control = repro-sql $container ("SET duckdb.force_execution=off; SELECT jsonb_agg(r ORDER BY flag) FROM (" + $query + ") r") --seconds 5
+        let control_ms = ((date now) - $control_start) / 1ms
+        let rows = $control | check-result 'Running the non-forced control' | from json
+        assert equal $rows [{flag: false, n: 5}, {flag: true, n: 5}]
+
+        let cancel_done = $output | path join cancel.json
+        let cancel_sql = r#'
+SET duckdb.force_execution=off;
+SET statement_timeout='10s';
+SET plugin_repro.slow=on;
+\set ON_ERROR_STOP off
+SELECT * FROM public.repro_rows;
+\echo CANCEL_SQLSTATE :SQLSTATE
+SET plugin_repro.slow=off;
+SELECT 'backend usable';
+'#
+        job spawn {
+            repro-sql $container $cancel_sql --seconds 15 --application plugin_repro_cancel
+            | to json | write-text $cancel_done
+        } | ignore
+        let sleeping = poll {||
+            repro-activity $container plugin_repro_cancel | any {|r| $r.wait_event == PgSleep }
+        } {interval: 50ms, max_attempts: 50}
+        assert $sleeping 'The slow FDW control did not reach pg_sleep'
+        let cancel_start = date now
+        repro-sql $container "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name='plugin_repro_cancel'"
+        | check-result 'Cancelling the ordinary FDW scan' | ignore
+        let cancelled = repro-wait $container plugin_repro_cancel $cancel_done 2sec
+        assert $cancelled.finished 'The ordinary FDW scan did not cancel within two seconds'
+        let cancel_ms = ((date now) - $cancel_start) / 1ms
+        let baseline = open $cancel_done
+        assert equal $baseline.exit_code 0 $baseline.stderr
+        assert ($baseline.stdout | str contains 'CANCEL_SQLSTATE 57014') 'Missing SQLSTATE 57014'
+        assert ($baseline.stdout | str contains 'backend usable') 'Cancellation did not leave a usable backend'
+
+        let plan = repro-sql $container $'SET duckdb.force_execution=on; EXPLAIN ($query)' --seconds 6
+        # EXPLAIN itself can fail. Preserve that evidence without assuming a cause.
+        $plan | to json | write-text ($output | path join explain.json)
+        let done = $output | path join forced.json
+        let start = date now
+        job spawn {
+            repro-sql $container $"SET statement_timeout='5s'; SET duckdb.force_execution=on; ($query);" --seconds 23 --application plugin_repro_forced
+            | to json | write-text $done
+        } | ignore
+        mut observed = repro-wait $container plugin_repro_forced $done 12sec
+        mut samples = $observed.samples
+        mut outcome = if $observed.finished {
+            if (open $done).exit_code == 0 { 'completed' } else { 'rejected' }
+        } else { 'stuck' }
+        mut signals = []
+        for stage in [{function: pg_cancel_backend, outcome: cancelled}, {function: pg_terminate_backend, outcome: terminated}] {
+            if $observed.finished { break }
+            let signal = repro-sql $container ("SELECT " + $stage.function + "(pid) FROM pg_stat_activity WHERE application_name='plugin_repro_forced'")
+            $signals ++= [{signal: $stage.function, elapsed_ms: (((date now) - $start) / 1ms), result: $signal}]
+            $observed = repro-wait $container plugin_repro_forced $done 3sec
+            $samples ++= $observed.samples
+            if $observed.finished { $outcome = $stage.outcome }
+        }
+        let activity = repro-activity $container plugin_repro_forced
+        if ($activity | is-not-empty) { $outcome = 'stuck' }
+        {
+            outcome: $outcome
+            elapsed_ms: (((date now) - $start) / 1ms)
+            cancel_freed: ($outcome == cancelled)
+            backend_freed: ($activity | is-empty)
+            control: {outcome: completed, elapsed_ms: $control_ms, rows: $rows}
+            cancel_control: {sqlstate: '57014', elapsed_ms: $cancel_ms, backend_usable: true}
+            explain: $plan
+            signals: $signals
+            samples: $samples
+            client: (if ($done | path exists) { open $done } else { null })
+            container: $container
+        }
+    } catch {|err|
+        {outcome: harness-error, error: $err.rendered, container: $container}
+    }
+    # SIGQUIT is PostgreSQL immediate shutdown, not successful cancellation.
+        # Never use podman stop's SIGKILL fallback, even for this disposable server.
+        let shutdown = if $report.outcome != 'completed' and $report.outcome != 'rejected' and $report.outcome != 'cancelled' { 'QUIT' } else { 'INT' }
+        podman kill --signal $shutdown $container | complete | ignore
+        let stopped = poll {||
+            let state = podman inspect --format '{{.State.Running}}' $container | complete
+            $state.exit_code == 0 and ($state.stdout | str trim) == 'false'
+        } {interval: 100ms, max_attempts: 30}
+        let log = podman logs $container | complete
+        let tail = if $log.exit_code == 0 { ($log.stdout + $log.stderr) | lines | last 100 | str join (char nl) } else { $'Cannot read container logs: ($log.stderr | str trim)' }
+        $tail | write-text ($output | path join postgres.log)
+        let report = $report | merge {cleanup_stopped: $stopped, cleanup_signal: $shutdown, log_tail: $tail}
+        $report | to json | write-text ($output | path join result.json)
+        if $stopped { podman rm --volumes $container | complete | check-result 'Removing the diagnostic container' | ignore }
+        print $'Diagnostic report: ($output)/result.json'
+    print ($report | select --optional outcome elapsed_ms cancel_freed backend_freed cleanup_stopped)
+    assert $report.cleanup_stopped $'Immediate shutdown failed. Retain container ($container) for inspection. No SIGKILL follows.'
+    if $report.outcome == 'harness-error' { fail $'The diagnostic harness failed: ($report.error)' }
+    if $report.outcome == stuck { fail 'B02 remains stuck after cancellation and termination. See result.json.' }
+}
+
 # Show the native plugin verification commands.
 def main []: nothing -> nothing {
     help main

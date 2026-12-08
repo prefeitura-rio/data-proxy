@@ -118,6 +118,23 @@ Logs remain under `$DEVENV_STATE/plugin-http.*/`. Backend crashes fail the suite
 This suite tests the FDW/PostgREST boundary, not source connectors, authorization policy or proxy behavior.
 The same plugin profile runs application-backed source tests before HTTP tests in the full gate. Proxy tests remain in `proxy/tests/`.
 
+## Forced DuckDB execution diagnostic
+
+```bash
+devenv --profile plugin tasks run plugin:repro:forced
+```
+
+The task starts a disposable container from the plugin test image. It never touches the shared service.
+It first runs a grouped count over a foreign table with `duckdb.force_execution` off as a control. It then cancels a slow scan and requires SQLSTATE 57014 within two seconds, with a usable backend.
+The forced query runs with `statement_timeout` of five seconds. The task waits 12 seconds, calls `pg_cancel_backend`, waits three seconds, then calls `pg_terminate_backend` and waits three more.
+Every client and observer command has its own deadline, so the task cannot block.
+
+The outcome is `completed`, `rejected`, `cancelled`, `terminated`, `stuck` or `harness-error`. The task exits non-zero for the last two.
+`result.json` under `/tmp/pi/plugin-forced.*` holds timings, the plan, wait-event samples, both signal results and the log tail.
+The task stops its container with SIGQUIT (immediate shutdown) and never uses SIGKILL. A stuck backend counts as a failure, not as cancellation.
+
+Forced execution over a foreign table is a known failure until task 03. The task stays out of the plugin gate until then.
+
 ## Counterexample regressions
 
 The application schedule includes `counterexamples.sql` after the aggregate fixtures.
