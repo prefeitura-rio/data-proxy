@@ -199,6 +199,15 @@ Install the library image on every CNPG instance before migrations run. See the 
 
 A foreign table requires `read_function`, which names a schema-qualified callback in the extension schema. The callback must have the extension owner and a fixed set-returning row type. It must use `STABLE SECURITY DEFINER` and a controlled search path.
 
+Each scan checks the reader descriptor once, after the cursor opens and before any row is fetched. The check also runs on empty results.
+The reader columns must match the non-dropped foreign table columns by position, name and type.
+A reader may return `text` for a `jsonb` foreign column, because the scan converts text input. Any other type difference fails.
+A reader typmod must be unset or equal to the foreign table typmod. An unset typmod lets PostgreSQL enforce the foreign table precision and length.
+The FDW compares no collation. Values cross as text and PostgreSQL applies the foreign column collation locally.
+A mismatch fails with SQLSTATE `42804`. The message names the reader and foreign table columns, and the detail gives both types.
+A reader dropped and recreated with another signature fails on the next scan, including a prepared one, because the check runs for each scan.
+Aggregate readers keep their fixed `text[]` result shape.
+
 The FDW revalidates that boundary during execution. SPI retains the caller's function execution privilege checks. The callback owns authorization, row policy, source routing and snapshot validation.
 
 Requests contain `operation: scan` and optional typed predicate and ordering arrays. The FDW binds current parameter values during execution. PostgreSQL retains all original qualifications and every column needed for local operations.

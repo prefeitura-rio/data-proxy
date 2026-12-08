@@ -6,11 +6,12 @@ SET client_min_messages = warning;
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER pg_data_proxy_test FOREIGN DATA WRAPPER pg_data_proxy;
 
--- Supply text carriers for PostgreSQL's typed input conversion boundary.
+-- Return the real types, with JSON as text, as generated readers do.
+-- The scan converts the text of each value under the foreign table typmods.
 CREATE FUNCTION data_proxy.test_types(jsonb)
-RETURNS TABLE(flag text, amount text, payload text, stamp text)
+RETURNS TABLE(flag boolean, amount numeric, payload text, stamp timestamp)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-  SELECT 'true', '12.50', '{"key":[1,null,"á"]}', '2026-01-02 03:04:05'
+  SELECT true, 12.50, '{"key":[1,null,"á"]}', timestamp '2026-01-02 03:04:05'
 $$;
 CREATE FOREIGN TABLE public.fdw_types(flag boolean, obsolete text, amount numeric(8,2), payload jsonb, stamp timestamp)
 SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.test_types');

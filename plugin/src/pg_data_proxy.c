@@ -272,6 +272,50 @@ static void begin_scan(ForeignScanState *node, int flags) {
   node->fdw_state = state;
 }
 
+/**
+ * Require each reader column to match its foreign table column by position,
+ * name and type. A reader may return text for a jsonb column, because the scan
+ * converts text input. Typmods must also agree, so PostgreSQL enforces them
+ * and not the reader. Collation is not compared: values cross as text and the
+ * foreign column collation applies locally.
+ */
+static void check_reader_columns(TupleDesc reader, TupleDesc table) {
+  int position = 0;
+  int attribute;
+
+  for (attribute = 0; attribute < table->natts; attribute++) {
+    Form_pg_attribute expected = TupleDescAttr(table, attribute);
+    Form_pg_attribute actual;
+    bool type_matches;
+
+    if (expected->attisdropped)
+      continue;
+
+    actual = TupleDescAttr(reader, position);
+    type_matches =
+        actual->atttypid == expected->atttypid ||
+        (actual->atttypid == TEXTOID && expected->atttypid == JSONBOID);
+
+    if (strcmp(NameStr(actual->attname), NameStr(expected->attname)) != 0 ||
+        !type_matches ||
+        (actual->atttypmod != -1 && actual->atttypmod != expected->atttypmod))
+      ereport(
+          ERROR,
+          (errcode(ERRCODE_DATATYPE_MISMATCH),
+           errmsg("pg_data_proxy reader column %d \"%s\" does not match "
+                  "foreign table column \"%s\"",
+                  position + 1, NameStr(actual->attname),
+                  NameStr(expected->attname)),
+           errdetail(
+               "The reader returns %s. The foreign table declares %s.",
+               format_type_with_typemod(actual->atttypid, actual->atttypmod),
+               format_type_with_typemod(expected->atttypid,
+                                        expected->atttypmod))));
+
+    position++;
+  }
+}
+
 /** Convert SPI results into query-owned tuples; the tuplestore can spill. */
 static void load_scan(ForeignScanState *node) {
   ProxyScan *state = node->fdw_state;
@@ -324,6 +368,9 @@ static void load_scan(ForeignScanState *node) {
       ereport(ERROR, (errcode(ERRCODE_DATATYPE_MISMATCH),
                       errmsg("pg_data_proxy executor column count does not "
                              "match the foreign table")));
+
+    if (!aggregated)
+      check_reader_columns(cursor->tupDesc, descriptor);
 
     /* SELECT portals keep nested DuckDB reads out of the outer EXPLAIN. */
     for (;;) {
