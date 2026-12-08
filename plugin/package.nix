@@ -22,7 +22,7 @@ in
 postgresql_18.pkgs.callPackage (
   { postgresqlBuildExtension, llvm }:
   postgresqlBuildExtension {
-    pname = "data-proxy-plugin";
+    pname = "pg_data_proxy";
     version = "1.0.0";
     enableUpdateScript = false;
     nativeBuildInputs = [
@@ -44,7 +44,7 @@ postgresql_18.pkgs.callPackage (
     '';
     buildPhase = ''
       runHook preBuild
-      xmake build --yes data_proxy_plugin
+      xmake build --yes pg_data_proxy
       runHook postBuild
     '';
     checkPhase = ''
@@ -54,7 +54,7 @@ postgresql_18.pkgs.callPackage (
     '';
     installPhase = ''
       runHook preInstall
-      xmake install --yes --installdir="$out" data_proxy_plugin
+      xmake install --yes --installdir="$out" pg_data_proxy
       runHook postInstall
     '';
     src = lib.fileset.toSource {

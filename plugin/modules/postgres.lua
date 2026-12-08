@@ -24,8 +24,8 @@ end
 ---@param target Target
 function load(target)
 	local find_tool = import("lib.detect.find_tool", { anonymous = true })
-	local cc = assert(os.getenv("CC"), "Enter the Nix environment before running xmake.")
-	local compiler = assert(find_tool(cc, { force = true }), "Missing Nix C compiler: " .. cc).program
+	local cc = assert(os.getenv("CC"), "Set CC to the PostgreSQL-compatible Clang compiler.")
+	local compiler = assert(find_tool(cc, { force = true }), "Missing C compiler: " .. cc).program
 
 	for _, kind in ipairs({ "cc", "ld", "sh" }) do
 		target:set("toolset." .. kind, compiler)
@@ -95,7 +95,7 @@ end
 
 --- Reject builds without the plugin entry-point source.
 function require_source()
-	assert(os.isfile("src/data_proxy_plugin.c"), "Missing src/data_proxy_plugin.c")
+	assert(os.isfile("src/pg_data_proxy.c"), "Missing src/pg_data_proxy.c")
 end
 
 --- Compile PostgreSQL LLVM bitcode for the target sources.

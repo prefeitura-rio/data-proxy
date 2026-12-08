@@ -12,5 +12,5 @@ end
 
 --- Reject unit-test builds without C test sources.
 function require_sources()
-	assert(#os.files("tests/*.c") > 0, "Add cmocka test sources under tests/.")
+	assert(#os.files("tests/unit/*.c") > 0, "Add cmocka test sources under tests/unit/.")
 end

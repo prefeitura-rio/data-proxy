@@ -1,0 +1,14 @@
+\set ECHO none
+t
+t
+t
+t
+ERROR:  22P02
+t
+2
+1
+0
+1
+0
+3
+pg_data_proxy DuckDB bridge passed

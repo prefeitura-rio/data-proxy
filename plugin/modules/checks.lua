@@ -78,8 +78,11 @@ function verify()
 	os.vrunv(formatter, table.join({ "--dry-run", "--Werror", "--" }, sources, headers))
 	os.vrunv(tidy, table.join({ "-p", ".", "--config-file=.clang-tidy" }, sources))
 
+	-- Model Clang's GCC compatibility macros for PostgreSQL atomic headers.
 	os.vrunv(cppcheck_program, {
 		"--project=compile_commands.json",
+		"-D__GNUC__=4",
+		"-D__GNUC_MINOR__=2",
 		"--enable=warning,performance,portability",
 		"--error-exitcode=1",
 	})

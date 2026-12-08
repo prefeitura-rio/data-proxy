@@ -1,0 +1,8 @@
+test: options
+test: scan
+test: lifecycle
+test: duckdb
+test: predicates
+test: ordering
+test: aggregates
+test: estimates_standalone

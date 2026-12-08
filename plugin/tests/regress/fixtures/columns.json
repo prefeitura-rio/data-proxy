@@ -1,0 +1,8 @@
+[
+  {"name":"id","key":"'id'","pg_type":"bigint","return_type":"bigint","is_json":false},
+  {"name":"flag","key":"'flag'","pg_type":"boolean","return_type":"boolean","is_json":false},
+  {"name":"name","key":"'name'","pg_type":"text","return_type":"text","is_json":false},
+  {"name":"amount","key":"'amount'","pg_type":"numeric","return_type":"numeric","is_json":false},
+  {"name":"payload","key":"'payload'","pg_type":"text","return_type":"text","is_json":true},
+  {"name":"stamp","key":"'stamp'","pg_type":"timestamp","return_type":"timestamp","is_json":false}
+]

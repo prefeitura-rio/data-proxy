@@ -1,0 +1,4 @@
+\set ECHO none
+ERROR:  PZ001
+ERROR:  PZ002
+pg_data_proxy counterexamples passed

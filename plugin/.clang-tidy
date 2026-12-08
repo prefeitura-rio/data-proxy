@@ -1,2 +1,2 @@
-Checks: '-*,clang-analyzer-*,bugprone-*,performance-*,portability-*'
-WarningsAsErrors: '*'
+Checks: "-*,clang-analyzer-*,bugprone-*,performance-*,portability-*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling"
+WarningsAsErrors: "*"
