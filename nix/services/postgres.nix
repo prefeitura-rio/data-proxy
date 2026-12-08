@@ -34,6 +34,7 @@ in
   env = {
     TEST_POSTGRES_PORT = port;
     TEST_POSTGRES_CONTAINER = container;
+    TEST_POSTGRES_IMAGE = image;
   };
 
   tasks."pg:build:image" = {

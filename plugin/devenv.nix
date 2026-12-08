@@ -82,6 +82,7 @@
           (cd plugin && xmake verify)
           ${runtimeChecks}
           nu scripts/plugin.nu http
+          nu scripts/plugin.nu reproduce-forced
           nu scripts/plugin.nu rollout
         '';
 
@@ -95,7 +96,7 @@
             exec = "nu scripts/plugin.nu http";
           };
           "plugin:repro:forced" = {
-            description = "Reproduce the forced DuckDB execution hang with bounded deadlines. Expected to fail until B02 is fixed.";
+            description = "Require prompt rejection of forced DuckDB execution over a foreign table, with bounded deadlines.";
             exec = "nu scripts/plugin.nu reproduce-forced";
           };
           "plugin:test:runtime" = {

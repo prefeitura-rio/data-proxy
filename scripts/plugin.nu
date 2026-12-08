@@ -550,8 +550,9 @@ def repro-wait [container: string, application: string, done: path, budget: dura
 def 'main reproduce-forced' []: nothing -> nothing {
     let output = mktemp --directory --tmpdir-path /tmp/pi plugin-forced.XXXXXX
     let container = $'plugin-forced-(random uuid)'
-    # Reuse the pinned, built image, but never run the forced query in the service.
-    let image = checked 'Finding the plugin test image' podman inspect --format '{{.ImageName}}' $env.TEST_POSTGRES_CONTAINER | str trim
+    # Use the content-tagged test image, but never run the forced query in the shared service.
+    let image = $env.TEST_POSTGRES_IMAGE
+    checked 'Checking the plugin test image' podman image exists $image | ignore
     (
         checked 'Starting the disposable diagnostic server' podman run --detach --name $container
             --tmpfs /var/lib/postgresql:rw,size=512m
@@ -662,7 +663,7 @@ SELECT 'backend usable';
     }
     # SIGQUIT is PostgreSQL immediate shutdown, not successful cancellation.
         # Never use podman stop's SIGKILL fallback, even for this disposable server.
-        let shutdown = if $report.outcome != 'completed' and $report.outcome != 'rejected' and $report.outcome != 'cancelled' { 'QUIT' } else { 'INT' }
+        let shutdown = if $report.outcome in [completed rejected cancelled] { 'INT' } else { 'QUIT' }
         podman kill --signal $shutdown $container | complete | ignore
         let stopped = poll {||
             let state = podman inspect --format '{{.State.Running}}' $container | complete
@@ -679,6 +680,9 @@ SELECT 'backend usable';
     assert $report.cleanup_stopped $'Immediate shutdown failed. Retain container ($container) for inspection. No SIGKILL follows.'
     if $report.outcome == 'harness-error' { fail $'The diagnostic harness failed: ($report.error)' }
     if $report.outcome == stuck { fail 'B02 remains stuck after cancellation and termination. See result.json.' }
+    # The FDW must reject forced execution promptly, with its own message and no signal.
+    let rejected = $report.outcome == 'rejected' and $report.elapsed_ms < 5000 and ($report.client.stderr | str contains 'duckdb.force_execution is not supported on pg_data_proxy foreign tables')
+    if not $rejected { fail $'Forced execution must fail promptly with the FDW message. Outcome: ($report.outcome). See result.json.' }
 }
 
 # Show the native plugin verification commands.

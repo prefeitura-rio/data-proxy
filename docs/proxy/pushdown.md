@@ -74,6 +74,9 @@ With the default scan estimate, an empty result can return planned status `206` 
 A below-cap estimated count returns the actual empty total instead. Planned totals are not evidence of authorized data.
 Denied ungrouped SQL aggregates retain native empty-input behavior: count zero and NULL sums. Permission failures remain authorization errors.
 
+Serving sessions must keep `duckdb.force_execution` off. With it on, a query over a foreign table fails at once with SQLSTATE `XX000` and the message `duckdb.force_execution is not supported on pg_data_proxy foreign tables`.
+Before this check, the forced query hung and ignored cancellation. The foreign table already pushes supported work to DuckDB, so no setting is needed.
+
 The scoped `snapshot` and `changes` RPCs remain. Management RPCs and the checked console `files` RPC remain unchanged.
 The internal data-schema `files` helper does not become a public endpoint.
 

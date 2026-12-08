@@ -71,6 +71,21 @@ SELECT count(*) FROM public.fdw_runtime;
 SET request.jwt.claims = '{"sub":"all"}';
 SELECT count(*) = 3 AS after_conversion_error FROM public.fdw_runtime;
 
+-- Forced DuckDB execution made the backend ignore cancellation and termination.
+-- pg_duckdb plans first, so the FDW rejects the scan while DuckDB starts it and
+-- pg_duckdb reports the failure as XX000. Each statement must fail at once.
+SET duckdb.force_execution = on;
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT count(*) FROM public.fdw_runtime;
+SELECT id, count(*) FROM public.fdw_runtime GROUP BY id;
+EXPLAIN (ANALYZE, COSTS OFF) SELECT count(*) FROM public.fdw_runtime;
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+SELECT (SELECT count(*) FROM duckdb.query('SELECT 1 AS id') AS r) = 1 AS unrelated_forced_query;
+SET duckdb.force_execution = off;
+SELECT count(*) = 3 AS scan_after_forced_rejection FROM public.fdw_runtime;
+
 -- Nested DuckDB reads must execute under a SELECT portal, not the outer EXPLAIN.
 \o /dev/null
 EXPLAIN (ANALYZE, FORMAT JSON) SELECT id FROM public.fdw_runtime WHERE id > 1;

@@ -29,6 +29,7 @@
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/jsonb.h"
+#include "utils/guc.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/portal.h"
@@ -160,11 +161,31 @@ static void upper_paths(PlannerInfo *root, UpperRelationKind stage,
   pg_data_proxy_add_aggregate_path(root, input, entry->relid, output);
 }
 
+/**
+ * Reject forced DuckDB execution before planning a scan. With the setting on,
+ * a scan hung and ignored cancellation and termination. The cause is not
+ * established. Every thread of the stuck backend waited on a futex.
+ */
+static void reject_forced_execution(void) {
+  const char *forced = GetConfigOption("duckdb.force_execution", true, false);
+  bool enabled;
+
+  if (forced != NULL && parse_bool(forced, &enabled) && enabled)
+    ereport(ERROR,
+            (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+             errmsg("duckdb.force_execution is not supported on pg_data_proxy "
+                    "foreign tables"),
+             errhint("Set duckdb.force_execution to off. The foreign table "
+                     "already pushes supported work to DuckDB.")));
+}
+
 /** Estimate rows from public configuration without querying caller data. */
 static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid) {
   const char *configured = table_option(oid, "rows");
   double rows = PG_DATA_PROXY_DEFAULT_ROWS;
   (void)root;
+
+  reject_forced_execution();
 
   if (configured != NULL && !pg_data_proxy_parse_rows(configured, &rows))
     ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),

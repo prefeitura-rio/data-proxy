@@ -125,15 +125,24 @@ devenv --profile plugin tasks run plugin:repro:forced
 ```
 
 The task starts a disposable container from the plugin test image. It never touches the shared service.
-It first runs a grouped count over a foreign table with `duckdb.force_execution` off as a control. It then cancels a slow scan and requires SQLSTATE 57014 within two seconds, with a usable backend.
-The forced query runs with `statement_timeout` of five seconds. The task waits 12 seconds, calls `pg_cancel_backend`, waits three seconds, then calls `pg_terminate_backend` and waits three more.
+It runs a grouped count over a foreign table with `duckdb.force_execution` off as a control. It then cancels a slow scan and requires SQLSTATE 57014 within two seconds, with a usable backend.
+The forced query runs with `statement_timeout` of five seconds. If it stays active, the task waits 12 seconds, calls `pg_cancel_backend`, waits three seconds, then calls `pg_terminate_backend` and waits three more.
 Every client and observer command has its own deadline, so the task cannot block.
 
-The outcome is `completed`, `rejected`, `cancelled`, `terminated`, `stuck` or `harness-error`. The task exits non-zero for the last two.
+The outcome is `completed`, `rejected`, `cancelled`, `terminated`, `stuck` or `harness-error`. The task exits non-zero unless the outcome is `rejected`.
 `result.json` under `/tmp/pi/plugin-forced.*` holds timings, the plan, wait-event samples, both signal results and the log tail.
-The task stops its container with SIGQUIT (immediate shutdown) and never uses SIGKILL. A stuck backend counts as a failure, not as cancellation.
+The task stops its container with SIGINT after a rejection. It uses SIGQUIT only after a stuck result and never uses SIGKILL.
 
-Forced execution over a foreign table is a known failure until task 03. The task stays out of the plugin gate until then.
+The task now requires the outcome `rejected` within five seconds, with the FDW message and no signal.
+It runs in the plugin gate after the HTTP suite. A hang or a late rejection fails the gate.
+
+With `duckdb.force_execution` on, pg_duckdb plans the foreign table into a DuckDB scan before the FDW can reject it.
+The FDW planner callback raises `0A000` when DuckDB plans the scan, and pg_duckdb reports it to the client as `XX000`.
+The message is `duckdb.force_execution is not supported on pg_data_proxy foreign tables`.
+Without this check, the backend ignored cancellation and termination. The root cause is not established.
+A probe of the stuck backend showed every thread waiting on a futex.
+Set `duckdb.force_execution` to `off` for these tables. Foreign tables already push supported work to DuckDB.
+Other pg_duckdb queries keep their own forced-execution behavior.
 
 ## Counterexample regressions
 
