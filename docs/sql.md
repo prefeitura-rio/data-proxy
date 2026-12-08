@@ -51,3 +51,13 @@ Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live 
 The existing `sql_array` helper renders SQL literal lists, and `name_array` renders plain names. Use the representation that the receiving SQL operation expects.
 
 SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The configured checks and [development commands](dev/index.md#run-the-checks) define current verification.
+
+## Internal scan boundary
+
+`postgres/views/create_foreign_table.sql` creates API foreign tables. `create_executor.sql` and `create_aggregate.sql` create private scan and aggregate readers in the application schema. Both readers import `scan_body` from `postgres/views/macros.sql` with the per-table mapping context.
+
+The shared body owns authorization, row policy, source planning and snapshot selection. Internal scans accept typed predicate and ordering packets. They ignore HTTP filter documents and preserve rows for local SQL rechecks. Fallback readers append both source streams in PostgreSQL and disable remote ordering and aggregation. Nested and VARIANT columns declare `jsonb` on the foreign table. Legacy `/rpc/agg`, `/rpc/hll` and per-table entry points no longer exist in served schemas.
+
+`executor_function_mapping` binds the private function to one configured table. Its length-safe name includes a digest of the schema and table identity. Reconciliation includes the rendered definition in the serving signature and repairs a missing callback even when configuration stays unchanged.
+
+Read the [executor contract](dev/plugin.md#executor-contract) before adding request fields or remote operations. Unsupported operations must fail, not become arbitrary SQL or silently incomplete results.

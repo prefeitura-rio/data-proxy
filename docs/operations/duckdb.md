@@ -22,6 +22,32 @@ Budget memory for every expected concurrent DuckDB connection, plus Python, exte
 
 A row group is in memory while DuckDB writes it. The default of 122880 rows needs more than 3 GB for a table with wide JSON columns. The dump writes row groups of 10000 rows. The publish writes row groups of 122880 rows and stops a row group at 32 MB. The limit in bytes, not the rows, bounds the memory of wide tables. The two widest tables took 1.1 GB with it, and they ran out of memory at 1 GB without it. A narrow table keeps the large row groups, which DuckDB reads about twice as fast as groups of 10000 rows.
 
+## pg_data_proxy installation
+
+The PostgreSQL image must contain `pg_data_proxy` before console migration 38 runs. This migration installs the FDW.
+Serving reconciliation replaces API views afterward. Migration 39 updates maintenance and console metadata. Neither migration changes the DuckLake catalog format.
+Use the [rollout and rollback runbook](plugin-rollout.md) for image ordering, SQL restoration, troubleshooting and release gates.
+
+1. Build and approve the PostgreSQL image through the existing release flow. Preserve the old image and serving definitions for rollback.
+2. Update every CNPG instance, including standbys. Wait for the rollout and readiness checks to complete before starting migrations.
+3. Verify control version 1.0.0 and load the library on the primary and each reader with the administrative role:
+
+   ```sql
+   SELECT name, default_version
+   FROM pg_available_extensions WHERE name = 'pg_data_proxy';
+   LOAD '$libdir/pg_data_proxy';
+   ```
+
+4. Run the normal sync migration job. It applies `00038_pg_data_proxy.sql` after version 37.
+5. Verify extension version, private schema and owner. Then permit reconciliation to create dependent serving objects.
+
+An old image fails the availability check with SQLSTATE `58P01`. An incompatible existing extension fails instead of receiving an ownership change. Correct the image or installation before repeating the migration job.
+
+Rollback must first restore usable serving definitions and remove dependent foreign tables and servers. Migration Down uses `DROP EXTENSION` without CASCADE and refuses to destroy those dependencies.
+
+An image-only rollback cannot remove extension catalogs or repair foreign tables.
+The native rehearsal verifies SQL restoration, streaming standby reads and restart ordering. CNPG, Parquet and actual old-image verification remain release gates.
+
 ## DuckDB 2 migration
 
 The sync worker uses DuckDB 2.0.1. PostgreSQL uses pg_duckdb 1.2.2, which embeds the same engine version. The PostgreSQL image uses a release tag and digest, not the moving `18-main` tag.
@@ -53,7 +79,8 @@ Four threads do not eliminate simultaneous first-use spikes: three new backends 
 
 ### Coordinated engine and catalog upgrade
 
-This release creates DuckLake 1.1 catalogs and automatically migrates an existing catalog when a writer attaches it. An older engine cannot read a migrated catalog. Do not perform an unattended rolling upgrade with old readers or writers still active.
+The DuckDB 2.0.1/DuckLake 1.1 upgrade creates new catalogs and migrates an existing catalog when a writer attaches it.
+The separate `pg_data_proxy` cutover does not perform that catalog upgrade. An older engine cannot read a migrated catalog. Do not perform an unattended rolling upgrade with old readers or writers still active.
 
 1. Schedule a maintenance window. Pause API and console traffic. Stop new sync work and drain existing requests, publication, maintenance and provisioning jobs.
 2. Set `sync.replicas: 0` through Helm. This stops workers and recovery and pauses KEDA. Confirm that no old worker remains.

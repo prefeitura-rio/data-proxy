@@ -16,7 +16,7 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 | `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, `sees()` (which workflows a token sees), and the maintenance procedures. |
 | `dbos` | Private, owned by DBOS | The workflow tables. |
 | `access` | API, served | The table `policy`, which stores the grants of every project, and the table `log`, which records each change. A scope of one `ltree` column says what a grant covers. |
-| One schema for each source schema | API, served | The views and the functions of the synced tables. |
+| One schema for each source schema | API, served | The foreign tables and schema-scoped RPCs of synced tables. |
 | `public`, `duckdb` | Defaults | The goose version table, the extensions, and the objects of `pg_duckdb`. |
 
 A source schema has a physical name, which is `<project>__<short name>`, also in the project `default`. The name always has two underscores, so it never equals the name of a schema of the system. The S3 folder of its files is the short name in `default`, and `<project>_<short name>` in another project. A check on `config.schemas` refuses these names.
@@ -37,23 +37,27 @@ The function `data_proxy.pre_request()` isn't an extension. It mirrors the JSON 
 
 ## Application schema
 
-Each configured schema contains metadata and views:
+Each configured schema contains foreign tables and schema-scoped helpers:
 
 | Object | Purpose |
 | --- | --- |
-| `<schema>.<table>` | PostgreSQL view over the table function. |
-| `<schema>.<table>_fn()` | `SECURITY DEFINER` function that checks row-level security (RLS), plans the sources, and reads them. |
-| `<schema>.agg("table")` | `SECURITY DEFINER` wrapper that runs the aggregate of a request inside DuckDB for the table in the argument. It answers `null` for a request that the table function must serve. |
-| `<schema>.changes("table", bigint, bigint)` | `SECURITY DEFINER` wrapper that returns the DuckLake change feed of the table, with the same schema scope and row policy. The row is in the column `data`. |
-| `<schema>.hll("table", "column", group_by, lg_k)` | `SECURITY DEFINER` wrapper that estimates the distinct values of a column with a HyperLogLog sketch. |
-| `<schema>.<table>_dl_fn(text, text, boolean, text[], text)` | Private `SECURITY DEFINER` helper that reads DuckLake at one snapshot, with the columns and the tail that the request needs. |
-| `<schema>.<table>_bq_fn(text, text)` | Private `SECURITY DEFINER` helper that reads the schema source (BigQuery today) when a partitioned table sets `fallback: true`. |
+| `<schema>.<table>` | `pg_data_proxy` foreign table with native API column types. |
+| `<schema>.snapshot()` | Current DuckLake snapshot ID after scope checks. |
+| `<schema>.changes("table", bigint, bigint)` | Authorized DuckLake change feed. |
+| `<schema>.<table>_dl_fn(...)` | Private DuckLake source helper. |
+| `<schema>.<table>_bq_fn(text, text)` | Private BigQuery fallback helper. |
 
-One function, `rls_where`, builds the row policy for the table function and for the three wrappers, so the view and the aggregates never read different rows for one user. The three wrappers call functions of the application schema with the name of the schema. The functions read the columns, the row rules, the claim and the scope of the table from `data_proxy.meta`, which the sync writes with the view. The wrappers exist once for each schema, and no function exists for each table, except `<table>_fn` and the helpers.
+Private `read_<digest>(jsonb)` and `agg_<digest>(jsonb)` readers live in the application schema, `data_proxy` by default.
+They share authorization, row policy, snapshot selection and source planning. PostgreSQL merges fallback row streams and executes their ordering and aggregates locally.
+Nested and VARIANT columns declare `jsonb`. Private readers return JSON text, and PostgreSQL converts it at the foreign-table boundary.
 
-Internal functions and procedures live in the application schema (`data_proxy` by default): `meta`, `agg`, `hll`, `changes`, `request_filter`, `render_ducklake_where`, `requested_snapshot`, source routing, access-log triggers and maintenance procedures. The schema isn't in `PGRST_DB_SCHEMAS`, so these objects aren't exposed as PostgREST RPC endpoints. See [Proxy](proxy/index.md).
+Sync stores serving signatures on foreign tables and updates `data_proxy.meta` in the same transaction.
+The console retains the `view_count` field name for compatibility, but it counts foreign tables.
 
-PostgreSQL doesn't contain materialized application data tables. The table views call DuckDB, which reads the catalog of its own PostgreSQL instance and scans Parquet in SeaweedFS.
+The cutover removes `/rpc/agg`, `/rpc/hll` and `/rpc/<table>_fn` from served schemas. Use table endpoints and native PostgREST aggregate selects.
+Planned and estimated counts follow [native PostgREST semantics](proxy/pushdown.md#counts) instead of proxy exact-count rewriting.
+
+PostgreSQL stores no materialized application rows. Private readers call DuckDB, which reads the local instance's DuckLake catalog and Parquet files in SeaweedFS.
 
 ## DuckLake storage
 

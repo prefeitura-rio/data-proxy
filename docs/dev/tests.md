@@ -4,6 +4,7 @@
 
 | Component | Unit tests (no service) | Service-backed tests |
 | --- | --- | --- |
+| `plugin` | cmocka through `xmake verify` | Native `pg_regress`, Hurl against PostgreSQL/PostgREST, then a primary/streaming-standby SQL rollout rehearsal. See [plugin tests](plugin.md#build-and-test). |
 | `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
 | `console` | Notebook HTTP server tests with `node --test`, then Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
@@ -29,11 +30,13 @@ Console and provider tests share the `backend` profile. Its sequential task, `ba
 
 | Profile | Processes |
 | --- | --- |
+| `plugin` | PostgreSQL and pg_duckdb in Podman for regressions. A separate native PostgreSQL cluster and PostgREST serve Hurl tests. Two native servers rehearse SQL rollout and rollback. |
 | `sync` | PostgreSQL in Podman (the image of `Containerfile.postgres`), SeaweedFS |
 | `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another. Each `lx exec` uses the shared Lux installation tree. |
 | `console` | The `sync` processes, Keycloak (the test image of `Containerfile.kc`), PostgREST, the console with its gateway, and a worker for the `control` queue |
 
-Every process asks devenv for its port with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
+The focused `devenv --profile plugin tasks run plugin:test:http` task selects free local ports and manages its two processes directly. It needs no container runtime.
+Other processes ask devenv for their ports with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
 
 `scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 

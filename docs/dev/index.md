@@ -52,6 +52,8 @@ The root `devenv.lock` pins all component inputs. Keep dependency changes in tha
 
 The `nixpkgs-stable` input selects NixOS 26.11 for the plugin package, its PostgreSQL SDK and cmocka. Other components retain the rolling input.
 
+The extension name is `pg_data_proxy`. It serves API foreign tables through trusted private readers. See [pg_data_proxy development](plugin.md) for its executor contract and backend regression gate.
+
 Build the plugin package from the repository root. Its check phase runs all C checks and cmocka tests through `xmake verify`.
 
 ```bash
@@ -78,7 +80,7 @@ Nix supplies xmake, the PostgreSQL SDK, cmocka, Clang tools and Cppcheck. The pl
 
 Missing tools cause a failure instead of an automatic download. Content hashes invalidate build artifacts after same-second source or header edits.
 
-Lua module checks remain local. Run them from the repository root:
+The plugin gate runs Lua module checks before tests. Run them directly from the repository root:
 
 ```bash
 devenv --profile plugin tasks run plugin:format:lua
@@ -122,9 +124,12 @@ devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 ```
 
-Product CI runs chart, sync, proxy and console checks. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
+Product CI runs chart, plugin, sync, proxy and console checks. The plugin job also verifies clean PostgreSQL image builds and release inputs. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
 
-Docs-only and provider-only changes use their independent workflows. Changes limited to `scripts/`, `.github/actions/` and `.github/workflows/` start no automatic workflow. Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
+Docs-only and provider-only changes use their independent workflows.
+Plugin runner and shared helper changes, CI workflow changes and its release-input test also trigger product CI.
+The same applies to `.dockerignore` and `renovate.json`. Other script and action paths retain their existing triggers.
+The plugin job calls `tools:lint:images` explicitly. Other tools checks remain available through their profile and commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
 
 | Task                                                               | Checks                                                                                                                                           |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |

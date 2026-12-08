@@ -88,9 +88,10 @@ A schema `claim` uses letters, digits and underscores, with no digit first, so i
 
 The default is to deny. A table with no `rls` rules has no unit column to match, so it returns no row to a token that lists the schema. Only two cases read it: a token with `*` or `<schema>:*`, and a subject with the grant `*` and `*`. To give a user the rows, grant `*` and `*`, or add `rls` rules to the table and grant its units.
 
-The same rule applies to the table function, the aggregate function and the change feed of the table.
+The same visibility rule applies to the scan reader, aggregate reader and change feed.
 
-An access policy row exists only while the grant is active. Revoking access deletes the row. A missing schema claim or access policy grant normally returns `200 []`. It isn't an authentication error.
+An access policy row exists only while the grant is active. Revoking access deletes the row. A missing schema claim or access policy grant returns no visible source rows, not an authentication error.
+Status and totals follow the [native count mode](../proxy/pushdown.md#counts). Ungrouped aggregates retain their native empty-input row.
 
 ## Seed access policy
 

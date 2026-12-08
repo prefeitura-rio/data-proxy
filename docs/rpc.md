@@ -2,7 +2,9 @@
 
 Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Content-Profile` for writes. The profiles are `config` and `console`. The public data proxy refuses both profiles.
 
-Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy. Keep `hll` as the approximate distinct-count operation.
+Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy. The foreign-table cutover removes `agg`, `hll` and per-table backing RPCs.
+The removed approximate distinct-count operation has no replacement RPC.
+See the [breaking-change table](proxy/pushdown.md#breaking-changes) and [operator runbook](operations/plugin-rollout.md) before upgrading.
 
 ## Endpoints
 
@@ -24,8 +26,6 @@ Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data pr
 | `console`        | GET    | `/rpc/permissions` | None                                            | The caller's permission names.                                                      |
 | `console`        | GET    | `/rpc/files`       | `schema`, `table`                               | Paths, sizes and delete-file paths after authorization and encryption checks.       |
 | Data schema      | GET    | `/rpc/snapshot`    | None                                            | Current DuckLake snapshot ID.                                                       |
-| Data schema      | GET    | `/rpc/agg`         | `table`                                         | Aggregate JSON using the request context that the proxy prepares.                   |
-| Data schema      | GET    | `/rpc/hll`         | `table`, `column`, optional `group_by`, `lg_k`  | Approximate distinct counts.                                                        |
 | Data schema      | GET    | `/rpc/changes`     | `table`, `start`, optional `end`                | Changes between inclusive snapshot bounds. Existing response fields stay unchanged. |
 
 Rules and console files use the configured source table name, such as `project.dataset.orders`. Data-schema RPCs use the short served table name, such as `orders`.
@@ -77,4 +77,4 @@ Existing `/runs` and `/schedules` views remain read-only. Their internal row sha
 
 ## Internal helpers
 
-Implementation helpers live in the unserved `data_proxy` schema. This includes access-scope checks, import helpers and workflow guards. Generated `/<project>/<schema>/rpc/<table>_fn` backing functions remain unchanged. They support table views and are not the stable client interface. The data-schema `files` helper remains unavailable to normal request roles. Use the checked console files endpoint instead.
+Implementation helpers live in the unserved `data_proxy` schema. This includes access-scope checks, import helpers and workflow guards. Generated `/<project>/<schema>/rpc/<table>_fn` backing functions no longer exist. Read foreign tables through their table endpoints. Use native aggregate selects instead of `/rpc/agg`. Planned and estimated counts now follow [native count semantics](proxy/pushdown.md#counts). The data-schema `files` helper remains unavailable to normal request roles. Use the checked console files endpoint instead.

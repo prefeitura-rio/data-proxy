@@ -1,0 +1,234 @@
+# pg_data_proxy development
+
+The plugin serves read-only foreign tables through SPI and trusted private executors.
+
+## Test layout
+
+All plugin tests live under `plugin/tests/`:
+
+- `unit/` contains backend-free C tests with cmocka.
+- `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures.
+- `regress/http/` contains Hurl requests and a local SQL fixture for PostgreSQL/PostgREST integration.
+
+The unit tests cover public estimates, comparison compatibility, aggregate eligibility and request encoding. They check exact int64 values, NULLs, arrays, ordering, escaping and buffer bounds. They do not stub PostgreSQL executor APIs.
+
+The regression tests exercise the exposed SQL API. They cover options, privileges, return types, predicates, arrays, ordering, prepared parameters, rescans, estimates, cancellation, spill and error recovery.
+
+The runtime cases also use real migrations, RBAC and S3-backed DuckLake snapshots. They compare foreign-table results with native PostgreSQL tables and check execution placement through EXPLAIN.
+
+No plugin test uses pytest or a Python test runner.
+
+## Build and test
+
+Run the database-free checks:
+
+```bash
+devenv --profile plugin shell -- bash -c 'cd plugin && xmake verify'
+```
+
+Run the standalone PostgreSQL SDK regressions:
+
+```bash
+devenv --profile plugin build outputs.pluginRegress
+```
+
+Run the complete plugin gate: C checks, application-backed regressions, Hurl and the native SQL rollout rehearsal. The regression stage starts disposable PostgreSQL and object-storage services.
+
+```bash
+devenv --profile plugin test
+```
+
+`scripts/plugin.nu` owns application fixture preparation and runtime regression execution. It uses minijinja for production SQL templates and native `pg_regress` for assertions. Existing migration tools prepare DBOS and application objects.
+
+For inspection, start the plugin services in one terminal:
+
+```bash
+devenv --profile plugin up
+```
+
+Then prepare or test the disposable fixture:
+
+```bash
+devenv --profile plugin shell -- nu scripts/plugin.nu prepare
+devenv --profile plugin tasks run plugin:test:runtime
+```
+
+The application fixture commands own only `pg_data_proxy_core`, `pg_data_proxy_regress` and `pg_data_proxy_catalog`. The `prepare` command retains application fixtures for inspection. The `regress` command removes all three databases after execution, including failed regressions.
+
+Synthetic extension-lifecycle cases use the core database. Application cases use the installation from the real migrations. They never remove that installation during ordinary scan or aggregate tests.
+
+Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and `results/application/`. Run service-backed suites sequentially. Never direct these commands at an application or production database.
+
+## CI and release inputs
+
+Product CI runs the plugin gate for `plugin/**`, its runner and shared helpers, the workflow, image definitions and shared environment changes.
+The plugin job checks release inputs, runs `xmake verify`, builds `outputs.pluginRegress`, then runs the full plugin gate.
+A final step builds PostgreSQL with `--no-cache` from an isolated context containing only the declared image inputs.
+The final image layer must install `pg_data_proxy` successfully. Image publication depends on every existing component test job, including the plugin job.
+
+The PostgreSQL release pattern in `scripts/lib.nu` includes `Containerfile.postgres`, `.dockerignore`, `plugin/xmake.lua`, extension SQL and control files, modules, sources and compiled unit tests.
+Unit tests count as image inputs because the builder compiles and runs them.
+SQL regressions, HTTP cases, development profiles and documentation still trigger checks, but they do not select a PostgreSQL image release by themselves.
+The image context excludes runtime regression fixtures and `.xmake` state through `.dockerignore`.
+
+Run the release-input checks locally:
+
+```bash
+devenv --profile tools tasks run tools:lint:images
+```
+
+The table-driven checks cover image selection and extraction of both xmake pin fields.
+CI calls the same task, and `tools:lint` includes it.
+The clean-context build uses the source files in the checkout, not files under `/tmp/pi/`.
+
+### Update xmake
+
+`Containerfile.postgres` pins a GitHub release tag, such as `v3.1.2`, and its source archive SHA-256.
+Keep `XMAKE_VERSION` and `XMAKE_SHA256` adjacent. Renovate extracts both through its GitHub release attachments datasource and updates them together.
+The `plugin build tools` group retains the existing approval requirement for major updates.
+A mismatched checksum fails the image build before xmake compilation. Nix continues to supply the development-shell xmake package independently.
+
+Release tag prefixes, chart approval, signing and provider release rules remain unchanged. These checks do not deploy anything.
+Local clean-context verification covers amd64. ARM execution and GitHub runner results require their own evidence.
+
+## PostgreSQL/PostgREST HTTP tests
+
+Run the minimal HTTP stack:
+
+```bash
+devenv --profile plugin tasks run plugin:test:http
+```
+
+The plugin profile supplies PostgREST 16.7, Hurl and plugin-enabled PostgreSQL binaries through `PLUGIN_POSTGRES_BIN`.
+The HTTP task uses those binaries directly without changing PATH or starting the application-backed services.
+`scripts/plugin.nu http` creates a temporary PostgreSQL cluster, loads `regress/http/setup.sql`, starts PostgREST and executes the Hurl files.
+The suite uses one fixed request role and local SQL readers. It needs no JWT, proxy, Redis, Podman, DuckDB, DuckLake or application migrations.
+
+Hurl compares foreign-table responses with native PostgreSQL reference responses.
+Cases cover filters, NULLs, JSON paths, numeric and timestamp values, ordering, pagination, CSV and single-object JSON.
+Count checks cover exact, planned and estimated totals, HEAD, Range, `Content-Range` and `Preference-Applied`.
+Three aggregate pages verify all 2,100 groups across the 1,000-row PostgREST cap.
+`types.hurl` compares numeric, double, date, timestamp, timestamptz, text, JSONB and nested values with native PostgreSQL responses.
+It includes NULLs, JSON paths, ordering and per-type filters.
+`routes.hurl` requires HTTP 404 and `PGRST202` for `/rpc/agg`, `/rpc/hll` and `/rpc/rows_fn`.
+The standalone HTTP suite contains 65 requests across four files, including whole-row count plans and an empty result with a public planned total.
+
+The script stops both processes after success or failure and removes PostgreSQL data after shutdown.
+Logs remain under `$DEVENV_STATE/plugin-http.*/`. Backend crashes fail the suite.
+This suite tests the FDW/PostgREST boundary, not source connectors, authorization policy or proxy behavior.
+The same plugin profile runs application-backed source tests before HTTP tests in the full gate. Proxy tests remain in `proxy/tests/`.
+
+## Counterexample regressions
+
+The application schedule includes `counterexamples.sql` after the aggregate fixtures.
+Subjects with seven, one and zero authorized rows must all receive the public estimate 1000.
+The aggregate case requires all 2,100 groups through the real DuckLake aggregate callback, before PostgreSQL pagination.
+
+Negative controls first supply a count-based estimate and a callback with a 1,000-group cap.
+The assertions must reject both controls before they accept the normal implementation.
+These controls simulate the defective behaviors. They do not execute a historical pre-fix plugin binary.
+
+The full plugin gate includes all 65 HTTP requests. Run sync checks separately for changes to authorization, source routing or reconciliation.
+S14 remains partial. Live k6 execution requires the matching deployed stack.
+Application-backed HTTP security, source-lifecycle and restart coverage also remain open.
+Existing k6 publication and source-header assertions need a separate review for the documented response-header changes.
+Unused image cleanup requires explicit approval. No deployment forms part of these checks.
+
+## SQL rollout and rollback rehearsal
+
+```bash
+devenv --profile plugin tasks run plugin:test:rollout
+```
+
+The full plugin gate runs the same command after HTTP tests. No additional profile or container runtime is necessary for this focused task.
+The script creates a native primary and a physical streaming standby using `pg_basebackup`.
+It archives legacy serving SQL, owners and grants before applying the real extension-install migration and replacing the view.
+It verifies both query paths, standby reads while primary is offline, both restart orders and restored views after fresh backend starts.
+
+The rollback SQL refuses dependencies without CASCADE and rolls back earlier drops in the same transaction.
+It preserves ordinary application tables, unrelated foreign wrappers and nonselected schemas.
+The restored archive retains owner, request-role reads and a custom grant option. Repeating removal leaves restored views alone.
+The rehearsal also executes the retained legacy view template and requires PostgreSQL to reject a foreign-table target with SQLSTATE `42809`.
+No extra production reconciliation guard or Python adapter is necessary.
+
+Logs, the curated archive and `report.json` remain under `$DEVENV_STATE/plugin-rollout.*/`. Both servers stop and their data directories disappear after the run.
+The report marks CNPG, Parquet, old-image and failover verification false. This SQL-only rehearsal does not replace a real old container image.
+See the [operator runbook](../operations/plugin-rollout.md) for the remaining staging evidence and reviewed rollback SQL.
+
+## Installation migration
+
+Console migration `00038_pg_data_proxy.sql` installs version 1.0.0 after the application schema already exists. It checks control-file availability and loads the library before installation.
+
+The migration requires the expected version, private schema and migration owner. It rejects an incompatible existing installation instead of changing its ownership or deleting objects.
+
+Request roles gain no FDW-administration or entry-point execution privileges. The migration preserves existing application schema grants and data. Repeated Up execution retains the installation.
+
+Down uses plain `DROP EXTENSION`, never CASCADE. Dependent foreign tables or servers block rollback. Restore the serving definitions and remove those dependencies before removing the extension or downgrading the image.
+
+The runtime fixture migrates through version 37, preserves a marker row and grants, then applies version 38 and repeats provisioning. Native regressions check ownership, privileges, owner reads, dependency refusal and the migration's own Down/Up statements. PostgreSQL 18's `extension_control_path` simulates an old image without changing container files.
+
+Install the library image on every CNPG instance before migrations run. See the [operator sequence](../operations/duckdb.md#pg_data_proxy-installation). Standby execution and restart rehearsal remain rollout checks, not claims from the single-server test fixture.
+
+## Executor contract
+
+A foreign table requires `read_function`, which names a schema-qualified callback in the extension schema. The callback must have the extension owner and a fixed set-returning row type. It must use `STABLE SECURITY DEFINER` and a controlled search path.
+
+The FDW revalidates that boundary during execution. SPI retains the caller's function execution privilege checks. The callback owns authorization, row policy, source routing and snapshot validation.
+
+Requests contain `operation: scan` and optional typed predicate and ordering arrays. The FDW binds current parameter values during execution. PostgreSQL retains all original qualifications and every column needed for local operations.
+
+Supported predicates cover bigint comparisons, Boolean equality/inequality, NULL tests, `= ANY` and `<> ALL`. Unsupported expressions remain local. Integer values use decimal JSON strings to preserve signed int64 precision.
+
+Ordering requires trusted table option `ordering 'true'`. The callback must guarantee one global order. Compatible bigint and Boolean keys support explicit direction and NULL placement. Unsupported keys and callbacks without opt-in retain local sorting. Fallback-capable callbacks reject ordered requests.
+
+All row bounds, joins and unsupported aggregates remain PostgreSQL-local. The public `rows` estimate defaults to 1000. Planning never queries private cardinalities or invokes the reader.
+
+## Planned and estimated counts
+
+Development and tests use the upstream PostgREST 16.7 input. The chart pins the same release and its container digest. Renovate groups the input and image updates.
+
+For a simple foreign-table count query, planning reports the public `rows` option, or 1000 by default. Sync never populates it from source statistics. Every caller can observe this public value.
+
+Subjects with seven, one and zero authorized rows receive identical estimates and costs for the same SQL. Generic plans, changed roles and claims, snapshot headers and concurrent publication do not change them. Ordinary EXPLAIN never executes either reader.
+
+PostgREST 16.7 uses the count query's top-level `Plan Rows` for `count=planned`. Its count query selects filtered base rows without aggregate grouping. Public aggregate shape estimates therefore do not describe HTTP group totals.
+
+With a configured `max-rows` cap M, `count=estimated` counts at most M + 1 rows. It returns that exact count when the result fits within M. Above M, it returns the larger of the bounded count and `Plan Rows`.
+
+For example, a cap and estimate of 1000 can report 1001 for a result of 2100 rows. A low public estimate does not make estimated counts exact. Use `count=exact` for an exact authorized total.
+
+Without a cap, estimated mode counts the complete result and returns the larger of that count and `Plan Rows`. Use exact mode when an approximation is unsuitable.
+
+The `rows` value must be complete, finite and nonnegative. PostgreSQL clamps very small estimates to at least one row. An explicit public value above the cap remains visible to all callers.
+
+These semantics follow the pinned release's [MainTx.hs](https://github.com/PostgREST/postgrest/blob/v16.7/src/library/PostgREST/MainTx.hs), [Statements.hs](https://github.com/PostgREST/postgrest/blob/v16.7/src/library/PostgREST/Query/Statements.hs), [QueryBuilder.hs](https://github.com/PostgREST/postgrest/blob/v16.7/src/library/PostgREST/Query/QueryBuilder.hs) and [RangeQuery.hs](https://github.com/PostgREST/postgrest/blob/v16.7/src/library/PostgREST/RangeQuery.hs).
+
+SQL regression cases verify the planner boundary. Proxy tests verify unchanged count preferences and cached count headers.
+The standalone PostgREST HTTP suite verifies count modes, pagination and removed RPC routes.
+Application-backed HTTP checks remain in S14. The coordinated S11/S13 cutover removes the proxy count rewrite.
+
+## Aggregate upper paths
+
+Aggregate pushdown requires trusted options `aggregation 'true'` and `aggregate_function 'data_proxy.agg_<digest>'`. The aggregate callback shares the scan callback's authorization, source routing and snapshot logic.
+
+The callback accepts structured aggregate requests and returns `TABLE (result text[])`. Each array carries group keys followed by aggregate results. NULL array elements represent SQL NULLs. PostgreSQL converts the values to the planned output types.
+
+Supported shapes use bigint or Boolean group keys. They support `count(*)`, counts of supported columns, and bigint `sum`, `avg`, `min` and `max`. Every input predicate must have exact remote semantics.
+
+PostgREST's `count()` becomes a whole-row count, `count(table.*)`. The FDW treats a bare whole row of its base relation as `count(*)`.
+An all-NULL row still counts. `count(column)` excludes NULL column values and retains its separate semantics.
+Whole rows from outer joins, projected subqueries and constructed row expressions do not qualify for this normalization. Their aggregation remains PostgreSQL-local.
+
+DuckDB returns exact integer sums and counts for averages. PostgreSQL divides them as numeric outside the DuckDB query. Empty and denied ungrouped queries retain native count-zero and aggregate-NULL behavior.
+
+The reader returns complete groups without a maxRows cap. PostgreSQL applies final sorting, LIMIT and OFFSET after aggregation. No intermediate group truncation occurs on this path.
+
+HAVING, DISTINCT, FILTER, aggregate-internal ordering, grouping sets, expressions, joins and unsupported types retain local aggregation. Fallback-capable callbacks reject aggregate requests.
+
+Group estimates use public constants and type bounds only. Each Boolean key permits at most three values, including NULL. The estimate never measures authorized or unfiltered data.
+
+S07 remains partial. Date, numeric and floating-point aggregates and merged-source aggregation remain open. Remote row bounds remain in S06.
+
+The FDW uses a native SELECT cursor for SPI. This prevents nested DuckDB reads from following the outer EXPLAIN rewrite. It fetches bounded batches and copies rows into a query-owned, spillable tuplestore.
+
+The image build preserves PostgreSQL extension installation, LLVM artifacts and the existing pg_duckdb dependency pin. ARM runtime execution remains unverified. No deployment follows from these checks.

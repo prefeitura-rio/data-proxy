@@ -37,7 +37,7 @@
         git-hooks.hooks.docs-lint = utils.mkHook {
           profile = "docs";
           task = "docs:lint";
-          files = "^(docs/.*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json|chart/files/config/rbac\\.toml)$";
+          files = "^(docs/.*|plugin/tests/regress/rollout/drop-foreign-tables\\.sql|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json|chart/files/config/rbac\\.toml)$";
         };
 
         processes.docs =
@@ -58,6 +58,14 @@
           };
 
         tasks = {
+          "docs:lint" = {
+            description = "Run documentation checks before tests.";
+            after = [
+              "docs:lint:prose"
+              "docs:lint:book"
+            ];
+            before = [ "devenv:enterTest" ];
+          };
           "docs:build:mermaid" = {
             description = "Install the Mermaid scripts for the book.";
             before = [ (utils.processTask "docs") ];

@@ -11,7 +11,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Batch         | The contiguous changed partitions of one table that a single dump task extracts with one query and one file. `sync.dumpBatchBytes` limits its size. |
 | Catalog       | The DuckLake metadata of one schema. It lives in the `ducklake` database, in a metadata schema with the name of the schema.                         |
 | Claim         | A field in the JSON Web Token. The `role` claim names the role, and the `schemas` claim lists the schemas that the user may use.                    |
-| Fallback      | A table setting. With `fallback: true`, the table function reads the partitions that DuckLake doesn't store from the source.                        |
+| Fallback      | A table setting. With `fallback: true`, the private reader reads the partitions that DuckLake doesn't store from the source.                        |
 | Job           | A Kubernetes Job. The chart runs jobs such as `provision`, and the sync worker creates one from a suspended CronJob on demand.                      |
 | Permission    | One right in `rbac.toml`, such as `read_sync`. A role has permissions.                                                                              |
 | Provision     | The Kubernetes Job that creates or removes configured PostgreSQL schemas and catalog readers, then updates the served schema list.                                 |

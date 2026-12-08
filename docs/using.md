@@ -38,26 +38,27 @@ The schema selector lists the schemas of the console as `<project>__<schema>`. T
 | List           | `?id=in.(1,2,3)`                            |
 | Order and page | `?order=updated_at.desc&limit=20&offset=40` |
 
-Combine filters with `&`. PostgREST applies them with AND. row-level security (RLS) filters rows in the DuckDB scan. The proxy also pushes the filters, the selected columns and the `limit` into the scan, so they reduce the data that DuckDB reads. See [Query pushdown](proxy/pushdown.md).
+Combine filters with `&`. PostgREST applies them with AND. row-level security (RLS) filters rows in the DuckDB scan. The FDW pushes compatible typed predicates into source reads. PostgreSQL retains unsupported filters, rechecks and pagination. See [Query pushdown](proxy/pushdown.md).
 
-A `select` with `sum()`, `avg()`, `count()`, `min()` or `max()` and a group runs inside DuckDB, so it stays fast on large tables. See [Query pushdown](proxy/pushdown.md#aggregates).
+Compatible single-source aggregates can execute in DuckDB. Other aggregates execute in PostgreSQL over authorized foreign rows. See [Query pushdown](proxy/pushdown.md#aggregates).
 
-## Distinct count estimate
+## Aggregates and totals
 
-Each schema has a read-only RPC named `hll`. It estimates the number of distinct values of a column with a HyperLogLog sketch, in DuckDB. It takes the table in `table` and the column in `column`. The optional `group_by` gives one estimate for each value of another column, and `lg_k` sets the precision from 4 to 21. The default is 12, which gives a mean error of about 1 percent.
+Use native aggregate selects on the table endpoint:
 
 ```bash
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
-  --get "${BASE_URL}/myproject/my_schema/rpc/hll" \
-  --data-urlencode "table=participants" \
-  --data-urlencode "column=cpf" \
-  --data-urlencode "group_by=city"
+  --get "${BASE_URL}/myproject/my_schema/participants" \
+  --data-urlencode "select=city,total:count()" \
+  --data-urlencode "order=city"
 ```
 
-The answer is `[{"city": "Rio", "estimate": 18211}]`, or `[{"estimate": 18211}]` without `group_by`. The column and the `group_by` column must be a text, a whole number, a date or a true-or-false column. The estimate applies the row policy of the table. The function answers `409` for a table with a fallback source, because it reads only DuckLake.
-
-Use `Prefer: count=exact` to request a total. Read the total from `Content-Range`. A count reads every row, so the proxy doesn't push the `limit` for it.
+The old `agg`, `hll` and per-table backing RPCs no longer exist. There is no replacement approximate distinct-count RPC.
+Use `Prefer: count=exact` for an exact total and read `Content-Range`. Planned and estimated counts follow native PostgREST approximation semantics.
+Table responses no longer synthesize `X-Source` or `X-DuckLake-Snapshot`.
+Call the scoped `snapshot` RPC before the first page when you need a stable cursor, then send `X-DuckLake-Snapshot` on every page.
+See the [breaking-change table](proxy/pushdown.md#breaking-changes).
 
 ## DuckLake change feed
 

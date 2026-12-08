@@ -22,9 +22,11 @@ The PostgreSQL functions are `SECURITY DEFINER` and read `access.policy` using t
 
 An `rls` rule on a list column, such as `ARRAY<STRING>`, gives a row to a user. At least one value of the list must match a grant.
 
-The table function builds the access policy predicate once and passes it to each source helper. See [Security](security/index.md).
+The private reader builds the access policy predicate once and passes it to each source helper. See [Security](security/index.md).
 
-The DuckLake helper also receives the columns and the `ORDER BY` with the `LIMIT` that the proxy pushed. It writes a null for each column that the request skips, so DuckDB doesn't read it. See [Query pushdown](proxy/pushdown.md). A sync run replaces the helper and the table function of each table with the new definitions.
+Foreign scans retain all columns for local rechecks. Compatible predicates and single-source ordering can execute remotely, while PostgreSQL retains pagination.
+Fallback tables retain local ordering and aggregation. See [Query pushdown](proxy/pushdown.md).
+Reconciliation creates private readers before their foreign tables. The proxy does not construct filter or projection packets.
 
 ## S3 access
 

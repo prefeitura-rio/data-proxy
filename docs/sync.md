@@ -89,7 +89,7 @@ The sync workers write the catalog as `ops` through the primary, and every Postg
 
 ## Partition fallback
 
-Set `fallback: true` on a partitioned table to let its configured schema source serve data that DuckLake doesn't store. For a BigQuery schema, the table function reads published partitions from DuckLake and every other partition from BigQuery.
+Set `fallback: true` on a partitioned table to let its configured schema source serve data that DuckLake doesn't store. For a BigQuery schema, the private reader reads published partitions from DuckLake and every other partition from BigQuery.
 
 ```json
 {
@@ -99,7 +99,7 @@ Set `fallback: true` on a partitioned table to let its configured schema source 
 }
 ```
 
-`fallback` is invalid on full tables. It's also invalid when the configured source has no fallback metadata. Without it, the table function reads DuckLake only. See [Proxy](proxy/index.md).
+`fallback` is invalid on full tables. It's also invalid when the configured source has no fallback metadata. Without it, the private reader reads DuckLake only. See [Proxy](proxy/index.md).
 
 ## Adding a source
 

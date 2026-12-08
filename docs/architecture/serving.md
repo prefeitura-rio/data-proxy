@@ -7,11 +7,13 @@ The serving layer answers API reads. It checks the token, uses the cache and rea
 | Part | Work |
 | --- | --- |
 | Istio gateway | Checks the JSON Web Token (JWT) signature, issuer and audience. |
-| Proxy | Looks up the cache, sends the filter to the database, and retries a failed read. See [Proxy](../proxy/index.md). |
+| Proxy | Checks the cache, forwards the request unchanged, and retries a failed read. See [Proxy](../proxy/index.md). |
 | Redis | Stores the cached answers. Redis is a cache and never a source of truth. |
-| PostgREST | Switches to the database role of the token, runs `pre_request`, and reads one view for each table. |
+| PostgREST | Switches to the database role of the token, runs `pre_request`, and reads one foreign table for each source table. |
 | PgDog | Pools the connections and routes each transaction. See [What PgDog does](#what-pgdog-does). |
-| PostgreSQL standby | Runs the table views and the `SECURITY DEFINER` functions. |
+| PostgreSQL primary/standby | Executes SQL, local rechecks, joins and pagination. |
+| `pg_data_proxy` | Selects compatible foreign paths, validates the trusted callback boundary and reads through SPI. |
+| Private SQL readers | Authorize rows and select source coverage and snapshots under `SECURITY DEFINER`. |
 | `pg_duckdb` | Runs DuckDB inside PostgreSQL. It reads the DuckLake catalog and the Parquet files. |
 
 ## Request sequence
@@ -22,11 +24,22 @@ The diagram shows one API read, from the JWT check at the gateway to the cached 
 {{#include ../diagrams/api-read-sequence.mmd}}
 ```
 
-The table view calls a function that checks the access policy. The function plans DuckLake and the optional partition fallback from `data_proxy.state`, and it reads them in order. It passes the access policy predicate to DuckDB, so the Parquet scan returns only authorized rows. It also pushes supported request filters into the source queries. PostgreSQL rechecks the returned rows through PostgREST.
+Each foreign table calls a private reader that checks the access policy. The reader plans DuckLake and optional partition fallback coverage from `data_proxy.state`. It applies row policy before source reads. PostgreSQL merges both row streams for fallback tables and retains predicate rechecks.
 
 Unsupported expressions retain the PostgreSQL path. See [Query pushdown](../proxy/pushdown.md).
 
-An aggregate select is the exception: the proxy calls the aggregate function of the table, and DuckDB runs the `GROUP BY`. See [Query pushdown](../proxy/pushdown.md#aggregates).
+The planner can execute compatible single-source aggregates in DuckDB. Fallback tables retain local ordering and aggregation. See [Query pushdown](../proxy/pushdown.md#aggregates).
+
+## Planning and operations
+
+The FDW sends typed predicate and aggregate requests, not PostgREST grammar or client SQL.
+Private SQL readers own row authorization. The planner never derives estimates from the caller's authorized cardinality.
+Ordinary EXPLAIN shows a foreign scan with `pg_data_proxy execution: private SPI executor`.
+Compatible aggregate paths report complete DuckDB groups. PostgreSQL handles unsupported shapes and global fallback aggregation.
+
+The cutover does not change the DuckLake catalog format.
+See the [operator runbook](../operations/plugin-rollout.md) before migrations, reader restarts or rollback.
+Restoring an old image without restoring its SQL relations cannot restore the old API contract.
 
 ## What PgDog does
 

@@ -21,8 +21,9 @@ sequenceDiagram
     else cache miss
       n->>api: forward the JWT
       api->>api: switch to the role
-      api->>db: read-only transaction (PgDog)
+      api->>db: foreign-table SQL (PgDog)
       db->>db: pre_request, checks
+      db->>db: FDW path and private SQL reader
       alt not allowed
         db-->>c: 403
       else no policy match
@@ -34,9 +35,10 @@ sequenceDiagram
           db->>src: read other partitions
           src-->>db: rows
         end
+        db->>db: merge fallback rows, apply local SQL
         db-->>api: rows
       end
-      api-->>n: rows, X-Source
+      api-->>n: rows, native count headers
       n->>r: store if not empty
       n-->>c: response (MISS)
     end
