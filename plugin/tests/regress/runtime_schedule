@@ -4,6 +4,7 @@ test: descriptors
 test: joins
 test: lifecycle
 test: cleanup
+test: escapes
 test: duckdb
 test: predicates
 test: ordering

@@ -140,6 +140,43 @@ EXECUTE array_expression(1);
 SELECT data_proxy.assert_predicates('{"operation":"scan"}');
 DEALLOCATE array_expression;
 RESET plan_cache_mode;
+
+-- Check the encoded request for every operator name, so each protocol name reaches a reader exactly once.
+-- The cases come from the wire protocol: six comparisons, two NULL tests and two array forms.
+DO $$
+DECLARE
+  item record;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('id = 7', 'eq', '"7"'), ('id <> 7', 'neq', '"7"'), ('id < 7', 'lt', '"7"'), ('id <= 7', 'lte', '"7"'),
+    ('id > 7', 'gt', '"7"'), ('id >= 7', 'gte', '"7"')) AS v(condition, operator, value) LOOP
+    EXECUTE format('SELECT id FROM public.predicate_rows WHERE %s', item.condition);
+    PERFORM data_proxy.assert_predicates(format('{"operation":"scan","predicates":[{"column":"id","operator":"%s","type":"bigint","value":%s}]}', item.operator, item.value)::jsonb);
+  END LOOP;
+  -- A Boolean column keeps equality and the NULL tests through parameters and IS NULL. A Boolean ordering operator stays local.
+  EXECUTE 'SELECT id FROM public.predicate_rows WHERE flag > false';
+  PERFORM data_proxy.assert_predicates('{"operation":"scan"}');
+  EXECUTE 'SELECT id FROM public.predicate_rows WHERE flag IS NULL';
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"is_null","type":"boolean"}]}');
+  -- A bigint column accepts smallint and integer operands as exact widened values.
+  EXECUTE 'SELECT id FROM public.predicate_rows WHERE id >= 3::integer';
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gte","type":"bigint","value":"3"}]}');
+  -- A column that is not bigint or boolean never reaches the request.
+  EXECUTE 'SELECT id FROM public.predicate_rows WHERE payload = ''one''';
+  PERFORM data_proxy.assert_predicates('{"operation":"scan"}');
+  -- Empty and NULL arrays stay distinct, and a NULL scalar stays a JSON null.
+  EXECUTE 'SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[]::bigint[])';
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":[]}]}');
+  EXECUTE 'SELECT id FROM public.predicate_rows WHERE id <> ALL(NULL::bigint[])';
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":null}]}');
+  -- int64 bounds stay exact strings. PostgreSQL chooses the order of the pushed qualifications, so compare them as a set.
+  EXECUTE 'SELECT id FROM public.predicate_rows WHERE id >= -9223372036854775808 AND flag IS NOT NULL AND id <= 9223372036854775807';
+  IF (SELECT jsonb_agg(p ORDER BY p::text) FROM jsonb_array_elements(current_setting('test.predicate_request')::jsonb -> 'predicates') p) IS DISTINCT FROM
+     (SELECT jsonb_agg(p ORDER BY p::text) FROM jsonb_array_elements('[{"column":"id","operator":"gte","type":"bigint","value":"-9223372036854775808"},{"column":"flag","operator":"is_not_null","type":"boolean"},{"column":"id","operator":"lte","type":"bigint","value":"9223372036854775807"}]'::jsonb) p) THEN
+    RAISE EXCEPTION 'bound predicates changed: %', current_setting('test.predicate_request');
+  END IF;
+END
+$$;
 DROP FOREIGN TABLE public.predicate_rows;
 DROP FUNCTION data_proxy.assert_predicates(jsonb);
 DROP FUNCTION data_proxy.predicate_rows(jsonb);

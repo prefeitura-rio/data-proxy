@@ -97,9 +97,31 @@ SELECT data_proxy.test_error('ALTER FOREIGN TABLE valid_options OPTIONS (DROP re
 DO $$
 DECLARE value text;
 BEGIN
-  FOREACH value IN ARRAY ARRAY['NaN','Infinity','-Infinity','-1','',' 12','12 ',E'12\t','1e9999','-1e9999'] LOOP
+  FOREACH value IN ARRAY ARRAY['NaN','Infinity','-Infinity','-1','',' 12','12 ',E'12\t','1e9999','-1e9999','1e-9999','12rows','rows','1,5','+Infinity','nan'] LOOP
     PERFORM data_proxy.test_error(format('ALTER FOREIGN TABLE valid_options OPTIONS (SET rows %L)',value),'22023');
   END LOOP;
+END
+$$;
+
+-- Accepted estimates take effect in the planner and keep their value. PostgreSQL rounds the estimate and clamps it to one row.
+DO $$
+DECLARE
+  item record;
+  plan jsonb;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES ('0', 1), ('1000', 1000), ('2.5', 2), ('3.5', 4), ('1e6', 1000000), ('0.4', 1), ('1E3', 1000), ('0x10', 16), ('+5', 5)) AS v(input, expected) LOOP
+    EXECUTE format('ALTER FOREIGN TABLE valid_options OPTIONS (SET rows %L)', item.input);
+    EXECUTE 'EXPLAIN (FORMAT JSON) SELECT * FROM valid_options' INTO plan;
+    IF (plan -> 0 -> 'Plan' ->> 'Plan Rows')::bigint IS DISTINCT FROM item.expected THEN
+      RAISE EXCEPTION 'estimate % planned % rows, expected %', item.input, plan -> 0 -> 'Plan' ->> 'Plan Rows', item.expected;
+    END IF;
+  END LOOP;
+  -- A rejected value leaves the previous estimate in place.
+  PERFORM data_proxy.test_error('ALTER FOREIGN TABLE valid_options OPTIONS (SET rows ''12rows'')','22023');
+  EXECUTE 'EXPLAIN (FORMAT JSON) SELECT * FROM valid_options' INTO plan;
+  IF (plan -> 0 -> 'Plan' ->> 'Plan Rows')::bigint <> 5 THEN
+    RAISE EXCEPTION 'a rejected estimate changed the stored value: %', plan;
+  END IF;
 END
 $$;
 SELECT data_proxy.test_error('ALTER FOREIGN TABLE valid_options OPTIONS (ADD rows ''1'')','42710');

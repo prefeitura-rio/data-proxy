@@ -138,6 +138,39 @@ BEGIN
 END
 $$;
 RESET enable_material;
+
+-- Assert the encoded ordering request for each direction and NULL placement, on both key types.
+DO $$
+DECLARE
+  item record;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('id ASC NULLS LAST', 'id', 'bigint', 'asc', 'last'), ('id ASC NULLS FIRST', 'id', 'bigint', 'asc', 'first'),
+    ('id DESC NULLS LAST', 'id', 'bigint', 'desc', 'last'), ('id DESC NULLS FIRST', 'id', 'bigint', 'desc', 'first'),
+    ('flag ASC NULLS LAST', 'flag', 'boolean', 'asc', 'last'), ('flag DESC NULLS FIRST', 'flag', 'boolean', 'desc', 'first')
+  ) AS v(spec, column_name, type_name, direction, nulls) LOOP
+    EXECUTE 'SELECT * FROM public.fdw_order ORDER BY ' || item.spec;
+    IF current_setting('test.order_request')::jsonb IS DISTINCT FROM jsonb_build_object('operation', 'scan', 'order_by', jsonb_build_array(
+        jsonb_build_object('column', item.column_name, 'type', item.type_name, 'direction', item.direction, 'nulls', item.nulls))) THEN
+      RAISE EXCEPTION 'ordering request for % changed: %', item.spec, current_setting('test.order_request');
+    END IF;
+  END LOOP;
+  -- Two keys keep their order in the request.
+  EXECUTE 'SELECT * FROM public.fdw_order ORDER BY id ASC NULLS LAST, flag DESC NULLS FIRST';
+  IF current_setting('test.order_request')::jsonb -> 'order_by' IS DISTINCT FROM '[{"column":"id","type":"bigint","direction":"asc","nulls":"last"},{"column":"flag","type":"boolean","direction":"desc","nulls":"first"}]'::jsonb THEN
+    RAISE EXCEPTION 'two-key ordering request changed: %', current_setting('test.order_request');
+  END IF;
+  -- An unordered scan sends no ordering key, and an unsupported key sends none either.
+  EXECUTE 'SELECT * FROM public.fdw_order';
+  IF current_setting('test.order_request')::jsonb IS DISTINCT FROM '{"operation":"scan"}'::jsonb THEN
+    RAISE EXCEPTION 'an unordered scan sent an ordering key: %', current_setting('test.order_request');
+  END IF;
+  EXECUTE 'SELECT * FROM public.fdw_order ORDER BY payload COLLATE "C"';
+  IF current_setting('test.order_request')::jsonb IS DISTINCT FROM '{"operation":"scan"}'::jsonb THEN
+    RAISE EXCEPTION 'an unsupported key reached the reader: %', current_setting('test.order_request');
+  END IF;
+END
+$$;
 DROP FUNCTION data_proxy.assert_order(text,text,boolean,text);
 DROP FOREIGN TABLE public.fdw_order;
 DROP FUNCTION data_proxy.order_rows(jsonb);

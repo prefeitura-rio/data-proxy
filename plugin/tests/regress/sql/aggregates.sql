@@ -61,6 +61,29 @@ SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*) FILTER(WHERE flag)',
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*)','WHERE length(label)>0',false);
 SELECT data_proxy.assert_aggregate('count(ROW(id,flag))','',false);
 SELECT data_proxy.assert_aggregate('flag,count(*),count(id),sum(id),avg(id),min(id),max(id)','GROUP BY flag ORDER BY flag NULLS LAST',true);
+-- Assert the encoded aggregate request. A grouped request lists keys then aggregates, and an ungrouped one sends an empty group list.
+DO $$
+DECLARE
+  request jsonb;
+BEGIN
+  EXECUTE 'SELECT flag, count(*), sum(id) FROM public.fdw_aggregates GROUP BY flag';
+  request := current_setting('test.aggregate_request')::jsonb;
+  IF request IS DISTINCT FROM '{"operation":"aggregate","group_by":[{"column":"flag","type":"boolean"}],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}'::jsonb THEN
+    RAISE EXCEPTION 'grouped aggregate request changed: %', request;
+  END IF;
+  EXECUTE 'SELECT count(*), avg(id), min(id), max(id), count(flag) FROM public.fdw_aggregates';
+  request := current_setting('test.aggregate_request')::jsonb;
+  IF request IS DISTINCT FROM '{"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"},{"function":"avg","column":"id","type":"bigint"},{"function":"min","column":"id","type":"bigint"},{"function":"max","column":"id","type":"bigint"},{"function":"count","column":"flag","type":"boolean"}]}'::jsonb THEN
+    RAISE EXCEPTION 'ungrouped aggregate request changed: %', request;
+  END IF;
+  -- A bigint group key and a Boolean group key travel together in the order written.
+  EXECUTE 'SELECT id, flag, count(*) FROM public.fdw_aggregates GROUP BY id, flag';
+  request := current_setting('test.aggregate_request')::jsonb;
+  IF request -> 'group_by' IS DISTINCT FROM '[{"column":"id","type":"bigint"},{"column":"flag","type":"boolean"}]'::jsonb THEN
+    RAISE EXCEPTION 'two-key aggregate request changed: %', request;
+  END IF;
+END
+$$;
 SELECT data_proxy.assert_aggregate('flag,count(*)','GROUP BY flag ORDER BY count(*) DESC,flag NULLS LAST LIMIT 1 OFFSET 1',true);
 SELECT data_proxy.assert_aggregate('flag,count(*)','GROUP BY flag HAVING count(*)>1 ORDER BY flag NULLS LAST',false);
 SELECT data_proxy.assert_aggregate('label,count(*)','GROUP BY label ORDER BY label COLLATE "C"',false);

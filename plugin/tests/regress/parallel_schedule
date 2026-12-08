@@ -4,6 +4,7 @@ test: descriptors
 test: joins
 test: lifecycle
 test: cleanup
+test: escapes
 test: predicates
 test: ordering
 test: aggregates
