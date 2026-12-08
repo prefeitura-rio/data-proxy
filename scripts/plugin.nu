@@ -756,6 +756,52 @@ def 'main profile-scan' [
     }
 }
 
+# Profile joins and embeds over foreign tables outside the gate. Each plan runs in one backend.
+def 'main profile-join' [
+    --samples: int = 20 # Timed iterations of each case after the warmups
+    --warmups: int = 1 # Discarded iterations that load the engine and caches
+]: nothing -> nothing {
+    assert ($samples >= 5) 'Use at least five samples per case'
+    let output = mktemp --directory --tmpdir-path /tmp/pi plugin-join.XXXXXX
+    let container = $'plugin-join-(random uuid)'
+    let image = $env.TEST_POSTGRES_IMAGE
+    checked 'Checking the plugin test image' podman image exists $image | ignore
+    (
+        checked 'Starting the join profile server' podman run --detach --name $container
+            --tmpfs /var/lib/postgresql:rw,size=1g
+            --env POSTGRES_USER=plugin_profile --env POSTGRES_PASSWORD=plugin-profile-only
+            $image postgres -c shared_preload_libraries=pg_duckdb
+            -c duckdb.unsafe_allow_execution_inside_functions=on
+    ) | ignore
+    try {
+        let ready = poll {||
+            (podman exec $container pg_isready --host 127.0.0.1 --username plugin_profile | complete).exit_code == 0
+        } {interval: 200ms, max_attempts: 100}
+        assert $ready 'The join profile server did not start'
+        let file = $env.DEVENV_ROOT | path join plugin tests profile join.sql
+        let report = profile-sql $container $file $samples $warmups
+        | lines | where $it starts-with '{' | last | from json
+        let cases = $report.cases
+        for shape in [join embed] {
+            let group = $cases | where shape == $shape
+            assert equal ($group | get result | uniq | length) 1 $'($shape) plans or sources read different results'
+            assert equal ($group | get distinct_results | uniq) [1] $'($shape) results vary between samples'
+            assert equal ($group | get n | uniq) [$samples] $'($shape) lacks the requested samples'
+        }
+        $report | to json | write-text ($output | path join result.json)
+        let table = $cases
+        | where source == fdw
+        | select shape plan n median_ms p95_ms max_ms parent_calls_max child_calls_max
+        $table | to md --pretty | write-text ($output | path join table.md)
+        print $table
+        print $'Join profile report: ($output)/result.json'
+    } finally {
+        podman kill --signal INT $container | complete | ignore
+        poll {|| (podman inspect --format '{{.State.Running}}' $container | complete).stdout | str trim | $in == 'false' } {interval: 100ms, max_attempts: 30} | ignore
+        podman rm --volumes $container | complete | ignore
+    }
+}
+
 # Show the native plugin verification commands.
 def main []: nothing -> nothing {
     help main

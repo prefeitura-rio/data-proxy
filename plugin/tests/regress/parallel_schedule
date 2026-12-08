@@ -1,6 +1,7 @@
 test: options
 test: scan
 test: descriptors
+test: joins
 test: lifecycle
 test: predicates
 test: ordering

@@ -1,6 +1,7 @@
 test: options
 test: scan
 test: descriptors
+test: joins
 test: lifecycle
 test: duckdb
 test: predicates

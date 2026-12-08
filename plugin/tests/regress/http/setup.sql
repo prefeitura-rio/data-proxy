@@ -96,3 +96,32 @@ GRANT EXECUTE ON FUNCTION data_proxy.http_count_read(jsonb),data_proxy.http_coun
 CREATE FOREIGN TABLE api.count_rows(id bigint,flag boolean,label text)
 SERVER plugin_http OPTIONS(read_function 'data_proxy.http_count_read',aggregate_function 'data_proxy.http_count_aggregate',aggregation 'true');
 GRANT SELECT ON api.count_rows,api.count_reference TO plugin_http;
+
+-- Embed fixtures. Foreign tables cannot declare foreign keys, so computed relationships link them.
+CREATE TABLE api.parent_reference(id bigint, name text);
+CREATE TABLE api.child_reference(id bigint, parent_id bigint, label text);
+INSERT INTO api.parent_reference VALUES (1,'p1'),(2,'p2'),(3,'p3-no-children'),(NULL,'null-parent');
+INSERT INTO api.child_reference VALUES (10,1,'c1'),(11,1,'c2'),(12,2,'c3'),(14,NULL,'null-key'),(15,99,'orphan');
+CREATE FUNCTION data_proxy.http_parent_read(jsonb) RETURNS TABLE(id bigint,name text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$ SELECT id,name FROM api.parent_reference $$;
+CREATE FUNCTION data_proxy.http_child_read(jsonb) RETURNS TABLE(id bigint,parent_id bigint,label text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$ SELECT id,parent_id,label FROM api.child_reference $$;
+REVOKE ALL ON FUNCTION data_proxy.http_parent_read(jsonb),data_proxy.http_child_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_parent_read(jsonb),data_proxy.http_child_read(jsonb) TO plugin_http;
+CREATE FOREIGN TABLE api.parents(id bigint,name text)
+SERVER plugin_http OPTIONS(read_function 'data_proxy.http_parent_read');
+CREATE FOREIGN TABLE api.children(id bigint,parent_id bigint,label text)
+SERVER plugin_http OPTIONS(read_function 'data_proxy.http_child_read');
+GRANT SELECT ON api.parents,api.children,api.parent_reference,api.child_reference TO plugin_http;
+
+-- A computed relationship returns the related table as SECURITY INVOKER. ROWS 1 marks a to-one link.
+CREATE FUNCTION api.children(api.parents) RETURNS SETOF api.children
+LANGUAGE sql STABLE ROWS 1000 AS $$ SELECT c.* FROM api.children c WHERE c.parent_id = $1.id $$;
+CREATE FUNCTION api.parent(api.children) RETURNS SETOF api.parents
+LANGUAGE sql STABLE ROWS 1 AS $$ SELECT p.* FROM api.parents p WHERE p.id = $1.parent_id $$;
+CREATE FUNCTION api.children_ref(api.parent_reference) RETURNS SETOF api.child_reference
+LANGUAGE sql STABLE ROWS 1000 AS $$ SELECT c.* FROM api.child_reference c WHERE c.parent_id = $1.id $$;
+CREATE FUNCTION api.parent_ref(api.child_reference) RETURNS SETOF api.parent_reference
+LANGUAGE sql STABLE ROWS 1 AS $$ SELECT p.* FROM api.parent_reference p WHERE p.id = $1.parent_id $$;
+GRANT EXECUTE ON FUNCTION api.children(api.parents),api.parent(api.children),
+  api.children_ref(api.parent_reference),api.parent_ref(api.child_reference) TO plugin_http;

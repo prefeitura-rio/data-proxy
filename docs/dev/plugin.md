@@ -111,7 +111,7 @@ Three aggregate pages verify all 2,100 groups across the 1,000-row PostgREST cap
 `types.hurl` compares numeric, double, date, timestamp, timestamptz, text, JSONB and nested values with native PostgreSQL responses.
 It includes NULLs, JSON paths, ordering and per-type filters.
 `routes.hurl` requires HTTP 404 and `PGRST202` for `/rpc/agg`, `/rpc/hll` and `/rpc/rows_fn`.
-The standalone HTTP suite contains 65 requests across four files, including whole-row count plans and an empty result with a public planned total.
+The standalone HTTP suite contains 73 requests across five files, including whole-row count plans and an empty result with a public planned total.
 
 The script stops both processes after success or failure and removes PostgreSQL data after shutdown.
 Logs remain under `$DEVENV_STATE/plugin-http.*/`. Backend crashes fail the suite.
@@ -166,6 +166,31 @@ The wide foreign scan fell from 228 ms to 109 ms. The narrow scan fell from 20.9
 The remaining wide overhead is jsonb parsing. A 1,000,000-row scan keeps the same peak backend memory, about 66 MB.
 These figures describe one machine and a small fixture. They are not a production estimate.
 
+## Joins and embeds
+
+Joins stay in PostgreSQL. The plugin offers no foreign join path and pushes no join condition into a reader.
+The `joins` regression compares five join and embed shapes with authorized plain tables for the subjects `all`, `restricted`, `denied` and a missing claim. It covers NULL keys, an orphan child, a parent without children and an empty match.
+It also counts reader calls with `track_functions`, so a change in rescan behavior fails the test.
+`embeds.hurl` compares PostgREST embeds over foreign tables with plain references. It covers a to-many embed, a to-one embed, a NULL key, an embed filter and an inner join embed.
+
+Foreign tables cannot declare foreign keys, so PostgREST 16.7 cannot infer a relationship. A computed relationship works instead.
+It is a function that takes the parent row type and returns `SETOF` the related table. It uses `SECURITY INVOKER`, `ROWS 1` for a to-one link and `ROWS 1000` for a to-many link.
+The function inlines into a correlated subquery. Each side runs its own reader and applies its own policy, so a subject sees only rows it may read on both sides.
+The sync service does not generate these functions yet.
+
+A reader runs once for each scan execution, and a rescan discards its rows. A bare nested loop therefore calls the inner reader once per outer row.
+A correlated embed does the same. Hash join, merge join and a nested loop over Materialize call each reader once.
+No parameterized foreign path exists, so Memoize never appears and join conditions never reach a reader.
+
+`profile-join` measures this outside the gate:
+
+```bash
+devenv --profile plugin shell -- nu scripts/plugin.nu profile-join --samples 20
+```
+
+It runs a join and a correlated embed under five planner settings, with 300 parents and 10,000 children.
+The results use one machine and a small fixture. They show the call pattern, not production latency.
+
 ## Counterexample regressions
 
 The application schedule includes `counterexamples.sql` after the aggregate fixtures.
@@ -176,7 +201,7 @@ Negative controls first supply a count-based estimate and a callback with a 1,00
 The assertions must reject both controls before they accept the normal implementation.
 These controls simulate the defective behaviors. They do not execute a historical pre-fix plugin binary.
 
-The full plugin gate includes all 65 HTTP requests. Run sync checks separately for changes to authorization, source routing or reconciliation.
+The full plugin gate includes all 73 HTTP requests. Run sync checks separately for changes to authorization, source routing or reconciliation.
 S14 remains partial. Live k6 execution requires the matching deployed stack.
 Application-backed HTTP security, source-lifecycle and restart coverage also remain open.
 Existing k6 publication and source-header assertions need a separate review for the documented response-header changes.
