@@ -191,6 +191,22 @@ devenv --profile plugin shell -- nu scripts/plugin.nu profile-join --samples 20
 It runs a join and a correlated embed under five planner settings, with 300 parents and 10,000 children.
 The results use one machine and a small fixture. They show the call pattern, not production latency.
 
+## Scan cleanup
+
+`cleanup.sql` covers a scan that fails after it stored spilled rows, with `work_mem` at 64 kB.
+It uses a reader that raises an error after 3,000 rows, a reader that returns a value that jsonb rejects on the last row, and a reader that sleeps after its rows until `statement_timeout` cancels it.
+After each failure the same backend must return the complete rows of a normal scan. A nested loop must rescan a spilled scan three times and return three complete reads. A `LIMIT` must stop early and leave the next scan complete.
+A repeat test runs each failure 60 times and compares the total backend memory at the tenth and last repetition. Growth of 256 kB or more fails the test.
+A scratch change that leaked 64 kB for each failed scan failed this test with a drift of about 3 MB. A scratch change that skipped the cleanup of a context that PostgreSQL frees anyway did not fail it.
+
+```bash
+devenv --profile plugin shell -- nu scripts/plugin.nu profile-memory
+```
+
+The command reads the peak resident size of a backend from `/proc` for a one-million-row scan at `work_mem` of 4 MB. It then checks a repeated scan and a cancelled scan in the same backend.
+On the development machine the peak was about 21 MB, which equals the size of an idle backend that loaded DuckDB. A second scan and a cancelled scan stayed within ten and twenty percent.
+The tuplestore spills to disk, so a scan of any size keeps backend memory flat. The limit is 60 MB.
+
 ## Trusted boundary regression
 
 `boundary.sql` runs after the counterexamples. For each caller context it reads the same table through every path and compares the result with a mirror of the native reference rows.

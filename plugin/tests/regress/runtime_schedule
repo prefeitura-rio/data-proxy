@@ -3,6 +3,7 @@ test: scan
 test: descriptors
 test: joins
 test: lifecycle
+test: cleanup
 test: duckdb
 test: predicates
 test: ordering

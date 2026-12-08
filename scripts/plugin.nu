@@ -802,6 +802,64 @@ def 'main profile-join' [
     }
 }
 
+# Run SQL in one backend and report that backend's peak resident size from the container's /proc.
+def peak-memory [container: string, statements: string]: nothing -> record {
+    let probe = $env.DEVENV_ROOT | path join plugin tests profile peak.sh
+    let run = $statements
+    | (timeout --signal=TERM 300s podman exec --interactive $container sh -c (read-text $probe))
+    | complete
+    let peak_kb = $run | check-result 'Measuring backend memory' | str trim | into int
+    {peak_kb: $peak_kb}
+}
+
+# Check that a large scan, a repeat scan and a cancelled scan keep backend memory bounded.
+def 'main profile-memory' [
+    --limit-mb: int = 60 # Highest accepted peak for a one-million-row scan at work_mem 4 MB
+]: nothing -> nothing {
+    let output = mktemp --directory --tmpdir-path /tmp/pi plugin-memory.XXXXXX
+    let container = $'plugin-memory-(random uuid)'
+    let image = $env.TEST_POSTGRES_IMAGE
+    checked 'Checking the plugin test image' podman image exists $image | ignore
+    (
+        checked 'Starting the memory profile server' podman run --detach --name $container
+            --tmpfs /var/lib/postgresql:rw,size=2g
+            --env POSTGRES_USER=plugin_profile --env POSTGRES_PASSWORD=plugin-profile-only
+            $image postgres -c shared_preload_libraries=pg_duckdb
+            -c duckdb.unsafe_allow_execution_inside_functions=on
+    ) | ignore
+    try {
+        let ready = poll {||
+            (podman exec $container pg_isready --host 127.0.0.1 --username plugin_profile | complete).exit_code == 0
+        } {interval: 200ms, max_attempts: 100}
+        assert $ready 'The memory profile server did not start'
+        let prepare = $env.DEVENV_ROOT | path join plugin tests profile memory.sql
+        read-text $prepare
+        | (timeout --signal=TERM 300s podman exec --interactive $container psql --no-psqlrc --set=ON_ERROR_STOP=1 --username plugin_profile --dbname postgres)
+        | complete | check-result 'Preparing the memory profile' | ignore
+        let scan = 'SET work_mem = \'4MB\'; SELECT count(*), sum(id) FROM public.mem_fdw;'
+        let first = peak-memory $container $scan
+        let twice = peak-memory $container ($scan + ' ' + $scan)
+        let cancelled = peak-memory $container 'SET work_mem = \'4MB\'; SET statement_timeout = \'40ms\'; SELECT count(*) FROM public.mem_fdw; RESET statement_timeout; SELECT count(*), sum(id) FROM public.mem_fdw;'
+        let report = {
+            limit_mb: $limit_mb
+            first_scan_mb: ($first.peak_kb / 1024)
+            repeated_scan_mb: ($twice.peak_kb / 1024)
+            cancelled_then_scan_mb: ($cancelled.peak_kb / 1024)
+        }
+        $report | to json | write-text ($output | path join result.json)
+        print $report
+        assert ($first.peak_kb < $limit_mb * 1024) $'A one-million-row scan exceeded ($limit_mb) MB'
+        # The first scan loads DuckDB and its extensions, so repeat and cancelled runs must not exceed it by more than ten percent.
+        assert ($twice.peak_kb < $first.peak_kb * 1.1) 'A second scan in the same backend raised the peak by more than ten percent'
+        assert ($cancelled.peak_kb < $first.peak_kb * 1.2) 'A cancelled scan raised the later peak by more than twenty percent'
+        print $'Memory report: ($output)/result.json'
+    } finally {
+        podman kill --signal INT $container | complete | ignore
+        poll {|| (podman inspect --format '{{.State.Running}}' $container | complete).stdout | str trim | $in == 'false' } {interval: 100ms, max_attempts: 30} | ignore
+        podman rm --volumes $container | complete | ignore
+    }
+}
+
 # Show the native plugin verification commands.
 def main []: nothing -> nothing {
     help main

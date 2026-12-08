@@ -3,6 +3,7 @@ test: scan
 test: descriptors
 test: joins
 test: lifecycle
+test: cleanup
 test: predicates
 test: ordering
 test: aggregates
