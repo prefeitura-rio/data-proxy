@@ -5,6 +5,7 @@ HTTP 200
 [Captures]
 reference: body
 
+# The foreign tables return the same to-many embed as the native tables.
 GET http://{{host}}/parents?select=id,name,kids:children(id,label)&order=id.asc.nullslast
 
 HTTP 200
@@ -21,6 +22,7 @@ HTTP 200
 [Captures]
 reference: body
 
+# The foreign tables return the same to-one embed as the native tables.
 GET http://{{host}}/children?select=id,label,owner:parent(id,name)&order=id
 
 HTTP 200
@@ -37,6 +39,7 @@ HTTP 200
 [Captures]
 reference: body
 
+# The foreign tables return the same filtered embed as the native tables.
 GET http://{{host}}/parents?select=id,kids:children(id,label)&kids.label=eq.c2&order=id.asc.nullslast
 
 HTTP 200
@@ -50,6 +53,7 @@ HTTP 200
 [Captures]
 reference: body
 
+# The foreign tables return the same inner-join embed as the native tables.
 GET http://{{host}}/parents?select=id,kids:children!inner(id)&kids.label=eq.c3&order=id
 
 HTTP 200

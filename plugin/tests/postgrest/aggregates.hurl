@@ -6,6 +6,7 @@ HTTP 200
 [Captures]
 reference: body
 
+# The foreign table returns the same groups, sums and counts as the native table.
 GET http://{{host}}/tally_rows?select=flag,n:count(),total:id.sum()&order=flag.nullslast
 
 HTTP 200
@@ -18,6 +19,7 @@ jsonpath "$[1].n" == 5
 jsonpath "$[1].total" == 10
 jsonpath "$[2].n" == 1
 
+# The plan keeps the aggregate in DuckDB over complete groups and sorts locally.
 GET http://{{host}}/tally_rows?select=flag,n:count(),total:id.sum()&order=flag.nullslast
 Accept: application/vnd.pgrst.plan+json
 
@@ -35,6 +37,7 @@ HTTP 206
 reference: body
 reference_range: header "Content-Range"
 
+# The foreign table returns the same page of groups, and the same Content-Range, as the native table.
 GET http://{{host}}/tally_rows?select=flag,total:id.sum()&order=flag.desc.nullsfirst&limit=1&offset=1
 Prefer: count=exact
 
@@ -53,6 +56,7 @@ HTTP 416
 reference: body
 reference_range: header "Content-Range"
 
+# The foreign table returns the same range error, and the same group total, as the native table.
 GET http://{{host}}/tally_rows?select=flag,n:count()&order=flag.nullslast&limit=2&offset=10
 Prefer: count=exact
 
@@ -69,12 +73,14 @@ HTTP 200
 [Captures]
 reference: body
 
+# The foreign table returns the same filtered groups as the native table.
 GET http://{{host}}/tally_rows?select=flag,n:count(),total:id.sum()&id=gte.10&order=flag.nullslast
 
 HTTP 200
 [Asserts]
 body == {{reference}}
 
+# The plan keeps the aggregate in DuckDB and passes the id filter as complete aggregate input.
 GET http://{{host}}/tally_rows?select=flag,n:count(),total:id.sum()&id=gte.10&order=flag.nullslast
 Accept: application/vnd.pgrst.plan+json
 
@@ -83,12 +89,14 @@ HTTP 200
 body contains "DuckDB; complete groups"
 body contains "complete remote aggregate input"
 
+# A filter that removes every row returns no group on the native table.
 GET http://{{host}}/tally_reference?select=flag,n:count()&id=gt.1000&order=flag
 
 HTTP 200
 [Captures]
 reference: body
 
+# A filter that removes every row returns no group on the foreign table.
 GET http://{{host}}/tally_rows?select=flag,n:count()&id=gt.1000&order=flag
 
 HTTP 200
@@ -103,6 +111,7 @@ HTTP 200
 [Captures]
 reference: body
 
+# The foreign table counts rows and non-NULL ids as the native table does.
 GET http://{{host}}/tally_rows?select=flag,rows:count(),ids:id.count()&order=flag.nullslast
 
 HTTP 200
