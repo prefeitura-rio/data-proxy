@@ -8,12 +8,15 @@
         inputs,
         lib,
         pkgs,
+        postgrestPackage,
         utils,
         ...
       }:
       let
         stablePkgs = inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system};
         plugin = stablePkgs.callPackage ./package.nix { };
+        pluginPostgres = stablePkgs.postgresql_18.withPackages (_: [ plugin ]);
+        runtimeChecks = "nu scripts/plugin.nu regress";
         xmakeTypes = pkgs.symlinkJoin {
           name = "xmake-luals-types";
           paths = [
@@ -24,11 +27,35 @@
       in
       {
         key = "data-proxy-plugin";
+        imports = [
+          ../nix/services/postgres.nix
+          ../nix/services/seaweedfs.nix
+        ];
+        packages = with pkgs; [
+          uv
+          python314
+          curl
+          hurl
+          postgrestPackage
+        ];
         outputs.plugin = plugin;
+        outputs.pluginPostgres = pluginPostgres;
+        outputs.pluginRegress = stablePkgs.runCommand "pg_data_proxy-regress" { } ''
+          mkdir -p "$out"
+          ${stablePkgs.postgresql_18.dev}/lib/pgxs/src/test/regress/pg_regress \
+            --temp-instance="$TMPDIR/postgres" \
+            --bindir=${pluginPostgres}/bin \
+            --inputdir=${./tests/regress} \
+            --outputdir="$out" \
+            --encoding=UTF8 \
+            --schedule=${./tests/regress/parallel_schedule}
+        '';
         inputsFrom = [ plugin ];
         stdenv = lib.mkOverride 800 plugin.stdenv;
 
         env = {
+          PLUGIN_POSTGRES_BIN = "${pluginPostgres}/bin";
+          PG_REGRESS = "${stablePkgs.postgresql_18.dev}/lib/pgxs/src/test/regress/pg_regress";
           XMAKE_GLOBALDIR = "${config.devenv.root}/plugin/.xmake/global";
           XMAKE_TYPES = "${xmakeTypes}";
         };
@@ -51,8 +78,26 @@
           };
         };
 
+        enterTest = ''
+          (cd plugin && xmake verify)
+          ${runtimeChecks}
+          nu scripts/plugin.nu http
+          nu scripts/plugin.nu rollout
+        '';
+
         tasks = {
-          "devenv:git-hooks:run".exec = lib.mkForce null;
+          "plugin:test:rollout" = {
+            description = "Rehearse SQL cutover and rollback on a primary and streaming standby.";
+            exec = "nu scripts/plugin.nu rollout";
+          };
+          "plugin:test:http" = {
+            description = "Run Hurl against the plugin, PostgreSQL and PostgREST.";
+            exec = "nu scripts/plugin.nu http";
+          };
+          "plugin:test:runtime" = {
+            description = "Run native pg_regress against the disposable pg_duckdb service.";
+            exec = runtimeChecks;
+          };
         }
         // lib.mapAttrs (_: task: task // { cwd = "${config.devenv.root}/plugin"; }) {
           "plugin:format:lua" = {
@@ -60,14 +105,17 @@
             exec = "exec stylua --respect-ignores modules";
           };
           "plugin:lint:fmt" = {
+            before = [ "devenv:enterTest" ];
             description = "Check Lua implementation module formatting.";
             exec = "exec stylua --respect-ignores --check modules";
           };
           "plugin:lint:lua" = {
+            before = [ "devenv:enterTest" ];
             description = "Lint Lua implementation modules with Selene.";
             exec = "exec selene modules";
           };
           "plugin:lint:types" = {
+            before = [ "devenv:enterTest" ];
             description = "Check Lua implementation module types with LuaLS.";
             exec = ''
               export LLS_LOG_PATH="${utils.stateFile "luals/plugin/log"}"
