@@ -1,14 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Load the rules of rbac.toml into the rbac schema, and grant the request roles the functions of the schema. The migrations made the schema.",
-  "inputs": {
-    "rules": "The parsed rbac.toml file: permissions grouped by object, and the roles with their inherits and permissions.",
-    "anonymous_role": "SQL-safe identifier of the role of a request without a token.",
-    "source_hash": "SHA-256 of the text of the rbac.toml file, in hexadecimal. It is stored in the comment of rbac.roles."
-  }
-}
-#}
+{# Load the rules of rbac.toml into the rbac schema and grant the request roles. #}
 {#
 The load validates the file, computes the permissions that each role inherits with a recursive union, replaces the stored roles, and writes the known permissions into rbac.can(), so that a name that no rule defines raises an error.
 Every load moves the counter in rbac.revision, which the access policy triggers move too, so that the proxy learns that what grants access changed.

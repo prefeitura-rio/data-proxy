@@ -1,20 +1,6 @@
-{#
-{
-  "kind": "template",
-  "description": "Render the private helper that prepares a DuckLake view at a snapshot. The view has only the columns that the request reads, and the ORDER BY with the LIMIT that the request allows.",
-  "inputs": {
-    "schema": "PostgreSQL schema that owns the target objects.",
-    "app_schema": "PostgreSQL schema that holds the routing functions.",
-    "function": "PostgreSQL function being created.",
-    "duckdb_view": "DuckDB intermediate view name.",
-    "source": "FROM clause body, e.g. \"dl_<schema>\".table.",
-    "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
-    "data_path": "S3 data path for the DuckLake attachment."
-  }
-}
-#}
+{# Render the private helper that prepares a DuckLake view at a snapshot. #}
 {% from "postgres/macros.sql" import ducklake_attach, sql_array %}
-CREATE OR REPLACE FUNCTION {{ schema }}.{{ function }}(
+CREATE OR REPLACE FUNCTION {{ schema }}.{{ function_name }}(
   p_where text, p_arg text, p_validate_snapshot boolean, p_columns text[], p_tail text
 )
 RETURNS void AS $$
@@ -35,7 +21,7 @@ BEGIN
       {{ sql_array(columns | map(attribute='key')) }},
       p_columns
     ) || ' ' ||
-    'FROM {{ source }} AT (VERSION => ' || v_snapshot || ') ' ||
+    'FROM {{ source_expression }} AT (VERSION => ' || v_snapshot || ') ' ||
     coalesce(p_where, '') || ' ' ||
     coalesce(p_tail, '')
   );
@@ -43,6 +29,6 @@ END;
 $$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
-REVOKE ALL ON FUNCTION {{ schema }}.{{ function }}(
+REVOKE ALL ON FUNCTION {{ schema }}.{{ function_name }}(
   text, text, boolean, text[], text
 ) FROM public

@@ -1,13 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "List private scan and aggregate callbacks with compatible signatures and security properties.",
-  "inputs": {
-    "schema_name": "SQL literal of the private application schema.",
-    "functions": "SQL literal array of expected executor names."
-  }
-}
-#}
+{# List private scan and aggregate callbacks with compatible signatures. #}
 SELECT p.proname::text
 FROM pg_proc AS p
 INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid

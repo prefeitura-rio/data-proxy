@@ -55,7 +55,7 @@ class TestServingFunctions:
                     {
                         "schema": Identifier(schema),
                         "schema_literal": Literal(schema),
-                        "function": Identifier("cold_snapshot"),
+                        "function_name": Identifier("cold_snapshot"),
                         "metadata_schema": schema,
                         "data_path": data_path(schema),
                         "user_role": Identifier("dp_api"),
@@ -383,7 +383,7 @@ class TestServingFunctions:
                 {
                     "schema": ducklake_view.namespace.identifier,
                     "schema_literal": Literal(schema),
-                    "function": Identifier("snapshot_other"),
+                    "function_name": Identifier("snapshot_other"),
                     "metadata_schema": other,
                     "data_path": f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{other}",
                     "user_role": Identifier(settings.AUTH_USER_ROLE),

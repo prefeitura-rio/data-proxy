@@ -1,10 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "List the wrappers of one schema with the names of their arguments, whether they run as their owner, whether they fix the search path, and whether public and the request role can call them. Parameters: schema_name.",
-  "inputs": {}
-}
-#}
+{# List the wrappers of one schema with their arguments, owner rights and callers. #}
 SELECT
     p.proname,
     coalesce(p.proargnames, ARRAY[]::text[]) AS argument_names,

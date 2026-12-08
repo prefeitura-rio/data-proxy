@@ -94,9 +94,9 @@ async def test_migration_preserves_scoped_metadata_reader_grants(
             helm_sql(
                 "create_schema_reader",
                 {
-                    "name": Literal(schema),
-                    "signer": Literal("test"),
-                    "writer": Literal("test"),
+                    "schema_name": Literal(schema),
+                    "signer_login": Literal("test"),
+                    "writer_role": Literal("test"),
                 },
             ).encode()
         )
@@ -463,7 +463,10 @@ async def test_expiration_keeps_the_current_snapshot_even_when_it_is_old(
     executor = Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb)
     expired = await executor.query(
         "duckdb/expired_snapshots",
-        mapping={"interval": Literal("7 days"), "max_snapshots": Literal(5)},
+        mapping={
+            "retention_interval": Literal("7 days"),
+            "max_snapshots": Literal(5),
+        },
         expect=tuple[int],
     )
     assert (current,) not in expired

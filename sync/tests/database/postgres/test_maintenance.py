@@ -40,17 +40,17 @@ class TestMaintenanceTemplates:
                     f"SELECT '{schema}', t, t, t, 'c', 'p', 'v', 1, '[]', '[]', '[]' FROM unnest(ARRAY['stale', 'kept']) AS t",
                     render_template(
                         "postgres/create_view",
-                        {"schema": target, "view": Identifier("kept")},
+                        {"schema": target, "view_name": Identifier("kept")},
                         root=TEST_SQL_DIR,
                     ),
                     render_template(
                         "postgres/create_view",
-                        {"schema": target, "view": Identifier("stale")},
+                        {"schema": target, "view_name": Identifier("stale")},
                         root=TEST_SQL_DIR,
                     ),
                     render_template(
                         "postgres/create_stub_function",
-                        {"schema": target, "function": Identifier("stale_fn")},
+                        {"schema": target, "function_name": Identifier("stale_fn")},
                         root=TEST_SQL_DIR,
                     ),
                     helm_sql(

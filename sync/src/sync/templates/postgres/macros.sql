@@ -1,14 +1,4 @@
-{#
-{
-  "kind": "macro",
-  "name": "postgres.require_permission",
-  "description": "Render the PL/pgSQL check that refuses a token without one permission.",
-  "inputs": {
-    "permission": "Name of a permission of rbac.toml."
-  },
-  "returns": "A PL/pgSQL block that raises insufficient_privilege."
-}
-#}
+{# Render the PL/pgSQL check that refuses a token without one permission. #}
 {% macro require_permission(permission) -%}
   IF NOT rbac.can('{{ permission }}') THEN
     RAISE EXCEPTION 'The token lacks the {{ permission }} permission'

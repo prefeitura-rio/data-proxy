@@ -382,7 +382,7 @@ export def wait-for [kind: string, kubecfg: path]: list<string> -> nothing {
 }
 
 # Render one SQL template with minijinja-cli and a JSON context, and return the SQL.
-@example "Render a test SQL template" { render-template 'sync/tests/templates/postgres/create_ducklake_catalog_secret.sql' {host: localhost, port: 5432, database: ducklake, user: test, password: test} }
+@example "Render a test SQL template" { render-template 'sync/tests/templates/postgres/create_ducklake_catalog_secret.sql' {catalog_host: localhost, catalog_port: 5432, catalog_database: ducklake, catalog_user: test, catalog_password: test} }
 export def render-template [template: path, context: record = {}]: nothing -> string {
     $context
     | to json

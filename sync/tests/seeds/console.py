@@ -36,7 +36,7 @@ db.execute(
     render_template(
         "duckdb/attach",
         {
-            "catalog": Literal(paths.catalog),
+            "catalog_uri": Literal(paths.catalog),
             "data_path": Literal(paths.data),
             "metadata_schema": Literal(paths.metadata_schema),
             "encrypted": False,
@@ -62,7 +62,7 @@ with connect(
             "postgres/create_table_files_function",
             {
                 "schema": Identifier(SCHEMA),
-                "function": Identifier("files"),
+                "function_name": Identifier("files"),
                 "metadata_schema": SCHEMA,
                 "data_path": paths.data,
             },

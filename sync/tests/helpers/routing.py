@@ -96,7 +96,7 @@ async def install_table_function(
         mapping={
             "schema": pg.namespace.identifier,
             "app_schema": Identifier(settings.DBOS_APP_SCHEMA),
-            "function": Identifier("t_fn"),
+            "function_name": Identifier("t_fn"),
             "dl_function": Identifier("t_dl_fn"),
             "duckdb_view": "dl_t",
             "columns": columns,
@@ -121,7 +121,7 @@ async def install_table_function(
                 )
             ),
             "source_table": Literal(ROUTED_TABLE),
-            "fallbacks": [
+            "fallback_sources": [
                 {
                     "name": name,
                     "function": Identifier(
@@ -166,14 +166,14 @@ async def install_view_over_stub(
         mapping={
             "schema": pg.namespace.identifier,
             "app_schema": Identifier(settings.DBOS_APP_SCHEMA),
-            "function": Identifier("t_fn"),
+            "function_name": Identifier("t_fn"),
             "dl_function": Identifier("t_dl_fn"),
             "duckdb_view": "dl_t",
             "columns": function_columns(STUB_COLUMNS, raw_json=True),
             "claim_setting": Literal("app.claim_sub"),
             "rls_mappings": Literal(json.dumps([] if mappings is None else mappings)),
             "source_table": Literal(ROUTED_TABLE),
-            "fallbacks": [],
+            "fallback_sources": [],
             "user_role": Identifier(settings.AUTH_USER_ROLE),
             "schema_literal": Literal(pg.namespace.schema),
             "scope_path": Literal(scope_path(pg.namespace.schema, "t")),

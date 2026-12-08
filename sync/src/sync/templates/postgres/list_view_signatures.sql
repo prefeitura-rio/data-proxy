@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "List managed view definition signatures in PostgreSQL schemas.",
-  "inputs": {
-    "schemas": "SQL-safe PostgreSQL text-array literal."
-  }
-}
-#}
+{# List managed view definition signatures in PostgreSQL schemas. #}
 SELECT
   n.nspname AS schema_name,
   c.relname AS view_name,

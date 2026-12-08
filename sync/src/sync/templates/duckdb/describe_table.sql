@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Describe an existing DuckLake table.",
-  "inputs": {
-    "table": "SQL-safe DuckLake table identifier."
-  }
-}
-#}
+{# Describe an existing DuckLake table. #}
 -- noqa: disable=PRS
 -- The SQLFluff DuckDB dialect can't parse this statement.
 DESCRIBE dl.{{ table }}

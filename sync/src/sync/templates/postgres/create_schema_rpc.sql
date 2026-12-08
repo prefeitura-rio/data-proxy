@@ -1,15 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Create the wrappers agg, hll and changes in one data schema. Each wrapper calls the generic function of the routing schema with the name of the schema, so PostgREST finds it through the schema profile.",
-  "inputs": {
-    "schema": "SQL-safe PostgreSQL data schema identifier.",
-    "schema_literal": "SQL literal of the data schema name.",
-    "app_schema": "SQL-safe PostgreSQL schema that holds the generic functions.",
-    "user_role": "Role that every token switches to."
-  }
-}
-#}
+{# Create the wrappers agg, hll and changes in one data schema. #}
 {#
 The argument "table" is quoted because table is a reserved word. A client names it in the query string: ?table=orders.
 #}

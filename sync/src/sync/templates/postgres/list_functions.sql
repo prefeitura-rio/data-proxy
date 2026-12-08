@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "List managed functions in the configured schemas.",
-  "inputs": {
-    "schemas": "PostgreSQL schemas whose functions are listed."
-  }
-}
-#}
+{# List managed functions in the configured schemas. #}
 SELECT
     routine_schema,
     routine_name

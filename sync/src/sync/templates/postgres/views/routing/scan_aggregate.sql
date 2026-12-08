@@ -1,10 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Validate exact aggregate requests and finalize numeric averages without row caps.",
-  "inputs": {"schema": "Private routing schema identifier."}
-}
-#}
+{# Validate exact aggregate requests and finalize numeric averages without row caps. #}
 -- Validate every aggregate input before any source query.
 CREATE OR REPLACE FUNCTION {{ schema }}.scan_aggregate(p_request jsonb, p_columns jsonb)
 RETURNS TABLE (

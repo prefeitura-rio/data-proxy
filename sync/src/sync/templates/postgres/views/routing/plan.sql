@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "The routing rule that decides which source serves a request.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds the routing functions."
-  }
-}
-#}
+{# The routing rule that decides which source serves a request. #}
 
 -- The routing rule. DuckLake runs first, then each fallback in order.
 -- A table that has no published data and no fallback is not found (PT404).

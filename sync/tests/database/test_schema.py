@@ -111,7 +111,11 @@ class TestSchemaLifecycle:
         )
         statement = helm_sql(
             "remove_schema",
-            {"schema": Identifier(name), "name": Literal(name), "app_schema": app},
+            {
+                "schema": Identifier(name),
+                "schema_name": Literal(name),
+                "app_schema": app,
+            },
         ).encode()
 
         await postgres.connection.execute(statement)

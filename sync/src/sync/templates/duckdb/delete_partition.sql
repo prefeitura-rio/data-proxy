@@ -1,13 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Delete rows from a DuckLake table, all rows when no predicate is given.",
-  "inputs": {
-    "table": "SQL-safe DuckLake table identifier.",
-    "predicate": "SQL-safe partition predicate; empty deletes every row."
-  }
-}
-#}
+{# Delete rows from a DuckLake table, all rows when no predicate is given. #}
 DELETE FROM dl.{{ table }}
-{% if predicate %}WHERE {{ predicate }}
+{% if partition_predicate %}WHERE {{ partition_predicate }}
 {% endif %}

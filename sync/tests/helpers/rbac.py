@@ -205,9 +205,9 @@ async def create_schema_reader(
         helm_sql(
             template,
             {
-                "name": Literal(name),
-                "signer": Literal(SIGNER),
-                "writer": Literal("test"),
+                "schema_name": Literal(name),
+                "signer_login": Literal(SIGNER),
+                "writer_role": Literal("test"),
             },
         ).encode()
     )

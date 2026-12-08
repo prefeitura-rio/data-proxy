@@ -1,10 +1,2 @@
-{#
-{
-  "kind": "template",
-  "description": "Count the rows of one DuckLake table.",
-  "inputs": {
-    "table": "SQL-safe DuckLake table identifier."
-  }
-}
-#}
+{# Count the rows of one DuckLake table. #}
 SELECT count(*) AS row_count FROM dl.{{ table }}

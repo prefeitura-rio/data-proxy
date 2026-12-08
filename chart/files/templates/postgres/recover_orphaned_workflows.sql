@@ -1,13 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Create a procedure that re-enqueues DBOS workflows owned by terminated sync pods.",
-  "inputs": {
-    "schema": "PostgreSQL schema that owns the procedure.",
-    "application_name": "SQL-safe DBOS application name literal."
-  }
-}
-#}
+{# Create a procedure that re-enqueues DBOS workflows owned by terminated sync pods. #}
 CREATE SCHEMA IF NOT EXISTS {{ schema }};
 
 CREATE OR REPLACE PROCEDURE {{ schema }}.recover_orphaned_workflows(

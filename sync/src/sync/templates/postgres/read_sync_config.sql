@@ -1,8 +1,2 @@
-{#
-{
-  "kind": "template",
-  "description": "Read the sync configuration that the console tables describe.",
-  "inputs": {}
-}
-#}
+{# Read the sync configuration that the console tables describe. #}
 SELECT config.config()::text;

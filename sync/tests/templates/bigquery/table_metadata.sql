@@ -1,9 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Emulate the BigQuery table metadata in DuckDB. Parameters: one table name."
-}
-#}
+{# Emulate the BigQuery table metadata in DuckDB. #}
 SELECT struct_pack(
     table_name := table_name,
     table_type := table_type,

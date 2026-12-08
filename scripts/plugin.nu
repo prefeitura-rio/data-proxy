@@ -156,7 +156,7 @@ def prepare []: nothing -> record {
             schema_literal: (literal $SCHEMA)
             scope_path: "'default.plugin.rows'"
             app_schema: data_proxy
-            function: read_plugin
+            function_name: read_plugin
             dl_function: rows_dl_fn
             duckdb_view: dl_default__plugin_rows
             columns: $columns
@@ -166,28 +166,28 @@ def prepare []: nothing -> record {
             claim_setting: "'app.claim_sub'"
             rls_mappings: (literal '[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]')
             source_table: "'p.default__plugin.rows'"
-            fallbacks: []
+            fallback_sources: []
             user_role: '"user"'
-            source: '"dl_default__plugin".rows'
+            source_expression: '"dl_default__plugin".rows'
             metadata_schema: $SCHEMA
             data_path: $context.data_path
         }
-        render ($templates | path join postgres views ducklake.sql) ($common | merge {function: rows_dl_fn}) | run-sql $url
+        render ($templates | path join postgres views ducklake.sql) ($common | merge {function_name: rows_dl_fn}) | run-sql $url
         render ($templates | path join postgres views ducklake.sql) ($common | merge {
-            function: rows_partial_dl_fn
-            source: '"dl_default__plugin".rows_partial'
+            function_name: rows_partial_dl_fn
+            source_expression: '"dl_default__plugin".rows_partial'
         }) | run-sql $url
-        render ($templates | path join postgres create_snapshot.sql) ($common | merge {function: snapshot}) | run-sql $url
+        render ($templates | path join postgres create_snapshot.sql) ($common | merge {function_name: snapshot}) | run-sql $url
         render ($templates | path join postgres views create_executor.sql) $common | run-sql $url
-        render ($templates | path join postgres views create_aggregate.sql) ($common | merge {function: agg_plugin}) | run-sql $url
+        render ($templates | path join postgres views create_aggregate.sql) ($common | merge {function_name: agg_plugin}) | run-sql $url
         let merged = $common | merge {
             dl_function: rows_partial_dl_fn
-            fallbacks: [
+            fallback_sources: [
                 {name: fallback, function: rows_fallback, view: fallback_default__plugin_rows}
             ]
         }
-        render ($templates | path join postgres views create_executor.sql) ($merged | merge {function: read_plugin_merged}) | run-sql $url
-        render ($templates | path join postgres views create_aggregate.sql) ($merged | merge {function: agg_plugin_merged}) | run-sql $url
+        render ($templates | path join postgres views create_executor.sql) ($merged | merge {function_name: read_plugin_merged}) | run-sql $url
+        render ($templates | path join postgres views create_aggregate.sql) ($merged | merge {function_name: agg_plugin_merged}) | run-sql $url
         let declarations = [
             'id bigint'
             'flag boolean'
@@ -198,14 +198,14 @@ def prepare []: nothing -> record {
         ]
         let foreign_tables = [
             {
-                view: cutover
-                reader: "'data_proxy.read_plugin'"
+                view_name: cutover
+                scan_reader: "'data_proxy.read_plugin'"
                 aggregate_reader: "'data_proxy.agg_plugin'"
                 pushdown: 'true'
             }
             {
-                view: cutover_merged
-                reader: "'data_proxy.read_plugin_merged'"
+                view_name: cutover_merged
+                scan_reader: "'data_proxy.read_plugin_merged'"
                 aggregate_reader: "'data_proxy.agg_plugin_merged'"
                 pushdown: 'false'
             }
@@ -287,9 +287,13 @@ def 'main http' []: nothing -> nothing {
     let pg_port = port
     let url = $'postgresql://plugin_test@127.0.0.1:($pg_port)/postgres'
     ^($env.PLUGIN_POSTGRES_BIN | path join initdb) --pgdata $pgdata --username plugin_test --auth trust --encoding UTF8 --no-locale
-    | complete | check-result 'Initializing the HTTP test database' | ignore
+    | complete
+    | check-result 'Initializing the HTTP test database'
+    | ignore
     ^($env.PLUGIN_POSTGRES_BIN | path join pg_ctl) --pgdata $pgdata --log $postgres_log --options $"-p ($pg_port) -h 127.0.0.1 -k ''" --wait start
-    | complete | check-result 'Starting the HTTP test database' | ignore
+    | complete
+    | check-result 'Starting the HTTP test database'
+    | ignore
     let http_port = port
     let result = try {
         read-text ($tests | path join setup.sql) | run-sql $url
@@ -312,7 +316,12 @@ def 'main http' []: nothing -> nothing {
         let response = try {
             let deadline = (date now) + 20sec
             loop {
-                let ready = try { http get $'http://127.0.0.1:($http_port)/' | ignore; true } catch { false }
+                let ready = try {
+                    http get $'http://127.0.0.1:($http_port)/' | ignore
+                    true
+                } catch {
+                    false
+                }
                 if $ready { break }
                 if (date now) > $deadline {
                     fail $'PostgREST did not become ready. See ($server_log)'
@@ -359,7 +368,9 @@ def wait-replay [primary: string, standby: string]: nothing -> nothing {
 # Require the same application rows, serving grants, owner and execution path.
 def assert-serving [url: string, kind: string, baseline: record]: nothing -> nothing {
     try {
-        assert equal (sql-result $url "SELECT relkind FROM pg_class WHERE oid='api.rows'::regclass") $kind
+        assert equal (
+            sql-result $url "SELECT relkind FROM pg_class WHERE oid='api.rows'::regclass"
+        ) $kind
         let actual = sql-result $url 'SELECT plugin_rollout.snapshot()' | from json
         assert equal $actual $baseline 'serving rows, application data, owner or grants changed'
         for role in [rollout_request rollout_auditor] {
@@ -370,12 +381,12 @@ def assert-serving [url: string, kind: string, baseline: record]: nothing -> not
         let plan = sql-result $url 'EXPLAIN (FORMAT JSON) SELECT * FROM api.rows'
         if $kind == f {
             let root = $plan | from json | first | get Plan
-            assert equal $root.'pg_data_proxy execution' 'private SPI executor'
+            assert equal $root."pg_data_proxy execution" 'private SPI executor'
         } else {
             assert (not ($plan | str contains '"Foreign Scan"')) 'rollback still uses a foreign scan'
         }
     } catch {|err|
-        print --stderr $'Serving probe failed on ($url), expected relation kind ($kind)'
+        error make {msg: $'Serving probe failed on ($url), expected relation kind ($kind)'}
         $err.raw
     }
 }
@@ -385,8 +396,7 @@ def 'main rollout' []: nothing -> nothing {
     # Ignore ambient libpq endpoints and credentials in this disposable stack.
     $env.PGHOSTADDR = '127.0.0.1'
     hide-env --ignore-errors PGSERVICE
-    $env.PGPASSFILE = '/dev/null'
-    $env.PGPASSWORD = ''
+    load-env { PGPASSFILE: /dev/null, PGPASSWORD: '' }
     let tests = $env.DEVENV_ROOT | path join plugin tests regress rollout
     let output = mktemp --directory --tmpdir-path $env.DEVENV_STATE plugin-rollout.XXXXXX
     let primary = $output | path join primary
@@ -417,7 +427,9 @@ def 'main rollout' []: nothing -> nothing {
         assert equal (sql-result $standby_url 'SELECT pg_is_in_recovery()') t
         for url in [$primary_url $standby_url] {
             assert-serving $url v $baseline
-            assert equal (sql-result $url "SELECT default_version FROM pg_available_extensions WHERE name='pg_data_proxy'") '1.0.0'
+            assert equal (
+                sql-result $url "SELECT default_version FROM pg_available_extensions WHERE name='pg_data_proxy'"
+            ) 1.0.0
             "LOAD '$libdir/pg_data_proxy';" | run-sql $url
         }
         let migration = read-text ($env.DEVENV_ROOT | path join migrations console 00038_pg_data_proxy.sql) | split row '-- +goose Down'
@@ -426,18 +438,23 @@ def 'main rollout' []: nothing -> nothing {
         wait-replay $primary_url $standby_url
         for url in [$primary_url $standby_url] {
             assert-serving $url f $baseline
-            assert equal (sql-result $url "SELECT extversion FROM pg_extension WHERE extname='pg_data_proxy'") '1.0.0'
+            assert equal (
+                sql-result $url "SELECT extversion FROM pg_extension WHERE extname='pg_data_proxy'"
+            ) 1.0.0
         }
 
         # Exercise the real legacy view template and the extension's dependency guard.
         $legacy_function | run-sql $primary_url
-        let legacy_view = render-template ($env.DEVENV_ROOT | path join sync src sync templates postgres views create_view.sql) {
-            schema: api, view: rows, function: rows_fn, columns: [id 'payload::jsonb AS payload']
+        let legacy_view = render-template (
+            $env.DEVENV_ROOT
+            | path join sync src sync templates postgres views create_view.sql
+        ) {
+            schema: api, view_name: rows, function_name: rows_fn, columns: [id 'payload::jsonb AS payload']
         }
         for case in [
             {sql: $legacy_view, state: '42809'}
             {sql: 'DROP VIEW IF EXISTS api.rows', state: '42809'}
-            {sql: 'DROP EXTENSION pg_data_proxy', state: '2BP01'}
+            {sql: 'DROP EXTENSION pg_data_proxy', state: 2BP01}
         ] {
             let result = $case.sql | ^($bin | path join psql) --dbname $primary_url --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --set=VERBOSITY=sqlstate | complete
             assert equal $result.exit_code 3 'unsafe legacy DDL did not fail'
@@ -466,14 +483,18 @@ def 'main rollout' []: nothing -> nothing {
         let rollback = read-text ($tests | path join drop-foreign-tables.sql)
         let blocked = $rollback | ^($bin | path join psql) --dbname $primary_url --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --set=VERBOSITY=sqlstate --set=schemas={api} | complete
         assert equal $blocked.exit_code 3 'rollback must refuse a dependent view'
-        assert ($blocked.stderr | str contains '2BP01') 'rollback failed for an unexpected reason'
+        assert ($blocked.stderr | str contains 2BP01) 'rollback failed for an unexpected reason'
         $blocked.stderr | save --append ($output | path join expected-errors.log)
         assert equal (sql-result $primary_url "SELECT to_regclass('api.alpha') IS NOT NULL") t 'an earlier DROP escaped the failed transaction'
         assert-serving $primary_url f $baseline
         'DROP VIEW api.dependent;' | run-sql $primary_url
         $rollback | ^($bin | path join psql) --dbname $primary_url --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --set=schemas={api} | complete | check-result 'Dropping selected foreign tables' | ignore
-        assert equal (sql-result $primary_url "SELECT to_regclass('api.rows') IS NULL AND to_regclass('api.alpha') IS NULL") t
-        assert equal (sql-result $primary_url "SELECT to_regclass('api.unrelated') IS NOT NULL AND to_regclass('rollout_other_scope.kept') IS NOT NULL") t
+        assert equal (
+            sql-result $primary_url "SELECT to_regclass('api.rows') IS NULL AND to_regclass('api.alpha') IS NULL"
+        ) t
+        assert equal (
+            sql-result $primary_url "SELECT to_regclass('api.unrelated') IS NOT NULL AND to_regclass('rollout_other_scope.kept') IS NOT NULL"
+        ) t
         checked 'Restoring legacy definitions and grants' ($bin | path join pg_restore) --dbname $primary_url --exit-on-error --use-list $restore_list $archive | ignore
         'DROP FOREIGN TABLE rollout_other_scope.kept; DROP SCHEMA rollout_other_scope; DROP SERVER rollout_plugin;' | run-sql $primary_url
         $migration | last | run-sql $primary_url
@@ -485,7 +506,9 @@ def 'main rollout' []: nothing -> nothing {
         wait-replay $primary_url $standby_url
         for url in [$primary_url $standby_url] {
             assert-serving $url v $baseline
-            assert equal (sql-result $url "SELECT count(*) FROM pg_extension WHERE extname='pg_data_proxy'") '0'
+            assert equal (
+                sql-result $url "SELECT count(*) FROM pg_extension WHERE extname='pg_data_proxy'"
+            ) '0'
             assert equal (sql-result $url "SELECT to_regclass('api.unrelated') IS NOT NULL") t
         }
     } catch {|err|
@@ -504,10 +527,17 @@ def 'main rollout' []: nothing -> nothing {
     check-postgres-log (read-text $primary_log)
     check-postgres-log (read-text $standby_log)
     {
-        postgres: (checked 'Reading rehearsal PostgreSQL version' ($bin | path join postgres) --version | str trim)
+        postgres: (
+            checked 'Reading rehearsal PostgreSQL version' ($bin | path join postgres) --version
+            | str trim
+        )
         scope: 'native SQL lifecycle only'
         relation_path: 'view -> foreign table -> view'
-        restarts: ['standby first' 'primary first' 'standby reads while primary is offline']
+        restarts: [
+            'standby first'
+            'primary first'
+            'standby reads while primary is offline'
+        ]
         data_and_grants_preserved: true
         cnpg_verified: false
         parquet_verified: false
@@ -518,7 +548,12 @@ def 'main rollout' []: nothing -> nothing {
 }
 
 # Bound every observer and client command independently of PostgreSQL interrupts.
-def repro-sql [container: string, sql: string, --seconds: int = 3, --application: string = plugin_repro_observer]: nothing -> record {
+def repro-sql [
+    container: string
+    sql: string
+    --seconds: int = 3
+    --application: string = plugin_repro_observer
+]: nothing -> record {
     $sql | (
         timeout --signal=TERM $'($seconds)s' podman exec --interactive
             --env PGCONNECT_TIMEOUT=1 --env PGOPTIONS='-c statement_timeout=2000 -c lock_timeout=1000'
@@ -529,21 +564,38 @@ def repro-sql [container: string, sql: string, --seconds: int = 3, --application
 }
 
 # Observe only the diagnostic session, never another test or application backend.
-def repro-activity [container: string, application: string]: nothing -> list {
+def repro-activity [container: string, application: string]: nothing -> list<any> {
     let sql = "SELECT coalesce(jsonb_agg(jsonb_build_object('pid',pid,'state',state,'wait_event_type',wait_event_type,'wait_event',wait_event,'query',query)), '[]') FROM pg_stat_activity WHERE application_name = '" + $application + "'"
     let observed = repro-sql $container $sql | check-result 'Observing the diagnostic backend'
-    try { $observed | from json } catch {|err| fail $'Cannot parse the diagnostic backend list: ($err.msg)' }
+    try {
+        $observed | from json
+    } catch {|err|
+        fail $'Cannot parse the diagnostic backend list: ($err.msg)'
+    }
 }
 
 # Preserve wait-event samples while the parent enforces its own deadline.
-def repro-wait [container: string, application: string, done: path, budget: duration]: nothing -> record {
+def repro-wait [
+    container: string
+    application: string
+    done: path
+    budget: duration
+]: nothing -> record {
     let start = date now
     mut samples = []
     while (not ($done | path exists)) and ((date now) - $start < $budget) {
-        $samples ++= [{elapsed_ms: (((date now) - $start) / 1ms), activity: (repro-activity $container $application)}]
+        $samples ++= [
+            {
+                elapsed_ms: (((date now) - $start) / 1ms)
+                activity: (repro-activity $container $application)
+            }
+        ]
         sleep 100ms
     }
-    {finished: ($done | path exists), samples: $samples}
+    {
+        finished: ($done | path exists)
+        samples: $samples
+    }
 }
 
 # Reproduce B02 outside the gate, without SIGKILL or changes to serving sessions.
@@ -585,10 +637,15 @@ OPTIONS(read_function 'data_proxy.repro_read');
         repro-sql $container $fixture --seconds 10 | check-result 'Preparing the diagnostic fixture' | ignore
         let query = 'SELECT flag, count(*) AS n FROM public.repro_rows GROUP BY flag'
         let control_start = date now
-        let control = repro-sql $container ("SET duckdb.force_execution=off; SELECT jsonb_agg(r ORDER BY flag) FROM (" + $query + ") r") --seconds 5
+        let control = repro-sql $container (
+            "SET duckdb.force_execution=off; SELECT jsonb_agg(r ORDER BY flag) FROM (" + $query + ") r"
+        ) --seconds 5
         let control_ms = ((date now) - $control_start) / 1ms
         let rows = $control | check-result 'Running the non-forced control' | from json
-        assert equal $rows [{flag: false, n: 5}, {flag: true, n: 5}]
+        assert equal $rows [
+            {flag: false, n: 5}
+            {flag: true, n: 5}
+        ]
 
         let cancel_done = $output | path join cancel.json
         let cancel_sql = r#'
@@ -611,7 +668,8 @@ SELECT 'backend usable';
         assert $sleeping 'The slow FDW control did not reach pg_sleep'
         let cancel_start = date now
         repro-sql $container "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name='plugin_repro_cancel'"
-        | check-result 'Cancelling the ordinary FDW scan' | ignore
+        | check-result 'Cancelling the ordinary FDW scan'
+        | ignore
         let cancelled = repro-wait $container plugin_repro_cancel $cancel_done 2sec
         assert $cancelled.finished 'The ordinary FDW scan did not cancel within two seconds'
         let cancel_ms = ((date now) - $cancel_start) / 1ms
@@ -635,10 +693,21 @@ SELECT 'backend usable';
             if (open $done).exit_code == 0 { 'completed' } else { 'rejected' }
         } else { 'stuck' }
         mut signals = []
-        for stage in [{function: pg_cancel_backend, outcome: cancelled}, {function: pg_terminate_backend, outcome: terminated}] {
+        for stage in [
+            {function: pg_cancel_backend, outcome: cancelled}
+            {function: pg_terminate_backend, outcome: terminated}
+        ] {
             if $observed.finished { break }
-            let signal = repro-sql $container ("SELECT " + $stage.function + "(pid) FROM pg_stat_activity WHERE application_name='plugin_repro_forced'")
-            $signals ++= [{signal: $stage.function, elapsed_ms: (((date now) - $start) / 1ms), result: $signal}]
+            let signal = repro-sql $container (
+                "SELECT " + $stage.function + "(pid) FROM pg_stat_activity WHERE application_name='plugin_repro_forced'"
+            )
+            $signals ++= [
+                {
+                    signal: $stage.function
+                    elapsed_ms: (((date now) - $start) / 1ms)
+                    result: $signal
+                }
+            ]
             $observed = repro-wait $container plugin_repro_forced $done 3sec
             $samples ++= $observed.samples
             if $observed.finished { $outcome = $stage.outcome }
@@ -662,37 +731,57 @@ SELECT 'backend usable';
         {outcome: harness-error, error: $err.rendered, container: $container}
     }
     # SIGQUIT is PostgreSQL immediate shutdown, not successful cancellation.
-        # Never use podman stop's SIGKILL fallback, even for this disposable server.
-        let shutdown = if $report.outcome in [completed rejected cancelled] { 'INT' } else { 'QUIT' }
-        podman kill --signal $shutdown $container | complete | ignore
-        let stopped = poll {||
+    # Never use podman stop's SIGKILL fallback, even for this disposable server.
+    let shutdown = if $report.outcome in [completed rejected cancelled] { 'INT' } else { 'QUIT' }
+    podman kill --signal $shutdown $container | complete | ignore
+    let stopped = poll {||
             let state = podman inspect --format '{{.State.Running}}' $container | complete
             $state.exit_code == 0 and ($state.stdout | str trim) == 'false'
         } {interval: 100ms, max_attempts: 30}
-        let log = podman logs $container | complete
-        let tail = if $log.exit_code == 0 { ($log.stdout + $log.stderr) | lines | last 100 | str join (char nl) } else { $'Cannot read container logs: ($log.stderr | str trim)' }
-        $tail | write-text ($output | path join postgres.log)
-        let report = $report | merge {cleanup_stopped: $stopped, cleanup_signal: $shutdown, log_tail: $tail}
-        $report | to json | write-text ($output | path join result.json)
-        if $stopped { podman rm --volumes $container | complete | check-result 'Removing the diagnostic container' | ignore }
-        print $'Diagnostic report: ($output)/result.json'
-    print ($report | select --optional outcome elapsed_ms cancel_freed backend_freed cleanup_stopped)
+    let log = podman logs $container | complete
+    let tail = if $log.exit_code == 0 {
+        ($log.stdout + $log.stderr) | lines | last 100 | str join (char nl)
+    } else {
+        $'Cannot read container logs: ($log.stderr | str trim)'
+    }
+    $tail | write-text ($output | path join postgres.log)
+    let report = $report | merge {cleanup_stopped: $stopped, cleanup_signal: $shutdown, log_tail: $tail}
+    $report | to json | write-text ($output | path join result.json)
+    if $stopped {
+        podman rm --volumes $container | complete | check-result 'Removing the diagnostic container' | ignore
+    }
+    print $'Diagnostic report: ($output)/result.json'
+    print (
+        $report
+        | select --optional outcome elapsed_ms cancel_freed backend_freed cleanup_stopped
+    )
     assert $report.cleanup_stopped $'Immediate shutdown failed. Retain container ($container) for inspection. No SIGKILL follows.'
-    if $report.outcome == 'harness-error' { fail $'The diagnostic harness failed: ($report.error)' }
+    if $report.outcome == harness-error { fail $'The diagnostic harness failed: ($report.error)' }
     if $report.outcome == stuck { fail 'B02 remains stuck after cancellation and termination. See result.json.' }
     # The FDW must reject forced execution promptly, with its own message and no signal.
-    let rejected = $report.outcome == 'rejected' and $report.elapsed_ms < 5000 and ($report.client.stderr | str contains 'duckdb.force_execution is not supported on pg_data_proxy foreign tables')
+    let rejected = $report.outcome == rejected and $report.elapsed_ms < 5000 and (
+        $report.client.stderr
+        | str contains 'duckdb.force_execution is not supported on pg_data_proxy foreign tables'
+    )
     if not $rejected { fail $'Forced execution must fail promptly with the FDW message. Outcome: ($report.outcome). See result.json.' }
 }
 
 # Run a bounded SQL file in the disposable profile server and return its output.
-def profile-sql [container: string, file: path, samples: int, warmups: int, database: string = postgres]: nothing -> string {
+def profile-sql [
+    container: string
+    file: path
+    samples: int
+    warmups: int
+    database: string = postgres
+]: nothing -> string {
     read-text $file
     | (
         timeout --signal=TERM 600s podman exec --interactive --env PGCONNECT_TIMEOUT=2 $container
             psql --no-psqlrc --set=ON_ERROR_STOP=1 $'--set=samples=($samples)' $'--set=warmups=($warmups)'
             --username plugin_profile --dbname $database
-    ) | complete | check-result 'Running the scan profile'
+    )
+    | complete
+    | check-result 'Running the scan profile'
 }
 
 # Profile equivalent scan paths outside the gate. Each case runs in one backend.
@@ -724,17 +813,38 @@ def 'main profile-scan' [
         # Every path must read the same rows as the DuckDB reference.
         for shape in [narrow wide] {
             let group = $cases | where shape == $shape
-            assert equal ($group | get prefix | uniq | length) 1 $'($shape) paths read different rows'
+            assert equal (
+                $group
+                | get prefix
+                | uniq
+                | length
+            ) 1 $'($shape) paths read different rows'
             assert equal ($group | get distinct_checksums | uniq) [1] $'($shape) path checksums vary between samples'
             let rows = $group | where label != engine
-            assert equal ($rows | get checksum | uniq | length) 1 $'($shape) reader, view and foreign table read different values'
+            assert equal (
+                $rows
+                | get checksum
+                | uniq
+                | length
+            ) 1 $'($shape) reader, view and foreign table read different values'
             assert equal ($group | get n | uniq) [$samples] $'($shape) lacks the requested samples'
         }
         podman exec $container psql --no-psqlrc --username plugin_profile --dbname postgres --command 'CREATE DATABASE profile_conversion'
-        | complete | check-result 'Creating the conversion database' | ignore
+        | complete
+        | check-result 'Creating the conversion database'
+        | ignore
         let conversion_file = $env.DEVENV_ROOT | path join plugin tests profile conversion.sql
-        let conversion = profile-sql $container $conversion_file $samples $warmups profile_conversion
-        | lines | where $it starts-with '{' | last | from json
+        let conversion = (profile-sql
+            $container
+            $conversion_file
+            $samples
+            $warmups
+            profile_conversion
+        )
+        | lines
+        | where $it starts-with '{'
+        | last
+        | from json
         for group in [$conversion.conversion $conversion.in_list] {
             assert equal ($group | get n | uniq) [$samples] 'A conversion or IN-list case lacks the requested samples'
         }
@@ -747,7 +857,11 @@ def 'main profile-scan' [
         | select shape label n min_ms median_ms p95_ms max_ms stddev_ms
         | to md --pretty
         | write-text ($output | path join table.md)
-        print ($cases | sort-by shape ord | select shape label n min_ms median_ms p95_ms max_ms stddev_ms)
+        print (
+            $cases
+            | sort-by shape ord
+            | select shape label n min_ms median_ms p95_ms max_ms stddev_ms
+        )
         print $'Profile report: ($output)/result.json. Engine-only narrow median: ($engine) ms'
     } finally {
         podman kill --signal INT $container | complete | ignore
@@ -780,11 +894,19 @@ def 'main profile-join' [
         assert $ready 'The join profile server did not start'
         let file = $env.DEVENV_ROOT | path join plugin tests profile join.sql
         let report = profile-sql $container $file $samples $warmups
-        | lines | where $it starts-with '{' | last | from json
+        | lines
+        | where $it starts-with '{'
+        | last
+        | from json
         let cases = $report.cases
         for shape in [join embed] {
             let group = $cases | where shape == $shape
-            assert equal ($group | get result | uniq | length) 1 $'($shape) plans or sources read different results'
+            assert equal (
+                $group
+                | get result
+                | uniq
+                | length
+            ) 1 $'($shape) plans or sources read different results'
             assert equal ($group | get distinct_results | uniq) [1] $'($shape) results vary between samples'
             assert equal ($group | get n | uniq) [$samples] $'($shape) lacks the requested samples'
         }
@@ -806,7 +928,9 @@ def 'main profile-join' [
 def peak-memory [container: string, statements: string]: nothing -> record {
     let probe = $env.DEVENV_ROOT | path join plugin tests profile peak.sh
     let run = $statements
-    | (timeout --signal=TERM 300s podman exec --interactive $container sh -c (read-text $probe))
+    | (
+        timeout --signal=TERM 300s podman exec --interactive $container sh -c (read-text $probe)
+    )
     | complete
     let peak_kb = $run | check-result 'Measuring backend memory' | str trim | into int
     {peak_kb: $peak_kb}
@@ -834,8 +958,12 @@ def 'main profile-memory' [
         assert $ready 'The memory profile server did not start'
         let prepare = $env.DEVENV_ROOT | path join plugin tests profile memory.sql
         read-text $prepare
-        | (timeout --signal=TERM 300s podman exec --interactive $container psql --no-psqlrc --set=ON_ERROR_STOP=1 --username plugin_profile --dbname postgres)
-        | complete | check-result 'Preparing the memory profile' | ignore
+        | (
+            timeout --signal=TERM 300s podman exec --interactive $container psql --no-psqlrc --set=ON_ERROR_STOP=1 --username plugin_profile --dbname postgres
+        )
+        | complete
+        | check-result 'Preparing the memory profile'
+        | ignore
         let scan = 'SET work_mem = \'4MB\'; SELECT count(*), sum(id) FROM public.mem_fdw;'
         let first = peak-memory $container $scan
         let twice = peak-memory $container ($scan + ' ' + $scan)

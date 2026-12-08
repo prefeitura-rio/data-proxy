@@ -1,10 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Render typed scalar comparisons for validated range grants.",
-  "inputs": {"schema": "PostgreSQL schema of the routing helpers."}
-}
-#}
+{# Render typed scalar comparisons for validated range grants. #}
 -- noqa: disable=CP02,LT05
 CREATE OR REPLACE FUNCTION {{ schema }}.range_predicate(value jsonb, column_type text, column_name text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp SET timezone = 'UTC' AS $$

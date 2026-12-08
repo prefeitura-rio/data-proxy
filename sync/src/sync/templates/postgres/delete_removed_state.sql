@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Delete the state and the errors of every table that the console no longer lists.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds application state (set by DBOS_APP_SCHEMA)."
-  }
-}
-#}
+{# Delete the state and the errors of every table that the console no longer lists. #}
 -- noqa: disable=PRS
 -- The %(kept)s placeholder of psycopg is not valid SQL for the SQLFluff dialect.
 WITH removed_state AS (

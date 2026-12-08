@@ -60,10 +60,10 @@ def main []: nothing -> nothing {
     }
 
     render-template ($templates | path join create_ducklake_catalog_secret.sql) {
-        host: localhost
-        port: $port
-        database: ducklake
-        user: test
-        password: test
+        catalog_host: localhost
+        catalog_port: $port
+        catalog_database: ducklake
+        catalog_user: test
+        catalog_password: test
     } | run-sql (test-url test $port)
 }

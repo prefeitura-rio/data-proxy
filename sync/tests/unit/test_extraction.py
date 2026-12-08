@@ -19,8 +19,8 @@ from tests.helpers.dbos import silent
 from tests.helpers.state import dump_task
 
 BASE_MAPPING: Final[dict[str, str | list[str]]] = {
-    "source": "bigquery_scan('p.d.t')",
-    "path": "'s3://b/t'",
+    "source_expression": "bigquery_scan('p.d.t')",
+    "parquet_path": "'s3://b/t'",
     "json_columns": [],
 }
 
@@ -36,19 +36,23 @@ class TestExtractionStatements:
             pytest.param(
                 TimeRangeSelection(column="dt", lower="2025-01-01", upper="2025-01-02"),
                 "duckdb/write_partition",
-                {"column": '"dt"', "lower": "'2025-01-01'", "upper": "'2025-01-02'"},
+                {
+                    "partition_column": '"dt"',
+                    "lower_bound": "'2025-01-01'",
+                    "upper_bound": "'2025-01-02'",
+                },
                 id="time",
             ),
             pytest.param(
                 RangeSelection(partition_id="10", column="cpf", lower=10, upper=20),
                 "duckdb/write_partition",
-                {"column": '"cpf"', "lower": "10", "upper": "20"},
+                {"partition_column": '"cpf"', "lower_bound": "10", "upper_bound": "20"},
                 id="range",
             ),
             pytest.param(
                 RemainderSelection(column="cpf", start=0, end=100),
                 "duckdb/write_remainder",
-                {"column": '"cpf"', "lower": "0", "upper": "100"},
+                {"partition_column": '"cpf"', "lower_bound": "0", "upper_bound": "100"},
                 id="remainder",
             ),
         ],

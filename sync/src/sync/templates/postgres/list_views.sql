@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "List PostgreSQL views in the configured schemas.",
-  "inputs": {
-    "schemas": "PostgreSQL schemas whose views are listed."
-  }
-}
-#}
+{# List PostgreSQL views in the configured schemas. #}
 SELECT
     n.nspname AS table_schema,
     c.relname AS table_name

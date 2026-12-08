@@ -1,9 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Select the existing schemas among a list. Parameters: schema_names."
-}
-#}
+{# Select the existing schemas among a list. #}
 SELECT schema_name
 FROM information_schema.schemata
 WHERE schema_name = any(%(schema_names)s)

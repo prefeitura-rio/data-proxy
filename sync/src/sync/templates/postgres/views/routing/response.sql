@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Response header and WHERE clause helper functions.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds the routing functions."
-  }
-}
-#}
+{# Response header and WHERE clause helper functions. #}
 
 CREATE OR REPLACE FUNCTION {{ schema }}.source_label(p_sources text[])
 RETURNS text LANGUAGE sql IMMUTABLE AS $$

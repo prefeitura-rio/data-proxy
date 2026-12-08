@@ -283,12 +283,13 @@ async def column_types_from_duckdb(
     executor: Executor[PostgresParams, list[TupleRow]] = Executor(conn=pg_conn)
     try:
         await executor.execute(
-            "postgres/load_source", mapping={"load": Literal(f"{source.load};")}
+            "postgres/load_source",
+            mapping={"load_statement": Literal(f"{source.load};")},
         )
 
         rows = await executor.query(
             "postgres/describe_source",
-            mapping={"source": source.scan(table.name)},
+            mapping={"source_expression": source.scan(table.name)},
             expect=DescribeRow,
         )
         return [(row[0], row[1]) for row in rows]
@@ -306,10 +307,10 @@ def ducklake_function_mapping(
     return {
         "schema": Identifier(schema),
         "app_schema": app_schema(),
-        "function": Identifier(f"{table_name}_dl_fn"),
+        "function_name": Identifier(f"{table_name}_dl_fn"),
         "columns": function_columns(columns, raw_json=True),
         "duckdb_view": f"dl_{schema}_{table_name}",
-        "source": f'"dl_{schema}".{quoted_identifier(table_name)}',
+        "source_expression": f'"dl_{schema}".{quoted_identifier(table_name)}',
         "metadata_schema": schema,
         "data_path": data_path(schema),
     }
@@ -329,11 +330,11 @@ def source_function_mapping(
     return {
         "schema": Identifier(schema),
         "app_schema": app_schema(),
-        "function": Identifier(f"{table_name}_{fallback.suffix}"),
+        "function_name": Identifier(f"{table_name}_{fallback.suffix}"),
         "columns": function_columns(columns, raw_json=False),
         "duckdb_view": f"{DUCKDB_VIEW_PREFIX}{schema}_{table_name}",
-        "load": source.load,
-        "source": source.scan(table.name).as_string(None).replace("'", "''"),
+        "load_statement": source.load,
+        "source_expression": source.scan(table.name).as_string(None).replace("'", "''"),
     }
 
 
@@ -352,7 +353,9 @@ def aggregate_function_mapping(
 ) -> dict[str, TemplateValue]:
     """Bind aggregate execution to the same source and authorization as scans."""
     mapping = executor_function_mapping(schema, table, columns, claim)
-    mapping["function"] = Identifier(aggregate_function_name(schema, table.table_name))
+    mapping["function_name"] = Identifier(
+        aggregate_function_name(schema, table.table_name)
+    )
     return mapping
 
 
@@ -370,7 +373,9 @@ def executor_function_mapping(
 ) -> dict[str, TemplateValue]:
     """Bind a private typed scan to the same policy and sources as its API view."""
     mapping = table_function_mapping(schema, table, columns, claim)
-    mapping["function"] = Identifier(executor_function_name(schema, table.table_name))
+    mapping["function_name"] = Identifier(
+        executor_function_name(schema, table.table_name)
+    )
     mapping["filter_columns"] = Literal(
         json.dumps({name: predicate_type(kind) for name, kind in columns})
     )
@@ -426,12 +431,12 @@ def foreign_table_mapping(
     private = settings.DBOS_APP_SCHEMA
     return {
         "schema": Identifier(schema),
-        "view": Identifier(table.table_name),
+        "view_name": Identifier(table.table_name),
         "declarations": [
             f"{quoted_identifier(name)} {'jsonb' if is_nested_or_json(kind) else pg_scalar_type(kind)}"
             for name, kind in columns
         ],
-        "reader": Literal(
+        "scan_reader": Literal(
             Identifier(
                 private, executor_function_name(schema, table.table_name)
             ).as_string(None)
@@ -468,8 +473,8 @@ def boundary_view_mapping(
     ]
     return {
         "schema": Identifier(schema),
-        "view": Identifier(view_name),
-        "function": Identifier(function_name),
+        "view_name": Identifier(view_name),
+        "function_name": Identifier(function_name),
         "columns": columns_sql,
     }
 
@@ -504,7 +509,7 @@ def table_function_mapping(
         "schema_literal": Literal(schema),
         "scope_path": Literal(scope_path(schema, table_name)),
         "app_schema": app_schema(),
-        "function": Identifier(f"{table_name}_fn"),
+        "function_name": Identifier(f"{table_name}_fn"),
         "dl_function": Identifier(f"{table_name}_dl_fn"),
         "duckdb_view": f"dl_{schema}_{table_name}",
         "columns": function_columns(columns, raw_json=True),
@@ -513,7 +518,7 @@ def table_function_mapping(
             json.dumps(rls_mappings_json(rls_mapping_entries(rls, columns)))
         ),
         "source_table": Literal(table.name),
-        "fallbacks": fallback,
+        "fallback_sources": fallback,
         "user_role": Identifier(settings.AUTH_USER_ROLE),
     }
 
@@ -563,5 +568,5 @@ def meta_mapping(
         "max_rows": str(settings.AGGREGATE_MAX_ROWS),
         "columns": Literal(json.dumps(meta_columns(columns))),
         "rls_mappings": Literal(json.dumps(mappings)),
-        "fallbacks": Literal(json.dumps(fallbacks)),
+        "fallback_sources": Literal(json.dumps(fallbacks)),
     }

@@ -393,7 +393,7 @@ class TestSourceMappings:
             "app", table, [("unit_id", "VARCHAR")], "sub"
         )
 
-        fallbacks_value = mapping["fallbacks"]
+        fallbacks_value = mapping["fallback_sources"]
         assert isinstance(fallbacks_value, list)
         assert [
             f["name"] for f in fallbacks_value if isinstance(f, dict)

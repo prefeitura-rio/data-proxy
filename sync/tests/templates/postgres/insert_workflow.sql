@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Insert one pending DBOS workflow. Parameters: workflow_uuid, application_name, queue_name, executor_id, started_at_epoch_ms.",
-  "inputs": {
-    "dbos_schema": "SQL-safe DBOS schema identifier."
-  }
-}
-#}
+{# Insert one pending DBOS workflow. #}
 INSERT INTO {{ dbos_schema }}.workflow_status (
     workflow_uuid, status, application_name, queue_name, executor_id,
     started_at_epoch_ms

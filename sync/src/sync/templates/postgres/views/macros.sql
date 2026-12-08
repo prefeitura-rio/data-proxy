@@ -1,26 +1,4 @@
-{#
-{
-  "kind": "macro",
-  "name": "postgres.scan_body",
-  "description": "Authorize and route one typed table scan. Only the legacy entry point reads HTTP filters or sets response headers.",
-  "inputs": {
-    "internal": "Use the strict internal scan contract instead of the legacy HTTP filter.",
-    "filter_columns": "SQL literal of trusted source predicate capabilities for internal scans.",
-    "schema": "Data schema owning source helpers and the snapshot function.",
-    "schema_literal": "SQL literal of the data schema name.",
-    "scope_path": "SQL literal of the policy scope for this table.",
-    "app_schema": "Private routing schema identifier.",
-    "dl_function": "DuckLake source helper identifier.",
-    "duckdb_view": "DuckDB intermediate view name.",
-    "columns": "SQL-safe typed column metadata.",
-    "claim_setting": "SQL literal of the configured subject setting.",
-    "rls_mappings": "SQL literal of typed row-policy mappings.",
-    "source_table": "SQL literal of the source identity in state.",
-    "fallbacks": "Ordered fallback helper records."
-  },
-  "returns": "The shared PL/pgSQL scan body, using the per-table rendering context."
-}
-#}
+{# Authorize and route one typed table scan. #}
 {% from "postgres/macros.sql" import
   duckdb_query_select,
   duckdb_select,
@@ -31,7 +9,7 @@
   sql_array,
   sql_literal
 %}
-{% macro scan_body(internal, aggregate=false) -%}
+{% macro scan_body(internal_scan, aggregate=false) -%}
 DECLARE
   v_subject text;
   v_where text;
@@ -41,7 +19,7 @@ DECLARE
   v_pinned bigint;
   v_snapshot bigint;
   v_plan record;
-{% if not internal %}
+{% if not internal_scan %}
   v_sources text[] := ARRAY[]::text[];
 {% else %}
   v_predicate text;
@@ -53,7 +31,7 @@ DECLARE
 {% endif %}
 BEGIN
 {{ require_permission('read_api') }}
-{% if internal %}
+{% if internal_scan %}
 {% if aggregate %}
   SELECT * INTO v_aggregate FROM {{ app_schema }}.scan_aggregate(request, {{ filter_columns }}::jsonb);
   v_predicate := v_aggregate.predicate;
@@ -61,7 +39,7 @@ BEGIN
   v_predicate := {{ app_schema }}.scan_predicates(request, {{ filter_columns }}::jsonb);
   v_order := {{ app_schema }}.scan_order(request, {{ filter_columns }}::jsonb);
 {% endif %}
-{% if fallbacks %}
+{% if fallback_sources %}
 {% if aggregate %}
   RAISE EXCEPTION 'Aggregate scans require a single source' USING ERRCODE = 'invalid_parameter_value';
 {% endif %}
@@ -85,7 +63,7 @@ BEGIN
   v_subject := current_setting({{ claim_setting }}, true);
 
   v_where := {{ app_schema }}.rls_where(
-    {{ schema_literal }}, {{ scope_path }}, v_subject, {{ rls_mappings }}::jsonb, {{ 'true' if fallbacks | length == 0 else 'false' }}
+    {{ schema_literal }}, {{ scope_path }}, v_subject, {{ rls_mappings }}::jsonb, {{ 'true' if fallback_sources | length == 0 else 'false' }}
   );
   IF v_where IS NULL THEN
 {% if aggregate %}
@@ -97,7 +75,7 @@ BEGIN
     RETURN;
   END IF;
 
-{% if internal %}
+{% if internal_scan %}
   v_where := {{ app_schema }}.and_where(v_where, v_predicate);
 {% else %}
   v_filter := {{ app_schema }}.request_filter();
@@ -124,7 +102,7 @@ BEGIN
   FOR v_plan IN
     SELECT * FROM {{ app_schema }}.plan_sources(
       {{ source_table }},
-      {{ name_array(fallbacks | map(attribute='name')) }},
+      {{ name_array(fallback_sources | map(attribute='name')) }},
       v_pinned IS NOT NULL
     )
   LOOP
@@ -132,7 +110,7 @@ BEGIN
       CONTINUE;
     END IF;
 
-{% if not internal %}
+{% if not internal_scan %}
     v_sources := v_sources || ARRAY[v_plan.name];
 {% endif %}
 
@@ -150,7 +128,7 @@ $aggregate_query$, v_aggregate.carrier_list,
         result := {{ app_schema }}.finish_aggregate(request, v_row.values);
         RETURN NEXT;
       END LOOP;
-{% elif internal %}
+{% elif internal_scan %}
       RETURN QUERY EXECUTE format($ducklake_query$
 {{ return_query_select(columns) }}
     FROM duckdb.query(%L) r
@@ -161,7 +139,7 @@ $ducklake_query$, {{ sql_literal(duckdb_select(columns, duckdb_view)) }} || ' ' 
 {{ duckdb_query_select(columns, duckdb_view) }}
 $ducklake_query$;
 {% endif %}
-{% for f in fallbacks %}
+{% for f in fallback_sources %}
     ELSIF v_plan.name = '{{ f.name }}' THEN
       PERFORM {{ schema }}.{{ f.function }}(v_where, v_plan.arg);
       RETURN QUERY EXECUTE $fallback_query$
@@ -172,7 +150,7 @@ $fallback_query$;
     END IF;
   END LOOP;
 
-{% if not internal %}
+{% if not internal_scan %}
   PERFORM {{ app_schema }}.set_response_headers(
     {{ app_schema }}.source_label(v_sources),
     v_snapshot

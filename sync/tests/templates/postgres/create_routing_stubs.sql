@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Create the snapshot function and two source-query helpers. The DuckLake helper stores the columns and the tail that it receives in the settings test.columns and test.tail.",
-  "inputs": {
-    "schema": "SQL-safe PostgreSQL schema identifier."
-  }
-}
-#}
+{# Create the snapshot function and two source-query helpers. #}
 CREATE FUNCTION {{ schema }}.snapshot() RETURNS bigint
 LANGUAGE sql AS 'SELECT 7::bigint';
 

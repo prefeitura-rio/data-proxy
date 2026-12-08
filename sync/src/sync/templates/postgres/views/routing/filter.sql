@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Read and render what the proxy pushes in the X-DuckLake-Filter header: the WHERE filter, the columns, and the ORDER BY with the LIMIT.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds the routing functions."
-  }
-}
-#}
+{# Read and render what the proxy pushes in the X-DuckLake-Filter header. #}
 CREATE OR REPLACE FUNCTION {{ schema }}.request_filter() RETURNS jsonb
 LANGUAGE plpgsql STABLE AS $$
 DECLARE

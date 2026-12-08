@@ -131,7 +131,7 @@ async def drop_removed_functions(
             "postgres/drop_function",
             mapping={
                 "schema": Identifier(schema_name),
-                "function": Identifier(function_name),
+                "function_name": Identifier(function_name),
                 "arguments": SCHEMA_FUNCTIONS[function_name],
             },
         )
@@ -145,14 +145,14 @@ async def drop_view_objects(
         "postgres/drop_view_objects",
         mapping={
             "schema": Identifier(schema_name),
-            "view": Identifier(view_name),
-            "function": Identifier(f"{view_name}_fn"),
-            "executor": Identifier(executor_function_name(schema_name, view_name)),
+            "view_name": Identifier(view_name),
+            "function_name": Identifier(f"{view_name}_fn"),
+            "executor_name": Identifier(executor_function_name(schema_name, view_name)),
             "aggregator": Identifier(aggregate_function_name(schema_name, view_name)),
             "app_schema": app_schema(),
             "schema_name": Literal(schema_name),
             "table_name": Literal(view_name),
-            "helpers": [
+            "source_helper_functions": [
                 Identifier(f"{view_name}_dl_fn"),
                 *[
                     Identifier(f"{view_name}_{source.fallback.suffix}")
@@ -191,7 +191,7 @@ async def create_snapshot(pg_conn: Postgres, schema: str) -> None:
         mapping={
             "schema": Identifier(schema),
             "schema_literal": Literal(schema),
-            "function": Identifier("snapshot"),
+            "function_name": Identifier("snapshot"),
             "metadata_schema": schema,
             "data_path": data_path(schema),
             "user_role": Identifier(settings.AUTH_USER_ROLE),
@@ -205,7 +205,7 @@ async def create_table_files_function(pg_conn: Postgres, schema: str) -> None:
         "postgres/create_table_files_function",
         mapping={
             "schema": Identifier(schema),
-            "function": Identifier("files"),
+            "function_name": Identifier("files"),
             "metadata_schema": schema,
             "data_path": data_path(schema),
         },
@@ -218,7 +218,7 @@ async def grant_view_select(pg_conn: Postgres, schema: str, view_name: str) -> N
         "postgres/grant_select",
         mapping={
             "schema": Identifier(schema),
-            "object": Identifier(view_name),
+            "relation": Identifier(view_name),
             "user_role": Identifier(settings.AUTH_USER_ROLE),
         },
     )
@@ -321,8 +321,8 @@ async def create_table_views(
         "postgres/write_view_signature",
         mapping={
             "schema": Identifier(schema),
-            "view": Identifier(table.table_name),
-            "signature": Literal(
+            "view_name": Identifier(table.table_name),
+            "view_signature": Literal(
                 serving_definition_signature(schema, table, columns, claim)
             ),
         },

@@ -1,13 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Apply one or more column alterations to a DuckLake table in a single statement.",
-  "inputs": {
-    "table": "SQL-safe DuckLake table identifier.",
-    "alterations": "List of {operation, column, type} where operation is add, drop, or promote."
-  }
-}
-#}
+{# Apply one or more column alterations to a DuckLake table in a single statement. #}
 -- noqa: disable=PRS,LT05
 -- The SQLFluff DuckDB dialect can't parse this statement.
 ALTER TABLE dl.{{ table }}

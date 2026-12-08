@@ -1,10 +1,2 @@
-{#
-{
-  "kind": "template",
-  "description": "Tell PostgREST to reload its schema and settings, after every standby replayed the change.",
-  "inputs": {
-    "schema": "SQL-safe PostgreSQL schema that holds application state."
-  }
-}
-#}
+{# Tell PostgREST to reload its schema and settings after every standby replays. #}
 SELECT {{ schema }}.reload_postgrest()

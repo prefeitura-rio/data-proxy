@@ -60,7 +60,7 @@ async def discover_json_columns(
     """Return column names whose DuckDB type contains STRUCT."""
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/describe_source",
-        {"source": source.scan(table)},
+        {"source_expression": source.scan(table)},
         expect=DescribeRow,
     )
 

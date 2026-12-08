@@ -39,9 +39,9 @@ def bootstrap-config []: nothing -> nothing {
 def create-schemas [...names: string]: nothing -> nothing {
     for schema in $names {
         execute-sql postgres/create_schema_reader.sql --dsn $env.DUCKLAKE_ADMIN_URL {
-            name: (quote-literal $schema)
-            signer: (quote-literal $env.AUTH_SIGNER_ROLE)
-            writer: (quote-literal $env.PGUSER)
+            schema_name: (quote-literal $schema)
+            signer_login: (quote-literal $env.AUTH_SIGNER_ROLE)
+            writer_role: (quote-literal $env.PGUSER)
         }
 
         execute-sql postgres/create_schema.sql {
@@ -134,12 +134,12 @@ def remove-schemas [...names: string]: nothing -> nothing {
         }
 
         execute-sql postgres/drop_schema_reader.sql --dsn $env.DUCKLAKE_ADMIN_URL {
-            name: (quote-literal $schema)
+            schema_name: (quote-literal $schema)
         }
 
         execute-sql postgres/remove_schema.sql {
             schema: (quote-identifier $schema)
-            name: (quote-literal $schema)
+            schema_name: (quote-literal $schema)
             app_schema: $app_schema
         }
 
@@ -157,8 +157,8 @@ def main []: nothing -> nothing {
 
     for schema in ((sync-config).schemas | columns) {
         execute-sql postgres/rename_schema_reader.sql --dsn $env.DUCKLAKE_ADMIN_URL {
-            old: (quote-literal (legacy-name $schema))
-            new: (quote-literal $schema)
+            old_schema_name: (quote-literal (legacy-name $schema))
+            new_schema_name: (quote-literal $schema)
         }
     }
 

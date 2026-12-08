@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Install the generic functions agg, hll and changes of the routing schema. Each one reads the facts of a table from meta when it runs, so one function serves every table. The wrappers of the data schemas call them.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds the routing functions."
-  }
-}
-#}
+{# Install the generic functions agg, hll and changes of the routing schema. #}
 -- noqa: disable=LT05
 {#
 The wrappers are SECURITY DEFINER functions of the data schemas, and the request role cannot call these functions itself.

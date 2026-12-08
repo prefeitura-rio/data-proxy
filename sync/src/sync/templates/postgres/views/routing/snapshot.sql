@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Snapshot request and validation functions.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds the routing functions."
-  }
-}
-#}
+{# Snapshot request and validation functions. #}
 
 CREATE OR REPLACE FUNCTION {{ schema }}.requested_snapshot() RETURNS bigint
 LANGUAGE plpgsql STABLE AS $$

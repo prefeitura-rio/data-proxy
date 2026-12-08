@@ -1,18 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Create the roles that requests use: the anonymous role, one role for each role of rbac.toml, and the serving login.",
-  "inputs": {
-    "roles": "SQL literals, separated by commas, of the roles of rbac.toml.",
-    "baseline_role": "SQL literal of the role that every role of rbac.toml is a member of.",
-    "anonymous_role": "SQL literal of the role of a request without a token.",
-    "serving_role": "SQL literal of the login that PostgREST connects with.",
-    "serving_password": "SQL literal of the password of that login.",
-    "signer_role": "SQL literal of the login that the console uses to read the catalog. It has no membership here. The reader role of each schema grants it one.",
-    "signer_password": "SQL literal of the password of that login."
-  }
-}
-#}
+{# Create the anonymous, rbac.toml and serving roles that requests use. #}
 {#
 Every role of rbac.toml is a member of the baseline role, so the grants of the baseline role serve them all.
 The serving login is a member of every request role and doesn't inherit their rights.

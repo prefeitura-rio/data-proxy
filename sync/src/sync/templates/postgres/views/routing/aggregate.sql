@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Read the aggregate of a request into the parts of the DuckDB query that answers it, and cut the groups that DuckDB gave into the page that the request asks for.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds the routing functions."
-  }
-}
-#}
+{# Turn the aggregate of a request into a DuckDB query and cut the requested page. #}
 {#
 The plan functions give NULL, or no row, for a request that DuckDB can't answer in the same way
 as the table function. The proxy then sends the request to the table function.

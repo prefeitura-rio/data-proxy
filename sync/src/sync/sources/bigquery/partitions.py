@@ -194,7 +194,7 @@ async def partition_rows(
     """Return validated physical partition metadata rows."""
     rows = await Executor[QueryJobConfig, Sequence[Row]](conn=bq_conn).query(
         "bigquery/partitions",
-        {"project": project, "dataset": dataset},
+        {"bigquery_project": project, "bigquery_dataset": dataset},
         params=QueryJobConfig(
             query_parameters=[ScalarQueryParameter("table_name", "STRING", table_name)]
         ),

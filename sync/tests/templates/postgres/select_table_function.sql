@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Select the rows of the stub table function.",
-  "inputs": {
-    "schema": "SQL-safe PostgreSQL schema identifier."
-  }
-}
-#}
+{# Select the rows of the stub table function. #}
 SELECT
     source,
     arg1,

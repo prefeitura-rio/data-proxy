@@ -1,17 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Persist the DuckLake S3 credentials and the catalog reader credentials for new pg_duckdb sessions. Run it as a superuser: pg_duckdb turns the local file system off for every other role, and a persistent secret is a file.",
-  "inputs": {
-    "s3_key_id": "S3 access key.",
-    "s3_secret_key": "S3 secret key.",
-    "s3_endpoint": "S3 endpoint.",
-    "s3_use_ssl": "Whether S3 uses TLS.",
-    "duckdb_password": "Password of the duckdb role.",
-    "catalog_port": "Port of the catalog database, as the PostgreSQL server sees it. The default is 5432."
-  }
-}
-#}
+{# Persist the DuckLake S3 and catalog reader credentials for new pg_duckdb sessions. #}
 -- noqa: disable=LT05
 -- With extension auto-load off, the secret types of these extensions do not exist until the extensions load.
 SELECT duckdb.raw_query('LOAD httpfs; LOAD postgres_scanner; LOAD ducklake');

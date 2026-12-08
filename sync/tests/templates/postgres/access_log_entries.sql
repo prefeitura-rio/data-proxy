@@ -1,10 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Select the rows of access.log in change order.",
-  "inputs": {}
-}
-#}
+{# Select the rows of access.log in change order. #}
 SELECT
     subject,
     unit_type,

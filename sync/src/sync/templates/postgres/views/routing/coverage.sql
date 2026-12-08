@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Coverage predicate functions for DuckLake and fallback sources.",
-  "inputs": {
-    "schema": "PostgreSQL schema that holds the routing functions."
-  }
-}
-#}
+{# Coverage predicate functions for DuckLake and fallback sources. #}
 
 CREATE OR REPLACE FUNCTION {{ schema }}.sql_literal(p_value jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$

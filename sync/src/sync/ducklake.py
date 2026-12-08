@@ -290,7 +290,7 @@ async def current_sort(duckdb_conn: DuckDB, table: TableConfig) -> list[str]:
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/get_sort",
         {
-            "metadata": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
+            "metadata_catalog": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
         },
         params=[table.table_name],
         expect=tuple[str],
@@ -304,7 +304,7 @@ async def has_partitioning(duckdb_conn: DuckDB, table: TableConfig) -> bool:
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/get_partitioning",
         {
-            "metadata": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
+            "metadata_catalog": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
         },
         params=[table.table_name],
         expect=tuple[int],
@@ -481,7 +481,7 @@ async def delete_existing_rows(
 
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/delete_partition",
-        mapping={"table": name, "predicate": predicate},
+        mapping={"table": name, "partition_predicate": predicate},
     )
 
 
@@ -541,7 +541,7 @@ async def attach_catalog(
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/attach",
         mapping={
-            "catalog": Literal(paths.catalog),
+            "catalog_uri": Literal(paths.catalog),
             "data_path": Literal(paths.data),
             "metadata_schema": Literal(paths.metadata_schema),
             "encrypted": encrypted,
@@ -557,22 +557,22 @@ async def configure_catalog(
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/set_option",
         mapping={
-            "option": "target_file_size",
-            "value": Literal(settings.DUCKLAKE_TARGET_FILE_SIZE),
+            "option_name": "target_file_size",
+            "option_value": Literal(settings.DUCKLAKE_TARGET_FILE_SIZE),
         },
     )
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/set_option",
         mapping={
-            "option": "parquet_row_group_size",
-            "value": Literal(PARQUET_ROW_GROUP_SIZE),
+            "option_name": "parquet_row_group_size",
+            "option_value": Literal(PARQUET_ROW_GROUP_SIZE),
         },
     )
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/set_option",
         mapping={
-            "option": "parquet_row_group_size_bytes",
-            "value": Literal(PARQUET_ROW_GROUP_BYTES),
+            "option_name": "parquet_row_group_size_bytes",
+            "option_value": Literal(PARQUET_ROW_GROUP_BYTES),
         },
     )
 
@@ -598,7 +598,7 @@ async def apply_maintenance(
     expired = await executor.query(
         "duckdb/expired_snapshots",
         mapping={
-            "interval": interval,
+            "retention_interval": interval,
             "max_snapshots": Literal(settings.DUCKLAKE_MAX_SNAPSHOTS),
         },
         expect=tuple[int],
@@ -607,7 +607,7 @@ async def apply_maintenance(
         await executor.execute(
             "duckdb/expire_snapshots", params=[[row[0] for row in expired]]
         )
-    await executor.execute("duckdb/cleanup_files", mapping={"interval": interval})
+    await executor.execute("duckdb/cleanup_files", mapping={"grace_interval": interval})
 
     return await current_snapshot_id(duckdb_conn)
 

@@ -1,12 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Create the snapshot function and a DuckLake helper whose view holds six rows.",
-  "inputs": {
-    "schema": "SQL-safe PostgreSQL schema identifier."
-  }
-}
-#}
+{# Create the snapshot function and a DuckLake helper whose view holds six rows. #}
 {#
 The view applies the WHERE clause that it receives, as the real helper does.
 #}

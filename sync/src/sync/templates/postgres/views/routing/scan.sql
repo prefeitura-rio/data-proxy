@@ -1,10 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Validate internal scan candidates and render only exact integer and Boolean predicates.",
-  "inputs": {"schema": "Private routing schema identifier."}
-}
-#}
+{# Validate internal scan candidates and render exact integer and Boolean predicates. #}
 -- Render safe hints; PostgreSQL retains every original qualification.
 CREATE OR REPLACE FUNCTION {{ schema }}.scan_predicates(
   p_request jsonb, p_columns jsonb
