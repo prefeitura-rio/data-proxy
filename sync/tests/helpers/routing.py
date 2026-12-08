@@ -275,7 +275,7 @@ async def call_aggregate_function(
     await act_as_token(pg, role, pg.namespace.schema if schemas is None else schemas)
     if document is not None:
         await set_request_headers(pg, {"x-ducklake-filter": json.dumps(document)})
-    raw = await scalar(pg, f"SELECT {pg.namespace.schema}.agg('t')::text")
+    raw = await scalar(pg, f"SELECT data_proxy.agg('{pg.namespace.schema}', 't')::text")
     answer = (
         None
         if raw is None

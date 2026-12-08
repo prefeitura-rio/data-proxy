@@ -78,7 +78,7 @@ class TestTheTableArgument:
         "sql",
         [
             pytest.param("agg(%s)", id="agg"),
-            pytest.param("hll(%s, 'qty')", id="hll"),
+            pytest.param("hll(%s, 'qty', NULL, 12)", id="hll"),
             pytest.param("changes(%s, 1, 2)", id="changes"),
         ],
     )
@@ -88,10 +88,13 @@ class TestTheTableArgument:
         """The answer is the refusal of an unknown table, and no statement of the name runs."""
         schema = served.namespace.schema
 
+        query = (
+            "data_proxy." + sql.replace("(", f"('{schema}', ", 1)
+            if sql.startswith(("agg(", "hll("))
+            else f"{schema}.{sql}"
+        )
         with pytest.raises(psycopg.errors.InsufficientPrivilege) as error:
-            await served.connection.execute(
-                f"SELECT * FROM {schema}.{sql}".encode(), (table,)
-            )
+            await served.connection.execute(f"SELECT * FROM {query}".encode(), (table,))
 
         assert "no access to this table" in str(error.value)
 
@@ -103,7 +106,9 @@ class TestTheTableArgument:
         await act_as_token(served, "dp_api", "other")
 
         with pytest.raises(psycopg.errors.InsufficientPrivilege) as error:
-            await served.connection.execute(f"SELECT {schema}.agg('t')".encode())
+            await served.connection.execute(
+                f"SELECT data_proxy.agg('{schema}', 't')".encode()
+            )
 
         assert "no access to this table" in str(error.value)
 
@@ -111,7 +116,9 @@ class TestTheTableArgument:
         ("sql", "role"),
         [
             pytest.param("agg('t')", "dp_policy", id="agg-needs-read_api"),
-            pytest.param("hll('t', 'qty')", "dp_policy", id="hll-needs-read_api"),
+            pytest.param(
+                "hll('t', 'qty', NULL, 12)", "dp_policy", id="hll-needs-read_api"
+            ),
             pytest.param(
                 "changes('t', 1, 2)", "dp_api", id="changes-needs-read_ducklake"
             ),
@@ -125,7 +132,12 @@ class TestTheTableArgument:
         await act_as_token(served, role, schema)
 
         with pytest.raises(psycopg.errors.InsufficientPrivilege) as error:
-            await served.connection.execute(f"SELECT * FROM {schema}.{sql}".encode())
+            query = (
+                "data_proxy." + sql.replace("(", f"('{schema}', ", 1)
+                if sql.startswith(("agg(", "hll("))
+                else f"{schema}.{sql}"
+            )
+            await served.connection.execute(f"SELECT * FROM {query}".encode())
 
         assert "permission" in str(error.value)
 
@@ -151,7 +163,8 @@ class TestTheHllFunction:
 
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             await served.connection.execute(
-                f"SELECT {schema}.hll('t', %s)".encode(), (column,)
+                f"SELECT data_proxy.hll('{schema}', 't', %s, NULL, 12)".encode(),
+                (column,),
             )
 
     async def test_refuses_a_group_column_that_cannot_group(
@@ -162,7 +175,7 @@ class TestTheHllFunction:
 
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             await served.connection.execute(
-                f"SELECT {schema}.hll('t', 'qty', 'tags')".encode()
+                f"SELECT data_proxy.hll('{schema}', 't', 'qty', 'tags', 12)".encode()
             )
 
     @pytest.mark.parametrize("lg_k", [0, 3, 22, 100, -1])
@@ -174,7 +187,8 @@ class TestTheHllFunction:
 
         with pytest.raises(psycopg.errors.InvalidParameterValue) as error:
             await served.connection.execute(
-                f"SELECT {schema}.hll('t', 'qty', NULL, %s)".encode(), (lg_k,)
+                f"SELECT data_proxy.hll('{schema}', 't', 'qty', NULL, %s)".encode(),
+                (lg_k,),
             )
 
         assert "lg_k" in str(error.value)
@@ -186,7 +200,9 @@ class TestTheHllFunction:
         await set_setting(ruled, "app.claim_sub", "nobody")
         schema = ruled.namespace.schema
 
-        answer = await call(ruled, f"SELECT {schema}.hll('t', 'unit_id')::text")
+        answer = await call(
+            ruled, f"SELECT data_proxy.hll('{schema}', 't', 'unit_id', NULL, 12)::text"
+        )
 
         assert answer == []
 
@@ -196,7 +212,9 @@ class TestTheHllFunction:
         """The six rows hold three distinct units. A sketch of a small set is exact."""
         schema = served.namespace.schema
 
-        answer = await call(served, f"SELECT {schema}.hll('t', 'unit_id')::text")
+        answer = await call(
+            served, f"SELECT data_proxy.hll('{schema}', 't', 'unit_id', NULL, 12)::text"
+        )
 
         assert answer == [{"estimate": 3}]
 
@@ -204,7 +222,10 @@ class TestTheHllFunction:
         """One object for each group, in the order of the group column."""
         schema = served.namespace.schema
 
-        answer = await call(served, f"SELECT {schema}.hll('t', 'unit_id', 'grp')::text")
+        answer = await call(
+            served,
+            f"SELECT data_proxy.hll('{schema}', 't', 'unit_id', 'grp', 12)::text",
+        )
 
         assert answer == [{"grp": "a", "estimate": 2}, {"grp": "b", "estimate": 3}]
 
@@ -214,7 +235,7 @@ RESERVED_ARGUMENTS: Final = frozenset(
 )
 
 
-GENERATED: Final = ("agg", "hll", "changes")
+GENERATED: Final = ("changes",)
 
 
 @pytest.fixture
@@ -302,7 +323,8 @@ class TestRangeGrants:
         )
         assert result == [{"total": 6}]
         estimate = await scalar(
-            pg, f"SELECT {pg.namespace.schema}.hll('t', 'qty')::text"
+            pg,
+            f"SELECT data_proxy.hll('{pg.namespace.schema}', 't', 'qty', NULL, 12)::text",
         )
         assert isinstance(estimate, str)
         assert json.loads(estimate) == [{"estimate": 2}]

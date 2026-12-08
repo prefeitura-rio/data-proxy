@@ -13,19 +13,8 @@
 {#
 The argument "table" is quoted because table is a reserved word. A client names it in the query string: ?table=orders.
 #}
-CREATE OR REPLACE FUNCTION {{ schema }}.agg("table" text) RETURNS json
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = pg_catalog, {{ app_schema }}, pg_temp AS $$
-  SELECT {{ app_schema }}.agg({{ schema_literal }}, "table")
-$$;
-
-CREATE OR REPLACE FUNCTION {{ schema }}.hll(
-  "table" text, "column" text, group_by text DEFAULT NULL, lg_k integer DEFAULT 12
-) RETURNS json
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = pg_catalog, {{ app_schema }}, pg_temp AS $$
-  SELECT {{ app_schema }}.hll({{ schema_literal }}, "table", "column", group_by, lg_k)
-$$;
+DROP FUNCTION IF EXISTS {{ schema }}.agg(text);
+DROP FUNCTION IF EXISTS {{ schema }}.hll(text, text, text, integer);
 
 CREATE OR REPLACE FUNCTION {{ schema }}.changes(
   "table" text, "start" bigint, "end" bigint DEFAULT NULL
@@ -38,13 +27,9 @@ SET search_path = pg_catalog, {{ app_schema }}, pg_temp AS $$
 $$;
 
 REVOKE ALL ON FUNCTION
-  {{ schema }}.agg(text),
-  {{ schema }}.hll(text, text, text, integer),
   {{ schema }}.changes(text, bigint, bigint)
 FROM public;
 
 GRANT EXECUTE ON FUNCTION
-  {{ schema }}.agg(text),
-  {{ schema }}.hll(text, text, text, integer),
   {{ schema }}.changes(text, bigint, bigint)
 TO {{ user_role }}

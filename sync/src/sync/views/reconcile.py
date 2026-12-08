@@ -31,6 +31,8 @@ ROUTING_TEMPLATES: Final = (
     "plan",
     "response",
     "filter",
+    "scan",
+    "scan_aggregate",
     "aggregate",
     "ranges",
     "generic",

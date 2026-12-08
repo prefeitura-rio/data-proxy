@@ -337,6 +337,46 @@ def source_function_mapping(
     }
 
 
+def executor_function_name(schema: str, table: str) -> str:
+    """Name a private scan without identifier truncation or ambiguous name joins."""
+    return f"read_{json_digest([schema, table])[:32]}"
+
+
+def aggregate_function_name(schema: str, table: str) -> str:
+    """Name the fixed aggregate boundary for one logical table identity."""
+    return f"agg_{json_digest([schema, table])[:32]}"
+
+
+def aggregate_function_mapping(
+    schema: str, table: TableConfig, columns: list[tuple[str, str]], claim: str | None
+) -> dict[str, TemplateValue]:
+    """Bind aggregate execution to the same source and authorization as scans."""
+    mapping = executor_function_mapping(schema, table, columns, claim)
+    mapping["function"] = Identifier(aggregate_function_name(schema, table.table_name))
+    return mapping
+
+
+def predicate_type(duckdb_type: str) -> str | None:
+    """Allow pushdown only when the source retains exact integer or Boolean semantics."""
+    kind = pg_scalar_type(duckdb_type)
+    return kind if kind in {"bigint", "boolean"} else None
+
+
+def executor_function_mapping(
+    schema: str,
+    table: TableConfig,
+    columns: list[tuple[str, str]],
+    claim: str | None,
+) -> dict[str, TemplateValue]:
+    """Bind a private typed scan to the same policy and sources as its API view."""
+    mapping = table_function_mapping(schema, table, columns, claim)
+    mapping["function"] = Identifier(executor_function_name(schema, table.table_name))
+    mapping["filter_columns"] = Literal(
+        json.dumps({name: predicate_type(kind) for name, kind in columns})
+    )
+    return mapping
+
+
 def serving_definition_signature(
     schema: str,
     table: TableConfig,
@@ -349,14 +389,16 @@ def serving_definition_signature(
             "postgres/views/ducklake", ducklake_function_mapping(schema, table, columns)
         ),
         render_template(
-            "postgres/views/create_function",
-            table_function_mapping(schema, table, columns, claim),
+            "postgres/views/create_executor",
+            executor_function_mapping(schema, table, columns, claim),
         ),
         render_template(
-            "postgres/views/create_view",
-            boundary_view_mapping(
-                schema, table.table_name, f"{table.table_name}_fn", columns
-            ),
+            "postgres/views/create_aggregate",
+            aggregate_function_mapping(schema, table, columns, claim),
+        ),
+        render_template(
+            "postgres/views/create_foreign_table",
+            foreign_table_mapping(schema, table, columns),
         ),
         render_template(
             "postgres/write_meta",
@@ -375,6 +417,34 @@ def serving_definition_signature(
             )
         )
     return json_digest(definitions)
+
+
+def foreign_table_mapping(
+    schema: str, table: TableConfig, columns: list[tuple[str, str]]
+) -> dict[str, TemplateValue]:
+    """Declare API types and enable ordered and aggregate scans for one source."""
+    private = settings.DBOS_APP_SCHEMA
+    return {
+        "schema": Identifier(schema),
+        "view": Identifier(table.table_name),
+        "declarations": [
+            f"{quoted_identifier(name)} {'jsonb' if is_nested_or_json(kind) else pg_scalar_type(kind)}"
+            for name, kind in columns
+        ],
+        "reader": Literal(
+            Identifier(
+                private, executor_function_name(schema, table.table_name)
+            ).as_string(None)
+        ),
+        "aggregate_reader": Literal(
+            Identifier(
+                private, aggregate_function_name(schema, table.table_name)
+            ).as_string(None)
+        ),
+        "pushdown": "false"
+        if isinstance(table, PartitionedTable) and table.fallback
+        else "true",
+    }
 
 
 def boundary_view_mapping(

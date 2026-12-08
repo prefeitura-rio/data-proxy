@@ -8,7 +8,8 @@
 }
 #}
 SELECT
-    table_schema,
-    table_name
-FROM information_schema.views
-WHERE table_schema = ANY({{ schemas }})
+    n.nspname AS table_schema,
+    c.relname AS table_name
+FROM pg_class AS c
+INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid
+WHERE c.relkind IN ('v', 'f') AND n.nspname = ANY({{ schemas }})

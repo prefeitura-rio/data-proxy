@@ -188,7 +188,61 @@ class TestInstalledObjects:
                 "plan_sources(text, text[], boolean)",
             ),
             await function_exists(postgres, schema, "people_bq_fn(text, text)"),
-        ] == [True, True, True, True, True, True, True, True, False]
+        ] == [True, False, True, True, False, False, True, True, False]
+        assert (
+            await scalar(
+                postgres,
+                "SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE n.nspname=%s AND c.relname='people'",
+                schema,
+            )
+            == "f"
+        )
+
+    async def test_reconcile_replaces_legacy_views_and_removes_rpc_functions(
+        self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One transaction replaces a legacy view and removes its obsolete RPCs."""
+        schema = postgres.namespace.identifier
+        await postgres.connection.execute(
+            SQL(
+                "CREATE FUNCTION {}.people_fn() RETURNS TABLE(cpf bigint) "
+                "LANGUAGE sql AS 'SELECT 1::bigint'; "
+                "CREATE VIEW {}.people AS SELECT * FROM {}.people_fn(); "
+                "CREATE FUNCTION {}.agg(text) RETURNS json LANGUAGE sql AS 'SELECT NULL::json'; "
+                "CREATE FUNCTION {}.hll(text,text,text,integer) RETURNS json LANGUAGE sql AS 'SELECT NULL::json'"
+            ).format(schema, schema, schema, schema, schema)
+        )
+        await reconcile_one_table(postgres, monkeypatch, [("cpf", "BIGINT")])
+        name = postgres.namespace.schema
+        assert not await function_exists(postgres, name, "people_fn()")
+        assert not await function_exists(postgres, name, "agg(text)")
+        assert not await function_exists(postgres, name, "hll(text,text,text,integer)")
+        assert (
+            await scalar(
+                postgres,
+                "SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE n.nspname=%s AND c.relname='people'",
+                name,
+            )
+            == "f"
+        )
+
+    async def test_reconcile_declares_variant_as_jsonb(
+        self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The generated foreign table exposes VARIANT as native PostgreSQL JSONB."""
+        await reconcile_one_table(postgres, monkeypatch, [("payload", "VARIANT")])
+        assert (
+            await scalar(
+                postgres,
+                "SELECT format_type(a.atttypid,a.atttypmod) FROM pg_attribute a "
+                "JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE n.nspname=%s AND c.relname='people' AND a.attname='payload'",
+                postgres.namespace.schema,
+            )
+            == "jsonb"
+        )
 
     async def test_reconcile_creates_the_bigquery_helper_of_a_fallback(
         self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
@@ -315,7 +369,7 @@ class TestInstalledObjects:
                 SELECT c.relname, c.oid::int
                 FROM pg_class AS c
                 WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = %(schema)s)
-                  AND c.relkind = 'v'
+                  AND c.relkind = 'f'
                 ORDER BY 1
                 """,
                 {"schema": schema},

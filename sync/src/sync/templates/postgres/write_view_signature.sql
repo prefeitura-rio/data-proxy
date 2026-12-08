@@ -9,4 +9,4 @@
   }
 }
 #}
-COMMENT ON VIEW {{ schema }}.{{ view }} IS {{ signature }}
+COMMENT ON FOREIGN TABLE {{ schema }}.{{ view }} IS {{ signature }}

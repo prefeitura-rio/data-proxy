@@ -188,106 +188,46 @@ class TestServingFunctions:
         )
 
         assert count == rows
-        assert await response_headers(ducklake_view) == {
-            "X-Source": "ducklake",
-            "X-DuckLake-Snapshot": snapshot,
-        }
+        assert await response_headers(ducklake_view) == {}
 
-    async def test_view_can_be_read_twice_in_one_transaction_with_a_pushed_filter(
+    async def test_foreign_table_ignores_legacy_filters(
         self, ducklake_view: Postgres
     ) -> None:
-        """PostgREST counts and then reads in one transaction. The second read must not open a savepoint, because DuckDB refuses it."""
+        """Legacy headers cannot change SQL row counts or replace requested columns."""
         schema = ducklake_view.namespace.schema
         await set_request_headers(
             ducklake_view,
             {"x-ducklake-filter": json.dumps({"columns": ["cpf"], "limit": 3})},
         )
-        total = await scalar(ducklake_view, f'SELECT count(*) FROM "{schema}".people')
+        assert (
+            await scalar(ducklake_view, f'SELECT count(*) FROM "{schema}".people') == 20
+        )
         cursor = await ducklake_view.connection.execute(
-            f'SELECT cpf FROM "{schema}".people'.encode()
+            f'SELECT cpf, name FROM "{schema}".people ORDER BY cpf LIMIT 3'.encode()
         )
         rows = await cursor.fetchall()
-
-        assert total == 3
         assert len(rows) == 3
+        assert all(name is not None for _, name in rows)
 
-    async def test_view_reads_only_the_pushed_columns_and_rows(
+    async def test_foreign_table_orders_before_the_local_limit(
         self, ducklake_view: Postgres
     ) -> None:
-        """The function returns the pushed number of rows, with a null in each column that the request skips."""
+        """SQL ordering and LIMIT retain the greatest rows."""
         schema = ducklake_view.namespace.schema
-        await set_request_headers(
-            ducklake_view,
-            {"x-ducklake-filter": json.dumps({"columns": ["cpf"], "limit": 3})},
-        )
         cursor = await ducklake_view.connection.execute(
-            f'SELECT cpf, name FROM "{schema}".people'.encode()
+            f'SELECT cpf FROM "{schema}".people ORDER BY cpf DESC LIMIT 2'.encode()
         )
-        pushed = await cursor.fetchall()
-        await set_request_headers(ducklake_view, {})
-        cursor = await ducklake_view.connection.execute(
-            f'SELECT cpf, name FROM "{schema}".people ORDER BY cpf'.encode()
-        )
-        full = await cursor.fetchall()
+        assert await cursor.fetchall() == [(29,), (28,)]
 
-        assert len(full) == 20
-        assert len(pushed) == 3
-        assert {name for _, name in pushed} == {None}
-        assert {cpf for cpf, _ in pushed} <= {cpf for cpf, _ in full}
-        assert None not in {name for _, name in full}
-
-    async def test_view_pushes_a_numeric_order_with_the_limit(
+    async def test_foreign_table_filters_before_the_local_limit(
         self, ducklake_view: Postgres
     ) -> None:
-        """DuckDB keeps the top rows of a numeric order, so the pushed limit loses no row that the order wants."""
+        """SQL predicates select rows before the local LIMIT."""
         schema = ducklake_view.namespace.schema
-        await set_request_headers(
-            ducklake_view,
-            {
-                "x-ducklake-filter": json.dumps(
-                    {
-                        "limit": 2,
-                        "order": [{"column": "cpf", "descending": True}],
-                    }
-                )
-            },
-        )
         cursor = await ducklake_view.connection.execute(
-            f'SELECT cpf FROM "{schema}".people ORDER BY cpf DESC'.encode()
+            f'SELECT cpf FROM "{schema}".people WHERE cpf >= 25 ORDER BY cpf LIMIT 3'.encode()
         )
-        pushed = await cursor.fetchall()
-
-        assert pushed == [(29,), (28,)]
-
-    async def test_view_applies_the_pushed_filter_before_the_limit(
-        self, ducklake_view: Postgres
-    ) -> None:
-        """A limit counts the rows that pass the filter, as the policy predicate of a row rule does."""
-        schema = ducklake_view.namespace.schema
-        await set_request_headers(
-            ducklake_view,
-            {
-                "x-ducklake-filter": json.dumps(
-                    {
-                        "where": {
-                            "kind": "comparison",
-                            "column": "cpf",
-                            "operator": "gte",
-                            "negated": False,
-                            "value": "25",
-                        },
-                        "limit": 3,
-                    }
-                )
-            },
-        )
-        cursor = await ducklake_view.connection.execute(
-            f'SELECT cpf FROM "{schema}".people'.encode()
-        )
-        pushed = await cursor.fetchall()
-
-        assert len(pushed) == 3
-        assert min(cpf for (cpf,) in pushed) >= 25
+        assert await cursor.fetchall() == [(25,), (26,), (27,)]
 
     async def test_view_function_snapshot_rejects_a_pinned_snapshot_that_does_not_exist(
         self, ducklake_view: Postgres

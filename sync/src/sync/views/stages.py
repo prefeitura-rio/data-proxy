@@ -16,13 +16,16 @@ from sync.types import PostgresParams
 from sync.utils import destination_name
 
 from .mappings import (
-    boundary_view_mapping,
+    aggregate_function_mapping,
+    aggregate_function_name,
     column_types_from_duckdb,
     ducklake_function_mapping,
+    executor_function_mapping,
+    executor_function_name,
+    foreign_table_mapping,
     meta_mapping,
     serving_definition_signature,
     source_function_mapping,
-    table_function_mapping,
 )
 
 if TYPE_CHECKING:
@@ -32,8 +35,6 @@ if TYPE_CHECKING:
 SCHEMA_FUNCTIONS: Final = {
     "snapshot": "()",
     "files": "(text)",
-    "agg": "(text)",
-    "hll": "(text, text, text, integer)",
     "changes": "(text, bigint, bigint)",
 }
 
@@ -88,13 +89,37 @@ async def existing_views(
 async def existing_view_signatures(
     pg_conn: Postgres, schema_names: list[str]
 ) -> dict[tuple[str, str], str | None]:
-    """Return generated definition signatures stored on managed views."""
+    """Read serving signatures and mark absent or incompatible private readers stale."""
     rows = await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
         "postgres/list_view_signatures",
         mapping={"schemas": Literal(schema_names)},
         expect=tuple[str, str, str | None],
     )
-    return {(schema, name): signature for schema, name, signature in rows}
+    expected = {
+        callback(schema, name)
+        for schema, name, _ in rows
+        for callback in (executor_function_name, aggregate_function_name)
+    }
+    executors: list[tuple[str]] = (
+        await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
+            "postgres/list_executor_functions",
+            mapping={
+                "schema_name": Literal(settings.DBOS_APP_SCHEMA),
+                "functions": Literal(sorted(expected)),
+            },
+            expect=tuple[str],
+        )
+        if len(expected) > 0
+        else []
+    )
+    installed = {row[0] for row in executors}
+    return {
+        (schema, name): signature
+        if executor_function_name(schema, name) in installed
+        and aggregate_function_name(schema, name) in installed
+        else None
+        for schema, name, signature in rows
+    }
 
 
 async def drop_removed_functions(
@@ -122,6 +147,8 @@ async def drop_view_objects(
             "schema": Identifier(schema_name),
             "view": Identifier(view_name),
             "function": Identifier(f"{view_name}_fn"),
+            "executor": Identifier(executor_function_name(schema_name, view_name)),
+            "aggregator": Identifier(aggregate_function_name(schema_name, view_name)),
             "app_schema": app_schema(),
             "schema_name": Literal(schema_name),
             "table_name": Literal(view_name),
@@ -229,10 +256,14 @@ async def create_table_function(
     columns: list[tuple[str, str]],
     claim: str | None,
 ) -> None:
-    """Create the function behind one table view."""
+    """Create private typed scan and aggregate readers."""
     await executor.execute(
-        "postgres/views/create_function",
-        mapping=table_function_mapping(schema, table, columns, claim),
+        "postgres/views/create_executor",
+        mapping=executor_function_mapping(schema, table, columns, claim),
+    )
+    await executor.execute(
+        "postgres/views/create_aggregate",
+        mapping=aggregate_function_mapping(schema, table, columns, claim),
     )
 
 
@@ -256,12 +287,10 @@ async def create_boundary_view(
     table: TableConfig,
     columns: list[tuple[str, str]],
 ) -> None:
-    """Create the boundary view that exposes the table function."""
+    """Create the API foreign table over private readers."""
     await executor.execute(
-        "postgres/views/create_view",
-        mapping=boundary_view_mapping(
-            schema, table.table_name, f"{table.table_name}_fn", columns
-        ),
+        "postgres/views/create_foreign_table",
+        mapping=foreign_table_mapping(schema, table, columns),
     )
 
 
@@ -314,7 +343,11 @@ async def reconcile_schema(
     changed = False
 
     for table in schema_config.tables:
-        if table_names is not None and table.name not in table_names:
+        if (
+            table_names is not None
+            and table.name not in table_names
+            and (schema_name, table.table_name) in signatures
+        ):
             continue
         columns = await column_types_from_duckdb(pg_conn, table)
         signature = serving_definition_signature(

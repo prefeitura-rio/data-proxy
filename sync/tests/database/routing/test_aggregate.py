@@ -1310,7 +1310,7 @@ class TestTheAggregateWrapper:
             (json.dumps({"x-ducklake-filter": json.dumps(aggregate(total()))}),),
         )
 
-        answer = await call(served, f"SELECT {schema}.agg('t')::text")
+        answer = await call(served, f"SELECT data_proxy.agg('{schema}', 't')::text")
 
         assert answer == [{"n": 47}]
 
@@ -1318,7 +1318,10 @@ class TestTheAggregateWrapper:
         """A request without an aggregate is for the table function, so the proxy sees a null."""
         schema = served.namespace.schema
 
-        assert await scalar(served, f"SELECT {schema}.agg('t') IS NULL") is True
+        assert (
+            await scalar(served, f"SELECT data_proxy.agg('{schema}', 't') IS NULL")
+            is True
+        )
 
     async def test_keeps_the_rows_of_the_policy_for_a_unit_subject(
         self, ruled: Postgres
@@ -1331,7 +1334,7 @@ class TestTheAggregateWrapper:
             (json.dumps({"x-ducklake-filter": json.dumps(aggregate(total()))}),),
         )
 
-        answer = await call(ruled, f"SELECT {schema}.agg('t')::text")
+        answer = await call(ruled, f"SELECT data_proxy.agg('{schema}', 't')::text")
 
         assert answer == [{"n": 7}]
 

@@ -107,6 +107,11 @@ A backend that serves for an hour then keeps about 30 MB after a heavy answer, a
 {% endfor %}
 {%- endmacro %}
 
+{# Quote generated query text independently of standard_conforming_strings. #}
+{% macro sql_literal(value) -%}
+E'{{ value | replace('\\', '\\\\') | replace("'", "''") }}'
+{%- endmacro %}
+
 {#
 {
   "kind": "macro",
@@ -121,8 +126,13 @@ A backend that serves for an hour then keeps about 30 MB after a heavy answer, a
 #}
 {% macro duckdb_query_select(columns, duckdb_view) -%}
     FROM duckdb.query(
-      'SELECT {% for column in columns %}{% if column.is_json %}CAST(to_json({{ column.name }}) AS VARCHAR) AS {{ column.name }}{% else %}{{ column.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} FROM {{ duckdb_view }}'
+      {{ sql_literal(duckdb_select(columns, duckdb_view)) }}
     ) r
+{%- endmacro %}
+
+{# Build the shared projection before PostgreSQL quotes it as a DuckDB query literal. #}
+{% macro duckdb_select(columns, duckdb_view) -%}
+SELECT {% for column in columns %}{% if column.is_json %}CAST(to_json({{ column.name }}) AS VARCHAR) AS {{ column.name }}{% else %}{{ column.name }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} FROM {{ duckdb_view }}
 {%- endmacro %}
 
 {#

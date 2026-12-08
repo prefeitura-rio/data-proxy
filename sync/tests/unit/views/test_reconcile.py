@@ -17,8 +17,6 @@ CONFIGURED_FUNCTIONS: Final = frozenset(
     {
         ("app", "snapshot"),
         ("app", "files"),
-        ("app", "agg"),
-        ("app", "hll"),
         ("app", "changes"),
     }
 )

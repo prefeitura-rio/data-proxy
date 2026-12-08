@@ -54,6 +54,36 @@ class TestCreateTableViews:
         executor.assert_not_called()
 
 
+class TestLegacyCutover:
+    async def test_converts_legacy_tables_even_without_a_source_update(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A partial sync cannot leave an unselected legacy view in a served schema."""
+        columns = AsyncMock(return_value=[("cpf", "BIGINT")])
+        create = AsyncMock()
+        monkeypatch.setattr(stages, "column_types_from_duckdb", columns)
+        monkeypatch.setattr(stages, "create_table_views", create)
+        for name in (
+            "create_snapshot",
+            "create_table_files_function",
+            "create_schema_rpc",
+        ):
+            monkeypatch.setattr(stages, name, AsyncMock())
+        config = SyncConfig(
+            schemas={"app": SchemaConfig(tables=[FullTable(name="p.d.people")])}
+        )
+        changed = await stages.reconcile_schema(
+            AsyncMock(),
+            "app",
+            config,
+            {},
+            {("app", name) for name in stages.SCHEMA_FUNCTIONS},
+            set(),
+        )
+        assert changed is True
+        create.assert_awaited_once()
+
+
 class TestColumnTypesFromDuckdb:
     """The description of a source comes back as the name and the type of each column."""
 

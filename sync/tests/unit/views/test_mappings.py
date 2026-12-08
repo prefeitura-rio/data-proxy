@@ -29,6 +29,32 @@ def decoded_mappings(
     )
 
 
+class TestForeignTableMapping:
+    """Foreign tables retain API types and disable unsafe source pushdown."""
+
+    @pytest.mark.parametrize(
+        "kind", ["VARIANT", "JSON", "STRUCT(id BIGINT)", "BIGINT[]"]
+    )
+    def test_nested_columns_use_jsonb(self, kind: str) -> None:
+        mapping = utils.foreign_table_mapping(
+            "app", FullTable(name="p.d.people"), [("payload", kind)]
+        )
+        rendered = render_template("postgres/views/create_foreign_table", mapping)
+        assert '"payload" jsonb' in rendered
+        assert "read_function" in rendered
+        assert "ordering 'true'" in rendered
+        assert "aggregation 'true'" in rendered
+
+    def test_fallback_tables_keep_order_and_aggregation_local(self) -> None:
+        table = PartitionedTable(name="p.d.people", fallback=True)
+        rendered = render_template(
+            "postgres/views/create_foreign_table",
+            utils.foreign_table_mapping("app", table, [("cpf", "BIGINT")]),
+        )
+        assert "ordering 'false'" in rendered
+        assert "aggregation 'false'" in rendered
+
+
 class TestListColumns:
     """The rls rule of a list column."""
 
