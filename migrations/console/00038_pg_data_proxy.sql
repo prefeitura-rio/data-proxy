@@ -1,6 +1,9 @@
 -- +goose Up
--- Install only after every PostgreSQL instance has the matching extension files.
+-- Install pg_data_proxy after every PostgreSQL instance has the extension files.
+-- Refuse when the image lacks it, or when another installation exists.
+-- Down drops the extension and refuses while a server or foreign table depends on it.
 
+-- Refuse when the image has no pg_data_proxy.
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -12,9 +15,11 @@ END
 $$;
 -- +goose StatementEnd
 
+-- Load the library first, so that a missing or wrong library fails here.
 LOAD '$libdir/pg_data_proxy';
 CREATE EXTENSION IF NOT EXISTS pg_data_proxy VERSION '1.0.0';
 
+-- Refuse an existing installation with another version, schema or owner.
 -- +goose StatementBegin
 DO $$
 BEGIN
@@ -31,10 +36,11 @@ END
 $$;
 -- +goose StatementEnd
 
+-- Keep the wrapper and its functions private to the owner.
 REVOKE ALL ON FOREIGN DATA WRAPPER pg_data_proxy FROM public;
 REVOKE ALL ON FUNCTION data_proxy.pg_data_proxy_handler() FROM public;
 REVOKE ALL ON FUNCTION data_proxy.pg_data_proxy_validator(text[], oid) FROM public;
 
 -- +goose Down
--- Refuse rollback when a server or foreign table still depends on the extension.
+-- No CASCADE: the drop fails while a server or foreign table still depends on it.
 DROP EXTENSION IF EXISTS pg_data_proxy;

@@ -69,7 +69,7 @@ Retained functions need compatibility review or reviewed replacement SQL, not bl
    ```
 
 5. Only then deploy the matching application release through the existing approval flow.
-   `migrate-db` applies migrations 38 and 39 with the configured migration owner.
+   `migrate-db` applies migrations 38, 39 and 40 with the configured migration owner.
 6. Reconcile every configured serving table, not only tables with source changes. Verify owners and restore any approved nonstandard relation grants.
    Reconciliation explicitly grants SELECT to the configured request role. Do not assume it restores unrelated custom ACLs.
 7. Wait for replication replay and PostgREST schema-cache reload. Invalidate old proxy cache entries before admitting traffic.
@@ -103,7 +103,7 @@ An old sync version can fail with `42809` when it encounters a foreign table whe
 4. Verify the restored views and request-role reads before continuing. Confirm that unrelated relations and application rows remain intact.
 5. Remove unused plugin servers with plain `DROP SERVER`. Keep the plugin-capable image if any dependency remains.
 6. Use the approved migration runner to return the application database to its recorded version.
-   For a checkpoint at version 37, the newer runner must apply Down for 39 and 38, in that order.
+   For a checkpoint at version 37, the newer runner must apply Down for 40, 39 and 38, in that order.
    Migration 38's Down refuses dependent objects. Never edit Goose history or migration checksums to force a downgrade.
 7. Wait until every standby replays the SQL restoration. Confirm view paths and the expected extension state on every instance.
 8. Restore the matching previous sync, proxy and PostgREST images. Downgrade PostgreSQL only after its required plugin dependencies disappear.

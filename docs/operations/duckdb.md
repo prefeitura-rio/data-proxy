@@ -25,7 +25,7 @@ A row group is in memory while DuckDB writes it. The default of 122880 rows need
 ## pg_data_proxy installation
 
 The PostgreSQL image must contain `pg_data_proxy` before console migration 38 runs. This migration installs the FDW.
-Serving reconciliation replaces API views afterward. Migration 39 updates maintenance and console metadata. Neither migration changes the DuckLake catalog format.
+Serving reconciliation replaces API views afterward. Migration 39 updates maintenance and console metadata. Migration 40 adds object comments. No migration changes the DuckLake catalog format.
 Use the [rollout and rollback runbook](plugin-rollout.md) for image ordering, SQL restoration, troubleshooting and release gates.
 
 1. Build and approve the PostgreSQL image through the existing release flow. Preserve the old image and serving definitions for rollback.

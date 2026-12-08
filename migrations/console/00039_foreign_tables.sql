@@ -1,4 +1,8 @@
 -- +goose Up
+-- Clean up foreign tables as well as views, and count foreign tables in console.health.
+-- Down restores the view-only versions of migration 35.
+
+-- Drop the views and foreign tables of tables that left the configuration.
 -- +goose StatementBegin
 CREATE OR REPLACE PROCEDURE data_proxy.cleanup_stale_objects(
     IN p_config jsonb,
@@ -45,6 +49,7 @@ END
 $$;
 -- +goose StatementEnd
 
+-- Count foreign tables, which now serve the API.
 CREATE OR REPLACE VIEW console.health AS
 WITH objects AS (
     SELECT
@@ -65,6 +70,7 @@ WHERE rbac.can('read_sync') AND rbac.mine(s.name);
 
 
 -- +goose Down
+-- Restore the view-only cleanup.
 -- +goose StatementBegin
 CREATE OR REPLACE PROCEDURE data_proxy.cleanup_stale_objects(
     IN p_config jsonb,
@@ -108,6 +114,7 @@ END
 $$;
 -- +goose StatementEnd
 
+-- Restore the count of views.
 CREATE OR REPLACE VIEW console.health AS
 WITH objects AS (
     SELECT
