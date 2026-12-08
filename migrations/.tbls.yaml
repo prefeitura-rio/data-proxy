@@ -1,0 +1,14 @@
+# Lint the schema of the application database after goose applies every migration.
+# The task passes the dsn with the --dsn option.
+include:
+  - console.*
+  - config.*
+  - data_proxy.*
+  - rbac.*
+  - access.*
+
+lint:
+  requireTableComment:
+    enabled: true
+    exclude:
+      - rbac.roles # load_rbac.sql sets this comment at deploy time, to the hash of rbac.toml.

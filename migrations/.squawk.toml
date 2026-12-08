@@ -1,9 +1,9 @@
 pg_version = "18"
+
+# Lint only the migrations that are new against main. Applied files never change, so they are not linted.
 excluded_rules = [
-  # Goose runs no migration inside a transaction, so a lock timeout would set a session value that leaks.
-  "require-lock-timeout",
-  "require-statement-timeout",
-  # A Down part drops what its Up part created. The rollback is the purpose of the statement.
-  "ban-drop-table",
-  "ban-drop-extension",
+  "require-lock-timeout", # Goose runs no migration inside a transaction, so a lock timeout would set a session value that leaks.
+  "require-statement-timeout", # Same reason as the lock timeout.
+  "ban-drop-table", # A Down part drops what its Up part created, and the rollback is the purpose of the statement.
+  "ban-drop-extension", # Same reason as ban-drop-table.
 ]

@@ -11,7 +11,6 @@ use lib.nu [
 ]
 
 const APPLICATION_SCHEMAS = [console config data_proxy rbac access]
-const SCRATCH = [lint_comments lint_tbls diff_before diff_after]
 
 # Create the request roles that the migration grants name, when the cluster lacks them.
 def ensure-roles [admin: string]: nothing -> nothing {
@@ -20,6 +19,8 @@ def ensure-roles [admin: string]: nothing -> nothing {
     DECLARE
         role_name text;
     BEGIN
+        -- Checks run in parallel and roles belong to the cluster, so one session creates them at a time.
+        PERFORM pg_advisory_xact_lock(hashtext('migrations-request-roles'));
         FOREACH role_name IN ARRAY ARRAY['anon', 'dp_api', 'migration_signer']
         LOOP
             IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = role_name) THEN
@@ -50,9 +51,9 @@ def migrate [database: string, --to: int]: nothing -> nothing {
     }
 }
 
-# Drop the scratch databases of these checks, and no other database.
-def cleanup []: nothing -> nothing {
-    $SCRATCH
+# Drop the named scratch databases and no other database. Checks run in parallel, so each drops only its own.
+def cleanup [...databases: string]: nothing -> nothing {
+    $databases
     | each {|name| 'DROP DATABASE IF EXISTS ' + $name + ' WITH (FORCE);' }
     | str join (char nl)
     | run-sql (test-url postgres $env.TEST_POSTGRES_PORT)
@@ -136,7 +137,7 @@ def 'main lint squawk' []: nothing -> nothing {
 
 # Lint the table comments of the migrated schema with tbls.
 def 'main lint tbls' []: nothing -> nothing {
-    let config = git-root | path join migrations .tbls.yml
+    let config = git-root | path join migrations .tbls.yaml
     try {
         migrate lint_tbls
         let result = tbls lint --config $config --dsn ((test-url lint_tbls $env.TEST_POSTGRES_PORT) + '?sslmode=disable') | complete
@@ -145,10 +146,10 @@ def 'main lint tbls' []: nothing -> nothing {
             fail $'tbls found problems: ($result.stdout | str trim) ($result.stderr | str trim)'
         }
     } catch {|err|
-        cleanup
+        cleanup lint_tbls
         fail $err.msg
     }
-    cleanup
+    cleanup lint_tbls
 }
 
 # List the schema, relation, function and procedure that have no comment.
@@ -184,10 +185,10 @@ def 'main lint comments' []: nothing -> nothing {
         | compact --empty
         assert ($missing | is-empty) $'Objects without a comment:(char nl)($missing | str join (char nl))'
     } catch {|err|
-        cleanup
+        cleanup lint_comments
         fail $err.msg
     }
-    cleanup
+    cleanup lint_comments
 }
 
 # Show what a migration changes, and with --comments-only require that it changes only comments.
@@ -197,10 +198,11 @@ def 'main diff' [
 ]: nothing -> nothing {
     let latest = if $version == null {
         glob (git-root | path join migrations console '*.sql')
-        | path basename
+        | each {|file| $file | path basename }
         | sort
         | last
-        | split row _
+        | parse '{number}_{name}'
+        | get number
         | first
         | into int
     } else {
@@ -221,10 +223,10 @@ def 'main diff' [
             assert ($outside | is-empty) $'Migration ($latest) changes more than comments:(char nl)($outside | first 5 | str join (char nl))'
         }
     } catch {|err|
-        cleanup
+        cleanup diff_before diff_after
         fail $err.msg
     }
-    cleanup
+    cleanup diff_before diff_after
 }
 
 # Run a subcommand of the migration checks.
