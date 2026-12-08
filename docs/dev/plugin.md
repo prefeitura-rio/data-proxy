@@ -144,6 +144,24 @@ A probe of the stuck backend showed every thread waiting on a futex.
 Set `duckdb.force_execution` to `off` for these tables. Foreign tables already push supported work to DuckDB.
 Other pg_duckdb queries keep their own forced-execution behavior.
 
+## Scan profile diagnostic
+
+```bash
+devenv --profile plugin shell -- nu scripts/plugin.nu profile-scan --samples 30
+```
+
+The command profiles equivalent scan paths in a disposable container and stays outside the gate. It needs at least 20 samples per case.
+Each case runs inside one backend, because the DuckDB tables belong to that backend. The order of the cases rotates for each iteration, and three warm-up iterations are discarded.
+The shapes are a narrow table (`bigint`, `boolean`) and a wide table (bigint, boolean, text, numeric, timestamp, JSON text), each with 50,000 rows.
+The paths are the DuckDB engine alone, the reader function, a view over the reader, and the foreign table. The command fails when the paths read different values.
+A second file measures PostgreSQL text output and input per type, and the request cost of IN lists of 1 to 100,000 values.
+`result.json` and `table.md` under `/tmp/pi/plugin-profile.*` hold the median, p95, minimum, maximum and standard deviation of each case.
+
+On the development machine the foreign table needs about 2.3 times the time of the view on the narrow shape, and about 2.7 times on the wide shape.
+An instrumented build attributes nearly all of the extra time to text conversion: output through `SPI_getvalue` and input through `BuildTupleFromCStrings`.
+SPI fetch matches the reader time. The tuplestore and the request encoding cost little.
+Input conversion of jsonb, timestamp and numeric costs the most. These figures describe one machine and a small fixture. They are not a production estimate.
+
 ## Counterexample regressions
 
 The application schedule includes `counterexamples.sql` after the aggregate fixtures.

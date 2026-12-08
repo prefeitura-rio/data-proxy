@@ -685,6 +685,77 @@ SELECT 'backend usable';
     if not $rejected { fail $'Forced execution must fail promptly with the FDW message. Outcome: ($report.outcome). See result.json.' }
 }
 
+# Run a bounded SQL file in the disposable profile server and return its output.
+def profile-sql [container: string, file: path, samples: int, warmups: int, database: string = postgres]: nothing -> string {
+    read-text $file
+    | (
+        timeout --signal=TERM 600s podman exec --interactive --env PGCONNECT_TIMEOUT=2 $container
+            psql --no-psqlrc --set=ON_ERROR_STOP=1 $'--set=samples=($samples)' $'--set=warmups=($warmups)'
+            --username plugin_profile --dbname $database
+    ) | complete | check-result 'Running the scan profile'
+}
+
+# Profile equivalent scan paths outside the gate. Each case runs in one backend.
+def 'main profile-scan' [
+    --samples: int = 20 # Timed iterations of each case after the warmups
+    --warmups: int = 3 # Discarded iterations that load the engine and caches
+]: nothing -> nothing {
+    assert ($samples >= 20) 'B03 requires at least 20 samples per case'
+    let output = mktemp --directory --tmpdir-path /tmp/pi plugin-profile.XXXXXX
+    let container = $'plugin-profile-(random uuid)'
+    let image = $env.TEST_POSTGRES_IMAGE
+    checked 'Checking the plugin test image' podman image exists $image | ignore
+    (
+        checked 'Starting the profile server' podman run --detach --name $container
+            --tmpfs /var/lib/postgresql:rw,size=1g
+            --env POSTGRES_USER=plugin_profile --env POSTGRES_PASSWORD=plugin-profile-only
+            $image postgres -c shared_preload_libraries=pg_duckdb
+            -c duckdb.unsafe_allow_execution_inside_functions=on
+    ) | ignore
+    try {
+        let ready = poll {||
+            (podman exec $container pg_isready --host 127.0.0.1 --username plugin_profile | complete).exit_code == 0
+        } {interval: 200ms, max_attempts: 100}
+        assert $ready 'The profile server did not start'
+        let file = $env.DEVENV_ROOT | path join plugin tests profile scan.sql
+        let text = profile-sql $container $file $samples $warmups
+        let report = $text | lines | where $it starts-with '{' | last | from json
+        let cases = $report.cases
+        # Every path must read the same rows as the DuckDB reference.
+        for shape in [narrow wide] {
+            let group = $cases | where shape == $shape
+            assert equal ($group | get prefix | uniq | length) 1 $'($shape) paths read different rows'
+            assert equal ($group | get distinct_checksums | uniq) [1] $'($shape) path checksums vary between samples'
+            let rows = $group | where label != engine
+            assert equal ($rows | get checksum | uniq | length) 1 $'($shape) reader, view and foreign table read different values'
+            assert equal ($group | get n | uniq) [$samples] $'($shape) lacks the requested samples'
+        }
+        podman exec $container psql --no-psqlrc --username plugin_profile --dbname postgres --command 'CREATE DATABASE profile_conversion'
+        | complete | check-result 'Creating the conversion database' | ignore
+        let conversion_file = $env.DEVENV_ROOT | path join plugin tests profile conversion.sql
+        let conversion = profile-sql $container $conversion_file $samples $warmups profile_conversion
+        | lines | where $it starts-with '{' | last | from json
+        for group in [$conversion.conversion $conversion.in_list] {
+            assert equal ($group | get n | uniq) [$samples] 'A conversion or IN-list case lacks the requested samples'
+        }
+        $report | merge $conversion | to json | write-text ($output | path join result.json)
+        print ($conversion.conversion | select label n median_ms p95_ms stddev_ms)
+        print ($conversion.in_list | select size n median_ms p95_ms max_ms)
+        let engine = $cases | where shape == narrow and label == engine | first | get median_ms
+        $cases
+        | sort-by shape ord
+        | select shape label n min_ms median_ms p95_ms max_ms stddev_ms
+        | to md --pretty
+        | write-text ($output | path join table.md)
+        print ($cases | sort-by shape ord | select shape label n min_ms median_ms p95_ms max_ms stddev_ms)
+        print $'Profile report: ($output)/result.json. Engine-only narrow median: ($engine) ms'
+    } finally {
+        podman kill --signal INT $container | complete | ignore
+        poll {|| (podman inspect --format '{{.State.Running}}' $container | complete).stdout | str trim | $in == 'false' } {interval: 100ms, max_attempts: 30} | ignore
+        podman rm --volumes $container | complete | ignore
+    }
+}
+
 # Show the native plugin verification commands.
 def main []: nothing -> nothing {
     help main
