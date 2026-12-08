@@ -157,10 +157,14 @@ The paths are the DuckDB engine alone, the reader function, a view over the read
 A second file measures PostgreSQL text output and input per type, and the request cost of IN lists of 1 to 100,000 values.
 `result.json` and `table.md` under `/tmp/pi/plugin-profile.*` hold the median, p95, minimum, maximum and standard deviation of each case.
 
-On the development machine the foreign table needs about 2.3 times the time of the view on the narrow shape, and about 2.7 times on the wide shape.
-An instrumented build attributes nearly all of the extra time to text conversion: output through `SPI_getvalue` and input through `BuildTupleFromCStrings`.
-SPI fetch matches the reader time. The tuplestore and the request encoding cost little.
-Input conversion of jsonb, timestamp and numeric costs the most. These figures describe one machine and a small fixture. They are not a production estimate.
+Before the conversion change, the foreign table needed about 2.3 times the time of the view on the narrow shape, and about 2.7 times on the wide shape.
+An instrumented build attributed nearly all of the extra time to text conversion: output through `SPI_getvalue` and input through `BuildTupleFromCStrings`.
+SPI fetch matched the reader time. The tuplestore and the request encoding cost little.
+
+After the change, the same 30-sample profile gives 17.0 ms against 9.5 ms for the view on the narrow shape (ratio 1.8), and 109 ms against 91 ms on the wide shape (ratio 1.2).
+The wide foreign scan fell from 228 ms to 109 ms. The narrow scan fell from 20.9 ms to 17.0 ms.
+The remaining wide overhead is jsonb parsing. A 1,000,000-row scan keeps the same peak backend memory, about 66 MB.
+These figures describe one machine and a small fixture. They are not a production estimate.
 
 ## Counterexample regressions
 
@@ -221,6 +225,11 @@ Each scan checks the reader descriptor once, after the cursor opens and before a
 The reader columns must match the non-dropped foreign table columns by position, name and type.
 A reader may return `text` for a `jsonb` foreign column, because the scan converts text input. Any other type difference fails.
 A reader typmod must be unset or equal to the foreign table typmod. An unset typmod lets PostgreSQL enforce the foreign table precision and length.
+A scan converts each column by one of three modes, chosen once per scan.
+A column copies the reader value directly when the reader and foreign table have the same type OID and typmod, and the type is not a domain. The copy detoasts long values and heap_form_tuple copies them out of SPI memory.
+A column converts through text when it needs jsonb parsing, typmod coercion or a domain check, so the input function still enforces them.
+Aggregate readers always convert through text.
+
 The FDW compares no collation. Values cross as text and PostgreSQL applies the foreign column collation locally.
 A mismatch fails with SQLSTATE `42804`. The message names the reader and foreign table columns, and the detail gives both types.
 A reader dropped and recreated with another signature fails on the next scan, including a prepared one, because the check runs for each scan.

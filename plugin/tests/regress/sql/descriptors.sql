@@ -101,6 +101,75 @@ BEGIN
 END
 $$;
 
+-- The scan copies matching types and converts the rest through text. Both must equal the reader.
+CREATE TABLE public.d_toast_source(id bigint, big text);
+ALTER TABLE public.d_toast_source ALTER COLUMN big SET STORAGE EXTERNAL;
+INSERT INTO public.d_toast_source SELECT 1, string_agg(md5(g::text), '') FROM generate_series(1, 9000) g;
+CREATE DOMAIN public.d_positive AS bigint NOT NULL CHECK (VALUE > 0);
+CREATE TYPE public.d_mood AS ENUM ('sad', 'ok');
+
+SELECT data_proxy.test_reader('d_copy',
+  'id bigint, flag boolean, label text, big text, ext text, amount numeric, day date, stamp timestamp, zoned timestamptz, '
+  'ratio float8, small float4, tag uuid, raw bytea, span interval, words text[], mood public.d_mood, payload text',
+  $$SELECT * FROM (VALUES
+    (1::bigint, true, 'plain'::text, (SELECT string_agg(md5(g::text), '') FROM generate_series(1, 7000) g), (SELECT big FROM public.d_toast_source),
+      123456789012345678901234567890.123456789::numeric, date '2026-03-08', timestamp '2026-03-08 01:02:03.456789',
+      timestamptz '2026-03-08 02:30:00+00', 0.1::float8 + 0.2::float8, 0.1::float4,
+      '00000000-0000-0000-0000-00000000000a'::uuid, '\x00ff10'::bytea, interval '1 mon 2 days 3 hours', ARRAY['a', NULL, 'b,c'], 'ok'::public.d_mood,
+      '{"a": [1, 2, {"b": null}], "u": "á😀"}'::text),
+    (2::bigint, false, ''::text, ''::text, ''::text,
+      'NaN'::numeric, date 'infinity', timestamp '-infinity', timestamptz 'infinity',
+      '-0'::float8, 'NaN'::float4, NULL::uuid, ''::bytea, interval '-1 day', ARRAY[]::text[], 'sad'::public.d_mood, '[]'::text),
+    (3::bigint, NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::numeric, NULL::date, NULL::timestamp, NULL::timestamptz,
+      NULL::float8, NULL::float4, NULL::uuid, NULL::bytea, NULL::interval, NULL::text[], NULL::public.d_mood, NULL::text),
+    (9223372036854775807::bigint, true, 'á😀'::text, 'x'::text, 'y'::text, -0.0000001::numeric, date '4713-01-01 BC',
+      timestamp '294276-12-31 23:59:59.999999', timestamptz '4713-01-01 00:00:00+00 BC',
+      'Infinity'::float8, '-Infinity'::float4, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid, '\xdeadbeef'::bytea,
+      interval '178000000 years', ARRAY['x'], 'ok'::public.d_mood, '{}'::text)) AS v$$);
+CREATE FOREIGN TABLE public.d_copy(id bigint, flag boolean, label text, big text, ext text, amount numeric, day date, stamp timestamp,
+  zoned timestamptz, ratio float8, small float4, tag uuid, raw bytea, span interval, words text[], mood public.d_mood, payload jsonb)
+SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_copy');
+
+-- Rows that need text conversion: a typmod, a domain with NOT NULL, and a bounded varchar.
+CREATE FUNCTION data_proxy.d_domain(jsonb) RETURNS TABLE(id public.d_positive) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT 5::public.d_positive';
+CREATE FOREIGN TABLE public.d_domain(id public.d_positive) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_domain');
+SELECT data_proxy.test_reader('d_varchar', 'label varchar', $$SELECT 'abcd'::varchar$$);
+CREATE FOREIGN TABLE public.d_varchar(label varchar(3)) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_varchar');
+SELECT data_proxy.test_reader('d_stamp', 'stamp timestamp', $$SELECT timestamp '2026-01-01 00:00:00.123456'$$);
+CREATE FOREIGN TABLE public.d_stamp(stamp timestamp(0)) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_stamp');
+
+SET TimeZone = 'Asia/Kolkata';
+DO $$
+DECLARE
+  foreign_rows text[];
+  reader_rows text[];
+BEGIN
+  SELECT array_agg(r::text ORDER BY id) INTO foreign_rows FROM public.d_copy AS r;
+  SELECT array_agg(r::text ORDER BY id) INTO reader_rows FROM data_proxy.d_copy('{}'::jsonb) AS r;
+  IF array_length(foreign_rows, 1) <> 4 OR foreign_rows IS DISTINCT FROM reader_rows THEN
+    RAISE EXCEPTION 'foreign scan changed reader values: % versus %', foreign_rows, reader_rows;
+  END IF;
+  IF (SELECT length(big) FROM public.d_copy WHERE id = 1) <> 224000 OR (SELECT length(ext) FROM public.d_copy WHERE id = 1) <> 288000 THEN
+    RAISE EXCEPTION 'long values changed length';
+  END IF;
+  IF (SELECT payload FROM public.d_copy WHERE id = 1) IS DISTINCT FROM '{"a": [1, 2, {"b": null}], "u": "á😀"}'::jsonb THEN
+    RAISE EXCEPTION 'jsonb conversion changed';
+  END IF;
+  IF (SELECT amount::text FROM public.d_valid WHERE id = 1) <> '1.24' THEN
+    RAISE EXCEPTION 'numeric typmod rounding changed';
+  END IF;
+  PERFORM data_proxy.test_expect('SELECT * FROM public.d_varchar', '22001', '%value too long for type character varying(3)%');
+  IF (SELECT stamp FROM public.d_stamp) IS DISTINCT FROM timestamp '2026-01-01 00:00:00' THEN
+    RAISE EXCEPTION 'timestamp precision typmod was not applied: %', (SELECT stamp FROM public.d_stamp);
+  END IF;
+  IF (SELECT id FROM public.d_domain) <> 5 THEN
+    RAISE EXCEPTION 'domain value changed';
+  END IF;
+END
+$$;
+RESET TimeZone;
+
 -- A prepared statement must see a reader that is dropped and recreated with another type.
 PREPARE d_replaced_scan AS SELECT count(*) FROM public.d_replaced;
 EXECUTE d_replaced_scan;
@@ -120,6 +189,11 @@ DROP FUNCTION data_proxy.d_valid(jsonb), data_proxy.d_overflow(jsonb), data_prox
   data_proxy.d_collate(jsonb), data_proxy.d_swapped(jsonb), data_proxy.d_retyped(jsonb),
   data_proxy.d_empty(jsonb), data_proxy.d_renamed(jsonb), data_proxy.d_integer(jsonb),
   data_proxy.d_text_numeric(jsonb), data_proxy.d_replaced(jsonb);
+DROP FOREIGN TABLE public.d_copy, public.d_domain, public.d_varchar, public.d_stamp;
+DROP FUNCTION data_proxy.d_copy(jsonb), data_proxy.d_domain(jsonb), data_proxy.d_varchar(jsonb), data_proxy.d_stamp(jsonb);
+DROP TABLE public.d_toast_source;
+DROP DOMAIN public.d_positive;
+DROP TYPE public.d_mood;
 DROP FUNCTION data_proxy.test_reader(text, text, text);
 DROP FUNCTION data_proxy.test_expect(text, text, text);
 DROP SERVER pg_data_proxy_test;

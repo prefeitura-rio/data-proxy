@@ -316,6 +316,112 @@ static void check_reader_columns(TupleDesc reader, TupleDesc table) {
   }
 }
 
+/** How one foreign column receives its value from the reader row. */
+typedef enum ProxyColumnMode {
+  PROXY_COLUMN_SKIP,
+  PROXY_COLUMN_COPY,
+  PROXY_COLUMN_TEXT
+} ProxyColumnMode;
+
+/** Per-scan conversion plan and reusable arrays for reader rows. */
+typedef struct ProxyConversion {
+  TupleDesc reader;
+  TupleDesc table;
+  AttInMetadata *input;
+  ProxyColumnMode *modes;
+  FmgrInfo *outputs;
+  Datum *datums;
+  bool *nulls;
+} ProxyConversion;
+
+/**
+ * Choose a conversion for each live foreign column once per scan. The reader
+ * value is copied only when it already has the foreign type OID and typmod and
+ * the type is not a domain. Domains and typmod coercions keep text conversion,
+ * so their input functions still enforce constraints. A reader text value for
+ * a jsonb column also converts through text.
+ */
+static void choose_column_modes(ProxyConversion *conversion) {
+  TupleDesc reader = conversion->reader;
+  TupleDesc table = conversion->table;
+  ProxyColumnMode *modes = conversion->modes;
+  FmgrInfo *outputs = conversion->outputs;
+  int position = 0;
+  int attribute;
+
+  for (attribute = 0; attribute < table->natts; attribute++) {
+    Form_pg_attribute expected = TupleDescAttr(table, attribute);
+    Form_pg_attribute actual;
+    Oid output;
+    bool varlena;
+
+    if (expected->attisdropped) {
+      modes[attribute] = PROXY_COLUMN_SKIP;
+      continue;
+    }
+
+    actual = TupleDescAttr(reader, position++);
+
+    if (actual->atttypid == expected->atttypid &&
+        actual->atttypmod == expected->atttypmod &&
+        get_typtype(expected->atttypid) != TYPTYPE_DOMAIN) {
+      modes[attribute] = PROXY_COLUMN_COPY;
+      continue;
+    }
+
+    modes[attribute] = PROXY_COLUMN_TEXT;
+    getTypeOutputInfo(actual->atttypid, &output, &varlena);
+    fmgr_info(output, &outputs[attribute]);
+  }
+}
+
+/**
+ * Build one table tuple from a reader row in the current memory context. COPY
+ * columns keep the reader Datum. heap_form_tuple copies it, and a full detoast
+ * removes external and compressed storage that the tuplestore must not keep.
+ * TEXT columns follow BuildTupleFromCStrings: a NULL skips the input function.
+ */
+static HeapTuple scan_row(HeapTuple row, const ProxyConversion *conversion) {
+  TupleDesc table = conversion->table;
+  const ProxyColumnMode *modes = conversion->modes;
+  FmgrInfo *outputs = conversion->outputs;
+  AttInMetadata *input = conversion->input;
+  Datum *datums = conversion->datums;
+  bool *nulls = conversion->nulls;
+  int position = 1;
+  int attribute;
+
+  for (attribute = 0; attribute < table->natts; attribute++) {
+    Datum value;
+    bool isnull;
+
+    if (modes[attribute] == PROXY_COLUMN_SKIP) {
+      datums[attribute] = (Datum)0;
+      nulls[attribute] = true;
+      continue;
+    }
+
+    value = SPI_getbinval(row, conversion->reader, position++, &isnull);
+    nulls[attribute] = isnull;
+
+    if (modes[attribute] == PROXY_COLUMN_COPY) {
+      datums[attribute] = value;
+      if (!isnull && TupleDescAttr(table, attribute)->attlen == -1)
+        datums[attribute] = PointerGetDatum(PG_DETOAST_DATUM(value));
+    } else if (isnull) {
+      datums[attribute] = (Datum)0;
+    } else {
+      char *text = OutputFunctionCall(&outputs[attribute], value);
+
+      datums[attribute] = InputFunctionCall(&input->attinfuncs[attribute], text,
+                                            input->attioparams[attribute],
+                                            input->atttypmods[attribute]);
+    }
+  }
+
+  return heap_form_tuple(table, datums, nulls);
+}
+
 /** Convert SPI results into query-owned tuples; the tuplestore can spill. */
 static void load_scan(ForeignScanState *node) {
   ProxyScan *state = node->fdw_state;
@@ -343,6 +449,16 @@ static void load_scan(ForeignScanState *node) {
       JsonbPGetDatum(pg_data_proxy_scan_request(node, state->values));
   int columns = 0;
   int attribute;
+  ProxyConversion conversion = {
+      .table = descriptor,
+      .input = input,
+      .modes = palloc0_array(ProxyColumnMode, descriptor->natts),
+      .outputs = palloc0_array(FmgrInfo, descriptor->natts),
+      .datums = palloc0_array(Datum, descriptor->natts),
+      .nulls = palloc0_array(bool, descriptor->natts)};
+  MemoryContext row_context =
+      AllocSetContextCreate(CurrentMemoryContext, "pg_data_proxy row", (Size)0,
+                            (Size)8192, (Size)8192);
 
   for (attribute = 0; attribute < descriptor->natts; attribute++) {
     if (!TupleDescAttr(descriptor, attribute)->attisdropped)
@@ -369,8 +485,11 @@ static void load_scan(ForeignScanState *node) {
                       errmsg("pg_data_proxy executor column count does not "
                              "match the foreign table")));
 
-    if (!aggregated)
+    if (!aggregated) {
       check_reader_columns(cursor->tupDesc, descriptor);
+      conversion.reader = cursor->tupDesc;
+      choose_column_modes(&conversion);
+    }
 
     /* SELECT portals keep nested DuckDB reads out of the outer EXPLAIN. */
     for (;;) {
@@ -384,45 +503,49 @@ static void load_scan(ForeignScanState *node) {
       }
 
       for (row = 0; row < SPI_processed; row++) {
-        char **values = palloc0_array(char *, descriptor->natts);
+        char **values;
         HeapTuple tuple;
-        int column = 1;
+        bool isnull;
+        Datum array_value;
+        ArrayType *array;
+        Datum *elements;
+        bool *element_nulls;
+        int count;
 
         CHECK_FOR_INTERRUPTS();
 
-        if (aggregated) {
-          bool isnull;
-          Datum array_value = SPI_getbinval(SPI_tuptable->vals[row],
-                                            SPI_tuptable->tupdesc, 1, &isnull);
-          ArrayType *array;
-          Datum *elements;
-          bool *nulls;
-          int count;
+        if (!aggregated) {
+          MemoryContext outer = MemoryContextSwitchTo(row_context);
 
-          if (isnull)
-            ereport(ERROR, (errcode(ERRCODE_DATATYPE_MISMATCH),
-                            errmsg("aggregate result array must not be NULL")));
-
-          array = DatumGetArrayTypeP(array_value);
-          deconstruct_array_builtin(array, TEXTOID, &elements, &nulls, &count);
-          if (ARR_NDIM(array) != 1 || count != columns)
-            ereport(ERROR,
-                    (errcode(ERRCODE_DATATYPE_MISMATCH),
-                     errmsg("aggregate result width does not match the plan")));
-
-          for (attribute = 0; attribute < descriptor->natts; attribute++) {
-            if (!nulls[attribute])
-              values[attribute] = TextDatumGetCString(elements[attribute]);
-          }
-          pfree(elements);
-          pfree(nulls);
-        } else {
-          for (attribute = 0; attribute < descriptor->natts; attribute++) {
-            if (!TupleDescAttr(descriptor, attribute)->attisdropped)
-              values[attribute] = SPI_getvalue(SPI_tuptable->vals[row],
-                                               SPI_tuptable->tupdesc, column++);
-          }
+          tuple = scan_row(SPI_tuptable->vals[row], &conversion);
+          MemoryContextSwitchTo(outer);
+          tuplestore_puttuple(state->rows, tuple);
+          MemoryContextReset(row_context);
+          continue;
         }
+
+        values = palloc0_array(char *, descriptor->natts);
+        array_value = SPI_getbinval(SPI_tuptable->vals[row],
+                                    SPI_tuptable->tupdesc, 1, &isnull);
+
+        if (isnull)
+          ereport(ERROR, (errcode(ERRCODE_DATATYPE_MISMATCH),
+                          errmsg("aggregate result array must not be NULL")));
+
+        array = DatumGetArrayTypeP(array_value);
+        deconstruct_array_builtin(array, TEXTOID, &elements, &element_nulls,
+                                  &count);
+        if (ARR_NDIM(array) != 1 || count != columns)
+          ereport(ERROR,
+                  (errcode(ERRCODE_DATATYPE_MISMATCH),
+                   errmsg("aggregate result width does not match the plan")));
+
+        for (attribute = 0; attribute < descriptor->natts; attribute++) {
+          if (!element_nulls[attribute])
+            values[attribute] = TextDatumGetCString(elements[attribute]);
+        }
+        pfree(elements);
+        pfree(element_nulls);
 
         tuple = BuildTupleFromCStrings(input, values);
         tuplestore_puttuple(state->rows, tuple);
@@ -441,10 +564,12 @@ static void load_scan(ForeignScanState *node) {
 
     SPI_cursor_close(cursor);
     SPI_finish();
+    MemoryContextDelete(row_context);
   }
   PG_CATCH();
   {
     SPI_finish();
+    MemoryContextDelete(row_context);
     tuplestore_end(state->rows);
     state->rows = NULL;
 
