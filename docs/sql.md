@@ -14,27 +14,45 @@ The [serving layer](architecture/serving.md) describes the request path. The [sy
 
 Keep logic in the layer that owns its inputs and execution lifetime. A table-specific template supplies schema information. A static function can share runtime behavior without generating another copy for every table.
 
-## Template headers
+## Documenting SQL
 
-The current template checker reads metadata from a source comment:
+Each SQL file documents itself in two places. A header comment describes the file. A `COMMENT ON` statement describes each persistent object that the file creates. PostgreSQL stores the comment in the catalog, so `\d+`, `pg_dump` and PostgREST show it. PostgREST uses the first line as the OpenAPI summary.
+
+| Family | Header | Object comments |
+| --- | --- | --- |
+| Templates: `sync/src/sync/templates`, `chart/files/templates`, `sync/tests/templates` | A `{# ... #}` comment | `COMMENT ON` for each function, table and foreign table that persists |
+| Migrations: `migrations/` | At most three `--` lines that state the change and the reason | `COMMENT ON` for each new object. Never edit an applied migration |
+| Extension script: `plugin/*.sql` | A `--` purpose line before each statement | `COMMENT ON` for each function |
+| Regression tests: `plugin/tests/regress/sql` | A `--` line that names the behavior under test | None. A `--` line before each query group says what it proves |
+| Test fixtures: `plugin/tests/postgrest/setup.sql` | At most six `--` lines and numbered banners | `COMMENT ON` for each object that tests read |
+
+### Template headers
+
+A template starts with one Jinja comment on one line. Jinja and minijinja use `{# ... #}`. Helm Go templates use `{{/* ... */}}`. The comment never reaches the rendered SQL.
 
 ```jinja
-{#
-{
-  "kind": "template",
-  "description": "Create a table from Parquet.",
-  "inputs": {
-    "schema": "Destination PostgreSQL schema.",
-    "table": "Destination PostgreSQL table.",
-    "path": "Parquet file path."
-  }
-}
-#}
+{# Create an API foreign table with private scan and aggregate readers. #}
 ```
 
-The `inputs` record describes values that the caller supplies. Local assignments, loop variables and imported macros belong to the template rather than its external inputs. The checker compares external variable use with this record.
+- The comment is one sentence that says what the template does. It stays under 88 characters, because SQLFluff checks the length.
+- The template does not list its inputs. Name each input so that the name states what it holds, such as `schema_name`, `parquet_path` or `retention_interval`.
+- Give an input a suffix that states its form when the form matters, such as `_literal` for a SQL literal and `_name` for an identifier.
+- Put a longer explanation in a `{# ... #}` block that follows the header, next to the statement that it explains.
 
-Jinja and minijinja use `{# ... #}` comments. Helm Go templates use `{{/* ... */}}` comments. Metadata remains outside rendered SQL.
+### Object comments
+
+```sql
+COMMENT ON FUNCTION data_proxy.pre_request() IS
+$$Check the request claims before PostgREST runs the query
+PostgREST calls it on every request.
+Raises 42501 when the role cannot reach the project.$$;
+```
+
+- Line 1 is a summary of at most ten words, with no final period.
+- Later lines state who may call the object, what it returns and what it raises.
+- Use `'...'` for one line and `$$...$$` for several lines.
+- Never write a secret in a comment. Every connected role can read it.
+- Keep each sentence under 25 words.
 
 ## Parameters and mappings
 

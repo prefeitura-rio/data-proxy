@@ -140,7 +140,7 @@ Keep elevated functions narrow and give them a controlled search path. Describe 
 
 Separate reusable domain logic from query-specific composition. Preserve applied migrations rather than changing history to match a new implementation.
 
-The [SQL template guide](docs/sql.md) describes rendering and input contracts. [Database documentation](docs/database.md) and [authorization documentation](docs/security/authorization.md) describe storage and access boundaries.
+Start each template with a plain Jinja comment, and document each persistent object with `COMMENT ON`. The [SQL template guide](docs/sql.md#documenting-sql) lists the rule for each file family and describes rendering and input contracts. [Database documentation](docs/database.md) and [authorization documentation](docs/security/authorization.md) describe storage and access boundaries.
 
 ## Go
 
