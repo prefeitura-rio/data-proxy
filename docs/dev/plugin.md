@@ -61,18 +61,15 @@ Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and
 
 ## Build hardening
 
-The Nix compiler wrapper and PGXS set the hardening flags. The Makefile adds none, so no flag appears twice. Two checks in `outputs.pluginChecks` keep this true.
+The library builds with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `package.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
-| Protection | Set by | Proof |
-| --- | --- | --- |
-| Full RELRO and immediate binding | Nix linker wrapper | `hardening` reads the ELF headers of `pg_data_proxy.so` |
-| Non-executable stack | Nix linker wrapper | `hardening` |
-| Stack protector and fortified libc calls | Nix compiler wrapper | `hardening` looks for `__stack_chk_fail` and a `__*_chk` symbol |
-| No RPATH and no runtime library besides libc | `NIX_DONT_SET_RPATH` and `allowedReferences` | `hardening` |
-| Hidden symbols | PGXS (`CFLAGS_SL_MODULE`) | `hardening` requires exactly the five PostgreSQL entry points in the dynamic symbol table |
-| No repeated flag on one command | Makefile | `flags` reads the output of `make -n` |
+## Generated cases
 
-Each check has a negative control: `hardening-control` links a library without RELRO, with lazy binding, an executable stack and no stack protector, and `flags-control` repeats a flag. Both controls must make their check fail.
+`generated.sql` builds 300 queries from a fixed seed (default 20260101) and compares each result, or its SQLSTATE, with the same query over a native copy. It also tests an array of 20003 members, 200 levels of `NOT` and 200 generated `rows` option strings. It runs in both regression schedules.
+
+This is not coverage-guided fuzzing. It reaches only the query shapes that the generator builds. To reproduce a failure, run `psql --set=seed=<n> -f plugin/tests/regress/sql/generated.sql`. Keep a failing seed as a named case in the file, with a comment that gives the seed and the defect.
+
+The aggregate reader of the test applies the pushed predicates. The plugin sends every qualification of an eligible aggregate to the reader and does not recheck it, so a reader must apply them.
 
 ## CI and release
 

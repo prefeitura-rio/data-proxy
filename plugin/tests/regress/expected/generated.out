@@ -1,0 +1,6 @@
+\set ECHO none
+seed 20260101
+ok - 300 generated queries match the native result or its SQLSTATE
+ok - an array of 20003 members and 200 nested NOT levels keep the native result
+ok - 200 generated rows values either plan or raise 22023, and both outcomes occur
+pg_data_proxy generated cases passed

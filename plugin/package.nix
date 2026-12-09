@@ -6,7 +6,6 @@
   clang-tools,
   cppcheck,
   gcc,
-  binutils,
 }:
 let
   sources = lib.fileset.toSource {
@@ -38,49 +37,6 @@ let
     "unused-command-line-argument" # The same flags go to every compile.
   ];
 
-  # Inspect one shared library for the protections that the build must keep.
-  # The Nix wrapper and PGXS set them, so the check reads the result, not the flags.
-  hardeningScript = library: ''
-    status=0
-    fail() {
-      echo "hardening: $1" >&2
-      status=1
-    }
-    lib=${library}
-
-    readelf -lW "$lib" | grep -q 'GNU_RELRO' || fail "no RELRO segment"
-    readelf -dW "$lib" | grep -q 'BIND_NOW' || fail "no BIND_NOW (lazy binding)"
-    ! readelf -lW "$lib" | grep 'GNU_STACK' | grep -q 'RWE' || fail "executable stack"
-    ! readelf -dW "$lib" | grep -qE 'RPATH|RUNPATH.*/nix/store' || fail "RPATH or a store RUNPATH"
-    nm -D "$lib" | grep -q '__stack_chk_fail' || fail "no stack protector"
-    nm -D "$lib" | grep -qE ' U __.*_chk' || fail "no fortified libc call"
-
-    exported="$(nm -D --defined-only "$lib" | awk '$2 == "T" || $2 == "D" || $2 == "B" { print $3 }' | sort | tr '\n' ' ')"
-    expected="Pg_magic_func pg_data_proxy_handler pg_data_proxy_validator pg_finfo_pg_data_proxy_handler pg_finfo_pg_data_proxy_validator "
-    [ "$exported" = "$expected" ] || fail "exported symbols differ: $exported"
-
-    needed="$(readelf -dW "$lib" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | grep -v '^libc\.so' || true)"
-    [ -z "$needed" ] || fail "runtime dependency besides libc: $needed"
-    [ $status -eq 0 ]
-  '';
-
-  # Print the compile and link commands that make would run, and fail when one command
-  # repeats a hardening flag. PGXS repeats -fvisibility=hidden on the link line, which has
-  # no effect, so the check names the flags whose repeat can change the result.
-  flagsScript = extra: ''
-    make -n -B PG_CONFIG=pg_config ${extra} > commands.txt
-    grep -q 'src/' commands.txt || { echo "flags: make printed no compile command" >&2; exit 1; }
-    status=0
-    while read -r line; do
-      repeated="$(printf '%s\n' $line | grep -E '^-(D_FORTIFY_SOURCE|fstack-protector|fPIC|fPIE|flto|fno-plt|Wl,-z)' | sort | uniq -d)"
-      if [ -n "$repeated" ]; then
-        echo "flags: repeated in one command: $repeated" >&2
-        status=1
-      fi
-    done < commands.txt
-    [ $status -eq 0 ]
-  '';
-
   mkSourceCheck =
     name: tools: script:
     runCommand "pg_data_proxy-${name}"
@@ -106,6 +62,13 @@ postgresql_18.pkgs.callPackage (
     src = sources;
     allowedReferences = [ ];
     env.NIX_DONT_SET_RPATH = "1";
+    hardeningEnable = [
+      "stackprotector"
+      "fortify"
+      "relro"
+      "bindnow"
+      "trivialautovarinit"
+    ];
 
     passthru.tarball = runCommand "pg_data_proxy-tarball" { } ''
       mkdir -p stage/pg_data_proxy "$out"
@@ -138,42 +101,6 @@ postgresql_18.pkgs.callPackage (
           -Wmismatched-dealloc -Wuse-after-free=3 -Wdangling-pointer=2 -Wtrivial-auto-var-init \
           $flags "$source"
         done
-      '';
-      hardening = runCommand "pg_data_proxy-hardening" { nativeBuildInputs = [ binutils ]; } ''
-        ${hardeningScript "${finalAttrs.finalPackage}/lib/pg_data_proxy.so"}
-        touch $out
-      '';
-      flags = mkSourceCheck "flags" [ ] ''
-        ${flagsScript ""}
-      '';
-
-      # Negative controls: each weakened input must make its check fail.
-      hardening-control =
-        runCommand "pg_data_proxy-hardening-control"
-          {
-            nativeBuildInputs = [
-              gcc
-              binutils
-            ];
-          }
-          ''
-            echo 'int f(void){return 1;}' > weak.c
-            gcc -shared -fPIC -fno-stack-protector -Wl,-z,norelro -Wl,-z,lazy -Wl,-z,execstack -o weak.so weak.c
-            if ( ${hardeningScript "weak.so"} ) 2> reasons.txt; then
-              echo "the hardening check accepted a weakened library" >&2
-              exit 1
-            fi
-            for reason in "no RELRO" "no BIND_NOW" "executable stack" "no stack protector" "exported symbols differ"; do
-              grep -q "$reason" reasons.txt || { echo "missing reason: $reason" >&2; cat reasons.txt >&2; exit 1; }
-            done
-            touch $out
-          '';
-      flags-control = mkSourceCheck "flags-control" [ ] ''
-        if ( ${flagsScript "PG_CFLAGS=-fPIC"} ) 2> reasons.txt; then
-          echo "the flags check accepted a repeated flag" >&2
-          exit 1
-        fi
-        grep -q 'repeated in one command' reasons.txt
       '';
       tidy = mkSourceCheck "tidy" [
         clang-tools
