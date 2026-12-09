@@ -1,42 +1,8 @@
 ARG PG_DUCKDB_IMAGE=docker.io/pgduckdb/pgduckdb:18-v1.2.2@sha256:057e58e05e6390913561e60635ef211fb21f20e399fbba3f91973930d238aeef
-FROM ${PG_DUCKDB_IMAGE} AS plugin-builder
 
-# Discard this root-owned toolchain stage. The runtime ends as postgres.
-# hadolint ignore=DL3002
-USER root
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential=12.9 \
-    clang-19=1:19.1.7-3~deb12u1 \
-    curl=7.88.1-10+deb12u15 \
-    llvm-19=1:19.1.7-3~deb12u1 \
-    pkg-config=1.8.1-1 \
-    postgresql-server-dev-18=18.7-1.pgdg12+5 && \
-  apt-get clean && rm -rf /var/lib/apt/lists/*
-
-ARG XMAKE_VERSION=v3.1.2
-ARG XMAKE_SHA256=0e068e76c66dddd87573a31b77f37c8c4ebe7d50b0fb48d507dcb902c77e6cc4
-
-# Bootstrap upstream xmake for either architecture. Build the plugin only with xmake.
-WORKDIR /tmp/xmake
-RUN curl -fsSL "https://github.com/xmake-io/xmake/releases/download/${XMAKE_VERSION}/xmake-${XMAKE_VERSION}.tar.gz" -o /tmp/xmake.tar.gz && \
-  printf '%s  /tmp/xmake.tar.gz\n' "${XMAKE_SHA256}" | sha256sum --check --strict && \
-  tar -xzf /tmp/xmake.tar.gz --strip-components=1 -C /tmp/xmake && \
-  ./configure --prefix=/opt/xmake && \
-  make -j2 && make install && \
-  rm -rf /tmp/xmake /tmp/xmake.tar.gz
-
-ENV PATH="/opt/xmake/bin:/usr/lib/llvm-19/bin:${PATH}" \
-    CC=clang \
-    XMAKE_ROOT=y
-WORKDIR /build/plugin
-COPY plugin/xmake.lua plugin/*.control plugin/*.sql ./
-COPY plugin/modules/ ./modules/
-COPY plugin/src/ ./src/
-RUN xmake f --yes --mode=release && \
-  xmake build --yes --all && \
-  xmake install --yes --installdir=/opt/pg_data_proxy pg_data_proxy
+# The plugin that CI built and verified, or that Nix built for a local test image. Pass it as a named context:
+# docker buildx build --build-context plugin-local=<tree with lib/ and share/> ...
+FROM scratch AS plugin-local
 
 FROM ${PG_DUCKDB_IMAGE}
 
@@ -70,14 +36,20 @@ RUN version="${PG_DUCKDB_IMAGE#*:18-}" && version="${version%@*}" && \
   install -m 644 /tmp/pg_duckdb/extension/pg_duckdb* "$(pg_config --sharedir)/extension/" && \
   rm -rf /tmp/pg_duckdb /tmp/pg_duckdb.tar.gz
 
+COPY --from=plugin-local / /tmp/pg_data_proxy/
+RUN test -f /tmp/pg_data_proxy/lib/pg_data_proxy.so || \
+    { echo 'Pass the plugin tree as the plugin-local build context' >&2; exit 1; } && \
+  install -m 755 /tmp/pg_data_proxy/lib/pg_data_proxy.so "$(pg_config --pkglibdir)/pg_data_proxy.so" && \
+  install -d "$(pg_config --pkglibdir)/bitcode" && \
+  cp -r /tmp/pg_data_proxy/lib/bitcode/. "$(pg_config --pkglibdir)/bitcode/" && \
+  install -m 644 /tmp/pg_data_proxy/share/postgresql/extension/* "$(pg_config --sharedir)/extension/" && \
+  rm -rf /tmp/pg_data_proxy
+
 RUN groupdel tape && \
   groupmod --gid 26 postgres && \
   usermod --uid 26 --gid 26 postgres && \
   mkdir -p /usr/local/lib/pg_duckdb/extensions && \
   chown -R postgres:postgres /var/lib/postgresql /usr/local/lib/pg_duckdb
-
-COPY --from=plugin-builder /opt/pg_data_proxy/lib/ /usr/lib/postgresql/18/lib/
-COPY --from=plugin-builder /opt/pg_data_proxy/share/postgresql/extension/ /usr/share/postgresql/18/extension/
 
 USER postgres
 

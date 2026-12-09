@@ -52,7 +52,7 @@ export const IMAGES = [
         containerfile: Containerfile.postgres
         tag_prefix: 18-
         local_tag_prefix: 18.0.0-
-        change_pattern: '^Containerfile\.postgres$|^\.dockerignore$|^plugin/(xmake\.lua$|[^/]+\.(control|sql)$|modules/|src/)'
+        change_pattern: '^Containerfile\.postgres$|^\.dockerignore$|^plugin/(Makefile$|[^/]+\.(control|sql)$|src/)'
         values_pattern: '^  image: .*data-proxy-postgres:'
         sha_env: PG_SHA
         fallback: ''

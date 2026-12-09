@@ -1,5 +1,4 @@
 k3d/.tmp/
-plugin/.xmake/
 plugin/tests/
 **/*.d.lua
 **/node_modules

@@ -9,18 +9,23 @@ let
   inherit (data.credentials) postgres;
   container = utils.container "pg";
   containerfile = ../../Containerfile.postgres;
-  pluginSource =
-    (inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.callPackage
+  # The plugin that Nix builds from the branch. The test image installs it and skips the release download.
+  plugin = (
+    inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.callPackage
       ../../plugin/package.nix
       { }
-    ).src;
+  );
   context = pkgs.runCommand "postgres-image-context" { } ''
     mkdir -p "$out"
     cp ${containerfile} "$out/Containerfile.postgres"
-    cp -R ${pluginSource} "$out/plugin"
   '';
   image = "localhost/data-proxy-test-pg:${
-    builtins.substring 0 12 (builtins.hashString "sha256" (toString context))
+    builtins.substring 0 12 (
+      builtins.hashString "sha256" (toString [
+        context
+        plugin
+      ])
+    )
   }";
   port = toString (data.port "pg" "main");
 in
@@ -41,7 +46,7 @@ in
     description = "Build the content-tagged PostgreSQL test image when it is absent.";
     before = [ (utils.processTask "pg") ];
     status = "podman image exists ${image}";
-    exec = "podman build --file ${context}/Containerfile.postgres --tag ${image} ${context}";
+    exec = "podman build --build-context plugin-local=${plugin} --file ${context}/Containerfile.postgres --tag ${image} ${context}";
   };
 
   processes.pg =

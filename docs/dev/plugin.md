@@ -10,7 +10,7 @@ All plugin tests live under `plugin/tests/`. They are native PostgreSQL regressi
 - `postgrest/` contains Hurl requests and `setup.sql`, a local SQL fixture for PostgreSQL and PostgREST integration. The header of `setup.sql` maps each Hurl file to its fixture section. Each Hurl request has a `#` title directly above it. A pair of requests has one title for the native table and one for the foreign table.
 
 The regressions cover the request protocol through the real planner: the encoded predicates, ordering keys and aggregates, exact int64 values, NULLs, empty arrays, escaped column names and the row estimate parser.
-The C guards against NULL pointers, missing arrays and undersized buffers have no SQL entry point, because the planner builds every request from catalog data and measures its buffer first. Code review and `xmake verify` cover them.
+The C guards against NULL pointers, missing arrays and undersized buffers have no SQL entry point, because the planner builds every request from catalog data and measures its buffer first. Code review and `outputs.pluginChecks` cover them.
 
 The regression tests exercise the exposed SQL API. They cover options, privileges, return types, predicates, arrays, ordering, prepared parameters, rescans, estimates, cancellation, spill and error recovery.
 
@@ -23,7 +23,7 @@ No plugin test uses pytest or a Python test runner.
 Run the database-free checks:
 
 ```bash
-devenv --profile plugin shell -- bash -c 'cd plugin && xmake verify'
+devenv --profile plugin build outputs.pluginChecks
 ```
 
 Run the standalone PostgreSQL SDK regressions:
@@ -59,36 +59,52 @@ Synthetic extension-lifecycle cases use the core database. Application cases use
 
 Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and `results/application/`. Run service-backed suites sequentially. Never direct these commands at an application or production database.
 
-## CI and release inputs
+## CI and release
 
-Product CI runs the plugin gate for `plugin/**`, its runner and shared helpers, the workflow, image definitions and shared environment changes.
-The plugin job checks release inputs, runs `xmake verify`, builds `outputs.pluginRegress`, then runs the full plugin gate.
-A final step builds PostgreSQL with `--no-cache` from an isolated context containing only the declared image inputs.
-The final image layer must install `pg_data_proxy` successfully. Image publication depends on every existing component test job, including the plugin job.
+A plugin change reaches production in one CI run on `main`. The run tests the plugin, builds the image from the tested binary and releases the chart.
 
-The PostgreSQL release pattern in `scripts/lib.nu` includes `Containerfile.postgres`, `.dockerignore`, `plugin/xmake.lua`, extension SQL and control files, modules and sources.
-SQL regressions, HTTP cases, development profiles and documentation still trigger checks, but they do not select a PostgreSQL image release by themselves.
-The image context excludes every test, fixture and `.xmake` state through `.dockerignore`.
-
-Run the release-input checks locally:
-
-```bash
-devenv --profile tools tasks run tools:lint:images
+```
+plugin/** change
+      │
+      ▼
+test-plugin (amd64)
+  C checks, outputs.pluginRegress, devenv --profile plugin test
+  (Hurl + PostgREST, pg_regress, rollout, forced-execution reproducer)
+  build outputs.plugin ─ pack pg_data_proxy-<sha>-amd64.tar.gz + SHA256SUMS ─ upload artifact
+      │ main only
+      ▼
+push-images (matrix, postgres row)
+  download artifact ─ compare SHA256SUMS with the sha256 of the test job ─ unpack
+  build Containerfile.postgres with --build-context plugin-local=<tree> ─ push ─ sign
+      │
+      ├──► archive-plugin: attest provenance, GitHub Release plugin-<short sha> with the tarball
+      ▼
+plan-chart ─ release-chart: write the image digest in chart values, bump the chart version, publish
 ```
 
-The table-driven checks cover image selection and extraction of both xmake pin fields.
-CI calls the same task, and `tools:lint` includes it.
-The clean-context build uses the source files in the checkout, not files under `/tmp/pi/`.
+1. **Test.** The `test-plugin` job runs the plugin gate for `plugin/**`, the runner, shared helpers and the workflow. The job checks the release inputs and builds `outputs.pluginChecks` and `outputs.pluginRegress`. Then it runs `devenv --profile plugin test`. That profile starts the PostgreSQL test image and runs Hurl and PostgREST, `pg_regress` and the rollout.
+2. **Build.** Only after the tests pass, the job builds `outputs.plugin`. It packs one tarball, writes `SHA256SUMS` and uploads both as the artifact `pg_data_proxy-amd64`. The job outputs the sha256.
+3. **Image.** The `push-images` job runs on `main`. For the PostgreSQL image it downloads the artifact and compares `SHA256SUMS` with the sha256 of the test job. It then checks the tarball with `sha256sum --check`. It unpacks the tarball and passes the tree to `Containerfile.postgres` as the build context `plugin-local`. The image compiles nothing and downloads no plugin. The final layer runs `CREATE EXTENSION pg_data_proxy`.
+4. **Archive.** The `archive-plugin` job attests the provenance and creates the GitHub Release `plugin-<short commit sha>` with the tarball and `SHA256SUMS`. A rerun of the same commit keeps the existing release.
+5. **Chart.** `plan-chart` selects the PostgreSQL image when `plugin/src/`, `plugin/Makefile`, the control file or the SQL files change, as well as `Containerfile.postgres` and `.dockerignore`. `release-chart` writes the image digest into the chart values and bumps the chart version with `cog`.
 
-### Update xmake
+The release version of the plugin is the commit. The extension version is the SQL contract: `default_version` in `pg_data_proxy.control` and the name of `pg_data_proxy--<version>.sql`. A C-only change leaves it as it is.
 
-`Containerfile.postgres` pins a GitHub release tag, such as `v3.1.2`, and its source archive SHA-256.
-Keep `XMAKE_VERSION` and `XMAKE_SHA256` adjacent. Renovate extracts both through its GitHub release attachments datasource and updates them together.
-The `plugin build tools` group retains the existing approval requirement for major updates.
-A mismatched checksum fails the image build before xmake compilation. Nix continues to supply the development-shell xmake package independently.
+### Compatibility
 
-Release tag prefixes, chart approval, signing and provider release rules remain unchanged. These checks do not deploy anything.
-Local clean-context verification covers amd64. ARM execution and GitHub runner results require their own evidence.
+The library links against the PostgreSQL 18.7 headers. It loads in PostgreSQL 18.4 and later. PostgreSQL 18.0 to 18.3 fail with `undefined symbol: palloc0_mul`, because those releases do not export the symbol. A new major version needs a new build, so the CI matrix must change before the image moves to PostgreSQL 19. The library needs glibc 2.14 or later today. Debian 12 has 2.36.
+
+### Roll back
+
+Redeploy an older image. Each image digest holds the plugin of its commit, and the Release `plugin-<short sha>` keeps the same binary. Never delete a release or move a tag.
+
+### Local test image
+
+The test image builds the same `Containerfile.postgres`. `nix/services/postgres.nix` builds `outputs.plugin` from the branch and passes it as the `plugin-local` build context, so tests always run against the source of the branch.
+
+### ARM
+
+CI builds amd64 only. The plugin has no arm64 evidence yet. Add an arm64 job with its own build, tests and artifact before an arm64 image ships.
 
 ## PostgreSQL/PostgREST HTTP tests
 

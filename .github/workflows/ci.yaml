@@ -3,30 +3,15 @@ on:
   push:
     branches: [main]
     paths: &ci_paths
-      - sync/**
-      - plugin/**
-      - scripts/plugin.nu
-      - scripts/lib.nu
-      - .github/workflows/ci.yaml
-      - .github/workflows/scripts/test-plan-chart-release.nu
-      - .dockerignore
-      - renovate.json
-      - console/**
-      - k3d/**
-      - nix/**
-      - proxy/**
-      - chart/**
-      - k6/**
-      - migrations/**
-      - Containerfile.*
       - cog.toml
-      - .sqlfluff
-      - .sqlfluffignore
-      - .hadolint.yaml
-      - .nu-lint.toml
-      - devenv.nix
-      - devenv.lock
-      - devenv.yaml
+      - Containerfile.*
+      - devenv.*
+      - chart/**
+      - console/**
+      - migrations/**
+      - plugin/**
+      - proxy/**
+      - sync/**
   pull_request:
     paths: *ci_paths
   workflow_dispatch: {}
@@ -61,6 +46,8 @@ jobs:
     name: Plugin tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -74,7 +61,7 @@ jobs:
         run: devenv --profile tools tasks run tools:lint:images
 
       - name: Check C formatting and analysis
-        run: devenv --profile plugin shell -- bash -c 'cd plugin && xmake verify'
+        run: devenv --profile plugin build outputs.pluginChecks
 
       - name: Check the Nix package and PostgreSQL SDK
         run: devenv --profile plugin build outputs.pluginRegress
@@ -82,14 +69,33 @@ jobs:
       - name: Check regressions, HTTP requests and SQL rollout
         run: devenv --profile plugin test
 
-      - name: Build PostgreSQL from a clean context
-        shell: devenv --profile plugin shell -- nu --no-config-file {0}
+      - name: Build the plugin
+        id: build
         run: |
-          let context = mktemp --directory
-          cp Containerfile.postgres .dockerignore $context
-          cp plugin/xmake.lua ...(glob plugin/*.control) ...(glob plugin/*.sql) ($context | path join plugin)
-          cp --recursive plugin/modules plugin/src ($context | path join plugin)
-          podman build --layers --no-cache --file ($context | path join Containerfile.postgres) $context
+          path="$(devenv --profile plugin build outputs.plugin | sed -n 's/.*"outputs.plugin": "\(.*\)".*/\1/p')"
+          test -f "$path/lib/pg_data_proxy.so"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Pack the plugin tarball
+        id: pack
+        env:
+          PLUGIN: ${{ steps.build.outputs.path }}
+        run: |
+          name="pg_data_proxy-${GITHUB_SHA::7}-amd64"
+          mkdir -p dist "stage/${name}"
+          cp -rL "$PLUGIN/lib" "$PLUGIN/share" "stage/${name}/"
+          chmod -R u+w "stage/${name}"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='@0' -C stage -czf "dist/${name}.tar.gz" "${name}"
+          (cd dist && sha256sum "${name}.tar.gz" | tee SHA256SUMS)
+          echo "sha256=$(cut -d' ' -f1 "dist/SHA256SUMS")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the plugin tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pg_data_proxy-amd64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
 
   test-db:
     name: Migration checks
@@ -163,7 +169,8 @@ jobs:
 
   push-images:
     name: Push ${{ matrix.name }} image
-    needs: [test-chart, test-plugin, test-db, test-sync, test-proxy, test-console]
+    needs:
+      [test-chart, test-plugin, test-db, test-sync, test-proxy, test-console]
     strategy:
       fail-fast: false
       matrix:
@@ -190,6 +197,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      - name: Download the plugin tarball
+        if: matrix.id == 'postgres'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pg_data_proxy-amd64
+          path: dist
+
+      - name: Verify and unpack the plugin tarball
+        if: matrix.id == 'postgres'
+        env:
+          EXPECTED: ${{ needs.test-plugin.outputs.sha256 }}
+        run: |
+          actual="$(cut -d' ' -f1 dist/SHA256SUMS)"
+          test "$actual" = "$EXPECTED" || { echo "SHA256SUMS differs from the tested build" >&2; exit 1; }
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          mkdir plugin-tree
+          tar -xzf dist/pg_data_proxy-*-amd64.tar.gz --strip-components=1 -C plugin-tree
+
       - name: Docker Setup Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -214,6 +239,7 @@ jobs:
         id: build
         with:
           file: Containerfile.${{ matrix.id }}
+          build-contexts: ${{ matrix.id == 'postgres' && 'plugin-local=plugin-tree' || '' }}
           push: true
           provenance: mode=max
           sbom: true
@@ -231,6 +257,47 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.id }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"
+
+  archive-plugin:
+    name: Archive the plugin binary
+    needs: [test-plugin, push-images]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the plugin tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pg_data_proxy-amd64
+          path: dist
+
+      - name: Verify the tarball
+        env:
+          EXPECTED: ${{ needs.test-plugin.outputs.sha256 }}
+        run: |
+          test "$(cut -d' ' -f1 dist/SHA256SUMS)" = "$EXPECTED"
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Create the release of this plugin build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          tag="plugin-${GITHUB_SHA::7}"
+          gh release view "$tag" --repo "$REPOSITORY" >/dev/null 2>&1 && exit 0
+          gh release create "$tag" --repo "$REPOSITORY" --target "$GITHUB_SHA" \
+            --title "pg_data_proxy ${GITHUB_SHA::7}" \
+            --notes "Plugin binary of commit $GITHUB_SHA. The PostgreSQL image of this commit installs this tarball." \
+            dist/*.tar.gz dist/SHA256SUMS
 
   plan-chart:
     name: Plan Helm release

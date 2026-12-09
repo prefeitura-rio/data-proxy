@@ -2,6 +2,10 @@
 
 Staging deploys every release. Production runs one chart version that a person approves.
 
+## How a plugin change arrives
+
+A plugin change reaches production in one CI run on `main`. The run tests the plugin, builds the PostgreSQL image from the tested binary, and releases the chart. [Plugin development](plugin.md#ci-and-release) describes each step and the rollback.
+
 ## How the versions move
 
 - The staging HelmRelease follows the range `2.x`, so Flux deploys each new chart within five minutes.
