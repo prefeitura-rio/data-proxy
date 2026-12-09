@@ -1,7 +1,7 @@
 #include "postgres.h"
+#include "scan.h"
 #include "options.h"
 #include "aggregates.h"
-#include "ordering.h"
 #include "predicates.h"
 #include "access/htup_details.h"
 #include "access/reloptions.h"
@@ -38,10 +38,6 @@
 #include "utils/syscache.h"
 #include "utils/tuplestore.h"
 
-PG_MODULE_MAGIC_EXT(.name = "pg_data_proxy", .version = "1.0.0");
-PG_FUNCTION_INFO_V1(pg_data_proxy_handler);
-PG_FUNCTION_INFO_V1(pg_data_proxy_validator);
-
 /** Query-owned rows and iteration state for one foreign scan. */
 typedef struct ProxyScan {
     Tuplestorestate *rows;
@@ -50,234 +46,8 @@ typedef struct ProxyScan {
     bool loaded;
 } ProxyScan;
 
-/** Return the named foreign-table option, or NULL when absent. */
-static const char *table_option(Oid relation, const char *name)
-{
-    ListCell *cell;
-
-    foreach (cell, GetForeignTable(relation)->options) {
-        DefElem *option = lfirst_node(DefElem, cell);
-        if (strcmp(option->defname, name) == 0) {
-            return defGetString(option);
-        }
-    }
-    return NULL;
-}
-
-/** Raise an invalid-parameter error with a fixed message. */
-static pg_noreturn void invalid_parameter(const char *message)
-{
-    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("%s", message)));
-}
-
-/** Look up the schema-qualified reader that takes one jsonb request. */
-static Oid reader_lookup(const char *name)
-{
-    Oid argument = JSONBOID;
-    List *qualified;
-
-    if (name == NULL) {
-        invalid_parameter("read_function is required");
-    }
-
-    qualified = stringToQualifiedNameList(name, NULL);
-    if (list_length(qualified) != 2) {
-        invalid_parameter("read_function must be schema-qualified");
-    }
-
-    return LookupFuncName(qualified, 1, &argument, false);
-}
-
-/** Report whether the reader is a stable SECURITY DEFINER set-returning function of the extension owner. */
-static bool reader_trusted(Oid function)
-{
-    HeapTuple extension_tuple =
-        SearchSysCache1(EXTENSIONOID, ObjectIdGetDatum(get_extension_oid("pg_data_proxy", false)));
-    HeapTuple function_tuple = SearchSysCache1(PROCOID, ObjectIdGetDatum(function));
-    Form_pg_extension extension_row;
-    Form_pg_proc function_row;
-    bool trusted;
-
-    if (!HeapTupleIsValid(extension_tuple) || !HeapTupleIsValid(function_tuple)) {
-        elog(ERROR, "pg_data_proxy catalog lookup failed");
-    }
-
-    extension_row = (Form_pg_extension)GETSTRUCT(extension_tuple);
-    function_row = (Form_pg_proc)GETSTRUCT(function_tuple);
-    trusted = function_row->pronamespace == extension_row->extnamespace &&
-              function_row->proowner == extension_row->extowner && function_row->prosecdef &&
-              function_row->provolatile == PROVOLATILE_STABLE && function_row->proretset &&
-              (function_row->prorettype == RECORDOID || get_typtype(function_row->prorettype) != TYPTYPE_PSEUDO);
-
-    ReleaseSysCache(function_tuple);
-    ReleaseSysCache(extension_tuple);
-
-    return trusted;
-}
-
-/** Resolve a stable, owner-controlled reader in the extension schema. */
-static Oid executor_function(const char *name)
-{
-    Oid function = reader_lookup(name);
-    bool trusted = reader_trusted(function);
-
-    if (get_func_result_type(function, NULL, NULL) == TYPEFUNC_RECORD) {
-        invalid_parameter("read_function must have a fixed result row type");
-    }
-
-    if (!trusted) {
-        ereport(ERROR, (errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                        errmsg("read_function must be a stable SECURITY DEFINER set-returning "
-                               "function owned by the extension owner in the extension schema")));
-    }
-
-    return function;
-}
-
-/** Require one named text-array carrier column for variable aggregate results.
- */
-static Oid aggregate_function(const char *name)
-{
-    Oid function;
-    Oid result;
-    const char *column;
-
-    if (name == NULL) {
-        invalid_parameter("aggregate_function is required");
-    }
-
-    function = executor_function(name);
-    get_func_result_type(function, &result, NULL);
-    column = get_func_result_name(function);
-
-    if (result != TEXTARRAYOID || column == NULL || strcmp(column, "result") != 0) {
-        invalid_parameter("aggregate_function must return TABLE(result text[])");
-    }
-
-    return function;
-}
-
-/** Offer aggregate paths only through an explicitly trusted aggregate callback.
- */
-static void upper_paths(PlannerInfo *root, UpperRelationKind stage, RelOptInfo *input, RelOptInfo *output, void *extra)
-{
-    const RangeTblEntry *entry;
-    const char *configured;
-    bool enabled = false;
-    (void)extra;
-
-    if (stage != UPPERREL_GROUP_AGG || input->reloptkind != RELOPT_BASEREL) {
-        return;
-    }
-
-    entry = rt_fetch((int)input->relid, root->parse->rtable);
-    configured = table_option(entry->relid, "aggregation");
-    if (configured == NULL || !parse_bool(configured, &enabled) || !enabled) {
-        return;
-    }
-
-    aggregate_function(table_option(entry->relid, "aggregate_function"));
-    pg_data_proxy_add_aggregate_path(root, input, entry->relid, output);
-}
-
-/**
- * Reject forced DuckDB execution before planning a scan. With the setting on,
- * a scan hung and ignored cancellation and termination. The cause is not
- * established. Every thread of the stuck backend waited on a futex.
- */
-static void reject_forced_execution(void)
-{
-    const char *forced = GetConfigOption("duckdb.force_execution", true, false);
-    bool enabled;
-
-    if (forced != NULL && parse_bool(forced, &enabled) && enabled) {
-        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                        errmsg("duckdb.force_execution is not supported on pg_data_proxy "
-                               "foreign tables"),
-                        errhint("Set duckdb.force_execution to off. The foreign table "
-                                "already pushes supported work to DuckDB.")));
-    }
-}
-
-/** Estimate rows from public configuration without querying caller data. */
-static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
-{
-    const char *configured = table_option(oid, "rows");
-    double rows = PG_DATA_PROXY_DEFAULT_ROWS;
-    (void)root;
-
-    reject_forced_execution();
-
-    if (configured != NULL && !pg_data_proxy_parse_rows(configured, &rows)) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid public row estimate")));
-    }
-
-    relation->tuples = rows;
-    relation->rows = clamp_row_est(rows);
-}
-
-/** Offer a read-only scan with all SQL predicates retained in PostgreSQL. */
-static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
-{
-    Cost startup = PG_DATA_PROXY_STARTUP_COST;
-    Cost total = startup + (relation->rows * cpu_tuple_cost);
-    const char *configured = table_option(oid, "ordering");
-    bool ordering = false;
-
-    add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, relation->rows, 0, startup, total, NIL,
-                                                       NULL, NULL, NIL, NIL));
-
-    if (configured != NULL && !parse_bool(configured, &ordering)) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid ordering option")));
-    }
-
-    if (ordering && root->query_pathkeys != NIL) {
-        Oid function = executor_function(table_option(oid, "read_function"));
-        TupleDesc output = NULL;
-        List *keys = NIL;
-
-        if (get_func_result_type(function, NULL, &output) == TYPEFUNC_COMPOSITE) {
-            keys = pg_data_proxy_order_keys(root, relation, oid, output);
-        }
-
-        if (output != NULL) {
-            FreeTupleDesc(output);
-        }
-
-        if (keys != NIL) {
-            /* Charge public sort overhead without consulting source data. */
-            add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, relation->rows, 0,
-                                                               startup * PG_DATA_PROXY_SORT_COST_FACTOR,
-                                                               total * PG_DATA_PROXY_SORT_COST_FACTOR,
-                                                               root->query_pathkeys, NULL, NULL, NIL, keys));
-        }
-    }
-}
-
-/** Add eligible candidates while retaining every local qualification. */
-static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, ForeignPath *path, List *target_list,
-                              List *clauses, Plan *outer_plan)
-{
-    List *values;
-    List *predicates;
-    (void)root;
-
-    if (relation->reloptkind == RELOPT_UPPER_REL) {
-        List *metadata = path->fdw_private;
-        const List *filters = list_nth(metadata, PROXY_AGG_FILTERS);
-
-        return make_foreignscan(target_list, NIL, 0, lsecond(filters), list_make3(linitial(filters), NIL, metadata),
-                                list_nth(metadata, PROXY_AGG_TLIST), NIL, outer_plan);
-    }
-
-    predicates = pg_data_proxy_plan_predicates(relation, oid, clauses, &values);
-
-    return make_foreignscan(target_list, extract_actual_clauses(clauses, false), relation->relid, values,
-                            list_make2(predicates, path->fdw_private), NIL, NIL, outer_plan);
-}
-
 /** Allocate execution state without invoking the executor during EXPLAIN. */
-static void begin_scan(ForeignScanState *node, int flags)
+void pg_data_proxy_begin_scan(ForeignScanState *node, int flags)
 {
     ProxyScan *state;
     (void)flags;
@@ -478,8 +248,8 @@ static Oid scan_function(ForeignScanState *node, bool aggregated)
     Oid table = aggregated ? DatumGetObjectId(((Const *)list_nth(metadata, PROXY_AGG_TABLE))->constvalue)
                            : RelationGetRelid(node->ss.ss_currentRelation);
 
-    return aggregated ? aggregate_function(table_option(table, "aggregate_function"))
-                      : executor_function(table_option(table, "read_function"));
+    return aggregated ? pg_data_proxy_aggregate_function(pg_data_proxy_table_option(table, "aggregate_function"))
+                      : pg_data_proxy_executor_function(pg_data_proxy_table_option(table, "read_function"));
 }
 
 /** Build the statement that calls the reader with one jsonb request. */
@@ -686,7 +456,7 @@ static void load_scan(ForeignScanState *node)
 }
 
 /** Return one row, retaining spilled tuples in the query memory context. */
-static TupleTableSlot *iterate_scan(ForeignScanState *node)
+TupleTableSlot *pg_data_proxy_iterate_scan(ForeignScanState *node)
 {
     ProxyScan *state = node->fdw_state;
     TupleTableSlot *slot = node->ss.ss_ScanTupleSlot;
@@ -707,7 +477,7 @@ static TupleTableSlot *iterate_scan(ForeignScanState *node)
 }
 
 /** Discard cached rows so rescans reapply the current execution context. */
-static void rescan(ForeignScanState *node)
+void pg_data_proxy_rescan(ForeignScanState *node)
 {
     ProxyScan *state = node->fdw_state;
 
@@ -720,188 +490,12 @@ static void rescan(ForeignScanState *node)
 }
 
 /** Release scan resources after successful or early termination. */
-static void end_scan(ForeignScanState *node)
+void pg_data_proxy_end_scan(ForeignScanState *node)
 {
     ProxyScan *state = node->fdw_state;
 
     if (state != NULL) {
-        rescan(node);
+        pg_data_proxy_rescan(node);
         ExecDropSingleTupleTableSlot(state->buffer);
     }
-}
-
-/** Explain execution placement without exposing caller data or running SPI. */
-static void explain_scan(ForeignScanState *node, struct ExplainState *explain)
-{
-    const List *private = ((ForeignScan *)node->ss.ps.plan)->fdw_private;
-    int candidates = list_length(linitial(private));
-    bool aggregated = list_length(private) > 2;
-    const char *predicates;
-
-    ExplainPropertyText("pg_data_proxy aggregation", aggregated ? "DuckDB; complete groups" : "PostgreSQL-local",
-                        explain);
-
-    ExplainPropertyInteger("pg_data_proxy ordering keys", NULL, list_length(lsecond(private)), explain);
-
-    ExplainPropertyInteger("pg_data_proxy predicate candidates", NULL, candidates, explain);
-    ExplainPropertyText("pg_data_proxy execution", "private SPI executor", explain);
-    if (aggregated) {
-        predicates = "complete remote aggregate input";
-    } else if (candidates == 0) {
-        predicates = "PostgreSQL-local";
-    } else {
-        predicates = "candidate pushdown; PostgreSQL recheck";
-    }
-
-    ExplainPropertyText("pg_data_proxy predicates", predicates, explain);
-}
-
-/** Register the supported read-only PostgreSQL FDW callbacks. */
-Datum pg_data_proxy_handler(PG_FUNCTION_ARGS)
-{
-    FdwRoutine *routine = makeNode(FdwRoutine);
-
-    (void)fcinfo;
-
-    routine->GetForeignRelSize = relation_size;
-    routine->GetForeignPaths = relation_paths;
-    routine->GetForeignPlan = scan_plan;
-    routine->GetForeignUpperPaths = upper_paths;
-    routine->BeginForeignScan = begin_scan;
-    routine->IterateForeignScan = iterate_scan;
-    routine->ReScanForeignScan = rescan;
-    routine->EndForeignScan = end_scan;
-    routine->ExplainForeignScan = explain_scan;
-    PG_RETURN_POINTER(routine);
-}
-
-/** Option names that the validator has already accepted for one foreign table. */
-typedef struct SeenOptions {
-    bool read;
-    bool rows;
-    bool ordering;
-    bool aggregate;
-    bool aggregation;
-    bool aggregation_enabled;
-} SeenOptions;
-
-/** Report whether the name is a supported option. */
-static bool option_known(const char *name)
-{
-    static const char *const names[] = {"read_function", "rows", "ordering", "aggregate_function", "aggregation"};
-
-    for (size_t i = 0; i < lengthof(names); i++) {
-        if (strcmp(name, names[i]) == 0) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/** Accept the read function once. */
-static void validate_read(DefElem *option, SeenOptions *seen)
-{
-    if (seen->read) {
-        invalid_parameter("duplicate read_function option");
-    }
-
-    seen->read = true;
-    executor_function(defGetString(option));
-}
-
-/** Accept the aggregate function once. */
-static void validate_aggregate(DefElem *option, SeenOptions *seen)
-{
-    if (seen->aggregate) {
-        invalid_parameter("duplicate aggregate_function option");
-    }
-
-    aggregate_function(defGetString(option));
-    seen->aggregate = true;
-}
-
-/** Accept the aggregation switch once. */
-static void validate_aggregation(DefElem *option, SeenOptions *seen)
-{
-    if (seen->aggregation || !parse_bool(defGetString(option), &seen->aggregation_enabled)) {
-        invalid_parameter("invalid or duplicate aggregation option");
-    }
-
-    seen->aggregation = true;
-}
-
-/** Accept the ordering switch once. */
-static void validate_ordering(DefElem *option, SeenOptions *seen)
-{
-    bool enabled;
-
-    if (seen->ordering || !parse_bool(defGetString(option), &enabled)) {
-        invalid_parameter("invalid or duplicate ordering option");
-    }
-
-    seen->ordering = true;
-}
-
-/** Accept the public row estimate once. */
-static void validate_rows(DefElem *option, SeenOptions *seen)
-{
-    double rows;
-
-    if (seen->rows || !pg_data_proxy_parse_rows(defGetString(option), &rows)) {
-        invalid_parameter("invalid or duplicate public row estimate");
-    }
-
-    seen->rows = true;
-}
-
-/** Validate one option and record that it was seen. */
-static void validate_option(DefElem *option, SeenOptions *seen)
-{
-    if (strcmp(option->defname, "read_function") == 0) {
-        validate_read(option, seen);
-    } else if (strcmp(option->defname, "aggregate_function") == 0) {
-        validate_aggregate(option, seen);
-    } else if (strcmp(option->defname, "aggregation") == 0) {
-        validate_aggregation(option, seen);
-    } else if (strcmp(option->defname, "ordering") == 0) {
-        validate_ordering(option, seen);
-    } else {
-        validate_rows(option, seen);
-    }
-}
-
-/** Reject a foreign table that lacks its reader or enables aggregation without an aggregate reader. */
-static void validate_required(Oid context, const SeenOptions *seen)
-{
-    if (context == ForeignTableRelationId && !seen->read) {
-        invalid_parameter("read_function is required");
-    }
-
-    if (seen->aggregation_enabled && !seen->aggregate) {
-        invalid_parameter("aggregation requires aggregate_function");
-    }
-}
-
-/** Accept only trusted executor bindings and finite public row estimates. */
-Datum pg_data_proxy_validator(PG_FUNCTION_ARGS)
-{
-    List *options = untransformRelOptions(PG_GETARG_DATUM(0));
-    Oid context = PG_GETARG_OID(1);
-    SeenOptions seen = {0};
-    const ListCell *cell;
-
-    foreach (cell, options) {
-        DefElem *option = lfirst_node(DefElem, cell);
-
-        if (context != ForeignTableRelationId || !option_known(option->defname)) {
-            ereport(ERROR, (errcode(ERRCODE_FDW_INVALID_OPTION_NAME),
-                            errmsg("invalid pg_data_proxy option: %s", option->defname)));
-        }
-
-        validate_option(option, &seen);
-    }
-
-    validate_required(context, &seen);
-    PG_RETURN_VOID();
 }

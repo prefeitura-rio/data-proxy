@@ -1,6 +1,7 @@
 #ifndef PG_DATA_PROXY_OPTIONS_H
 #define PG_DATA_PROXY_OPTIONS_H
 
+#include "postgres.h"
 #include <stdbool.h>
 
 #define PG_DATA_PROXY_DEFAULT_ROWS 1000.0
@@ -10,6 +11,13 @@
 #define PG_DATA_PROXY_BOOLEAN_GROUP_VALUES 3
 #define PG_DATA_PROXY_FETCH_ROWS 1024
 #define PG_DATA_PROXY_ROW_CONTEXT_BYTES 8192
+
+/* Read one option of a foreign table, or NULL when it is absent. */
+const char *pg_data_proxy_table_option(Oid relation, const char *name);
+/* Resolve the trusted reader of the read_function option, or raise an error. */
+Oid pg_data_proxy_executor_function(const char *name);
+/* Resolve the trusted reader of the aggregate_function option, or raise an error. */
+Oid pg_data_proxy_aggregate_function(const char *name);
 
 /* Parse a public row estimate without modifying output on failure. */
 bool pg_data_proxy_parse_rows(const char *input, double *output);

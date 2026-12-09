@@ -64,14 +64,12 @@ typedef struct ProxyAggregate {
     ProxyType type;
 } ProxyAggregate;
 
-ProxyAggregateKind pg_data_proxy_aggregate(const char *name);
 bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType type, bool star);
 size_t pg_data_proxy_aggregate_json(const ProxyPredicate *predicates, size_t count, const ProxyGroup *groups,
                                     size_t keys, const ProxyAggregate *aggregates, size_t items, char *output,
                                     size_t capacity);
 
 bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operation, ProxyType value);
-ProxyOperator pg_data_proxy_operator(const char *name);
 size_t pg_data_proxy_request_json(const ProxyPredicate *predicates, size_t count, const ProxyOrder *ordering,
                                   size_t keys, char *output, size_t capacity);
 

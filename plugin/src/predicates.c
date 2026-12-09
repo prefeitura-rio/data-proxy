@@ -1,5 +1,6 @@
 #include "postgres.h"
 #include "predicates.h"
+#include "plan.h"
 #include "wire.h"
 #include "aggregates.h"
 #include "catalog/namespace.h"
@@ -31,66 +32,72 @@ static ProxyType wire_type(Oid type)
     }
 }
 
+/** Store a column type in planner metadata as the integer of its wire type. */
+Integer *pg_data_proxy_type_node(Oid type)
+{
+    const ProxyType wire = wire_type(type);
+
+    return makeInteger((int)wire);
+}
+
 /** Map only known built-in integer and Boolean comparison functions. */
-static const char *comparison(Oid function)
+static ProxyOperator comparison(Oid function)
 {
     switch (function) {
     case F_INT8EQ:
     case F_INT84EQ:
     case F_INT82EQ:
     case F_BOOLEQ:
-        return "eq";
+        return PROXY_EQ;
 
     case F_INT8NE:
     case F_INT84NE:
     case F_INT82NE:
     case F_BOOLNE:
-        return "neq";
+        return PROXY_NEQ;
 
     case F_INT8LT:
     case F_INT84LT:
     case F_INT82LT:
-        return "lt";
+        return PROXY_LT;
 
     case F_INT8LE:
     case F_INT84LE:
     case F_INT82LE:
-        return "lte";
+        return PROXY_LTE;
 
     case F_INT8GT:
     case F_INT84GT:
     case F_INT82GT:
-        return "gt";
+        return PROXY_GT;
 
     case F_INT8GE:
     case F_INT84GE:
     case F_INT82GE:
-        return "gte";
+        return PROXY_GTE;
 
     default:
-        return NULL;
+        return PROXY_INVALID_OPERATOR;
     }
 }
 
 /** Require the exact catalog operator and compatible scalar operand types. */
-static const char *scan_comparison(Oid oid, const Var *column, Oid value_type)
+static ProxyOperator scan_comparison(Oid oid, const Var *column, Oid value_type)
 {
-    const char *operator;
+    ProxyOperator operation = comparison(get_opcode(oid));
     char *name;
 
-    operator = comparison(get_opcode(oid));
-    if (!pg_data_proxy_comparison_supported(wire_type(column->vartype), pg_data_proxy_operator(operator),
-                                            wire_type(value_type))) {
-        return NULL;
+    if (!pg_data_proxy_comparison_supported(wire_type(column->vartype), operation, wire_type(value_type))) {
+        return PROXY_INVALID_OPERATOR;
     }
 
     name = get_opname(oid);
     if (name == NULL || oid != OpernameGetOprid(list_make2(makeString(pstrdup("pg_catalog")), makeString(name)),
                                                 column->vartype, value_type)) {
-        return NULL;
+        return PROXY_INVALID_OPERATOR;
     }
 
-    return operator;
+    return operation;
 }
 
 /** Accept only supported columns of this scan, without casts or outer Vars. */
@@ -111,7 +118,7 @@ static bool scan_column(Node *node, Index relation)
 /** One pushdown candidate: a scan column, a protocol operator and the value expression. */
 typedef struct Candidate {
     Var *column;
-    const char *operator;
+    ProxyOperator operation;
     Expr *value;
 } Candidate;
 
@@ -140,10 +147,10 @@ static bool plan_operation(const OpExpr *operation, const RelOptInfo *relation, 
     }
 
     candidate->column = castNode(Var, left);
-    candidate->operator = scan_comparison(operation->opno, candidate->column, exprType(right));
+    candidate->operation = scan_comparison(operation->opno, candidate->column, exprType(right));
     candidate->value = (Expr *)right;
 
-    return candidate->operator != NULL;
+    return candidate->operation != PROXY_INVALID_OPERATOR;
 }
 
 /** Match a scan column compared with a bound array through ANY or ALL. */
@@ -164,20 +171,16 @@ static bool plan_array_operation(const ScalarArrayOpExpr *operation, const RelOp
     }
 
     candidate->column = castNode(Var, left);
-    candidate->operator = scan_comparison(operation->opno, candidate->column, get_element_type(exprType(right)));
+    candidate->operation = scan_comparison(operation->opno, candidate->column, get_element_type(exprType(right)));
     candidate->value = (Expr *)right;
 
-    if (candidate->operator == NULL) {
-        return false;
-    }
-
-    if (operation->useOr && strcmp(candidate->operator, "eq") == 0) {
-        candidate->operator = "eq_any";
+    if (operation->useOr && candidate->operation == PROXY_EQ) {
+        candidate->operation = PROXY_EQ_ANY;
         return true;
     }
 
-    if (!operation->useOr && strcmp(candidate->operator, "neq") == 0) {
-        candidate->operator = "neq_all";
+    if (!operation->useOr && candidate->operation == PROXY_NEQ) {
+        candidate->operation = PROXY_NEQ_ALL;
         return true;
     }
 
@@ -192,7 +195,7 @@ static bool plan_null_test(NullTest *test, const RelOptInfo *relation, Candidate
     }
 
     candidate->column = castNode(Var, test->arg);
-    candidate->operator = test->nulltesttype == IS_NULL ? "is_null" : "is_not_null";
+    candidate->operation = test->nulltesttype == IS_NULL ? PROXY_IS_NULL : PROXY_IS_NOT_NULL;
     candidate->value = (Expr *)makeNullConst(candidate->column->vartype, -1, InvalidOid);
 
     return true;
@@ -233,10 +236,9 @@ List *pg_data_proxy_plan_predicates(RelOptInfo *relation, Oid oid, List *clauses
             continue;
         }
 
-        predicates = lappend(
-            predicates, list_make3(makeString(get_attname(oid, candidate.column->varattno, false)),
-                                   makeString(pstrdup(candidate.operator)),
-                                   makeString(pstrdup(candidate.column->vartype == INT8OID ? "bigint" : "boolean"))));
+        predicates = lappend(predicates, list_make3(makeString(get_attname(oid, candidate.column->varattno, false)),
+                                                    makeInteger((int)candidate.operation),
+                                                    pg_data_proxy_type_node(candidate.column->vartype)));
         *values = lappend(*values, candidate.value);
     }
 
@@ -276,16 +278,6 @@ static ProxyAtom wire_value(const ExprState *expression, Datum datum, bool isnul
     }
 
     return value;
-}
-
-/** Map a planner metadata type name to its wire type. */
-static ProxyType metadata_type(const char *name)
-{
-    if (strcmp(name, "star") == 0) {
-        return PROXY_UNSUPPORTED;
-    }
-
-    return strcmp(name, "bigint") == 0 ? PROXY_INT8 : PROXY_BOOL;
 }
 
 /** Backend-free arrays that one request encodes. */
@@ -340,8 +332,8 @@ static void bind_predicate(ForeignScanState *node, const List *metadata, ExprSta
     Datum datum;
 
     predicate->column = strVal(linitial(metadata));
-    predicate->operation = pg_data_proxy_operator(strVal(lsecond(metadata)));
-    predicate->type = metadata_type(strVal(lthird(metadata)));
+    predicate->operation = (ProxyOperator)intVal(lsecond(metadata));
+    predicate->type = (ProxyType)intVal(lthird(metadata));
 
     if (predicate->operation == PROXY_IS_NULL || predicate->operation == PROXY_IS_NOT_NULL) {
         return;
@@ -366,9 +358,9 @@ static void bind_order(const List *ordering, ProxyOrder *order)
         ProxyOrder *key = &order[foreach_current_index(cell)];
 
         key->column = strVal(linitial(metadata));
-        key->type = metadata_type(strVal(lsecond(metadata)));
-        key->descending = strcmp(strVal(lthird(metadata)), "desc") == 0;
-        key->nulls_first = strcmp(strVal(lfourth(metadata)), "first") == 0;
+        key->type = (ProxyType)intVal(lsecond(metadata));
+        key->descending = intVal(lthird(metadata)) != 0;
+        key->nulls_first = intVal(lfourth(metadata)) != 0;
     }
 }
 
@@ -382,7 +374,7 @@ static void bind_groups(const List *group_metadata, ProxyGroup *groups)
         ProxyGroup *group = &groups[foreach_current_index(cell)];
 
         group->column = strVal(linitial(metadata));
-        group->type = metadata_type(strVal(lsecond(metadata)));
+        group->type = (ProxyType)intVal(lsecond(metadata));
     }
 }
 
@@ -396,9 +388,9 @@ static void bind_items(const List *item_metadata, ProxyAggregate *items)
         ProxyAggregate *item = &items[foreach_current_index(cell)];
         const char *column = strVal(lsecond(metadata));
 
-        item->function = pg_data_proxy_aggregate(strVal(linitial(metadata)));
+        item->function = (ProxyAggregateKind)intVal(linitial(metadata));
         item->column = *column == '\0' ? NULL : column;
-        item->type = metadata_type(strVal(lthird(metadata)));
+        item->type = (ProxyType)intVal(lthird(metadata));
     }
 }
 

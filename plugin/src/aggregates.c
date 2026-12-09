@@ -98,16 +98,8 @@ static bool aggregate_argument(const Aggref *aggregate, const RelOptInfo *input,
     return true;
 }
 
-/** Name a protocol aggregate kind. */
-static const char *aggregate_kind_name(ProxyAggregateKind kind)
-{
-    static const char *const names[] = {"count", "sum", "avg", "min", "max"};
-
-    return kind >= PROXY_COUNT && kind < PROXY_INVALID_AGGREGATE ? names[kind] : NULL;
-}
-
 /** Match aggregate identities and normalize safe whole-row counts to star. */
-static const char *aggregate_name(const Aggref *aggregate, const RelOptInfo *input, Oid table, bool *star)
+static ProxyAggregateKind aggregate_name(const Aggref *aggregate, const RelOptInfo *input, Oid table, bool *star)
 {
     ProxyAggregateKind function = aggregate_kind(aggregate->aggfnoid);
     ProxyType type = PROXY_UNSUPPORTED;
@@ -115,24 +107,18 @@ static const char *aggregate_name(const Aggref *aggregate, const RelOptInfo *inp
     *star = aggregate->aggstar;
 
     if (!aggregate_plain(aggregate) || function == PROXY_INVALID_AGGREGATE) {
-        return NULL;
+        return PROXY_INVALID_AGGREGATE;
     }
 
     if (*star) {
         if (aggregate->aggfnoid != F_COUNT_ || aggregate->args != NIL) {
-            return NULL;
+            return PROXY_INVALID_AGGREGATE;
         }
     } else if (!aggregate_argument(aggregate, input, table, star, &type)) {
-        return NULL;
+        return PROXY_INVALID_AGGREGATE;
     }
 
-    return pg_data_proxy_aggregate_supported(function, type, *star) ? aggregate_kind_name(function) : NULL;
-}
-
-/** Name the wire type of a supported aggregate input column. */
-static const char *column_type_name(const Var *column)
-{
-    return column->vartype == INT8OID ? "bigint" : "boolean";
+    return pg_data_proxy_aggregate_supported(function, type, *star) ? function : PROXY_INVALID_AGGREGATE;
 }
 
 /** The lists that one aggregate path builds: keys, aggregate items and the target list. */
@@ -180,7 +166,7 @@ static bool collect_groups(PlannerInfo *root, const RelOptInfo *input, Oid table
 
         column = castNode(Var, expression);
         plan->groups = lappend(plan->groups, list_make2(makeString(get_attname(table, column->varattno, false)),
-                                                        makeString(pstrdup(column_type_name(column)))));
+                                                        pg_data_proxy_type_node(column->vartype)));
         entry = makeTargetEntry(expression, (AttrNumber)(list_length(plan->tlist) + 1), NULL, false);
         entry->ressortgroupref = reference;
         plan->tlist = lappend(plan->tlist, entry);
@@ -189,15 +175,14 @@ static bool collect_groups(PlannerInfo *root, const RelOptInfo *input, Oid table
     return true;
 }
 
-/** Describe one aggregate for the wire protocol as name, column and type. */
-static List *aggregate_metadata(const char *name, const Aggref *aggregate, bool star, Oid table)
+/** Describe one aggregate for the wire protocol as function, column and type. */
+static List *aggregate_metadata(ProxyAggregateKind function, const Aggref *aggregate, bool star, Oid table)
 {
     const Var *column = star ? NULL : castNode(Var, linitial_node(TargetEntry, aggregate->args)->expr);
-    const char *type = column == NULL ? "star" : column_type_name(column);
 
-    return list_make3(makeString(pstrdup(name)),
+    return list_make3(makeInteger((int)function),
                       makeString(column == NULL ? pstrdup("") : get_attname(table, column->varattno, false)),
-                      makeString(pstrdup(type)));
+                      column == NULL ? makeInteger((int)PROXY_UNSUPPORTED) : pg_data_proxy_type_node(column->vartype));
 }
 
 /** Collect aggregate items and complete the target list, or report an unsupported expression. */
@@ -208,7 +193,7 @@ static bool collect_aggregates(const RelOptInfo *input, Oid table, const RelOptI
     foreach (cell, output->reltarget->exprs) {
         Expr *expression = lfirst(cell);
         const Aggref *aggregate;
-        const char *name;
+        ProxyAggregateKind function;
         bool star;
 
         if (IsA(expression, Var)) {
@@ -223,8 +208,8 @@ static bool collect_aggregates(const RelOptInfo *input, Oid table, const RelOptI
         }
 
         aggregate = castNode(Aggref, expression);
-        name = aggregate_name(aggregate, input, table, &star);
-        if (name == NULL) {
+        function = aggregate_name(aggregate, input, table, &star);
+        if (function == PROXY_INVALID_AGGREGATE) {
             return false;
         }
 
@@ -232,7 +217,7 @@ static bool collect_aggregates(const RelOptInfo *input, Oid table, const RelOptI
             continue;
         }
 
-        plan->aggregates = lappend(plan->aggregates, aggregate_metadata(name, aggregate, star, table));
+        plan->aggregates = lappend(plan->aggregates, aggregate_metadata(function, aggregate, star, table));
         plan->tlist = add_to_flat_tlist(plan->tlist, list_make1(expression));
     }
 
@@ -248,7 +233,7 @@ static double estimate_groups(const List *groups)
     foreach (cell, groups) {
         const List *group = lfirst(cell);
 
-        if (strcmp(strVal(lsecond(group)), "boolean") != 0) {
+        if (intVal(lsecond(group)) != PROXY_BOOL) {
             return PG_DATA_PROXY_DEFAULT_ROWS;
         }
 

@@ -12,19 +12,6 @@ static const char *operator_name(ProxyOperator operation)
     return operation >= PROXY_EQ && operation < PROXY_INVALID_OPERATOR ? operators[operation] : NULL;
 }
 
-/** Reject unknown operation names without accepting SQL fragments. */
-ProxyOperator pg_data_proxy_operator(const char *name)
-{
-    if (name != NULL) {
-        for (int i = PROXY_EQ; i < PROXY_INVALID_OPERATOR; i++) {
-            if (strcmp(name, operators[i]) == 0) {
-                return (ProxyOperator)i;
-            }
-        }
-    }
-    return PROXY_INVALID_OPERATOR;
-}
-
 /** Require exact Boolean pairs or supported signed integer widening. */
 bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operation, ProxyType value)
 {
@@ -303,19 +290,6 @@ size_t pg_data_proxy_request_json(const ProxyPredicate *predicates, size_t count
 }
 
 static const char *const aggregate_functions[] = {"count", "sum", "avg", "min", "max"};
-
-/** Reject aggregate names outside the fixed protocol vocabulary. */
-ProxyAggregateKind pg_data_proxy_aggregate(const char *name)
-{
-    if (name != NULL) {
-        for (int i = PROXY_COUNT; i < PROXY_INVALID_AGGREGATE; i++) {
-            if (strcmp(name, aggregate_functions[i]) == 0) {
-                return (ProxyAggregateKind)i;
-            }
-        }
-    }
-    return PROXY_INVALID_AGGREGATE;
-}
 
 /** Accept only aggregates with exact supported input and empty-input semantics.
  */

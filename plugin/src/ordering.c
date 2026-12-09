@@ -1,5 +1,6 @@
 #include "postgres.h"
 #include "ordering.h"
+#include "predicates.h"
 #include "catalog/pg_opfamily_d.h"
 #include "catalog/pg_type_d.h"
 #include "nodes/makefuncs.h"
@@ -82,7 +83,7 @@ List *pg_data_proxy_order_keys(const PlannerInfo *root, const RelOptInfo *relati
     }
 
     foreach (cell, root->query_pathkeys) {
-        PathKey *key = lfirst_node(PathKey, cell);
+        const PathKey *key = lfirst_node(PathKey, cell);
         const EquivalenceClass *equivalence = key->pk_eclass;
         const Var *column;
 
@@ -97,9 +98,8 @@ List *pg_data_proxy_order_keys(const PlannerInfo *root, const RelOptInfo *relati
         }
 
         keys = lappend(keys, list_make4(makeString(get_attname(oid, column->varattno, false)),
-                                        makeString(pstrdup(column->vartype == INT8OID ? "bigint" : "boolean")),
-                                        makeString(pstrdup(key->pk_cmptype == COMPARE_LT ? "asc" : "desc")),
-                                        makeString(pstrdup(key->pk_nulls_first ? "first" : "last"))));
+                                        pg_data_proxy_type_node(column->vartype),
+                                        makeInteger(key->pk_cmptype == COMPARE_GT), makeInteger(key->pk_nulls_first)));
     }
 
     return keys;
