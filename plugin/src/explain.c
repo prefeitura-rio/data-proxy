@@ -20,6 +20,8 @@ static const char *const reason_text[PROXY_REASON_COUNT] = {
     [PROXY_REASON_ORDERING_KEY] = "ordering key",
     [PROXY_REASON_ORDERING_OFF] = "ordering option off",
     [PROXY_REASON_AGGREGATION_OFF] = "aggregation option off",
+    [PROXY_REASON_PUSHDOWN_GUC_OFF] = "pg_data_proxy.pushdown off",
+    [PROXY_REASON_PUSHDOWN_TABLE_OFF] = "table option pushdown off",
 };
 
 /** Join the recorded reasons in enum order, or return "none". */

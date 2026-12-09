@@ -1,0 +1,23 @@
+\set ECHO none
+ok - with pushdown on, the predicate, the ordering and the aggregate reach the reader
+ok - the GUC off keeps predicates, ordering and aggregates local, with equal results and a named reason
+ok - the table option off keeps predicates, ordering and aggregates local, with equal results and a named reason
+ok - the GUC wins when the GUC and the table option are both off
+ok - the GUC off beats a table option that is on
+expect SQLSTATE 42501 (insufficient_privilege) for a non-superuser SET:
+ERROR:  42501
+expect SQLSTATE 22023 (invalid_parameter_value) for an invalid GUC value:
+ERROR:  22023
+expect SQLSTATE 22023 for an invalid table option value:
+ERROR:  22023
+expect SQLSTATE 42710 (duplicate_object) for a repeated table option, which PostgreSQL rejects before the validator:
+ERROR:  42710
+ok - only a superuser sets the GUC, and invalid values are rejected
+ok - a generic plan keeps the setting it was planned with when the GUC changes
+ok - ALTER FOREIGN TABLE invalidates a cached plan, and the next execution plans again
+denied subject counts 0 rows
+0
+subject all counts 5 rows
+5
+ok - with pushdown off, the reader still decides each subject
+pg_data_proxy pushdown switches passed

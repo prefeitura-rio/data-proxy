@@ -1,5 +1,7 @@
 #include "postgres.h"
 #include "options.h"
+#include "plan.h"
+#include "predicates.h"
 #include "access/htup_details.h"
 #include "access/reloptions.h"
 #include "catalog/pg_extension.h"
@@ -12,6 +14,7 @@
 #include "funcapi.h"
 #include "parser/parse_func.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "utils/lsyscache.h"
 #include "utils/regproc.h"
 #include "utils/syscache.h"
@@ -150,11 +153,41 @@ Oid pg_data_proxy_aggregate_function(const char *name)
     return function;
 }
 
+static bool pushdown = true;
+
+/** Define the setting that turns every pushdown off. Only a superuser changes it. */
+void pg_data_proxy_define_settings(void)
+{
+    DefineCustomBoolVariable("pg_data_proxy.pushdown", "Push predicates, ordering and aggregates to the reader.", NULL,
+                             &pushdown, true, PGC_SUSET, 0, NULL, NULL, NULL);
+    MarkGUCPrefixReserved("pg_data_proxy");
+}
+
+/** Report whether the setting or the table option turns pushdown off. The setting wins when both do. */
+bool pg_data_proxy_pushdown_off(RelOptInfo *relation, Oid oid)
+{
+    const char *configured = pg_data_proxy_table_option(oid, "pushdown");
+    bool enabled = true;
+
+    if (!pushdown) {
+        pg_data_proxy_reject(relation, PROXY_REASON_PUSHDOWN_GUC_OFF);
+        return true;
+    }
+
+    if (configured != NULL && parse_bool(configured, &enabled) && !enabled) {
+        pg_data_proxy_reject(relation, PROXY_REASON_PUSHDOWN_TABLE_OFF);
+        return true;
+    }
+
+    return false;
+}
+
 /** Option names that the validator has already accepted for one foreign table. */
 typedef struct SeenOptions {
     bool read;
     bool rows;
     bool ordering;
+    bool pushdown;
     bool aggregate;
     bool aggregation;
     bool aggregation_enabled;
@@ -163,7 +196,8 @@ typedef struct SeenOptions {
 /** Report whether the name is a supported option. */
 static bool option_known(const char *name)
 {
-    static const char *const names[] = {"read_function", "rows", "ordering", "aggregate_function", "aggregation"};
+    static const char *const names[] = {"read_function",      "rows",        "ordering",
+                                        "aggregate_function", "aggregation", "pushdown"};
 
     for (size_t i = 0; i < lengthof(names); i++) {
         if (strcmp(name, names[i]) == 0) {
@@ -206,16 +240,16 @@ static void validate_aggregation(DefElem *option, SeenOptions *seen)
     seen->aggregation = true;
 }
 
-/** Accept the ordering switch once. */
-static void validate_ordering(DefElem *option, SeenOptions *seen)
+/** Accept one boolean switch once. */
+static void validate_switch(DefElem *option, bool *seen)
 {
     bool enabled;
 
-    if (seen->ordering || !parse_bool(defGetString(option), &enabled)) {
-        invalid_parameter("invalid or duplicate ordering option");
+    if (*seen || !parse_bool(defGetString(option), &enabled)) {
+        invalid_parameter("invalid or duplicate switch option");
     }
 
-    seen->ordering = true;
+    *seen = true;
 }
 
 /** Accept the public row estimate once. */
@@ -240,7 +274,9 @@ static void validate_option(DefElem *option, SeenOptions *seen)
     } else if (strcmp(option->defname, "aggregation") == 0) {
         validate_aggregation(option, seen);
     } else if (strcmp(option->defname, "ordering") == 0) {
-        validate_ordering(option, seen);
+        validate_switch(option, &seen->ordering);
+    } else if (strcmp(option->defname, "pushdown") == 0) {
+        validate_switch(option, &seen->pushdown);
     } else {
         validate_rows(option, seen);
     }

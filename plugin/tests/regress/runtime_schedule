@@ -8,6 +8,7 @@ test: escapes
 test: duckdb
 test: matrix
 test: reasons
+test: pushdown
 test: predicates
 test: ordering
 test: aggregates

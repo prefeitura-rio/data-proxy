@@ -82,8 +82,25 @@ The library builds with a stack protector, fortified libc calls, zero-filled loc
 | `ordering key` | A sort key that the reader cannot order exactly. |
 | `ordering option off` | The table sets `ordering` to `false` or leaves it unset. |
 | `aggregation option off` | The table sets `aggregation` to `false` or leaves it unset. |
+| `pg_data_proxy.pushdown off` | The setting `pg_data_proxy.pushdown` is `off`. |
+| `table option pushdown off` | The table sets `pushdown` to `false`. |
 
 The `reasons.sql` test checks one case for each category except `unsafe qualification`. PostgreSQL keeps a leaky qualification above a security barrier before the scan sees it, so no query reaches that line. Fallback-source restrictions live in the reader views and have no reason here.
+
+## Pushdown switches
+
+Two switches turn every pushdown off. Both disable optimization only. The reader still runs, so the permission, policy and reader checks stay in force.
+
+| Switch | Default | Who changes it |
+| --- | --- | --- |
+| `pg_data_proxy.pushdown` | `on` | A superuser. Set it with `ALTER SYSTEM`, `ALTER DATABASE` or `ALTER ROLE`, or with `SET` in a session of a superuser. |
+| Table option `pushdown` | `true` | The owner of the foreign table, with `ALTER FOREIGN TABLE`. |
+
+With either switch off, PostgreSQL keeps every predicate, the ordering and the aggregates, and `EXPLAIN` names the switch. The setting wins when both are off. The `ordering` and `aggregation` table options still decide the two features when both switches are on.
+
+A generic prepared plan keeps the setting that it was planned with. A new `SET` of the setting affects new plans only. `ALTER FOREIGN TABLE` invalidates the plans of that table. To apply a global change to existing sessions, run `DISCARD PLANS` or reconnect.
+
+An API role cannot weaken the switch, because `SET` needs superuser rights. Per-feature switches and the resource budgets of S35 are not part of this change.
 
 ## Engine comparison
 

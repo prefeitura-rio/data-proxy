@@ -24,6 +24,12 @@
 PG_MODULE_MAGIC_EXT(.name = "pg_data_proxy", .version = "1.0.0");
 PG_FUNCTION_INFO_V1(pg_data_proxy_handler);
 
+/** Define the settings when the library loads. */
+void _PG_init(void)
+{
+    pg_data_proxy_define_settings();
+}
+
 /** Offer aggregate paths only through an explicitly trusted aggregate callback.
  */
 static void upper_paths(PlannerInfo *root, UpperRelationKind stage, RelOptInfo *input, RelOptInfo *output, void *extra)
@@ -38,6 +44,10 @@ static void upper_paths(PlannerInfo *root, UpperRelationKind stage, RelOptInfo *
     }
 
     entry = rt_fetch((int)input->relid, root->parse->rtable);
+    if (pg_data_proxy_pushdown_off(input, entry->relid)) {
+        return;
+    }
+
     configured = pg_data_proxy_table_option(entry->relid, "aggregation");
     if (configured == NULL || !parse_bool(configured, &enabled) || !enabled) {
         if (root->parse->hasAggs) {
@@ -134,6 +144,10 @@ static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
         return;
     }
 
+    if (pg_data_proxy_pushdown_off(relation, oid)) {
+        return;
+    }
+
     if (ordering) {
         ordered_path(root, relation, oid);
     } else {
@@ -158,7 +172,12 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
                                 NIL, outer_plan);
     }
 
-    predicates = pg_data_proxy_plan_predicates(relation, oid, clauses, &values);
+    if (pg_data_proxy_pushdown_off(relation, oid)) {
+        predicates = NIL;
+        values = NIL;
+    } else {
+        predicates = pg_data_proxy_plan_predicates(relation, oid, clauses, &values);
+    }
 
     return make_foreignscan(target_list, extract_actual_clauses(clauses, false), relation->relid, values,
                             list_make4(predicates, path->fdw_private, list_copy(relation->fdw_private), NIL), NIL, NIL,
