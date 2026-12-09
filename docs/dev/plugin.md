@@ -59,6 +59,21 @@ Synthetic extension-lifecycle cases use the core database. Application cases use
 
 Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and `results/application/`. Run service-backed suites sequentially. Never direct these commands at an application or production database.
 
+## Build hardening
+
+The Nix compiler wrapper and PGXS set the hardening flags. The Makefile adds none, so no flag appears twice. Two checks in `outputs.pluginChecks` keep this true.
+
+| Protection | Set by | Proof |
+| --- | --- | --- |
+| Full RELRO and immediate binding | Nix linker wrapper | `hardening` reads the ELF headers of `pg_data_proxy.so` |
+| Non-executable stack | Nix linker wrapper | `hardening` |
+| Stack protector and fortified libc calls | Nix compiler wrapper | `hardening` looks for `__stack_chk_fail` and a `__*_chk` symbol |
+| No RPATH and no runtime library besides libc | `NIX_DONT_SET_RPATH` and `allowedReferences` | `hardening` |
+| Hidden symbols | PGXS (`CFLAGS_SL_MODULE`) | `hardening` requires exactly the five PostgreSQL entry points in the dynamic symbol table |
+| No repeated flag on one command | Makefile | `flags` reads the output of `make -n` |
+
+Each check has a negative control: `hardening-control` links a library without RELRO, with lazy binding, an executable stack and no stack protector, and `flags-control` repeats a flag. Both controls must make their check fail.
+
 ## CI and release
 
 A plugin change reaches production in one CI run on `main`. The run tests the plugin, releases its binary, builds the image from that release and releases the chart.
