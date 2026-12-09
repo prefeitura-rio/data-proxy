@@ -12,9 +12,6 @@ inputs:
     url: github:NixOS/nixpkgs/nixos-26.11
   postgrest:
     url: github:PostgREST/postgrest/v16.7
-  xmake-types:
-    url: github:xmake-io/xmake-luals-addon
-    flake: false
   penlight-types:
     url: github:goldenstein64/pl-definitions
     flake: false

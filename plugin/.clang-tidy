@@ -1,2 +1,22 @@
-Checks: "-*,clang-analyzer-*,bugprone-*,performance-*,portability-*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling"
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  concurrency-*,
+  hicpp-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -misc-include-cleaner,
+  -readability-identifier-length,
+  -hicpp-no-assembler,
+  -hicpp-signed-bitwise,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
 WarningsAsErrors: "*"
+CheckOptions:
+  readability-magic-numbers.IgnoredFloatingPointValues: '1000.0;3.0'
+  readability-magic-numbers.IgnoreMacros: true
+  readability-function-cognitive-complexity.Threshold: 25
+HeaderFilterRegex: '^$'

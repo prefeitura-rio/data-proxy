@@ -8,6 +8,11 @@ node_modules/
 dist/
 build/
 /plugin/.xmake/
+/plugin/*.so
+/plugin/src/*.o
+/plugin/src/*.bc
+/plugin/src/*.d
+/plugin/*.bc
 /plugin/compile_commands.json
 .ruff_cache/
 credentials.json

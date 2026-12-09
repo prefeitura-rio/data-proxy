@@ -165,8 +165,7 @@
         "nixpkgs": "nixpkgs",
         "nixpkgs-stable": "nixpkgs-stable",
         "penlight-types": "penlight-types",
-        "postgrest": "postgrest",
-        "xmake-types": "xmake-types"
+        "postgrest": "postgrest"
       }
     },
     "treefmt-nix": {
@@ -187,22 +186,6 @@
       "original": {
         "owner": "numtide",
         "repo": "treefmt-nix",
-        "type": "github"
-      }
-    },
-    "xmake-types": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1745909956,
-        "narHash": "sha256-iccKDM0QxlhEjPwVfnwjEmTCVqzZLr7dhzo4dT60PGo=",
-        "owner": "xmake-io",
-        "repo": "xmake-luals-addon",
-        "rev": "631d1af2f49a139d08d9cf43b10f197424be269e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "xmake-io",
-        "repo": "xmake-luals-addon",
         "type": "github"
       }
     }

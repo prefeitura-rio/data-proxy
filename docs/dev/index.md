@@ -38,7 +38,7 @@ The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`,
 | `default`                              | All component tooling, including the C plugin, docs and cluster scripts.                                                                                                                                                                                                                               |
 | `db` | The checks of the SQL migrations: checksums, squawk, tbls and the comment query. Its `devenv.nix` is in `migrations/`. The tasks that need PostgreSQL start the test server themselves, so `devenv --profile db tasks run db:lint:tbls` needs no other command. |
 | `sync`, `proxy`, `console`, `provider` | One component: its lint tasks, its unit task and its services, in the `devenv.nix` of its folder. `devenv --profile <component> test` runs every hook in parallel, then the component suites and stops the services. Sync runs unit, database and integration suites in that order. `devenv up` starts the services. |
-| `plugin`                               | The xmake package and C tooling. The default profile also inherits this profile. |
+| `plugin`                               | The PGXS package and its C checks. The default profile also inherits this profile. |
 | `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
 | `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                       |
 | `base`, `python`, `lua`                       | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`.                                                                                                                                                                                                                         |
@@ -47,7 +47,7 @@ The `backend` profile in `nix/profiles/backend.nix` supplies shared database, st
 
 The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `backend`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.
 
-The `lua` profile in `nix/profiles/lua.nix` supplies LuaJIT, LuaLS, StyLua and Selene to proxy and plugin. Each component retains its runtime-specific analysis configuration. Proxy retains Lux and OpenResty types. Plugin uses a Nix stub bundle containing the pinned official xmake LuaLS addon and compatibility declarations. Each component uses separate LuaLS output directories.
+The `lua` profile in `nix/profiles/lua.nix` supplies LuaJIT, LuaLS, StyLua and Selene to the proxy. Each component retains its runtime-specific analysis configuration. Proxy retains Lux and OpenResty types.
 
 The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks.
 
@@ -55,50 +55,29 @@ The `nixpkgs-stable` input selects NixOS 26.11 for the plugin package, and its P
 
 The extension name is `pg_data_proxy`. It serves API foreign tables through trusted private readers. See [pg_data_proxy development](plugin.md) for its executor contract and backend regression gate.
 
-Build the plugin package from the repository root. Its check phase runs all C checks through `xmake verify`.
+Nix owns the plugin build and every C check. The `plugin/Makefile` holds only the PGXS facts: the module name, the objects, the extension files and the visibility flag. PGXS makes the library, the bitcode and the install layout, and `postgresqlBuildExtension` runs it. The image does not compile the plugin. It installs the tarball that CI built and verified, see [plugin CI and release](plugin.md#ci-and-release).
+
+Build the plugin and run the C checks from the repository root:
 
 ```bash
 devenv --profile plugin build outputs.plugin
+devenv --profile plugin build outputs.pluginChecks
 ```
 
-For local commands, enter the environment and change to `plugin/`. The default profile supplies the same tools.
+`outputs.plugin` builds the library, the LLVM bitcode, the thinlto index and the extension files through PGXS. The build fails when the output refers to any Nix store path, so the library also loads in the Debian image. `outputs.pluginChecks` holds five derivations: `format` (clang-format), `clang-warnings` (`-Weverything` as errors), `gcc-warnings` (an extended GCC set plus `-fanalyzer`, as errors), `tidy` (clang-tidy) and `cppcheck`. Each flag that the build disables has a reason: it fires in PostgreSQL macros, or it names a style that PostgreSQL itself does not follow. Each one runs on a copy of the sources with the compile flags of `pg_config`. Nix caches each result, so a check reruns only when `plugin/src/`, the Makefile or a tool configuration changes. `devenv --profile plugin tasks run plugin:lint:c` runs the same command, and the `plugin-lint-c` hook and the CI job call it too.
 
-```bash
-devenv --profile plugin shell
-cd plugin
-xmake
-xmake verify
-```
+The C code uses the Kernighan and Ritchie style with four-space indentation, braces on their own line for functions only, and a limit of 120 columns. For explicit formatting, run `clang-format -i` with the source filenames you want to change. The formatter reads `plugin/.clang-format`. `.clang-tidy` defines the analysis policy.
 
-`xmake` builds the extension. `xmake verify` builds it and runs all C checks without changing sources.
+Editors need a compilation database. Write it with `devenv --profile plugin tasks run plugin:compdb`. The task runs `bear -- make -B` in `plugin/` and cleans the objects. No check reads `plugin/compile_commands.json`, and Git ignores it.
 
-For explicit formatting, run `clang-format -i` with the source filenames you want to change. The formatter reads `plugin/.clang-format`.
-
-Nix supplies xmake, the PostgreSQL SDK, Clang tools and Cppcheck. The plugin uses only system dependencies and downloads no packages through xmake. `plugin/xmake.lua` declares the build targets and hooks.
-
-`plugin/modules/` contains the Lua implementation for the PostgreSQL SDK, installation and LLVM bitcode artifacts. `xmake verify` exports `plugin/compile_commands.json` and invokes Clang tools and Cppcheck directly. It selects C sources and headers from the target definition. `.clang-format` and `.clang-tidy` define their check policies.
-
-Missing tools cause a failure instead of an automatic download. Content hashes invalidate build artifacts after same-second source or header edits.
-
-The plugin gate runs Lua module checks before tests. Run them directly from the repository root:
-
-```bash
-devenv --profile plugin tasks run plugin:format:lua
-devenv --profile plugin tasks run plugin:lint:fmt plugin:lint:lua plugin:lint:types
-```
-
-Nix exports the read-only stub bundle as `XMAKE_TYPES`. `plugin/.luarc.json` loads it through `${env:XMAKE_TYPES}` in `workspace.library`. The bundle includes `nix/lua/xmake.d.lua`. No type declarations remain in the implementation modules. The bundle is development-only and does not enter the extension package.
-
-Lua tool configurations live directly under `plugin/`. The commands run there and explicitly target `modules/`. They never format, lint or type-check `plugin/xmake.lua`. Module Git hooks use the same scope. LuaLS excludes the DSL and disables diagnostics for ignored files.
-
-`xmake verify` and Nix package checks remain C-only. They do not invoke the local Lua checks.
+Missing tools fail the build and nothing downloads them. Nix supplies the PostgreSQL SDK, Clang tools and Cppcheck.
 
 The default profile exposes the same package output. The services live in `nix/services/`, and component profiles remain in their own folders.
 
 Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` groups. Keep caller references consistent when changing a task name. Native dependency resolution checks whether referenced tasks exist.
 
 - Run the lint tasks by prefix, such as `devenv --profile sync tasks run sync:lint`. devenv runs only those tasks and what they need, and starts no service.
-- The proxy and plugin profiles inherit LuaLS from the shared Lua profile. The default profile also enables the other editor tools, including language servers and `delve`.
+- The proxy profile inherits LuaLS from the shared Lua profile. The default profile also enables the other editor tools, including language servers and `delve`.
 - Base uses `stdenvNoCC`. Proxy needs a compiler for Lux C rocks. Plugin selects its stable PostgreSQL Clang toolchain, which takes precedence in default.
 - Use plain package names unless a specific output is necessary.
 
@@ -108,7 +87,7 @@ The chart, sync, console, proxy and provider profiles run checks as native task 
 
 Pre-commit hooks select the same tasks or task groups for the files that you change. A check never changes a file. Run the formatter explicitly when a format check fails.
 
-`enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. These suites are not tasks, so executing a check group never starts them. The plugin runs its SDK-only unit tests through xmake.
+`enterTest` runs suites as plain commands. Sync runs unit, database and integration suites in that order. Dependency installation and service setup remain task prerequisites. These suites are not tasks, so executing a check group never starts them.
 
 A source check can skip unchanged inputs through local devenv task state. CI does not restore this state across runs. Artifact builds run each time. The commit check runs each time because it reads Git history. Cocogitto validates recent commit syntax without a separate commit-type check. To force cached checks, use `devenv --profile <profile> tasks run --refresh-task-cache <task>`.
 
@@ -125,7 +104,7 @@ devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 ```
 
-Product CI runs chart, plugin, sync, proxy and console checks. The plugin job also verifies clean PostgreSQL image builds and release inputs. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
+Product CI runs chart, plugin, sync, proxy and console checks. The plugin job also verifies the release inputs, then builds the plugin tarball that the PostgreSQL image installs. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
 
 Docs-only and provider-only changes use their independent workflows.
 Plugin runner and shared helper changes, CI workflow changes and its release-input test also trigger product CI.
