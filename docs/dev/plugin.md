@@ -38,7 +38,7 @@ Run the complete plugin gate: C checks, application-backed regressions, Hurl and
 devenv --profile plugin test
 ```
 
-`scripts/plugin.nu` owns application fixture preparation and runtime regression execution. It uses minijinja for production SQL templates and native `pg_regress` for assertions. Existing migration tools prepare DBOS and application objects.
+`scripts/plugin.nu` is one script with four commands: `prepare` builds the application fixture, `regress` runs `pg_regress`, `http` runs Hurl and `rollout` rehearses the cutover. The fixture uses minijinja for production SQL templates and native `pg_regress` for assertions. Existing migration tools prepare DBOS and application objects.
 
 For inspection, start the plugin services in one terminal:
 
@@ -69,7 +69,7 @@ plugin/** change
       ▼
 test-plugin (amd64)
   C checks, outputs.pluginRegress, devenv --profile plugin test
-  (Hurl + PostgREST, pg_regress, rollout, forced-execution reproducer)
+  (Hurl + PostgREST, pg_regress, rollout)
       │ all green
       ▼
   build outputs.pluginTarball ─ sha256 ─ attest provenance
@@ -140,31 +140,15 @@ Logs remain under `$DEVENV_STATE/plugin-http.*/`. Backend crashes fail the suite
 This suite tests the FDW/PostgREST boundary, not source connectors, authorization policy or proxy behavior.
 The same plugin profile runs application-backed source tests before HTTP tests in the full gate. Proxy tests remain in `proxy/tests/`.
 
-## Forced DuckDB execution diagnostic
-
-```bash
-devenv --profile plugin tasks run plugin:repro:forced
-```
-
-The task starts a disposable container from the plugin test image. It never touches the shared service.
-It runs a grouped count over a foreign table with `duckdb.force_execution` off as a control. It then cancels a slow scan and requires SQLSTATE 57014 within two seconds, with a usable backend.
-The forced query runs with `statement_timeout` of five seconds. If it stays active, the task waits 12 seconds, calls `pg_cancel_backend`, waits three seconds, then calls `pg_terminate_backend` and waits three more.
-Every client and observer command has its own deadline, so the task cannot block.
-
-The outcome is `completed`, `rejected`, `cancelled`, `terminated`, `stuck` or `harness-error`. The task exits non-zero unless the outcome is `rejected`.
-`result.json` under `/tmp/pi/plugin-forced.*` holds timings, the plan, wait-event samples, both signal results and the log tail.
-The task stops its container with SIGINT after a rejection. It uses SIGQUIT only after a stuck result and never uses SIGKILL.
-
-The task now requires the outcome `rejected` within five seconds, with the FDW message and no signal.
-It runs in the plugin gate after the HTTP suite. A hang or a late rejection fails the gate.
+## Forced DuckDB execution
 
 With `duckdb.force_execution` on, pg_duckdb plans the foreign table into a DuckDB scan before the FDW can reject it.
 The FDW planner callback raises `0A000` when DuckDB plans the scan, and pg_duckdb reports it to the client as `XX000`.
 The message is `duckdb.force_execution is not supported on pg_data_proxy foreign tables`.
 Without this check, the backend ignored cancellation and termination. The root cause is not established.
-A probe of the stuck backend showed every thread waiting on a futex.
 Set `duckdb.force_execution` to `off` for these tables. Foreign tables already push supported work to DuckDB.
 Other pg_duckdb queries keep their own forced-execution behavior.
+The `duckdb` regression requires the rejection for a count, a group-by and `EXPLAIN ANALYZE`, and a working scan afterwards.
 
 ## Joins and embeds
 
@@ -245,8 +229,8 @@ The restored archive retains owner, request-role reads and a custom grant option
 The rehearsal also executes the retained legacy view template and requires PostgreSQL to reject a foreign-table target with SQLSTATE `42809`.
 No extra production reconciliation guard or Python adapter is necessary.
 
-Logs, the curated archive and `report.json` remain under `$DEVENV_STATE/plugin-rollout.*/`. Both servers stop and their data directories disappear after the run.
-The report marks CNPG, Parquet, old-image and failover verification false. This SQL-only rehearsal does not replace a real old container image.
+Logs and the curated archive remain under `$DEVENV_STATE/plugin-rollout.*/`. Both servers stop and their data directories disappear after the run.
+This SQL-only rehearsal does not verify CNPG, Parquet, an old container image or a failover, and it does not replace a real old container image.
 See the [operator runbook](../operations/plugin-rollout.md) for the remaining staging evidence and reviewed rollback SQL.
 
 ## Installation migration

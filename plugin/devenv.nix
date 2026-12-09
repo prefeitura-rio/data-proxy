@@ -20,6 +20,8 @@
       in
       {
         key = "data-proxy-plugin";
+        inputsFrom = [ plugin ];
+        stdenv = lib.mkOverride 800 plugin.stdenv;
         imports = [
           ../nix/services/postgres.nix
           ../nix/services/seaweedfs.nix
@@ -30,28 +32,28 @@
           bear
           postgrestPackage
         ];
-        outputs.plugin = plugin;
-        outputs.pluginTarball = plugin.passthru.tarball;
-        outputs.pluginChecks = stablePkgs.linkFarmFromDrvs "pg_data_proxy-checks" (
-          lib.attrValues plugin.passthru.checks
-        );
-        outputs.pluginPostgres = pluginPostgres;
-        outputs.pluginRegress = stablePkgs.runCommand "pg_data_proxy-regress" { } ''
-          mkdir -p "$out"
-          ${stablePkgs.postgresql_18.dev}/lib/pgxs/src/test/regress/pg_regress \
-            --temp-instance="$TMPDIR/postgres" \
-            --bindir=${pluginPostgres}/bin \
-            --inputdir=${./tests/regress} \
-            --outputdir="$out" \
-            --encoding=UTF8 \
-            --schedule=${./tests/regress/parallel_schedule}
-        '';
-        inputsFrom = [ plugin ];
-        stdenv = lib.mkOverride 800 plugin.stdenv;
 
         env = {
           PLUGIN_POSTGRES_BIN = "${pluginPostgres}/bin";
           PG_REGRESS = "${stablePkgs.postgresql_18.dev}/lib/pgxs/src/test/regress/pg_regress";
+        };
+
+        outputs = {
+          inherit plugin pluginPostgres;
+          pluginTarball = plugin.passthru.tarball;
+          pluginChecks = stablePkgs.linkFarmFromDrvs "pg_data_proxy-checks" (
+            lib.attrValues plugin.passthru.checks
+          );
+          pluginRegress = stablePkgs.runCommand "pg_data_proxy-regress" { } ''
+            mkdir -p "$out"
+            ${stablePkgs.postgresql_18.dev}/lib/pgxs/src/test/regress/pg_regress \
+              --temp-instance="$TMPDIR/postgres" \
+              --bindir=${pluginPostgres}/bin \
+              --inputdir=${./tests/regress} \
+              --outputdir="$out" \
+              --encoding=UTF8 \
+              --schedule=${./tests/regress/parallel_schedule}
+          '';
         };
 
         git-hooks.hooks.plugin-lint-c = utils.mkHook {
@@ -63,7 +65,6 @@
         enterTest = ''
           ${runtimeChecks}
           nu scripts/plugin.nu http
-          nu scripts/plugin.nu reproduce-forced
           nu scripts/plugin.nu rollout
         '';
 
@@ -92,10 +93,6 @@
           "plugin:test:http" = {
             description = "Run Hurl against the plugin, PostgreSQL and PostgREST.";
             exec = "nu scripts/plugin.nu http";
-          };
-          "plugin:repro:forced" = {
-            description = "Require prompt rejection of forced DuckDB execution over a foreign table, with bounded deadlines.";
-            exec = "nu scripts/plugin.nu reproduce-forced";
           };
           "plugin:test:runtime" = {
             description = "Run native pg_regress against the disposable pg_duckdb service.";

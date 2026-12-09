@@ -131,13 +131,13 @@ A dependency failure aborts the whole transaction. In an interactive session, is
 
 ## Troubleshooting
 
-| SQLSTATE | Meaning | Action |
-| --- | --- | --- |
-| `58P01` | Extension files or library are unavailable. | Install the approved image on every instance before migration. |
-| `55000` | The installed extension has an incompatible version, schema or owner. | Compare the checkpoint and configured migration owner. Resolve the mismatch before retrying. |
-| `2BP01` | Dependencies block removal. | Review and restore dependencies explicitly. Never add CASCADE. |
-| `42809` | Legacy view DDL targets a foreign table. | Stop the old reconciler and complete the reviewed SQL rollback. |
-| `42501` | Permissions or trusted-reader ownership do not match. | Inspect owners, grants and request scope. Do not grant direct DuckDB execution to request roles. |
+| SQLSTATE | Meaning                                                               | Action                                                                                           |
+| -------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `58P01`  | Extension files or library are unavailable.                           | Install the approved image on every instance before migration.                                   |
+| `55000`  | The installed extension has an incompatible version, schema or owner. | Compare the checkpoint and configured migration owner. Resolve the mismatch before retrying.     |
+| `2BP01`  | Dependencies block removal.                                           | Review and restore dependencies explicitly. Never add CASCADE.                                   |
+| `42809`  | Legacy view DDL targets a foreign table.                              | Stop the old reconciler and complete the reviewed SQL rollback.                                  |
+| `42501`  | Permissions or trusted-reader ownership do not match.                 | Inspect owners, grants and request scope. Do not grant direct DuckDB execution to request roles. |
 
 The FDW does not need an additional `shared_preload_libraries` entry.
 Do not disable extension signatures or change asynchronous I/O settings to work around installation failures.
@@ -152,7 +152,7 @@ The full plugin gate also runs this rehearsal after HTTP tests.
 It creates two disposable native PostgreSQL servers and a physical streaming replica with `pg_basebackup`.
 It applies the real extension-install migration, checks FDW reads and restart order, then restores a curated archive of legacy views and grants.
 It verifies dependency refusal, transactional rollback, unrelated-object preservation and idempotent removal.
-No production address is an input to this command. Logs, the archive and `report.json` remain under `$DEVENV_STATE/plugin-rollout.*/`.
+No production address is an input to this command. Logs and the archive remain under `$DEVENV_STATE/plugin-rollout.*/`.
 
 The fixture uses ordinary PostgreSQL application tables, not DuckLake or Parquet.
 Its report explicitly marks CNPG, Parquet, old-image and promotion/failover verification false. It does not replace an actual old container image.
