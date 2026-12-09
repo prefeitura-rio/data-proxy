@@ -1,19 +1,29 @@
 \set ECHO none
-t
-t
-t
-t
+ok - DuckDB rows come back typed: 3 rows and amounts that sum to 8.25
+ok - a nested VARIANT becomes jsonb and a timestamp keeps its value
+ok - a row of NULLs stays NULL
+ok - a local predicate on jsonb filters after the scan
+expect SQLSTATE 22P02 (invalid_text_representation) for the invalid JSON:
 ERROR:  22P02
-t
+ok - the backend is usable after the conversion error
+expect SQLSTATE XX000 three times (count, group by, explain analyze):
 ERROR:  XX000
 ERROR:  XX000
 ERROR:  XX000
-t
-t
+ok - an unrelated forced DuckDB query still works
+ok - the scan works again after forced execution is off
+ok - EXPLAIN ANALYZE runs the nested DuckDB read
+generic plan, id > 1 counts 2 rows
 2
+generic plan, id > 2 counts 1 row
 1
+generic plan, id > NULL counts 0 rows
 0
+prepared statement as subject "restricted" counts 1 row
 1
+prepared statement as subject "denied" counts 0 rows
 0
+prepared statement as subject "all" counts 3 rows
 3
+ok - EXPLAIN plans a Foreign Scan of 1000 rows and does not run the reader
 pg_data_proxy DuckDB bridge passed

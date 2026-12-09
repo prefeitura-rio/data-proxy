@@ -1,2 +1,8 @@
 \set ECHO none
+ok - 27 predicate forms have the same three-valued result in DuckDB and PostgreSQL
+ok - 25 malformed predicate packets raise 22023
+ok - a source with a NULL or boolean type for a bigint column returns no predicate, so PostgreSQL filters
+ok - 12 invalid ordering packets raise 22023
+ok - an ordering capability of NULL, boolean or text for a bigint key raises 22023
+ok - a column name with a quote and the order of two keys survive the trip to DuckDB
 pg_data_proxy request contracts passed

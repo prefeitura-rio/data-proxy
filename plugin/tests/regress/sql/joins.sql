@@ -2,9 +2,27 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
-\o /dev/null
+
+-- =============================================================================
+-- joins: joins and embeds over two foreign tables equal the same joins over plain tables.
+--
+-- Proves:
+--   * Five join shapes (inner, left, orphans, empty, embed) give the same rows as the
+--     same query over plain tables, for the subjects all, restricted, denied and missing.
+--   * A NULL key never joins, a parent without children keeps NULL children, and a
+--     hidden row never appears on either side.
+--   * Reader calls follow the plan: a bare nested loop calls the inner reader once per
+--     outer row, hash and merge joins read each side once, and a denied subject never
+--     calls the inner reader.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/joins.out is one passed group of checks.
+-- =============================================================================
+
 SET client_min_messages = warning;
 SET track_functions = 'all';
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER pg_data_proxy_test FOREIGN DATA WRAPPER pg_data_proxy;
 
@@ -40,7 +58,7 @@ SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.join_parents');
 CREATE FOREIGN TABLE public.join_children(id bigint, parent_id bigint, label text)
 SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.join_children');
 
--- Rebuild the plain reference tables from the same rule, written here without the readers.
+-- Helper: rebuild the plain reference tables from the same rule, written without the readers.
 CREATE FUNCTION data_proxy.join_reference(subject text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   DROP TABLE IF EXISTS pg_temp.join_parent_ref, pg_temp.join_child_ref;
@@ -50,7 +68,7 @@ BEGIN
     WHERE subject = 'all' OR (subject <> 'denied' AND owner = subject);
 END $$;
 
--- Return the rows of a query in a deterministic JSON form. %1$s is the parent and %2$s the child.
+-- Helper: return the rows of a query as sorted JSON. %1$s is the parent table and %2$s the child.
 CREATE FUNCTION data_proxy.join_json(shape text, parent text, child text) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE result jsonb;
@@ -68,7 +86,7 @@ INSERT INTO public.join_shapes VALUES
   ('empty', 'SELECT p.id AS pid, c.id AS cid FROM %1$s p JOIN %2$s c ON c.parent_id = p.id AND c.label = ''absent'''),
   ('embed', 'SELECT p.id, p.name, e.children FROM %1$s p LEFT JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object(''id'', c.id, ''label'', c.label) ORDER BY c.id), ''[]'') AS children FROM %2$s c WHERE c.parent_id = p.id) e ON true');
 
--- Measure reader calls and node executions of one plan, then reset the planner settings.
+-- Helper: measure reader calls and node executions of one plan, then reset the planner settings.
 CREATE FUNCTION data_proxy.join_measure(shape text, settings jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -98,6 +116,8 @@ BEGIN
     'join', (SELECT n ->> 'Node Type' FROM jsonb_path_query(plan, 'strict $.**') n WHERE n ->> 'Node Type' ~ 'Join|Nested Loop' LIMIT 1));
 END $$;
 
+
+-- ==== Check: every shape equals the plain-table reference =====================
 -- Every shape must equal the authorized plain-table reference for every subject.
 DO $$
 DECLARE
@@ -118,7 +138,10 @@ BEGIN
     END LOOP;
   END LOOP;
 END $$;
+\echo ok - 5 join shapes equal the plain-table result for the subjects all, restricted, denied and missing
 
+
+-- ==== Check: known results ====================================================
 -- Pin known results. A NULL key never joins, and a hidden row never appears on either side.
 DO $$
 DECLARE
@@ -143,7 +166,10 @@ BEGIN
   result := data_proxy.join_json((SELECT shape FROM public.join_shapes WHERE name = 'left'), 'public.join_parents', 'public.join_children');
   IF result <> '[]' THEN RAISE EXCEPTION 'a denied subject received rows: %', result; END IF;
 END $$;
+\echo ok - a NULL key never joins, hidden rows never appear, and a denied subject gets no rows
 
+
+-- ==== Check: reader calls per plan ============================================
 -- Characterize the reader calls of each plan. A change in rescan behavior must change these checks.
 DO $$
 DECLARE
@@ -206,7 +232,11 @@ BEGIN
     RAISE EXCEPTION 'a denied subject must not call the inner reader: %', measured;
   END IF;
 END $$;
+\echo ok - nested loop calls the inner reader once per outer row, hash and merge joins read each side once
+\echo ok - embeds call the child reader once per parent row, and a denied subject never calls it
 
+
+-- ==== Cleanup =================================================================
 DROP FOREIGN TABLE public.join_parents, public.join_children;
 DROP FUNCTION data_proxy.join_parents(jsonb), data_proxy.join_children(jsonb),
   data_proxy.join_reference(text), data_proxy.join_json(text, text, text),
@@ -214,5 +244,4 @@ DROP FUNCTION data_proxy.join_parents(jsonb), data_proxy.join_children(jsonb),
 DROP TABLE public.join_shapes, public.join_parent_source, public.join_child_source;
 DROP SERVER pg_data_proxy_test;
 DROP EXTENSION pg_data_proxy;
-\o
 SELECT 'pg_data_proxy joins passed';

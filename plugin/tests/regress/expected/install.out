@@ -1,2 +1,13 @@
 \set ECHO none
+ok - the migration installs pg_data_proxy 1.0.0 in data_proxy, owned by the migration role
+ok - FDW, handler, validator and readers share the extension owner, and PUBLIC has no entry-point privilege
+ok - the request roles have no extension administration, and schema ACLs, rows and grants stay unchanged
+ok - migration 38 applied exactly once
+ok - replaying Up keeps the same extension OID
+ok - Up fails with 58P01 when the extension control files are missing
+ok - the owner reads 7 rows through the migrated reader
+ok - the request role dp_api cannot create a server or a foreign table (42501)
+ok - DROP EXTENSION fails with 2BP01 while a foreign table depends on it, and removes nothing
+ok - a different migration owner is refused with 55000
+ok - Down removes the extension, Up installs it again, and unrelated data and schema grants stay
 pg_data_proxy installation passed

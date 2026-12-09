@@ -2,12 +2,33 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- descriptors: the scan checks the reader's columns against the foreign table.
+--
+-- Proves:
+--   * A valid reader keeps its conversions: numeric(5,2) rounding, jsonb parsing,
+--     a dropped foreign column, a column collation.
+--   * A reader with swapped, retyped, renamed or integer-for-bigint columns fails with
+--     42804 before any row, also when the result is empty.
+--   * Matching types are copied and other types convert through text. The result equals
+--     the reader for 4 rows with edge values: NaN, infinity, BC dates, NULLs, TOAST values.
+--   * A domain, a varchar(3) overflow (22001) and a timestamp(0) typmod work as PostgreSQL does.
+--   * A prepared statement sees a reader that is dropped and recreated with another type.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/descriptors.out is one passed group of checks.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER pg_data_proxy_test FOREIGN DATA WRAPPER pg_data_proxy;
 
--- Assert that a command fails with the expected SQLSTATE and message pattern.
+-- Helper: run a command and require its SQLSTATE and a message pattern.
 CREATE FUNCTION data_proxy.test_expect(command text, expected_state text, pattern text)
 RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -23,7 +44,7 @@ BEGIN
 END
 $$;
 
--- Create a trusted reader from a column list and a VALUES body.
+-- Helper: create a trusted reader from a column list and a query body.
 CREATE FUNCTION data_proxy.test_reader(name text, columns text, body text)
 RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -33,7 +54,9 @@ BEGIN
 END
 $$;
 
--- Valid readers keep their approved conversions.
+-- Reader and foreign table pairs for the checks below. d_* names say what each pair tests:
+--   valid, overflow, dropped, collate: accepted (conversion rules)
+--   swapped, retyped, empty, renamed, integer, text_numeric, replaced: rejected (mismatch)
 SELECT data_proxy.test_reader('d_valid', 'id bigint, label text, amount numeric, body text',
   $$SELECT * FROM (VALUES (1::bigint, 'a'::text, 1.239::numeric, '{"k":[1]}'::text),
     (2::bigint, NULL::text, NULL::numeric, NULL::text)) AS v$$);
@@ -74,6 +97,8 @@ SELECT data_proxy.test_reader('d_replaced', 'id bigint', 'SELECT 1::bigint');
 CREATE FOREIGN TABLE public.d_replaced(id bigint)
 SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_replaced');
 
+-- ==== Check: accepted and rejected readers ====================================
+
 DO $$
 DECLARE
   value jsonb;
@@ -100,7 +125,12 @@ BEGIN
   PERFORM data_proxy.test_expect('SELECT count(*) FROM public.d_swapped', '42804', '%reader column 1 "b"%');
 END
 $$;
+\echo ok - a valid reader keeps numeric(5,2) rounding, jsonb parsing, dropped columns and collation
+\echo ok - numeric overflow raises 22003
+\echo ok - swapped, retyped, empty, renamed, integer and text-for-numeric readers raise 42804
 
+
+-- ==== Check: copy and conversion ==============================================
 -- The scan copies matching types and converts the rest through text. Both must equal the reader.
 CREATE TABLE public.d_toast_source(id bigint, big text);
 ALTER TABLE public.d_toast_source ALTER COLUMN big SET STORAGE EXTERNAL;
@@ -168,8 +198,13 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - 4 rows of edge values equal the reader output, also under TimeZone Asia/Kolkata
+\echo ok - values of 224000 and 288000 bytes keep their length, and jsonb keeps its content
+\echo ok - varchar(3) overflow raises 22001, timestamp(0) rounds, and a NOT NULL domain works
 RESET TimeZone;
 
+
+-- ==== Check: a replaced reader ================================================
 -- A prepared statement must see a reader that is dropped and recreated with another type.
 PREPARE d_replaced_scan AS SELECT count(*) FROM public.d_replaced;
 EXECUTE d_replaced_scan;
@@ -180,7 +215,10 @@ BEGIN
   PERFORM data_proxy.test_expect('EXECUTE d_replaced_scan', '42804', '%reader column 1 "id"%foreign table column "id"%');
 END
 $$;
+\echo ok - a prepared scan fails with 42804 after its reader changes type
 DEALLOCATE d_replaced_scan;
+
+-- ==== Cleanup =================================================================
 
 DROP FOREIGN TABLE public.d_valid, public.d_overflow, public.d_dropped, public.d_collate,
   public.d_swapped, public.d_retyped, public.d_empty, public.d_renamed, public.d_integer,

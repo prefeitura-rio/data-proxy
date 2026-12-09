@@ -23,7 +23,7 @@ Each SQL file documents itself in two places. A header comment describes the fil
 | Templates: `sync/src/sync/templates`, `chart/files/templates`, `sync/tests/templates` | A `{# ... #}` comment | `COMMENT ON` for each function, table and foreign table that persists |
 | Migrations: `migrations/` | At most three `--` lines that state the change and the reason | `COMMENT ON` for each new object. Never edit an applied migration |
 | Extension script: `plugin/*.sql` | A `--` purpose line before each statement | `COMMENT ON` for each function |
-| Regression tests: `plugin/tests/regress/sql` | A `--` line that names the behavior under test | None. A `--` line before each query group says what it proves |
+| Regression tests: `plugin/tests/regress/sql` | A `--` block with the title, the checks, the needs and how to read the output | None. A `-- ==== Check: ... ====` banner starts each group, and an `ok - ...` line in the output states each result |
 | Test fixtures: `plugin/tests/postgrest/setup.sql` | At most six `--` lines and numbered banners | `COMMENT ON` for each object that tests read |
 
 ### Template headers

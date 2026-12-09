@@ -2,12 +2,28 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
-\o /dev/null
+
+-- =============================================================================
+-- escapes: column names with JSON escapes reach the reader exactly.
+--
+-- Proves:
+--   * Five column names that need escaping (quote and backslash, tab, newline, control
+--     byte 0x01, non-ASCII with an emoji) decode to the exact catalog name in the
+--     scan, array predicate, ordering and aggregate requests.
+--   * NULL and both int64 bounds stay exact strings inside an array predicate.
+--   * An empty array stays an empty JSON array.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/escapes.out is one passed group of checks.
+-- =============================================================================
+
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER proxy_escapes FOREIGN DATA WRAPPER pg_data_proxy;
 
--- Build five column names that need JSON escapes: a quote with a backslash, a tab, a newline,
+-- Five column names that need JSON escapes: a quote with a backslash, a tab, a newline,
 -- a control byte below 0x20 and non-ASCII text. The file holds only printable text.
 CREATE TABLE public.escape_names(position int PRIMARY KEY, name text NOT NULL);
 INSERT INTO public.escape_names VALUES
@@ -55,6 +71,8 @@ BEGIN
   END IF;
 END $$;
 
+
+-- ==== Check: predicates =======================================================
 -- Predicates carry each name as a column and as exact values. NULL and the int64 bounds stay exact.
 DO $$
 DECLARE
@@ -67,6 +85,7 @@ BEGIN
         jsonb_build_object('column', item.name, 'operator', 'eq', 'type', 'bigint', 'value', (item.position * 1000)::text))));
   END LOOP;
 END $$;
+\echo ok - an equality predicate carries each of the 5 escaped names exactly
 
 -- An array predicate keeps NULL and both int64 bounds as exact strings under an escaped name.
 DO $$
@@ -83,7 +102,10 @@ BEGIN
     jsonb_build_object('operation', 'scan', 'predicates', jsonb_build_array(
       jsonb_build_object('column', name, 'operator', 'neq_all', 'type', 'bigint', 'value', jsonb_build_array()))));
 END $$;
+\echo ok - an array predicate keeps NULL and both int64 bounds exact, and an empty array stays empty
 
+
+-- ==== Check: ordering =========================================================
 -- An ordering key carries the escaped name with explicit direction and NULL placement.
 DO $$
 DECLARE
@@ -96,7 +118,10 @@ BEGIN
         jsonb_build_object('column', item.name, 'type', 'bigint', 'direction', 'desc', 'nulls', 'first'))));
   END LOOP;
 END $$;
+\echo ok - an ordering key carries each of the 5 escaped names with direction and NULL placement
 
+
+-- ==== Check: aggregates =======================================================
 -- An aggregate carries escaped names as the group key and as the aggregated column.
 DO $$
 DECLARE
@@ -118,12 +143,14 @@ BEGIN
       'predicates', jsonb_build_array(jsonb_build_object('column', public.escape_name(1), 'operator', 'gt', 'type', 'bigint', 'value', '0')),
       'aggregates', jsonb_build_array(jsonb_build_object('function', 'count'))));
 END $$;
+\echo ok - an aggregate carries an escaped group key, an escaped sum column and an escaped predicate
 
+
+-- ==== Cleanup =================================================================
 DROP FOREIGN TABLE public.escape_rows;
 DROP FUNCTION data_proxy.escape_read(jsonb), data_proxy.escape_aggregate(jsonb);
 DROP FUNCTION public.escape_check(text, jsonb), public.escape_name(int);
 DROP TABLE public.escape_names;
 DROP SERVER proxy_escapes;
 DROP EXTENSION pg_data_proxy;
-\o
 SELECT 'pg_data_proxy escapes passed';

@@ -1,2 +1,11 @@
 \set ECHO none
+ok - bigint and boolean keys, both directions, both NULL placements and a filter send no local Sort
+ok - a collated text key, a cast key and a mixed key list keep a local Sort
+ok - ordering false and a missing ordering option keep a local Sort
+ok - EXPLAIN of an ordered scan does not run the reader
+ok - a custom operator class keeps a local Sort
+ok - a reader column of another type keeps a local Sort
+ok - a renamed reader column keeps a local Sort, and a dropped foreign column still matches
+ok - an ordered nested-loop rescan keeps every row
+ok - the request carries column, type, direction and NULL placement for 6 orderings and 2 keys, and nothing for unsupported keys
 pg_data_proxy ordering passed

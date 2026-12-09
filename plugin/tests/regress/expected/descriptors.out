@@ -1,2 +1,9 @@
 \set ECHO none
+ok - a valid reader keeps numeric(5,2) rounding, jsonb parsing, dropped columns and collation
+ok - numeric overflow raises 22003
+ok - swapped, retyped, empty, renamed, integer and text-for-numeric readers raise 42804
+ok - 4 rows of edge values equal the reader output, also under TimeZone Asia/Kolkata
+ok - values of 224000 and 288000 bytes keep their length, and jsonb keeps its content
+ok - varchar(3) overflow raises 22001, timestamp(0) rounds, and a NOT NULL domain works
+ok - a prepared scan fails with 42804 after its reader changes type
 pg_data_proxy descriptors passed

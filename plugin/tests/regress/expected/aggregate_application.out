@@ -1,2 +1,11 @@
 \set ECHO none
+ok - 24 aggregate queries equal the native table, and each stays remote or local as expected
+ok - a denied subject gets count 0 and NULL sums, and no group
+ok - a pinned snapshot gives count 3, sum 6 and average 2, and a forged filter header changes nothing
+ok - a generic aggregate rebinds its value: 6 rows above 0, none above the int64 maximum
+ok - subject restricted aggregates only row 1
+ok - another project, dp_policy (42501) and another schema scope aggregate nothing
+ok - two int64 maxima sum to 18446744073709551614 with the average 9223372036854775807, as in PostgreSQL
+ok - 2100 groups arrive complete before ORDER BY and OFFSET, also at work_mem 64kB
+ok - an aggregate transaction keeps its snapshot across a publication, and the next one sees the new row
 pg_data_proxy DuckLake aggregates passed

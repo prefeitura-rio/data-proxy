@@ -1,2 +1,13 @@
 \set ECHO none
+ok - bigint and boolean comparisons are pushed. OR, casts, collations, NOT and local functions are not
+ok - user operators named > and = are never pushed, also with int8eq as the function
+ok - a bigint parameter keeps int64 bounds and NULL exact on every execution
+ok - a boolean parameter keeps true, false and NULL
+ok - a boolean inequality is pushed as neq
+ok - an array parameter keeps NULL members, empty, NULL, shifted bounds, 2-D shape and int64 bounds
+ok - an exclusion array (neq_all) keeps 10 members, NULL, empty and NULL array
+ok - smallint and integer arrays widen exactly to bigint
+ok - a boolean array keeps NULL and true
+ok - ANY with another operator, a text array and a computed array stay local
+ok - the 6 comparison names, NULL tests, array forms and int64 bounds reach the reader exactly
 pg_data_proxy predicate requests passed

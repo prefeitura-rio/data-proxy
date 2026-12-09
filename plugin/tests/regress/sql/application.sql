@@ -2,8 +2,33 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- application: the foreign tables of the application API, over real DuckLake data.
+--
+-- Proves, for the foreign table default__plugin.rows and its variants:
+--   * Scan, aggregate, filter and order results equal the native table plugin_test.reference.
+--   * The exposed types are bigint, boolean, numeric, jsonb and timestamp.
+--   * Every supported scalar and array predicate form gives the three-valued result of
+--     PostgreSQL. Ordering keeps NULL placement and sends no local Sort when the reader
+--     can sort. A collated, cast, mixed or unordered table keeps a local Sort.
+--   * EXPLAIN ANALYZE filters in DuckLake. A generic plan rebinds each parameter and the
+--     subject on every execution.
+--   * Role permission, project and schema scope, snapshot headers and forged filter headers
+--     are checked before any source read. Packets cannot inject SQL.
+--   * A merged source with fallback keeps a local sort and each row once.
+--   * A transaction keeps its snapshot across a publication.
+--
+-- Needs:  the application fixture (setup.sql, context.sql). Subjects: all, restricted, denied.
+-- Output: each `ok - ...` line in expected/application.out is one passed group of checks.
+--         `expect SQLSTATE PT404` marks the error that the test provokes on purpose.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 \getenv fixtures PLUGIN_FIXTURES
 \ir :fixtures/context.sql
 SET standard_conforming_strings = on;
@@ -11,7 +36,13 @@ DO $$ BEGIN IF plugin_test.literal_probe() IS DISTINCT FROM 'a'||chr(39)||'b'||c
 DISCARD PLANS;
 SET standard_conforming_strings = off;
 DO $$ BEGIN IF plugin_test.literal_probe() IS DISTINCT FROM 'a'||chr(39)||'b'||chr(92)||'c' THEN RAISE EXCEPTION 'query literal depends on string settings'; END IF; END $$;
+\echo ok - a rendered literal is the same under standard_conforming_strings on and off
 SET standard_conforming_strings = on;
+
+-- The foreign tables under test, all on the same reader data_proxy.read_plugin:
+--   rows       ordered (reader can sort)
+--   unordered  no ordering option, so PostgreSQL sorts
+--   merged     reads read_plugin_merged (a fallback source)
 CREATE EXTENSION dblink;
 CREATE SERVER plugin_api FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE FOREIGN TABLE default__plugin.rows(id bigint, flag boolean, name text, amount numeric, payload jsonb, stamp timestamp)
@@ -21,6 +52,9 @@ SERVER plugin_api OPTIONS (read_function 'data_proxy.read_plugin');
 CREATE FOREIGN TABLE default__plugin.merged(id bigint, flag boolean, name text, amount numeric, payload jsonb, stamp timestamp)
 SERVER plugin_api OPTIONS (read_function 'data_proxy.read_plugin_merged');
 GRANT SELECT ON default__plugin.rows, default__plugin.unordered, default__plugin.merged TO "user";
+
+
+-- ==== Helpers ================================================================
 
 -- Compare exposed foreign-table results with a native PostgreSQL relation.
 CREATE FUNCTION plugin_test.equal_rows(projection text, suffix text DEFAULT '') RETURNS void
@@ -77,11 +111,14 @@ BEGIN
   END IF;
 END
 $$;
+
+-- ==== Check: results equal the native table ===================================
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SELECT plugin_test.equal_rows('*', 'ORDER BY id NULLS LAST');
 SELECT plugin_test.equal_rows('count(*),count(name),sum(amount),avg(amount),min(id),max(id)');
 DO $$ BEGIN IF coalesce(nullif(current_setting('response.headers',true),''),'[]')::jsonb NOT IN ('[]'::jsonb,'{}'::jsonb) THEN RAISE EXCEPTION 'private scan set HTTP response headers'; END IF; END $$;
+\echo ok - a full scan and the basic aggregates equal the native table, and a scan sets no HTTP response header
 
 -- Return types and the JSON/VARIANT boundary belong to the exposed SQL API.
 DO $$
@@ -97,7 +134,10 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - the exposed types are bigint, boolean, numeric, jsonb and timestamp, and a JSON null inside VARIANT stays
 
+
+-- ==== Check: predicates =======================================================
 -- Every supported scalar and array form must match native three-valued filtering.
 DO $$
 DECLARE condition text;
@@ -119,7 +159,10 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - every supported scalar and array predicate form returns the native three-valued result
 
+
+-- ==== Check: ordering and local sorts =========================================
 -- Explicit NULL placement and multiple keys must agree with PostgreSQL ordering.
 DO $$
 DECLARE column_name text; direction text; placement text;
@@ -135,13 +178,17 @@ BEGIN
   PERFORM plugin_test.equal_rows('*','ORDER BY flag DESC NULLS FIRST,id ASC NULLS LAST');
 END
 $$;
+\echo ok - id and flag, both directions and both NULL placements, equal the native order and send no local Sort
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows WHERE id>1 AND length(name)>0 ORDER BY id',true,1);
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY name COLLATE "C"',false);
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id::numeric',false);
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id,name COLLATE "C"',false);
 SELECT plugin_test.plan('SELECT id FROM default__plugin.unordered ORDER BY id',false);
 SELECT plugin_test.equal_rows('*','WHERE name LIKE ''%a%'' ORDER BY id DESC NULLS LAST LIMIT 2 OFFSET 1');
+\echo ok - a filtered ordered scan has no local Sort. A collated, cast, mixed or unordered key keeps one
 
+
+-- ==== Check: EXPLAIN ANALYZE ==================================================
 -- EXPLAIN ANALYZE must execute real DuckLake filtering without a local Sort.
 DO $$
 DECLARE plan jsonb;
@@ -154,7 +201,10 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - EXPLAIN ANALYZE filters in DuckLake: 4 rows, nothing removed locally, no Sort
 
+
+-- ==== Check: generic plans rebind parameters and subject ======================
 -- Generic parameters and row policies must rebind on every execution.
 SET plan_cache_mode = force_generic_plan;
 PREPARE plugin_array(bigint[]) AS SELECT count(*) FROM default__plugin.rows WHERE id=ANY($1);
@@ -172,6 +222,7 @@ END
 $$;
 SELECT plugin_test.ordered_ids($q$EXECUTE plugin_order('-9223372036854775808')$q$,ARRAY[4,3]::bigint[]);
 SELECT plugin_test.ordered_ids($q$EXECUTE plugin_order('9223372036854775807')$q$,ARRAY[]::bigint[]);
+\echo ok - a generic array rebinds members, empty and NULL, and an ordered page keeps its order at the int64 limits
 RESET ROLE;
 SELECT plugin_test.authenticate('restricted');
 SET ROLE dp_api;
@@ -183,6 +234,7 @@ BEGIN
 END
 $$;
 SELECT plugin_test.ordered_ids($q$EXECUTE plugin_order('-9223372036854775808')$q$,ARRAY[]::bigint[]);
+\echo ok - subject restricted sees only row 1, also through a prepared ordered page
 RESET ROLE;
 SELECT plugin_test.authenticate('denied');
 SET ROLE dp_api;
@@ -194,15 +246,19 @@ BEGIN
 END
 $$;
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id',true);
+\echo ok - subject denied finds 0 rows through the prepared array
 RESET ROLE;
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SELECT plugin_test.ordered_ids($q$EXECUTE plugin_order('-9223372036854775808')$q$,ARRAY[4,3]::bigint[]);
+\echo ok - subject all gets its rows back through the same prepared statements
 RESET ROLE;
 DEALLOCATE plugin_array;
 DEALLOCATE plugin_order;
 RESET plan_cache_mode;
 
+
+-- ==== Check: permission and scope =============================================
 -- Read permission and project/schema scope remain authoritative before source reads.
 SELECT plugin_test.authenticate('all','dp_policy');
 SET ROLE dp_policy;
@@ -220,20 +276,27 @@ SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SELECT plugin_test.error('SELECT duckdb.raw_query(''SELECT 1'')','XX000','not been granted the duckdb.postgres_role');
 RESET ROLE;
+\echo ok - dp_policy has no read permission (42501), another project, a project wildcard and another schema scope see 0 rows
+\echo ok - a request role cannot call duckdb.raw_query
 
+
+-- ==== Check: snapshot and filter headers ======================================
 -- Snapshot headers are validated only after authorization, and filter headers are ignored.
 SELECT set_config('request.headers',jsonb_build_object('x-ducklake-snapshot',(SELECT id::text FROM plugin_test.snapshots WHERE name='first'),'x-ducklake-filter','{"where":"FALSE","limit":1}')::text,false);
 SET ROLE dp_api;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 3 THEN RAISE EXCEPTION 'snapshot or forged header changed the rowset'; END IF; END $$;
 RESET ROLE;
+\echo ok - a pinned snapshot returns its 3 rows, and a forged filter header changes nothing
 SET request.headers = '{"x-ducklake-snapshot":"not-a-number"}';
 SET ROLE dp_api;
 SELECT plugin_test.error('SELECT count(*) FROM default__plugin.rows','PT400');
 RESET ROLE;
+\echo ok - a non-numeric snapshot header raises PT400
 SET request.headers = '{"x-ducklake-snapshot":"999999"}';
 SET ROLE dp_api;
 \set VERBOSITY sqlstate
 \set ON_ERROR_STOP off
+\echo expect SQLSTATE PT404 (unknown snapshot) for an authorized subject:
 SELECT count(*) FROM default__plugin.rows;
 \set ON_ERROR_STOP on
 \set VERBOSITY default
@@ -242,16 +305,22 @@ SELECT plugin_test.authenticate('denied');
 SET ROLE dp_api;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 0 THEN RAISE EXCEPTION 'denied snapshot request returned rows'; END IF; END $$;
 RESET ROLE;
+\echo ok - a denied subject gets 0 rows and no error for an unknown snapshot, because authorization comes first
 SET request.headers = '{}';
 SELECT plugin_test.authenticate('all');
 
+
+-- ==== Check: untrusted packets ================================================
 -- Untrusted packets cannot inject SQL, override policy or advertise partial ordering.
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","sql":"SELECT 1"}')$q$,'22023');
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","limit":1}')$q$,'22023');
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","order_by":[{"column":"name","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","order_by":[{"column":"id","type":"bigint","direction":"asc;SELECT 1","nulls":"last"}]}')$q$,'22023');
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin_merged('{"operation":"scan","order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
+\echo ok - SQL, a limit, a wrong ordering column, an injected direction and ordering on a merged source raise 22023
 
+
+-- ==== Check: merged sources ===================================================
 -- Merged sources retain a local global sort and never lose either coverage segment.
 UPDATE data_proxy.state SET state='{"partitions":{"remainder":{"selection":{"type":"remainder","column":"id","start":1,"end":4}}}}' WHERE table_name='p.default__plugin.rows';
 SET ROLE dp_api;
@@ -264,18 +333,24 @@ BEGIN
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'merged source lost or duplicated rows: % versus %',actual,expected; END IF;
 END
 $$;
+\echo ok - a merged source keeps a local Sort and returns every row once
 RESET ROLE;
 UPDATE data_proxy.state SET state='{"strategy":"full","signature":"plugin-fixture"}' WHERE table_name='p.default__plugin.rows';
 
+
+-- ==== Check: a transaction keeps its snapshot =================================
 -- Count and page scans retain the transaction snapshot across concurrent publication.
 SELECT dblink_connect('publisher', 'dbname=pg_data_proxy_regress host=127.0.0.1 port=' || current_setting('port') || ' user=test password=test');
 BEGIN;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 7 THEN RAISE EXCEPTION 'wrong starting snapshot'; END IF; END $$;
-SELECT dblink_exec('publisher','DO $publish$ BEGIN PERFORM plugin_test.publish_next(); END $publish$');
+SELECT dblink_exec('publisher','DO $publish$ BEGIN PERFORM plugin_test.publish_row_5(); END $publish$');
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 7 THEN RAISE EXCEPTION 'transaction snapshot changed'; END IF; END $$;
 COMMIT;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 8 THEN RAISE EXCEPTION 'next transaction retained the old snapshot'; END IF; END $$;
+\echo ok - a transaction keeps its snapshot across a publication, and the next transaction sees the new row
 SELECT dblink_disconnect('publisher');
+
+-- ==== Cleanup =================================================================
 DROP FOREIGN TABLE default__plugin.rows,default__plugin.unordered,default__plugin.merged;
 DROP SERVER plugin_api;
 \o

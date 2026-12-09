@@ -1,3 +1,13 @@
 \set ECHO none
+ok - a reader that fails after 3000 spilled rows raises P0001
+ok - a full scan works after a reader error
+ok - a value that is not valid jsonb raises 22P02 after rows were stored
+ok - a full scan works after a bad value
+expect SQLSTATE 57014 (query_canceled) from the slow reader:
 ERROR:  57014
+ok - a full scan works after a timeout
+ok - 3 rescans of a spilled scan return 15000 complete rows
+ok - LIMIT 10 returns 10 rows
+ok - a full scan works after a LIMIT
+ok - backend memory grows less than 256 kB over 60 reader errors, 60 bad values and 60 successes
 pg_data_proxy cleanup passed

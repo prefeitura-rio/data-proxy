@@ -1,2 +1,7 @@
 \set ECHO none
+ok - an ungrouped count has the empty result 0 and no group-by clause
+ok - 16 invalid aggregate packets raise 22023 and never become remote SQL
+ok - an aggregate request to a merged source raises 22023 (single source only)
+ok - an average of two int64 maxima keeps every digit, a negative average keeps its sign, an empty average is NULL
+ok - a result of the wrong width, a negative count, a NULL count and a zero count with a value raise 42804
 pg_data_proxy aggregate request contracts passed

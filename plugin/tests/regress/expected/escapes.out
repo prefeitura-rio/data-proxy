@@ -1,2 +1,6 @@
 \set ECHO none
+ok - an equality predicate carries each of the 5 escaped names exactly
+ok - an array predicate keeps NULL and both int64 bounds exact, and an empty array stays empty
+ok - an ordering key carries each of the 5 escaped names with direction and NULL placement
+ok - an aggregate carries an escaped group key, an escaped sum column and an escaped predicate
 pg_data_proxy escapes passed

@@ -1,2 +1,8 @@
 \set ECHO none
+ok - the 6 paths agree for subject all, restricted (id 1), denied, another project, a project wildcard and another schema scope
+ok - dp_policy gets 42501 on a count, a whole-row count, a group-by, the scan reader and the aggregate reader
+ok - a pinned first snapshot gives rows 1 to 3 on every path, also with a forged filter header, a unit grant and a denied subject
+ok - a publication inside one transaction changes neither the count, the page, the groups nor the direct reader
+ok - the next transaction reads the published row
+ok - a pinned snapshot gives the same rows before and after a publication, and the latest read includes rows 6 and 7
 pg_data_proxy trusted boundary passed

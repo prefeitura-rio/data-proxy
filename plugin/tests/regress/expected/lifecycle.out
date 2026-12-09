@@ -1,8 +1,9 @@
 \set ECHO none
-t
-t
-t
-t
+ok - text converts to boolean, numeric(8,2), jsonb and timestamp; a dropped column is skipped
+ok - 5000 spilled rows keep their count, id sum and payload length
+ok - a wrong tuple shape raises datatype_mismatch and the backend stays usable
+ok - a reader that returns to SECURITY DEFINER works again
+expect SQLSTATE 57014 (query_canceled) from the slow reader:
 ERROR:  57014
-t
+ok - the backend is usable after a cancel
 pg_data_proxy lifecycle passed

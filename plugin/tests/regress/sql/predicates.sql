@@ -2,12 +2,36 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- predicates: which WHERE clauses reach the reader, and in which encoding.
+--
+-- Proves:
+--   * A comparison of a bigint or boolean column with a constant or parameter is
+--     pushed: eq, neq, lt, lte, gt, gte, is_null, is_not_null, eq_any and neq_all.
+--   * A bigint column accepts smallint and integer operands as exact widened strings.
+--   * Anything else stays local and sends no predicate: OR, casts, collations, NOT,
+--     LIKE-style functions, non-boolean and non-bigint columns, boolean ordering, ANY
+--     with another operator, and user operators that only look like built-ins.
+--   * int64 bounds stay exact strings. NULL, empty and multidimensional arrays keep
+--     their meaning. A generic plan rebinds each parameter on each execution.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/predicates.out is one passed group of checks.
+-- Reading: `assert_predicates('{...}')` after a query states the exact request that
+--         the reader received for that query.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER proxy_predicates FOREIGN DATA WRAPPER pg_data_proxy;
 
--- Observe the request contract while PostgreSQL rechecks the complete rowset.
+-- Reader: records the request in test.predicate_request and returns every row.
+-- PostgreSQL rechecks every qualification locally.
 CREATE FUNCTION data_proxy.predicate_rows(request jsonb)
 RETURNS TABLE(id bigint, flag boolean, payload text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -20,7 +44,7 @@ BEGIN
 END
 $$;
 
--- Assert the externally visible planner-to-reader request.
+-- Helper: compare the last recorded request with the expected one.
 CREATE FUNCTION data_proxy.assert_predicates(expected jsonb) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -33,6 +57,8 @@ END
 $$;
 CREATE FOREIGN TABLE public.predicate_rows(id bigint, flag boolean, payload text)
 SERVER proxy_predicates OPTIONS (read_function 'data_proxy.predicate_rows');
+
+-- ==== Check: pushed and local predicates ======================================
 EXPLAIN (ANALYZE, FORMAT JSON) SELECT id FROM public.predicate_rows WHERE id > 1 AND length(payload) > 0;
 SELECT id FROM public.predicate_rows WHERE id > 1;
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}');
@@ -57,6 +83,9 @@ SELECT data_proxy.assert_predicates('{"operation":"scan"}');
 SELECT id FROM public.predicate_rows WHERE NOT (length(payload) = 3);
 SELECT data_proxy.assert_predicates('{"operation":"scan"}');
 
+\echo ok - bigint and boolean comparisons are pushed. OR, casts, collations, NOT and local functions are not
+
+-- ==== Check: look-alike user operators ========================================
 -- A matching operator spelling outside pg_catalog must not become a built-in predicate.
 CREATE FUNCTION public.predicate_gt(bigint, integer) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE AS 'BEGIN RETURN $1 < $2; END';
@@ -76,6 +105,9 @@ SELECT id FROM public.predicate_rows WHERE id OPERATOR(public.=) ANY(ARRAY[1,2]:
 SELECT data_proxy.assert_predicates('{"operation":"scan"}');
 DROP OPERATOR public.= (bigint,bigint);
 
+\echo ok - user operators named > and = are never pushed, also with int8eq as the function
+
+-- ==== Check: generic plans rebind parameters ==================================
 SET plan_cache_mode = force_generic_plan;
 PREPARE predicate_parameter(bigint) AS SELECT id FROM public.predicate_rows WHERE id > $1;
 EXECUTE predicate_parameter(-9223372036854775808);
@@ -85,6 +117,7 @@ SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column"
 EXECUTE predicate_parameter(NULL);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":null}]}');
 DEALLOCATE predicate_parameter;
+\echo ok - a bigint parameter keeps int64 bounds and NULL exact on every execution
 PREPARE boolean_parameter(boolean) AS SELECT id FROM public.predicate_rows WHERE flag = $1;
 EXECUTE boolean_parameter(false);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq","type":"boolean","value":false}]}');
@@ -93,10 +126,12 @@ SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column"
 EXECUTE boolean_parameter(NULL);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq","type":"boolean","value":null}]}');
 DEALLOCATE boolean_parameter;
+\echo ok - a boolean parameter keeps true, false and NULL
 PREPARE boolean_inequality(boolean) AS SELECT id FROM public.predicate_rows WHERE flag <> $1;
 EXECUTE boolean_inequality(false);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"neq","type":"boolean","value":false}]}');
 DEALLOCATE boolean_inequality;
+\echo ok - a boolean inequality is pushed as neq
 PREPARE array_parameter(bigint[]) AS SELECT id FROM public.predicate_rows WHERE id = ANY($1);
 EXECUTE array_parameter(ARRAY[1,NULL,3,1]);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1",null,"3","1"]}]}');
@@ -111,6 +146,7 @@ SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column"
 EXECUTE array_parameter(ARRAY[-9223372036854775808,9223372036854775807]);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["-9223372036854775808","9223372036854775807"]}]}');
 DEALLOCATE array_parameter;
+\echo ok - an array parameter keeps NULL members, empty, NULL, shifted bounds, 2-D shape and int64 bounds
 PREPARE array_exclusion(bigint[]) AS SELECT id FROM public.predicate_rows WHERE id <> ALL($1);
 EXECUTE array_exclusion(ARRAY[1,2,3,4,5,6,7,8,9,10]);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":["1","2","3","4","5","6","7","8","9","10"]}]}');
@@ -121,16 +157,19 @@ SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column"
 EXECUTE array_exclusion(NULL);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":null}]}');
 DEALLOCATE array_exclusion;
+\echo ok - an exclusion array (neq_all) keeps 10 members, NULL, empty and NULL array
 SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[1,2]::smallint[]);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
 SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[1,2]::integer[]);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
+\echo ok - smallint and integer arrays widen exactly to bigint
 PREPARE boolean_membership(boolean[]) AS SELECT id FROM public.predicate_rows WHERE flag = ANY($1);
 EXECUTE boolean_membership(ARRAY[false,NULL]);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq_any","type":"boolean","value":[false,null]}]}');
 EXECUTE boolean_membership(ARRAY[true]);
 SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq_any","type":"boolean","value":[true]}]}');
 DEALLOCATE boolean_membership;
+\echo ok - a boolean array keeps NULL and true
 SELECT id FROM public.predicate_rows WHERE id > ANY(ARRAY[1,2]);
 SELECT data_proxy.assert_predicates('{"operation":"scan"}');
 SELECT id FROM public.predicate_rows WHERE payload = ANY(ARRAY['one','three']);
@@ -139,8 +178,10 @@ PREPARE array_expression(bigint) AS SELECT id FROM public.predicate_rows WHERE i
 EXECUTE array_expression(1);
 SELECT data_proxy.assert_predicates('{"operation":"scan"}');
 DEALLOCATE array_expression;
+\echo ok - ANY with another operator, a text array and a computed array stay local
 RESET plan_cache_mode;
 
+-- ==== Check: the wire name of every operator ==================================
 -- Check the encoded request for every operator name, so each protocol name reaches a reader exactly once.
 -- The cases come from the wire protocol: six comparisons, two NULL tests and two array forms.
 DO $$
@@ -177,6 +218,9 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - the 6 comparison names, NULL tests, array forms and int64 bounds reach the reader exactly
+
+-- ==== Cleanup =================================================================
 DROP FOREIGN TABLE public.predicate_rows;
 DROP FUNCTION data_proxy.assert_predicates(jsonb);
 DROP FUNCTION data_proxy.predicate_rows(jsonb);

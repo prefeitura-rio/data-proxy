@@ -2,8 +2,29 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- aggregate_requests: the private rendering of aggregate requests and their finish step.
+--
+-- Proves:
+--   * data_proxy.scan_aggregate gives an empty-result row of '0' for an ungrouped count.
+--   * 16 invalid aggregate packets raise 22023: wrong operation, no aggregate, an extra key,
+--     injected text, a wrong type, an unknown column, a text group key, a wrong predicate.
+--   * A fallback-capable reader raises 22023 for an aggregate request ("single source").
+--   * finish_aggregate keeps the exact digits of an average of two int64 maxima
+--     (9223372036854775807), keeps the sign, and returns NULL for an empty average.
+--   * finish_aggregate raises 42804 for a result of the wrong width, a negative count,
+--     a NULL count, and a zero count with a value.
+--
+-- Needs:  the application fixture (data_proxy.scan_aggregate, agg_plugin_merged, finish_aggregate).
+-- Output: each `ok - ...` line in expected/aggregate_requests.out is one passed group of checks.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages=warning;
+
+-- ==== Check: the empty-result contract ========================================
 DO $$
 DECLARE spec record;
 BEGIN
@@ -11,6 +32,9 @@ BEGIN
   IF spec.empty_result IS DISTINCT FROM ARRAY['0']::text[] OR spec.group_by<>'' THEN RAISE EXCEPTION 'incorrect ungrouped contract'; END IF;
 END
 $$;
+\echo ok - an ungrouped count has the empty result 0 and no group-by clause
+
+-- ==== Check: invalid aggregate packets ========================================
 -- Invalid functions, columns, aliases and row caps never become remote SQL.
 DO $$
 DECLARE packet jsonb;
@@ -34,11 +58,17 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - 16 invalid aggregate packets raise 22023 and never become remote SQL
 
+
+-- ==== Check: a fallback-capable reader ========================================
 -- A fallback-capable reader cannot return partially aggregated source results.
 SELECT plugin_test.authenticate('all');
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin_merged('{"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"}]}')$q$,'22023','single source');
+\echo ok - an aggregate request to a merged source raises 22023 (single source only)
 
+
+-- ==== Check: finishing an average =============================================
 -- PostgreSQL numeric finalization preserves exact digits and NULL averages.
 DO $$
 DECLARE request jsonb := '{"operation":"aggregate","group_by":[],"aggregates":[{"function":"avg","column":"id","type":"bigint"}]}';
@@ -55,9 +85,11 @@ BEGIN
   IF result[1] IS NOT NULL THEN RAISE EXCEPTION 'empty average is not NULL'; END IF;
 END
 $$;
+\echo ok - an average of two int64 maxima keeps every digit, a negative average keeps its sign, an empty average is NULL
 SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1'])$q$,'42804');
 SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1','-1'])$q$,'42804');
 SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY[NULL,'1'])$q$,'42804');
 SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1','0'])$q$,'42804');
+\echo ok - a result of the wrong width, a negative count, a NULL count and a zero count with a value raise 42804
 \o
 SELECT 'pg_data_proxy aggregate request contracts passed';

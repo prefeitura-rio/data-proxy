@@ -2,12 +2,31 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- options: CREATE and ALTER validation of foreign data wrapper options.
+--
+-- Proves:
+--   * An invalid option, a missing option and an unknown option fail with the right SQLSTATE.
+--   * The reader function must sit in data_proxy, use SECURITY DEFINER, be STABLE,
+--     have an owner that the extension trusts, and return a fixed row type.
+--   * `ordering` and `aggregation` accept only booleans, and `aggregation` needs `aggregate_function`.
+--   * `rows` accepts only finite non-negative numbers. ALTER keeps the same rules.
+--   * An accepted `rows` value reaches the planner. A rejected value keeps the old one.
+--   * INSERT, UPDATE and DELETE fail because the foreign table is read-only.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/options.out is one passed group of checks.
+-- =============================================================================
+
 \o /dev/null
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER pg_data_proxy_test FOREIGN DATA WRAPPER pg_data_proxy;
 
--- Assert that a SQL command fails with the expected SQLSTATE.
+-- Helper: run a command and require that it fails with the given SQLSTATE.
 CREATE FUNCTION data_proxy.test_error(command text, expected_state text)
 RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -48,6 +67,8 @@ CREATE FUNCTION data_proxy.test_volatile(jsonb)
 RETURNS TABLE(id bigint) LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog AS 'SELECT 1::bigint';
 
+-- ==== Check: server and table options =========================================
+-- HV00D = invalid option name. 22023 = invalid parameter value. 42501 = insufficient privilege.
 SELECT data_proxy.test_error(
   'CREATE SERVER bad_option FOREIGN DATA WRAPPER pg_data_proxy OPTIONS (rows ''12'')', 'HV00D');
 SELECT data_proxy.test_error(
@@ -67,6 +88,8 @@ SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE bad_volatility(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_volatile'')', '42501');
 SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE unqualified(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''test_rows'')', '22023');
+\echo ok - a server option, a missing option, an unknown option and a bad estimate are rejected
+\echo ok - a reader outside data_proxy, with SECURITY INVOKER, with an untrusted owner, VOLATILE or unqualified is rejected
 
 -- Demonstrate that an anonymous record lacks the required fixed row contract.
 CREATE FUNCTION data_proxy.test_record(jsonb)
@@ -74,7 +97,9 @@ RETURNS SETOF record LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog AS 'SELECT 1::bigint';
 SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE bad_record(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_record'')', '22023');
+\echo ok - a reader that returns an anonymous record is rejected
 
+-- ==== Check: ordering and aggregation options =================================
 SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE bad_ordering(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', ordering ''sometimes'')', '22023');
 SELECT data_proxy.test_error(
@@ -88,12 +113,16 @@ SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE bad_carrier(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', aggregate_function ''data_proxy.test_rows'')', '22023');
 SELECT data_proxy.test_error(
   'CREATE SERVER bad_aggregation FOREIGN DATA WRAPPER pg_data_proxy OPTIONS (aggregation ''true'')', 'HV00D');
+\echo ok - ordering and aggregation reject non-boolean values, a missing aggregate_function and server scope
+
+-- ==== Check: the rows estimate ================================================
 
 CREATE FOREIGN TABLE valid_options(id bigint) SERVER pg_data_proxy_test
 OPTIONS (read_function 'data_proxy.test_rows', rows '25');
 SELECT data_proxy.test_error('ALTER FOREIGN TABLE valid_options OPTIONS (DROP read_function)', '22023');
+\echo ok - dropping read_function is rejected
 
--- ALTER must preserve validation rather than accepting non-finite or partial numbers.
+-- ALTER keeps the validation: no non-finite, negative, padded or partial number.
 DO $$
 DECLARE value text;
 BEGIN
@@ -102,6 +131,7 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - ALTER rejects 16 invalid rows values (NaN, Infinity, negative, padded, partial, overflow)
 
 -- Accepted estimates take effect in the planner and keep their value. PostgreSQL rounds the estimate and clamps it to one row.
 DO $$
@@ -124,12 +154,21 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - 9 accepted rows values reach the planner, rounded and clamped to one row
+\echo ok - a rejected rows value keeps the previous estimate
 SELECT data_proxy.test_error('ALTER FOREIGN TABLE valid_options OPTIONS (ADD rows ''1'')','42710');
+\echo ok - adding rows twice is rejected (42710 = duplicate object)
 ALTER FOREIGN TABLE valid_options OPTIONS (SET rows '1e3');
 ALTER FOREIGN TABLE valid_options OPTIONS (SET rows '25');
+-- ==== Check: the table is read-only ===========================================
+-- 0A000 = feature not supported.
 SELECT data_proxy.test_error('INSERT INTO valid_options VALUES (2)', '0A000');
 SELECT data_proxy.test_error('UPDATE valid_options SET id=2', '0A000');
 SELECT data_proxy.test_error('DELETE FROM valid_options', '0A000');
+\echo ok - INSERT, UPDATE and DELETE are rejected
+
+-- ==== Cleanup =================================================================
+
 DROP FOREIGN TABLE valid_options;
 DROP SERVER pg_data_proxy_test;
 DROP FUNCTION public.test_rows(jsonb);

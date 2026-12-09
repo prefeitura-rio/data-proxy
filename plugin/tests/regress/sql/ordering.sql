@@ -2,8 +2,31 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- ordering: ORDER BY reaches the reader only when the reader can honor it.
+--
+-- Proves:
+--   * ORDER BY on a bigint or boolean column, with any direction and NULL placement
+--     and up to two keys, is sent to the reader. PostgreSQL adds no Sort node and the
+--     rows equal the native result.
+--   * The reader gets no ordering key for: a collated text key, a cast key, a mixed key
+--     list, a foreign table with ordering 'false' or no ordering option, a custom
+--     operator class, a reader column of another type, or a renamed reader column.
+--   * A dropped foreign column does not disturb the ordering match.
+--   * EXPLAIN never runs the reader. An ordered rescan keeps every row.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/ordering.out is one passed group of checks.
+-- Reading: `assert_order(spec, projection, remote)` compares the rows with the native
+--         table and requires a Sort node only when `remote` is false.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER proxy_ordering FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE TABLE public.order_reference(id bigint, flag boolean, payload text);
@@ -11,7 +34,7 @@ INSERT INTO public.order_reference VALUES
   (3,NULL,'three'), (1,true,'one'), (NULL,false,'nil'), (1,false,'other'),
   (2,true,'two'), ('-9223372036854775808',true,'min'), ('9223372036854775807',false,'max');
 
--- Honor trusted ordering requests while returning every row for local rechecks.
+-- Reader: records the request and sorts like the request says, over the native table.
 CREATE FUNCTION data_proxy.order_rows(request jsonb)
 RETURNS TABLE(id bigint, flag boolean, payload text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -34,7 +57,7 @@ $$;
 CREATE FOREIGN TABLE public.fdw_order(id bigint, flag boolean, payload text)
 SERVER proxy_ordering OPTIONS (read_function 'data_proxy.order_rows', ordering 'true');
 
--- Compare row order and execution placement with the native PostgreSQL relation.
+-- Helper: compare row order and Sort placement with the native PostgreSQL table.
 CREATE FUNCTION data_proxy.assert_order(spec text, projection text, remote boolean, filter text DEFAULT '')
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
@@ -54,6 +77,8 @@ BEGIN
   END IF;
 END
 $$;
+
+-- ==== Check: orderings that the reader honors =================================
 SELECT data_proxy.assert_order('id ASC NULLS LAST', 'id', true);
 SELECT data_proxy.assert_order('id DESC NULLS FIRST', 'id', true);
 SELECT data_proxy.assert_order('id ASC NULLS FIRST', 'id', true);
@@ -62,17 +87,23 @@ SELECT data_proxy.assert_order('flag ASC NULLS LAST', 'flag', true);
 SELECT data_proxy.assert_order('flag DESC NULLS FIRST', 'flag', true);
 SELECT data_proxy.assert_order('id ASC NULLS LAST, flag DESC NULLS FIRST', 'jsonb_build_array(id,flag)', true);
 SELECT data_proxy.assert_order('id DESC NULLS LAST', 'id', true, 'WHERE length(payload) > 3');
+\echo ok - bigint and boolean keys, both directions, both NULL placements and a filter send no local Sort
 SELECT data_proxy.assert_order('payload COLLATE "C"', 'payload COLLATE "C"', false);
 SELECT data_proxy.assert_order('id::numeric', 'id::numeric', false);
 SELECT data_proxy.assert_order('id ASC, payload COLLATE "C"', 'id', false);
+\echo ok - a collated text key, a cast key and a mixed key list keep a local Sort
 ALTER FOREIGN TABLE public.fdw_order OPTIONS (SET ordering 'false');
 SELECT data_proxy.assert_order('id ASC NULLS LAST', 'id', false);
 ALTER FOREIGN TABLE public.fdw_order OPTIONS (DROP ordering);
 SELECT data_proxy.assert_order('flag DESC NULLS FIRST', 'flag', false);
+\echo ok - ordering false and a missing ordering option keep a local Sort
 ALTER FOREIGN TABLE public.fdw_order OPTIONS (ADD ordering 'true');
 SET test.order_block = 'true';
 EXPLAIN (FORMAT JSON) SELECT id FROM public.fdw_order ORDER BY id;
 RESET test.order_block;
+\echo ok - EXPLAIN of an ordered scan does not run the reader
+
+-- ==== Check: readers that cannot establish the order ==========================
 
 -- Nonstandard operator families must keep their sort in PostgreSQL.
 CREATE OPERATOR public.#< (LEFTARG=bigint, RIGHTARG=bigint, FUNCTION=pg_catalog.int8lt);
@@ -83,6 +114,7 @@ SELECT data_proxy.assert_order('id USING OPERATOR(public.#<)', 'id', false);
 DROP OPERATOR CLASS public.proxy_order_ops USING btree;
 DROP OPERATOR FAMILY public.proxy_order_ops USING btree;
 DROP OPERATOR public.#< (bigint,bigint);
+\echo ok - a custom operator class keeps a local Sort
 
 -- Callback carriers with different types cannot establish the table's order.
 CREATE FUNCTION data_proxy.order_text(jsonb) RETURNS TABLE(id text)
@@ -102,6 +134,7 @@ END
 $$;
 DROP FOREIGN TABLE public.fdw_order_carrier;
 DROP FUNCTION data_proxy.order_text(jsonb);
+\echo ok - a reader column of another type keeps a local Sort
 
 CREATE FOREIGN TABLE public.fdw_order_name(number bigint, flag boolean, payload text)
 SERVER proxy_ordering OPTIONS (read_function 'data_proxy.order_rows', ordering 'true');
@@ -124,7 +157,11 @@ BEGIN
 END
 $$;
 SELECT flag FROM public.fdw_order_drop ORDER BY flag;
+\echo ok - a renamed reader column keeps a local Sort, and a dropped foreign column still matches
 DROP FOREIGN TABLE public.fdw_order_name, public.fdw_order_drop;
+
+-- ==== Check: ordered rescan and request encoding ==============================
+
 -- Ordered rescans must retain all rows and their current execution state.
 SET enable_material = off;
 DO $$
@@ -137,6 +174,7 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - an ordered nested-loop rescan keeps every row
 RESET enable_material;
 
 -- Assert the encoded ordering request for each direction and NULL placement, on both key types.
@@ -171,6 +209,9 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - the request carries column, type, direction and NULL placement for 6 orderings and 2 keys, and nothing for unsupported keys
+
+-- ==== Cleanup =================================================================
 DROP FUNCTION data_proxy.assert_order(text,text,boolean,text);
 DROP FOREIGN TABLE public.fdw_order;
 DROP FUNCTION data_proxy.order_rows(jsonb);

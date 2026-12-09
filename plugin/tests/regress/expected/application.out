@@ -1,3 +1,23 @@
 \set ECHO none
+ok - a rendered literal is the same under standard_conforming_strings on and off
+ok - a full scan and the basic aggregates equal the native table, and a scan sets no HTTP response header
+ok - the exposed types are bigint, boolean, numeric, jsonb and timestamp, and a JSON null inside VARIANT stays
+ok - every supported scalar and array predicate form returns the native three-valued result
+ok - id and flag, both directions and both NULL placements, equal the native order and send no local Sort
+ok - a filtered ordered scan has no local Sort. A collated, cast, mixed or unordered key keeps one
+ok - EXPLAIN ANALYZE filters in DuckLake: 4 rows, nothing removed locally, no Sort
+ok - a generic array rebinds members, empty and NULL, and an ordered page keeps its order at the int64 limits
+ok - subject restricted sees only row 1, also through a prepared ordered page
+ok - subject denied finds 0 rows through the prepared array
+ok - subject all gets its rows back through the same prepared statements
+ok - dp_policy has no read permission (42501), another project, a project wildcard and another schema scope see 0 rows
+ok - a request role cannot call duckdb.raw_query
+ok - a pinned snapshot returns its 3 rows, and a forged filter header changes nothing
+ok - a non-numeric snapshot header raises PT400
+expect SQLSTATE PT404 (unknown snapshot) for an authorized subject:
 ERROR:  PT404
+ok - a denied subject gets 0 rows and no error for an unknown snapshot, because authorization comes first
+ok - SQL, a limit, a wrong ordering column, an injected direction and ordering on a merged source raise 22023
+ok - a merged source keeps a local Sort and returns every row once
+ok - a transaction keeps its snapshot across a publication, and the next transaction sees the new row
 pg_data_proxy application API passed

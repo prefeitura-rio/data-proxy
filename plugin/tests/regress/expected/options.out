@@ -1,2 +1,12 @@
 \set ECHO none
+ok - a server option, a missing option, an unknown option and a bad estimate are rejected
+ok - a reader outside data_proxy, with SECURITY INVOKER, with an untrusted owner, VOLATILE or unqualified is rejected
+ok - a reader that returns an anonymous record is rejected
+ok - ordering and aggregation reject non-boolean values, a missing aggregate_function and server scope
+ok - dropping read_function is rejected
+ok - ALTER rejects 16 invalid rows values (NaN, Infinity, negative, padded, partial, overflow)
+ok - 9 accepted rows values reach the planner, rounded and clamped to one row
+ok - a rejected rows value keeps the previous estimate
+ok - adding rows twice is rejected (42710 = duplicate object)
+ok - INSERT, UPDATE and DELETE are rejected
 pg_data_proxy options passed

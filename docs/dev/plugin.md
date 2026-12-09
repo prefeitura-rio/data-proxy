@@ -6,7 +6,7 @@ The plugin serves read-only foreign tables through SPI and trusted private execu
 
 All plugin tests live under `plugin/tests/`. They are native PostgreSQL regressions and Hurl requests. The plugin has no C unit test and no mock of a PostgreSQL API.
 
-- `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures. It also holds the primary and standby rollout rehearsal.
+- `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures. It also holds the primary and standby rollout rehearsal. The file `plugin/tests/regress/README.md` explains how to write a test and how to read an output file.
 - `postgrest/` contains Hurl requests and `setup.sql`, a local SQL fixture for PostgreSQL and PostgREST integration. The header of `setup.sql` maps each Hurl file to its fixture section. Each Hurl request has a `#` title directly above it. A pair of requests has one title for the native table and one for the foreign table.
 
 The regressions cover the request protocol through the real planner: the encoded predicates, ordering keys and aggregates, exact int64 values, NULLs, empty arrays, escaped column names and the row estimate parser.

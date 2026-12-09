@@ -1,2 +1,8 @@
 \set ECHO none
+ok - the fixture exposes 7 rows to all, 1 to restricted and 0 to denied
+ok - the baseline plan of 9 queries is captured for subject all, with a public estimate of 1000 rows
+ok - the plans are identical for restricted, denied, dp_policy, another project, a wildcard project, another schema scope and an invalid snapshot header
+ok - rows 25 changes the plan to 25 rows for all, restricted and denied equally
+ok - rows 5000 changes the plan to 5000 rows, also for denied
+ok - publishing a row changes neither the estimates nor the costs
 pg_data_proxy estimate privacy passed

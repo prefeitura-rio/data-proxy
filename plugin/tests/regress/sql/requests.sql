@@ -2,10 +2,32 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- requests: the private SQL rendering of scan predicates and ordering.
+--
+-- Proves:
+--   * data_proxy.scan_predicates renders 27 predicate forms (comparisons, NULL values,
+--     eq_any and neq_all with NULL, empty and int64 members) to DuckDB SQL whose
+--     three-valued result equals PostgreSQL's, over 7 rows with NULL and the int64 limits.
+--   * 25 malformed predicate packets raise 22023 before any SQL runs: wrong operation,
+--     unknown column or operator, injected text, a wrong type or shape, int64 overflow.
+--   * A source whose column type differs from the packet returns NULL, so PostgreSQL
+--     filters locally and no row is lost.
+--   * data_proxy.scan_order raises 22023 for 12 invalid ordering packets and for a
+--     capability that does not match exactly.
+--   * A quoted column name and the key order survive the trip to DuckDB.
+--
+-- Needs:  the application fixture (functions data_proxy.scan_predicates and scan_order).
+-- Output: each `ok - ...` line in expected/requests.out is one passed group of checks.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages = warning;
 
--- Compare private SQL rendering with PostgreSQL's full three-valued truth table.
+-- ==== Check: predicate rendering equals PostgreSQL ============================
+-- Helper: render a packet to DuckDB SQL and compare its result for 7 rows with PostgreSQL.
 CREATE FUNCTION plugin_test.truth(packet jsonb, expected_condition text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -59,7 +81,10 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - 27 predicate forms have the same three-valued result in DuckDB and PostgreSQL
 
+
+-- ==== Check: malformed predicate packets ======================================
 -- Reject malformed requests before any data execution or SQL interpolation.
 DO $$
 DECLARE packet jsonb;
@@ -89,7 +114,10 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - 25 malformed predicate packets raise 22023
 
+
+-- ==== Check: a source type mismatch ===========================================
 -- A mismatched source representation retains local filtering rather than losing rows.
 DO $$
 DECLARE kind jsonb; operator text; packet jsonb;
@@ -105,7 +133,10 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - a source with a NULL or boolean type for a bigint column returns no predicate, so PostgreSQL filters
 
+
+-- ==== Check: ordering packets =================================================
 -- Ordering must reject invalid keys instead of silently returning unsorted rows.
 DO $$
 DECLARE packet jsonb;
@@ -126,6 +157,7 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - 12 invalid ordering packets raise 22023
 -- Trusted ordering capabilities must match exactly, including NULL metadata.
 DO $$
 DECLARE capability jsonb; packet jsonb := '{"operation":"scan","order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}';
@@ -135,7 +167,10 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - an ordering capability of NULL, boolean or text for a bigint key raises 22023
 
+
+-- ==== Check: quoting and key order ============================================
 -- Identifier quoting and key precedence survive the SQL-to-DuckDB boundary.
 DO $$
 DECLARE tail text; item record; ids bigint[] := ARRAY[]::bigint[];
@@ -150,6 +185,9 @@ BEGIN
   IF ids IS DISTINCT FROM ARRAY[NULL,1,3,2]::bigint[] THEN RAISE EXCEPTION 'quoted ordering changed: %',ids; END IF;
 END
 $$;
+\echo ok - a column name with a quote and the order of two keys survive the trip to DuckDB
+
+-- ==== Cleanup =================================================================
 DROP FUNCTION plugin_test.truth(jsonb,text);
 \o
 SELECT 'pg_data_proxy request contracts passed';

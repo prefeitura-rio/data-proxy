@@ -1,2 +1,6 @@
 \set ECHO none
+ok - 5 join shapes equal the plain-table result for the subjects all, restricted, denied and missing
+ok - a NULL key never joins, hidden rows never appear, and a denied subject gets no rows
+ok - nested loop calls the inner reader once per outer row, hash and merge joins read each side once
+ok - embeds call the child reader once per parent row, and a denied subject never calls it
 pg_data_proxy joins passed

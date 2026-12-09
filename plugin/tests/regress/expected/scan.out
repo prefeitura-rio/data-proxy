@@ -1,8 +1,14 @@
 \set ECHO none
-t
-t
-t
+ok - a full scan keeps every row and NULL, and a local filter removes rows
+ok - generic prepared filters rebind NULL and changed parameters
+ok - EXPLAIN does not run the reader and plans a foreign scan of 1000 rows
+ok - subject "all" sees three rows
+ok - subject "restricted" sees only row 2
+ok - subject "denied" sees no rows
+prepared statement as subject "all" counts 3 rows
 3
+same prepared statement as subject "denied" counts 0 rows
 0
-t
+ok - a caller without EXECUTE on the reader gets insufficient_privilege
+ok - a nested loop rescan returns 3 rows on each of 2 passes
 pg_data_proxy scans passed

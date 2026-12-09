@@ -2,14 +2,32 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- estimates_standalone: the row estimate never depends on the subject or on data.
+--
+-- Proves:
+--   * EXPLAIN plans 1000 rows and the same plan for the subjects all, restricted and denied.
+--     The reader never runs during planning.
+--   * A generic prepared plan stays the same across subjects.
+--   * Publishing a new row does not change the estimate.
+--   * The `rows` option changes the estimate to 5000.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/estimates_standalone.out is one passed check.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages=warning;
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER proxy_estimate_test FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE TABLE public.estimate_reference(id bigint);
 INSERT INTO public.estimate_reference SELECT generate_series(1,7);
 
--- Execute the fixture only for row-count checks, never during planning.
+-- Reader: returns rows by subject, and fails when test.estimate_planning is on.
 CREATE FUNCTION data_proxy.estimate_reader(jsonb) RETURNS TABLE(id bigint)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
@@ -22,6 +40,8 @@ $$;
 CREATE FOREIGN TABLE public.estimate_rows(id bigint) SERVER proxy_estimate_test
 OPTIONS(read_function 'data_proxy.estimate_reader');
 
+
+-- ==== Check: the plan ignores the subject =====================================
 -- All ordinary EXPLAIN fields must remain independent of the current subject.
 DO $$
 DECLARE subject text; actual bigint; plan jsonb; baseline jsonb;
@@ -40,6 +60,10 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - the reader returns 7, 1 and 0 rows for the subjects all, restricted and denied
+\echo ok - EXPLAIN plans 1000 rows, identical for all 3 subjects, without running the reader
+
+-- ==== Check: generic plan, publication and the rows option ====================
 SET plan_cache_mode=force_generic_plan;
 PREPARE estimate_generic(bigint) AS SELECT * FROM public.estimate_rows WHERE id>$1;
 DO $$
@@ -52,18 +76,23 @@ BEGIN
   END LOOP;
 END
 $$;
+\echo ok - a generic plan is identical for all 3 subjects
 INSERT INTO public.estimate_reference VALUES(8);
 DO $$ DECLARE plan jsonb; BEGIN
   EXECUTE 'EXPLAIN (FORMAT JSON) EXECUTE estimate_generic(1)' INTO plan;
   IF (plan->0->'Plan'->>'Plan Rows')::numeric<>1000 THEN RAISE EXCEPTION 'publication affected estimate'; END IF;
 END $$;
+\echo ok - a new row does not change the estimate
 ALTER FOREIGN TABLE public.estimate_rows OPTIONS(ADD rows '5000');
 DO $$ DECLARE plan jsonb; BEGIN
   EXECUTE 'EXPLAIN (FORMAT JSON) EXECUTE estimate_generic(1)' INTO plan;
   IF (plan->0->'Plan'->>'Plan Rows')::numeric<>5000 THEN RAISE EXCEPTION 'public estimate option ignored'; END IF;
 END $$;
+\echo ok - the rows option changes the estimate to 5000, also in a cached generic plan
 DEALLOCATE estimate_generic;
 RESET plan_cache_mode;
+
+-- ==== Cleanup =================================================================
 DROP FOREIGN TABLE public.estimate_rows;
 DROP FUNCTION data_proxy.estimate_reader(jsonb);
 DROP TABLE public.estimate_reference;

@@ -1,3 +1,15 @@
 \set ECHO none
+ok - count, sum, avg, min and max, with and without GROUP BY, go to the aggregate reader
+ok - DISTINCT, FILTER, a local WHERE and ROW() counts stay local
+ok - the request lists group keys, then aggregates, in the written order
+ok - ordering and LIMIT go remote. HAVING, text keys, floats, DISTINCT, expressions, ROLLUP and joins stay local
+ok - an aggregate rescan keeps every row
+ok - a row with only NULL fields counts, an unmatched outer-join row does not, and both stay local
+ok - planning does not run the aggregate reader
+ok - a NULL, a short, a 2-D and a non-integer result raise 42804, 42804, 42804 and 22P02
+expect SQLSTATE 57014 (query_canceled) from the slow aggregate reader:
 ERROR:  57014
+ok - the backend aggregates again after an error and a cancel
+ok - with aggregation false, PostgreSQL aggregates locally
+ok - an empty table counts 0 rows through the aggregate reader
 pg_data_proxy aggregate paths passed

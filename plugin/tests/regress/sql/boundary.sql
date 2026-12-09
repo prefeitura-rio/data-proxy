@@ -2,15 +2,42 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- boundary: every read path gives the same rows to the same caller.
+--
+-- One caller is observed through six paths: the foreign table scan, count(*) and count(row),
+-- the grouped aggregate, the direct scan reader and the direct aggregate reader. Each result
+-- must equal an expected value that is computed without any reader, from plugin_test.boundary_mirror.
+--
+-- Proves:
+--   * Subject all sees every row. Subject restricted sees only id = 1. A denied subject,
+--     another project, a project wildcard and another schema scope see nothing.
+--   * A role without read permission fails on every path with 42501 and leaks no row.
+--   * A pinned snapshot applies to every path. A forged filter header changes nothing.
+--   * A publication between a count and a page cannot change the rows of the same
+--     transaction. The next transaction reads the new snapshot.
+--   * A pinned snapshot survives later publications on every path.
+--
+-- Needs:  the application fixture. The boundary_mirror table mirrors the reference table
+--         plus the row id 5 that the earlier tests published.
+-- Output: each `ok - ...` line in expected/boundary.out is one passed group of checks.
+-- Reading: `boundary(label, filter)` compares the six paths with the expected rows that
+--         the SQL filter selects from the mirror.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 CREATE SERVER plugin_boundary FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE FOREIGN TABLE default__plugin.boundary_rows(id bigint, flag boolean, name text, amount numeric, payload jsonb, stamp timestamp)
 SERVER plugin_boundary OPTIONS (read_function 'data_proxy.read_plugin', aggregate_function 'data_proxy.agg_plugin', aggregation 'true');
 GRANT SELECT ON default__plugin.boundary_rows TO "user";
 
--- The earlier cases publish id 5 twice, and the native reference holds it once. Count the published rows
--- from the reference plus the extra copies, so the expected rows stay independent of every reader.
+-- The earlier cases publish id 5 into the source. The native reference holds it once.
+-- The mirror copies the reference and adds row 5, so the expected rows stay independent of every reader.
 CREATE TABLE plugin_test.boundary_mirror(id bigint, flag boolean, name text);
 GRANT SELECT ON plugin_test.boundary_mirror TO "user";
 CREATE FUNCTION plugin_test.boundary_sync() RETURNS void LANGUAGE plpgsql AS $$
@@ -22,7 +49,8 @@ BEGIN
 END $$;
 SELECT plugin_test.boundary_sync();
 
--- Return the rows that a caller may read, written without any reader, as a text predicate on the mirror.
+-- Helper: the expected result of a caller, computed from the mirror with a text predicate.
+-- No reader runs here.
 CREATE FUNCTION plugin_test.boundary_expected(p_filter text) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE result jsonb;
@@ -36,7 +64,7 @@ BEGIN
   RETURN result;
 END $$;
 
--- Observe one caller through every path and require the same answer from each of them.
+-- Helper: observe the current caller through every path.
 CREATE FUNCTION plugin_test.boundary_observed() RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -59,7 +87,7 @@ BEGIN
     'reader_ids', reader_ids, 'reader_aggregate', aggregate_rows);
 END $$;
 
--- Require equal results from the foreign scan, its counts, its aggregates and both readers called directly.
+-- Helper: require equal results from the foreign scan, its counts, its aggregates and both readers called directly.
 CREATE FUNCTION plugin_test.boundary(p_label text, p_filter text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -94,6 +122,8 @@ BEGIN
 END $$;
 GRANT EXECUTE ON FUNCTION plugin_test.boundary_expected(text), plugin_test.boundary_observed(), plugin_test.boundary(text,text) TO "user";
 
+
+-- ==== Check: one caller, every path ===========================================
 -- The same subject, project and scope see the same rows through every path.
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
@@ -119,7 +149,10 @@ SELECT plugin_test.authenticate('all', 'dp_api', 'default', ',default__other,');
 SET ROLE dp_api;
 SELECT plugin_test.boundary('other schema', 'false');
 RESET ROLE;
+\echo ok - the 6 paths agree for subject all, restricted (id 1), denied, another project, a project wildcard and another schema scope
 
+
+-- ==== Check: a role without read permission ===================================
 -- A role without read permission fails on every path with the same SQLSTATE, and no path leaks a row.
 SELECT plugin_test.authenticate('all', 'dp_policy');
 SET ROLE dp_policy;
@@ -129,7 +162,10 @@ SELECT plugin_test.error('SELECT flag, count(*) FROM default__plugin.boundary_ro
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan"}')$q$, '42501');
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin('{"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"}]}')$q$, '42501');
 RESET ROLE;
+\echo ok - dp_policy gets 42501 on a count, a whole-row count, a group-by, the scan reader and the aggregate reader
 
+
+-- ==== Check: a pinned snapshot ================================================
 -- A pinned snapshot applies to every path, and a forged filter header never widens or narrows a result.
 SELECT plugin_test.authenticate('all');
 SELECT set_config('request.headers', jsonb_build_object('x-ducklake-snapshot', (SELECT id::text FROM plugin_test.snapshots WHERE name = 'first'),
@@ -145,8 +181,11 @@ SELECT plugin_test.authenticate('denied');
 SET ROLE dp_api;
 SELECT plugin_test.boundary('pinned snapshot for a denied subject', 'false');
 RESET ROLE;
+\echo ok - a pinned first snapshot gives rows 1 to 3 on every path, also with a forged filter header, a unit grant and a denied subject
 SET request.headers = '{}';
 
+
+-- ==== Check: a publication inside one transaction =============================
 -- A publication between a count and a page cannot change the rows of the same request transaction.
 -- The count, the page, the grouped aggregate and the direct reader all read the transaction's snapshot.
 SELECT plugin_test.authenticate('all');
@@ -165,7 +204,7 @@ SET ROLE dp_api;
 BEGIN;
 INSERT INTO boundary_before SELECT plugin_test.boundary_page();
 RESET ROLE;
-SELECT dblink_exec('boundary_publisher', 'DO $publish$ BEGIN PERFORM plugin_test.publish_row(6); END $publish$');
+SELECT dblink_exec('boundary_publisher', 'DO $publish$ BEGIN PERFORM plugin_test.publish_boundary_row(6); END $publish$');
 SET ROLE dp_api;
 DO $$
 DECLARE before jsonb := (SELECT result FROM boundary_before); after jsonb := plugin_test.boundary_page();
@@ -186,14 +225,18 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
+\echo ok - a publication inside one transaction changes neither the count, the page, the groups nor the direct reader
+\echo ok - the next transaction reads the published row
 
+
+-- ==== Check: a pinned snapshot survives publications ==========================
 -- A snapshot pinned by header survives later publications on every path, including count and page.
 SELECT plugin_test.authenticate('all');
 SELECT set_config('request.headers', jsonb_build_object('x-ducklake-snapshot', (SELECT id::text FROM plugin_test.snapshots WHERE name = 'first'))::text, false);
 SET ROLE dp_api;
 SELECT plugin_test.boundary('pinned before publication', 'id IN (1, 2, 3)');
 RESET ROLE;
-SELECT dblink_exec('boundary_publisher', 'DO $publish$ BEGIN PERFORM plugin_test.publish_row(7); END $publish$');
+SELECT dblink_exec('boundary_publisher', 'DO $publish$ BEGIN PERFORM plugin_test.publish_boundary_row(7); END $publish$');
 INSERT INTO plugin_test.boundary_mirror VALUES (6, true, 'boundary'), (7, true, 'boundary');
 SET ROLE dp_api;
 SELECT plugin_test.boundary('pinned after publication', 'id IN (1, 2, 3)');
@@ -203,6 +246,9 @@ SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SELECT plugin_test.boundary('latest after publication', 'true');
 RESET ROLE;
+\echo ok - a pinned snapshot gives the same rows before and after a publication, and the latest read includes rows 6 and 7
+
+-- ==== Cleanup =================================================================
 
 SELECT dblink_disconnect('boundary_publisher');
 DROP FUNCTION plugin_test.boundary_page();

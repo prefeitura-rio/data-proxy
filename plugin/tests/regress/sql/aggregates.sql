@@ -2,8 +2,32 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- aggregates: which aggregate queries the reader computes, and which stay local.
+--
+-- Proves:
+--   * count, sum, avg, min and max over a bigint column, with or without GROUP BY on a
+--     bigint or boolean key, go to the aggregate reader. PostgreSQL adds no Aggregate node.
+--   * The results equal the native table, including NULL groups, int64 overflow-adjacent
+--     values and count(whole row) of a row whose fields are all NULL.
+--   * These stay local: DISTINCT, FILTER, HAVING, ROLLUP, text or float arguments,
+--     expressions, a join, a subquery, a local WHERE and an outer-join count.
+--   * The request encodes group keys first, then aggregates, in the written order.
+--   * A malformed aggregate result fails with 42804 or 22P02. A timeout cancels with 57014.
+--   * Planning never runs the aggregate reader. Rescans keep every row.
+--
+-- Needs:  only the extension. No application, no DuckDB.
+-- Output: each `ok - ...` line in expected/aggregates.out is one passed group of checks.
+-- Reading: `assert_aggregate(projection, suffix, remote)` compares the result with the
+--         native table and requires an Aggregate node only when `remote` is false.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages = warning;
+
+-- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 CREATE SERVER proxy_aggregates FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE TABLE public.aggregate_reference(id bigint, flag boolean, label text, amount numeric, ratio double precision);
@@ -12,12 +36,13 @@ INSERT INTO public.aggregate_reference VALUES
   (NULL,false,'null',NULL,NULL),(NULL,NULL,'null-group',NULL,NULL),
   ('9223372036854775807',true,'max',0,0),('9223372036854775807',true,'max2',0,0);
 
--- Supply complete rows when PostgreSQL must keep aggregation local.
+-- Reader: complete rows, for the queries that PostgreSQL aggregates locally.
 CREATE FUNCTION data_proxy.aggregate_rows(jsonb)
 RETURNS SETOF public.aggregate_reference LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog AS 'SELECT * FROM public.aggregate_reference';
 
--- Honor the typed aggregate contract through a fixed native reference relation.
+-- Aggregate reader: computes the requested aggregates over the native table.
+-- It records the request in test.aggregate_request.
 CREATE FUNCTION data_proxy.aggregate_results(request jsonb) RETURNS TABLE(result text[])
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE item jsonb; fields text[] := ARRAY[]::text[]; groups text[] := ARRAY[]::text[];
@@ -38,7 +63,7 @@ $$;
 CREATE FOREIGN TABLE public.fdw_aggregates(id bigint, flag boolean, label text, amount numeric, ratio double precision)
 SERVER proxy_aggregates OPTIONS (read_function 'data_proxy.aggregate_rows',aggregate_function 'data_proxy.aggregate_results',aggregation 'true');
 
--- Compare exposed results and require the intended aggregate placement.
+-- Helper: compare the result with the native table, and check where PostgreSQL aggregates.
 CREATE FUNCTION data_proxy.assert_aggregate(projection text, suffix text, remote boolean) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE query text; actual jsonb; expected jsonb; plan jsonb;
@@ -53,15 +78,23 @@ BEGIN
   END IF;
 END
 $$;
+
+-- ==== Check: aggregates that the reader computes ==============================
 SELECT data_proxy.assert_aggregate('count(*),count(id),sum(id),avg(id),min(id),max(id)','',true);
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*),count(*),count(id),sum(id)','',true);
 SELECT data_proxy.assert_aggregate('flag,count(fdw_aggregates.*),sum(id)','GROUP BY flag ORDER BY flag NULLS LAST',true);
+\echo ok - count, sum, avg, min and max, with and without GROUP BY, go to the aggregate reader
+
+-- ==== Check: aggregates that stay local =======================================
 SELECT data_proxy.assert_aggregate('count(DISTINCT fdw_aggregates.*)','',false);
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*) FILTER(WHERE flag)','',false);
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*)','WHERE length(label)>0',false);
 SELECT data_proxy.assert_aggregate('count(ROW(id,flag))','',false);
 SELECT data_proxy.assert_aggregate('flag,count(*),count(id),sum(id),avg(id),min(id),max(id)','GROUP BY flag ORDER BY flag NULLS LAST',true);
--- Assert the encoded aggregate request. A grouped request lists keys then aggregates, and an ungrouped one sends an empty group list.
+\echo ok - DISTINCT, FILTER, a local WHERE and ROW() counts stay local
+
+-- ==== Check: the encoded request ==============================================
+-- A grouped request lists keys then aggregates, and an ungrouped one sends an empty group list.
 DO $$
 DECLARE
   request jsonb;
@@ -84,6 +117,9 @@ BEGIN
   END IF;
 END
 $$;
+\echo ok - the request lists group keys, then aggregates, in the written order
+
+-- ==== Check: more shapes ======================================================
 SELECT data_proxy.assert_aggregate('flag,count(*)','GROUP BY flag ORDER BY count(*) DESC,flag NULLS LAST LIMIT 1 OFFSET 1',true);
 SELECT data_proxy.assert_aggregate('flag,count(*)','GROUP BY flag HAVING count(*)>1 ORDER BY flag NULLS LAST',false);
 SELECT data_proxy.assert_aggregate('label,count(*)','GROUP BY label ORDER BY label COLLATE "C"',false);
@@ -96,6 +132,9 @@ SELECT data_proxy.assert_aggregate('sum(id+0)','',false);
 SELECT data_proxy.assert_aggregate('count(id ORDER BY id)','',false);
 SELECT data_proxy.assert_aggregate('flag,count(*)','GROUP BY ROLLUP(flag) ORDER BY GROUPING(flag),flag NULLS LAST',false);
 SELECT data_proxy.assert_aggregate('count(*)','JOIN public.aggregate_reference r ON r.id=public.fdw_aggregates.id',false);
+\echo ok - ordering and LIMIT go remote. HAVING, text keys, floats, DISTINCT, expressions, ROLLUP and joins stay local
+
+-- ==== Check: rescan ===========================================================
 -- Upper scans must rebuild aggregate carriers when PostgreSQL rescans them.
 SET enable_material=off;
 DO $$
@@ -106,8 +145,10 @@ BEGIN
   IF total<>14 THEN RAISE EXCEPTION 'aggregate rescan lost rows: %',total; END IF;
 END
 $$;
+\echo ok - an aggregate rescan keeps every row
 RESET enable_material;
 
+-- ==== Check: whole-row counts and NULL rows ===================================
 -- A non-null composite can contain only NULL fields and must still count.
 INSERT INTO public.aggregate_reference VALUES (NULL,NULL,NULL,NULL,NULL);
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*),count(*),count(id),count(flag)','',true);
@@ -138,6 +179,9 @@ BEGIN
 END
 $$;
 
+\echo ok - a row with only NULL fields counts, an unmatched outer-join row does not, and both stay local
+
+-- ==== Check: malformed results and cancel =====================================
 -- Malformed carriers and cancellation must release upper-scan resources.
 CREATE FUNCTION data_proxy.bad_aggregate(request jsonb) RETURNS TABLE(result text[])
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -154,7 +198,7 @@ BEGIN
 END
 $$;
 
--- Assert an upper-scan error without replacing its SQLSTATE.
+-- Helper: require an exact SQLSTATE from an upper scan.
 CREATE FUNCTION data_proxy.aggregate_error(command text, expected text) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -167,6 +211,7 @@ $$;
 ALTER FOREIGN TABLE public.fdw_aggregates OPTIONS (SET aggregate_function 'data_proxy.bad_aggregate');
 SET test.aggregate_failure='planning-error';
 EXPLAIN (FORMAT JSON) SELECT count(*),sum(id) FROM public.fdw_aggregates;
+\echo ok - planning does not run the aggregate reader
 SET test.aggregate_failure='null';
 SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','42804');
 SET test.aggregate_failure='width';
@@ -175,26 +220,35 @@ SET test.aggregate_failure='dimensions';
 SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','42804');
 SET test.aggregate_failure='invalid';
 SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','22P02');
+\echo ok - a NULL, a short, a 2-D and a non-integer result raise 42804, 42804, 42804 and 22P02
 SET test.aggregate_failure='slow';
 SET statement_timeout='100ms';
 \set VERBOSITY sqlstate
 \set ON_ERROR_STOP off
+\echo expect SQLSTATE 57014 (query_canceled) from the slow aggregate reader:
 SELECT count(*),sum(id) FROM public.fdw_aggregates;
 \set ON_ERROR_STOP on
 \set VERBOSITY default
 RESET statement_timeout;
 ALTER FOREIGN TABLE public.fdw_aggregates OPTIONS (SET aggregate_function 'data_proxy.aggregate_results');
 SELECT data_proxy.assert_aggregate('count(*),sum(id)','',true);
+\echo ok - the backend aggregates again after an error and a cancel
 DROP FUNCTION data_proxy.bad_aggregate(jsonb),data_proxy.aggregate_error(text,text);
+
+-- ==== Check: aggregation off, and an empty table ==============================
 ALTER FOREIGN TABLE public.fdw_aggregates OPTIONS (SET aggregation 'false');
 SELECT data_proxy.assert_aggregate('count(*)','',false);
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*)','',false);
+\echo ok - with aggregation false, PostgreSQL aggregates locally
 TRUNCATE public.aggregate_reference;
 ALTER FOREIGN TABLE public.fdw_aggregates OPTIONS (SET aggregation 'true');
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*),count(*),count(id)','',true);
 DO $$ BEGIN
   IF (SELECT count(t.*) FROM public.fdw_aggregates t)<>0 THEN RAISE EXCEPTION 'empty whole-row count is not zero'; END IF;
 END $$;
+\echo ok - an empty table counts 0 rows through the aggregate reader
+
+-- ==== Cleanup =================================================================
 DROP FUNCTION data_proxy.assert_aggregate(text,text,boolean);
 DROP FOREIGN TABLE public.fdw_aggregates;
 DROP FUNCTION data_proxy.aggregate_results(jsonb),data_proxy.aggregate_rows(jsonb);

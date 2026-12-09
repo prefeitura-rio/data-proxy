@@ -2,14 +2,35 @@
 \set ON_ERROR_STOP on
 \pset format unaligned
 \pset tuples_only on
+
+-- =============================================================================
+-- estimates: EXPLAIN reveals nothing private, and publication changes no estimate.
+--
+-- Proves, for 9 queries (scan, filter, order, count, 2 group-bys, a join, a prepared plan):
+--   * The plan (node types, row estimates, startup and total costs) is the same for every
+--     identity: all, restricted, denied, a role without read permission, another project,
+--     a wildcard project, another schema scope, and an invalid snapshot header.
+--   * Both readers are poisoned to fail on execution, and EXPLAIN still works, so planning
+--     never runs a reader.
+--   * The public `rows` option (25, then 5000) changes the plan for all identities equally.
+--   * Publishing a new row changes neither the estimate nor the cost.
+--
+-- Needs:  the application fixture. The test replaces data_proxy.read_plugin and agg_plugin
+--         with failing stubs, so it runs after the tests that need the real readers.
+-- Output: each `ok - ...` line in expected/estimates.out is one passed group of checks.
+-- =============================================================================
+
+-- Silence query output. \echo labels still print, because \echo ignores \o.
 \o /dev/null
 SET client_min_messages=warning;
+
+-- ==== Fixture =================================================================
 CREATE SERVER plugin_estimates FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE FOREIGN TABLE default__plugin.estimates(id bigint,flag boolean,name text,amount numeric,payload jsonb,stamp timestamp)
 SERVER plugin_estimates OPTIONS(read_function 'data_proxy.read_plugin',aggregate_function 'data_proxy.agg_plugin',ordering 'true',aggregation 'true');
 GRANT SELECT ON default__plugin.estimates TO "user";
 
--- Establish genuinely different authorized row counts before poisoning the readers.
+-- Establish genuinely different authorized row counts (7, 1, 0) before poisoning the readers.
 SELECT set_config('request.headers',jsonb_build_object('x-ducklake-snapshot',(SELECT id::text FROM plugin_test.snapshots WHERE name='second'))::text,false);
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
@@ -24,7 +45,9 @@ SET ROLE dp_api;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.estimates)<>0 THEN RAISE EXCEPTION 'denied fixture must expose no rows'; END IF; END $$;
 RESET ROLE;
 
--- These exact production signatures must remain untouched by ordinary EXPLAIN.
+\echo ok - the fixture exposes 7 rows to all, 1 to restricted and 0 to denied
+
+-- Poison the readers: these exact production signatures must stay untouched by EXPLAIN.
 CREATE OR REPLACE FUNCTION data_proxy.read_plugin(request jsonb)
 RETURNS TABLE(id bigint,flag boolean,name text,amount numeric,payload text,stamp timestamp)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -33,7 +56,7 @@ CREATE OR REPLACE FUNCTION data_proxy.agg_plugin(request jsonb)
 RETURNS TABLE(result text[]) LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN RAISE EXCEPTION 'aggregate reader executed during EXPLAIN'; END $$;
 
--- Compare every node's public estimates and costs, not request-dependent values.
+-- Helper: the plan signature of a query: node type, rows, startup cost and total cost of every node.
 CREATE FUNCTION plugin_test.estimate_signature(query text) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE plan jsonb; signature jsonb;
@@ -48,14 +71,14 @@ $$;
 CREATE TABLE plugin_test.estimate_queries(query text PRIMARY KEY,signature jsonb);
 GRANT SELECT,INSERT,UPDATE,TRUNCATE ON plugin_test.estimate_queries TO "user";
 
--- Store a baseline from the current public configuration under the request role.
+-- Helper: store the baseline signature of every query under the current identity.
 CREATE FUNCTION plugin_test.capture_estimates() RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   UPDATE plugin_test.estimate_queries SET signature=plugin_test.estimate_signature(query);
 END
 $$;
 
--- Require identical planning for all identities that share the SQL statement.
+-- Helper: require the stored signature from the current identity, for every query.
 CREATE FUNCTION plugin_test.assert_estimates() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE row record; actual jsonb;
 BEGIN
@@ -66,6 +89,8 @@ BEGIN
 END
 $$;
 
+
+-- ==== Check: the same plan for every identity =================================
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SET plan_cache_mode=force_generic_plan;
@@ -89,6 +114,7 @@ BEGIN
 END
 $$;
 RESET ROLE;
+\echo ok - the baseline plan of 9 queries is captured for subject all, with a public estimate of 1000 rows
 SELECT plugin_test.authenticate('restricted');
 SET request.jwt.claims='{"sub":"restricted","role":"dp_api"}';
 SET ROLE dp_api;
@@ -117,7 +143,9 @@ SET ROLE dp_api;
 SELECT plugin_test.assert_estimates();
 RESET ROLE;
 SET request.headers='{}';
+\echo ok - the plans are identical for restricted, denied, dp_policy, another project, a wildcard project, another schema scope and an invalid snapshot header
 
+-- ==== Check: the public rows option ===========================================
 -- Public option changes affect identities equally, including prepared plans.
 ALTER FOREIGN TABLE default__plugin.estimates OPTIONS(ADD rows '25');
 SET ROLE dp_api;
@@ -135,6 +163,7 @@ SELECT plugin_test.authenticate('denied');
 SET ROLE dp_api;
 SELECT plugin_test.assert_estimates();
 RESET ROLE;
+\echo ok - rows 25 changes the plan to 25 rows for all, restricted and denied equally
 ALTER FOREIGN TABLE default__plugin.estimates OPTIONS(SET rows '5000');
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
@@ -149,16 +178,22 @@ SET ROLE dp_api;
 SELECT plugin_test.assert_estimates();
 RESET ROLE;
 
+\echo ok - rows 5000 changes the plan to 5000 rows, also for denied
+
+-- ==== Check: publication ======================================================
 -- Publishing new data cannot influence a data-independent estimate or its costs.
 SELECT dblink_connect('estimate_publisher','dbname=pg_data_proxy_regress host=127.0.0.1 port='||current_setting('port')||' user=test password=test');
-SELECT dblink_exec('estimate_publisher','DO $publish$ BEGIN PERFORM plugin_test.publish_next(); END $publish$');
+SELECT dblink_exec('estimate_publisher','DO $publish$ BEGIN PERFORM plugin_test.publish_row_5(); END $publish$');
 SELECT dblink_disconnect('estimate_publisher');
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SELECT plugin_test.assert_estimates();
+\echo ok - publishing a row changes neither the estimates nor the costs
 DEALLOCATE private_estimate;
 RESET plan_cache_mode;
 RESET ROLE;
+
+-- ==== Cleanup =================================================================
 DROP FOREIGN TABLE default__plugin.estimates;
 DROP SERVER plugin_estimates;
 \o
