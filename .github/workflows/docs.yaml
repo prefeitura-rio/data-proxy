@@ -3,22 +3,12 @@ on:
   push:
     branches: [main]
     paths: &docs_paths
-      - docs/**
-      - README.md
-      - AGENTS.md
       - STYLEGUIDE.md
       - book.toml
-      - repomix.config.json
-      - lychee.toml
-      - .vale.ini
-      - .vale/**
-      - nix/**
-      - devenv.nix
-      - devenv.yaml
-      - devenv.lock
-      - "*/devenv.nix"
       - chart/files/config/rbac.toml
-      - plugin/tests/regress/rollout/drop-foreign-tables.sql
+      - docs/**
+      - lychee.toml
+      - repomix.config.json
   pull_request:
     paths: *docs_paths
   workflow_dispatch:
