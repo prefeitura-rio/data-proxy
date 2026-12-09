@@ -1,6 +1,7 @@
 #include "postgres.h"
 #include "scan.h"
 #include "options.h"
+#include "plan.h"
 #include "aggregates.h"
 #include "predicates.h"
 #include "access/htup_details.h"
@@ -244,7 +245,7 @@ static int live_columns(TupleDesc descriptor)
 static Oid scan_function(ForeignScanState *node, bool aggregated)
 {
     const List *private = ((ForeignScan *)node->ss.ps.plan)->fdw_private;
-    const List *metadata = aggregated ? lthird(private) : NIL;
+    const List *metadata = aggregated ? list_nth(private, PROXY_PLAN_AGGREGATE) : NIL;
     Oid table = aggregated ? DatumGetObjectId(((Const *)list_nth(metadata, PROXY_AGG_TABLE))->constvalue)
                            : RelationGetRelid(node->ss.ss_currentRelation);
 
@@ -438,7 +439,7 @@ static void load_scan(ForeignScanState *node)
                      .descriptor = descriptor,
                      .input = TupleDescGetAttInMetadata(descriptor),
                      .columns = live_columns(descriptor),
-                     .aggregated = list_length(private) > 2};
+                     .aggregated = list_nth(private, PROXY_PLAN_AGGREGATE) != NIL};
     const char *sql = scan_statement(scan_function(node, load.aggregated));
     Datum argument = JsonbPGetDatum(pg_data_proxy_scan_request(node, state->values));
 

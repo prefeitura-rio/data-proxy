@@ -10,3 +10,4 @@ test: ordering
 test: aggregates
 test: estimates_standalone
 test: generated
+test: reasons

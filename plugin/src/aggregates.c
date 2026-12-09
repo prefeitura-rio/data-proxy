@@ -13,18 +13,25 @@
 #include "utils/lsyscache.h"
 
 /** Accept only bare supported columns from the one aggregate input relation. */
-static bool aggregate_column(Node *node, const RelOptInfo *input)
+static bool aggregate_column(Node *node, RelOptInfo *input)
 {
     const Var *column;
 
     if (!IsA(node, Var)) {
-        return false;
+        return pg_data_proxy_reject_node(input, node);
     }
 
     column = castNode(Var, node);
-    return (Index)column->varno == input->relid && column->varlevelsup == 0 && column->varattno > 0 &&
-           bms_is_empty(column->varnullingrels) && !OidIsValid(column->varcollid) &&
-           (column->vartype == INT8OID || column->vartype == BOOLOID);
+    if ((Index)column->varno != input->relid || column->varlevelsup != 0 || column->varattno <= 0 ||
+        !bms_is_empty(column->varnullingrels)) {
+        return pg_data_proxy_reject(input, PROXY_REASON_EXPRESSION);
+    }
+
+    if (OidIsValid(column->varcollid)) {
+        return pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
+    }
+
+    return column->vartype == INT8OID || column->vartype == BOOLOID || pg_data_proxy_reject(input, PROXY_REASON_TYPE);
 }
 
 /** Recognize only a non-null-extended whole row of this base relation. */
@@ -42,12 +49,20 @@ static bool aggregate_whole_row(Node *node, const RelOptInfo *input, Oid table)
 }
 
 /** Reject aggregates with modifiers that change the result: levels, distinct, order, filter, collation. */
-static bool aggregate_plain(const Aggref *aggregate)
+static bool aggregate_plain(const Aggref *aggregate, RelOptInfo *input)
 {
-    return aggregate->agglevelsup == 0 && aggregate->aggkind == AGGKIND_NORMAL &&
-           aggregate->aggsplit == AGGSPLIT_SIMPLE && aggregate->aggdistinct == NIL && aggregate->aggorder == NIL &&
-           aggregate->aggfilter == NULL && aggregate->aggdirectargs == NIL && !aggregate->aggvariadic &&
-           !OidIsValid(aggregate->inputcollid) && !OidIsValid(aggregate->aggcollid);
+    if (OidIsValid(aggregate->inputcollid) || OidIsValid(aggregate->aggcollid)) {
+        return pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
+    }
+
+    if (aggregate->aggdistinct != NIL || aggregate->aggorder != NIL || aggregate->aggfilter != NULL ||
+        aggregate->aggdirectargs != NIL || aggregate->aggvariadic) {
+        return pg_data_proxy_reject(input, PROXY_REASON_AGGREGATE_MODIFIER);
+    }
+
+    return (aggregate->agglevelsup == 0 && aggregate->aggkind == AGGKIND_NORMAL &&
+            aggregate->aggsplit == AGGSPLIT_SIMPLE) ||
+           pg_data_proxy_reject(input, PROXY_REASON_QUERY_SHAPE);
 }
 
 /** Map the supported bigint aggregate function identities to protocol kinds. */
@@ -71,17 +86,17 @@ static ProxyAggregateKind aggregate_kind(Oid function)
 }
 
 /** Classify the single argument as a whole row (star) or a supported column type. */
-static bool aggregate_argument(const Aggref *aggregate, const RelOptInfo *input, Oid table, bool *star, ProxyType *type)
+static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid table, bool *star, ProxyType *type)
 {
     const TargetEntry *argument;
 
     if (list_length(aggregate->args) != 1) {
-        return false;
+        return pg_data_proxy_reject(input, PROXY_REASON_EXPRESSION);
     }
 
     argument = linitial_node(TargetEntry, aggregate->args);
     if (argument->resjunk) {
-        return false;
+        return pg_data_proxy_reject(input, PROXY_REASON_EXPRESSION);
     }
 
     if (aggregate->aggfnoid == F_COUNT_ANY && aggregate_whole_row((Node *)argument->expr, input, table)) {
@@ -99,26 +114,37 @@ static bool aggregate_argument(const Aggref *aggregate, const RelOptInfo *input,
 }
 
 /** Match aggregate identities and normalize safe whole-row counts to star. */
-static ProxyAggregateKind aggregate_name(const Aggref *aggregate, const RelOptInfo *input, Oid table, bool *star)
+static ProxyAggregateKind aggregate_name(const Aggref *aggregate, RelOptInfo *input, Oid table, bool *star)
 {
     ProxyAggregateKind function = aggregate_kind(aggregate->aggfnoid);
     ProxyType type = PROXY_UNSUPPORTED;
 
     *star = aggregate->aggstar;
 
-    if (!aggregate_plain(aggregate) || function == PROXY_INVALID_AGGREGATE) {
+    if (!aggregate_plain(aggregate, input)) {
+        return PROXY_INVALID_AGGREGATE;
+    }
+
+    if (function == PROXY_INVALID_AGGREGATE) {
+        pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
         return PROXY_INVALID_AGGREGATE;
     }
 
     if (*star) {
         if (aggregate->aggfnoid != F_COUNT_ || aggregate->args != NIL) {
+            pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
             return PROXY_INVALID_AGGREGATE;
         }
     } else if (!aggregate_argument(aggregate, input, table, star, &type)) {
         return PROXY_INVALID_AGGREGATE;
     }
 
-    return pg_data_proxy_aggregate_supported(function, type, *star) ? function : PROXY_INVALID_AGGREGATE;
+    if (!pg_data_proxy_aggregate_supported(function, type, *star)) {
+        pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
+        return PROXY_INVALID_AGGREGATE;
+    }
+
+    return function;
 }
 
 /** The lists that one aggregate path builds: keys, aggregate items and the target list. */
@@ -129,7 +155,7 @@ typedef struct AggregatePlan {
 } AggregatePlan;
 
 /** Accept only the supported grouping key shapes and operators. */
-static bool group_key_valid(Expr *expression, const RelOptInfo *input, Index reference, const Query *parse)
+static bool group_key_valid(Expr *expression, RelOptInfo *input, Index reference, const Query *parse)
 {
     const SortGroupClause *clause = get_sortgroupref_clause(reference, parse->groupClause);
     const Var *column;
@@ -140,11 +166,12 @@ static bool group_key_valid(Expr *expression, const RelOptInfo *input, Index ref
 
     column = castNode(Var, expression);
 
-    return get_opcode(clause->eqop) == (column->vartype == INT8OID ? F_INT8EQ : F_BOOLEQ);
+    return get_opcode(clause->eqop) == (column->vartype == INT8OID ? F_INT8EQ : F_BOOLEQ) ||
+           pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
 }
 
 /** Collect grouping keys and their target entries, or report an unsupported key. */
-static bool collect_groups(PlannerInfo *root, const RelOptInfo *input, Oid table, const RelOptInfo *output,
+static bool collect_groups(PlannerInfo *root, RelOptInfo *input, Oid table, const RelOptInfo *output,
                            AggregatePlan *plan)
 {
     ListCell *cell;
@@ -186,7 +213,7 @@ static List *aggregate_metadata(ProxyAggregateKind function, const Aggref *aggre
 }
 
 /** Collect aggregate items and complete the target list, or report an unsupported expression. */
-static bool collect_aggregates(const RelOptInfo *input, Oid table, const RelOptInfo *output, AggregatePlan *plan)
+static bool collect_aggregates(RelOptInfo *input, Oid table, const RelOptInfo *output, AggregatePlan *plan)
 {
     ListCell *cell;
 
@@ -198,13 +225,13 @@ static bool collect_aggregates(const RelOptInfo *input, Oid table, const RelOptI
 
         if (IsA(expression, Var)) {
             if (tlist_member(expression, plan->tlist) == NULL) {
-                return false;
+                return pg_data_proxy_reject(input, PROXY_REASON_EXPRESSION);
             }
             continue;
         }
 
         if (!IsA(expression, Aggref)) {
-            return false;
+            return pg_data_proxy_reject_node(input, (Node *)expression);
         }
 
         aggregate = castNode(Aggref, expression);
@@ -244,12 +271,19 @@ static double estimate_groups(const List *groups)
 }
 
 /** Report whether the query shape can run as one remote aggregate. */
-static bool aggregate_query_supported(const PlannerInfo *root, const RelOptInfo *input)
+static bool aggregate_query_supported(const PlannerInfo *root, RelOptInfo *input)
 {
     const Query *parse = root->parse;
 
-    return input->reloptkind == RELOPT_BASEREL && parse->hasAggs && parse->groupingSets == NIL &&
-           parse->havingQual == NULL && !parse->hasTargetSRFs && !parse->hasWindowFuncs;
+    if (parse->havingQual != NULL) {
+        return pg_data_proxy_reject(input, PROXY_REASON_HAVING);
+    }
+
+    if (parse->groupingSets != NIL || parse->hasTargetSRFs || parse->hasWindowFuncs) {
+        return pg_data_proxy_reject(input, PROXY_REASON_QUERY_SHAPE);
+    }
+
+    return (input->reloptkind == RELOPT_BASEREL && parse->hasAggs) || pg_data_proxy_reject(input, PROXY_REASON_JOIN);
 }
 
 /** Build an upper path only when every input qualification can execute
@@ -267,6 +301,7 @@ void pg_data_proxy_add_aggregate_path(PlannerInfo *root, RelOptInfo *input, Oid 
 
     predicates = pg_data_proxy_plan_predicates(input, table, input->baserestrictinfo, &values);
     if (list_length(predicates) != list_length(input->baserestrictinfo)) {
+        pg_data_proxy_reject(input, PROXY_REASON_LOCAL_QUALIFICATION);
         return;
     }
 

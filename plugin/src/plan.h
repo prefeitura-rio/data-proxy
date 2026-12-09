@@ -10,13 +10,41 @@
  * holds a column name. The metadata stores no pointer and no value of the caller.
  * The executor binds the values from fdw_exprs at each execution.
  *
- *   scan:       (predicates, ordering)
- *   aggregate:  (predicates, NIL, (table, groups, aggregates, tlist, filters))
+ *   plan        (predicates, ordering, reasons, aggregate), in the order of ProxyPlan
+ *   scan        aggregate is NIL
+ *   aggregate   ordering is NIL, reasons is NIL and aggregate is (table, groups, aggregates, tlist, filters)
+ *   reasons     an integer list of ProxyReason values, in no order. EXPLAIN prints them in enum order.
  *
  *   predicate   (String column, Integer ProxyOperator, Integer ProxyType)
  *   order key   (String column, Integer ProxyType, Integer descending, Integer nulls_first)
  *   group       (String column, Integer ProxyType)
  *   aggregate   (Integer ProxyAggregateKind, String column or "" for a whole row, Integer ProxyType)
  */
+
+/** The slots of the plan metadata in ForeignScan.fdw_private. */
+typedef enum ProxyPlan {
+    PROXY_PLAN_PREDICATES,
+    PROXY_PLAN_ORDERING,
+    PROXY_PLAN_REASONS,
+    PROXY_PLAN_AGGREGATE
+} ProxyPlan;
+
+/** Why work stays in PostgreSQL. Each value names a public category and never a column, value or claim. */
+typedef enum ProxyReason {
+    PROXY_REASON_JOIN,
+    PROXY_REASON_HAVING,
+    PROXY_REASON_QUERY_SHAPE,
+    PROXY_REASON_AGGREGATE_MODIFIER,
+    PROXY_REASON_FUNCTION,
+    PROXY_REASON_TYPE,
+    PROXY_REASON_COLLATION,
+    PROXY_REASON_EXPRESSION,
+    PROXY_REASON_UNSAFE_QUALIFICATION,
+    PROXY_REASON_LOCAL_QUALIFICATION,
+    PROXY_REASON_ORDERING_KEY,
+    PROXY_REASON_ORDERING_OFF,
+    PROXY_REASON_AGGREGATION_OFF,
+    PROXY_REASON_COUNT
+} ProxyReason;
 
 #endif

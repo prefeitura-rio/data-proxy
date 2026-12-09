@@ -73,7 +73,7 @@ static Var *order_member(const PathKey *key, const RelOptInfo *relation, Oid oid
 }
 
 /** Accept the complete requested ordering or leave sorting in PostgreSQL. */
-List *pg_data_proxy_order_keys(const PlannerInfo *root, const RelOptInfo *relation, Oid oid, TupleDesc output)
+List *pg_data_proxy_order_keys(const PlannerInfo *root, RelOptInfo *relation, Oid oid, TupleDesc output)
 {
     List *keys = NIL;
     ListCell *cell;
@@ -87,13 +87,19 @@ List *pg_data_proxy_order_keys(const PlannerInfo *root, const RelOptInfo *relati
         const EquivalenceClass *equivalence = key->pk_eclass;
         const Var *column;
 
-        if (equivalence->ec_has_volatile || OidIsValid(equivalence->ec_collation) ||
-            (key->pk_cmptype != COMPARE_LT && key->pk_cmptype != COMPARE_GT)) {
+        if (OidIsValid(equivalence->ec_collation)) {
+            pg_data_proxy_reject(relation, PROXY_REASON_COLLATION);
+            return NIL;
+        }
+
+        if (equivalence->ec_has_volatile || (key->pk_cmptype != COMPARE_LT && key->pk_cmptype != COMPARE_GT)) {
+            pg_data_proxy_reject(relation, PROXY_REASON_ORDERING_KEY);
             return NIL;
         }
 
         column = order_member(key, relation, oid, output);
         if (column == NULL) {
+            pg_data_proxy_reject(relation, PROXY_REASON_ORDERING_KEY);
             return NIL;
         }
 

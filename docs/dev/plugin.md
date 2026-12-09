@@ -63,6 +63,28 @@ Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and
 
 The library builds with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `package.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
+## Local reasons in EXPLAIN
+
+`EXPLAIN` prints `pg_data_proxy local reasons` for each foreign scan. The value is `none` or a list of public categories. The planner records a reason at each point where it keeps work in PostgreSQL. A reason never holds a column name, a value, a claim or a policy. `EXPLAIN` runs no reader.
+
+| Reason | Meaning |
+| --- | --- |
+| `join` | The query reads more than one table. |
+| `HAVING` | The query has a `HAVING` clause. |
+| `query shape` | Grouping sets, a window function, a set-returning function or an outer aggregate. |
+| `aggregate modifier` | `DISTINCT`, `FILTER`, `ORDER BY` or a variadic aggregate. |
+| `function or operator` | A function, operator or aggregate outside the supported list. |
+| `type` | A column type other than `bigint` and `boolean`. |
+| `collation` | A column, comparison or ordering key that carries a collation, such as `text`. |
+| `expression` | A value or key that is not a plain column, constant or parameter. |
+| `unsafe qualification` | A qualification that PostgreSQL does not allow to cross the scan. |
+| `local qualification` | An aggregate query with a filter that stays in PostgreSQL. |
+| `ordering key` | A sort key that the reader cannot order exactly. |
+| `ordering option off` | The table sets `ordering` to `false` or leaves it unset. |
+| `aggregation option off` | The table sets `aggregation` to `false` or leaves it unset. |
+
+The `reasons.sql` test checks one case for each category except `unsafe qualification`. PostgreSQL keeps a leaky qualification above a security barrier before the scan sees it, so no query reaches that line. Fallback-source restrictions live in the reader views and have no reason here.
+
 ## Engine comparison
 
 `matrix.sql` runs the same typed query in PostgreSQL and in DuckDB through `pg_duckdb`. It compares the value and the result type. It covers what the plugin pushes today: `bigint` comparisons at the int64 limits, `IN` lists with `NULL`, `NULL` tests, `boolean` tests, ordering with `NULLS FIRST` and `NULLS LAST`, the five aggregates, and `GROUP BY` on a `boolean`.

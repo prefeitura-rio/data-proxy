@@ -4,6 +4,6 @@
 #include "access/tupdesc.h"
 #include "nodes/pathnodes.h"
 
-List *pg_data_proxy_order_keys(const PlannerInfo *root, const RelOptInfo *relation, Oid oid, TupleDesc output);
+List *pg_data_proxy_order_keys(const PlannerInfo *root, RelOptInfo *relation, Oid oid, TupleDesc output);
 
 #endif

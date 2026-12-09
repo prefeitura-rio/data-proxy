@@ -1,0 +1,24 @@
+\set ECHO none
+ok - a pushed predicate -> none
+ok - a pushed aggregate -> none
+ok - a pushed ordering -> none
+ok - a join -> join
+ok - HAVING -> HAVING
+ok - ROLLUP -> query shape
+ok - count DISTINCT -> aggregate modifier
+ok - an aggregate outside the list -> function or operator
+ok - an aggregate over text -> collation
+ok - a text grouping key -> collation
+ok - an expression grouping key -> function or operator, ordering key
+ok - a text predicate -> collation
+ok - a function in a predicate -> function or operator
+ok - arithmetic in a predicate -> function or operator
+ok - a text comparison after a cast -> collation
+ok - OR over two columns -> expression
+ok - a predicate without a column -> expression
+ok - a local predicate under an aggregate -> function or operator, local qualification
+ok - ordering by text -> collation
+ok - ordering by an expression -> ordering key
+ok - ordering with the option off -> ordering option off
+ok - aggregation with the option off -> aggregation option off
+pg_data_proxy local reasons passed

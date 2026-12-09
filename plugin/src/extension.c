@@ -3,6 +3,7 @@
 #include "aggregates.h"
 #include "explain.h"
 #include "ordering.h"
+#include "plan.h"
 #include "predicates.h"
 #include "scan.h"
 #include "foreign/fdwapi.h"
@@ -39,6 +40,9 @@ static void upper_paths(PlannerInfo *root, UpperRelationKind stage, RelOptInfo *
     entry = rt_fetch((int)input->relid, root->parse->rtable);
     configured = pg_data_proxy_table_option(entry->relid, "aggregation");
     if (configured == NULL || !parse_bool(configured, &enabled) || !enabled) {
+        if (root->parse->hasAggs) {
+            pg_data_proxy_reject(input, PROXY_REASON_AGGREGATION_OFF);
+        }
         return;
     }
 
@@ -82,6 +86,31 @@ static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
     relation->rows = clamp_row_est(rows);
 }
 
+/** Offer the ordered path when the table enables ordering and the requested sort is eligible. */
+static void ordered_path(PlannerInfo *root, RelOptInfo *relation, Oid oid)
+{
+    Cost startup = PG_DATA_PROXY_STARTUP_COST;
+    Cost total = startup + (relation->rows * cpu_tuple_cost);
+    Oid function = pg_data_proxy_executor_function(pg_data_proxy_table_option(oid, "read_function"));
+    TupleDesc output = NULL;
+    List *keys = NIL;
+
+    if (get_func_result_type(function, NULL, &output) == TYPEFUNC_COMPOSITE) {
+        keys = pg_data_proxy_order_keys(root, relation, oid, output);
+    }
+
+    if (output != NULL) {
+        FreeTupleDesc(output);
+    }
+
+    if (keys != NIL) {
+        /* Charge public sort overhead without consulting source data. */
+        add_path(relation, (Path *)create_foreignscan_path(
+                               root, relation, NULL, relation->rows, 0, startup * PG_DATA_PROXY_SORT_COST_FACTOR,
+                               total * PG_DATA_PROXY_SORT_COST_FACTOR, root->query_pathkeys, NULL, NULL, NIL, keys));
+    }
+}
+
 /** Offer a read-only scan with all SQL predicates retained in PostgreSQL. */
 static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 {
@@ -93,30 +122,22 @@ static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
     add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, relation->rows, 0, startup, total, NIL,
                                                        NULL, NULL, NIL, NIL));
 
+    if (bms_membership(root->all_baserels) == BMS_MULTIPLE) {
+        pg_data_proxy_reject(relation, PROXY_REASON_JOIN);
+    }
+
     if (configured != NULL && !parse_bool(configured, &ordering)) {
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid ordering option")));
     }
 
-    if (ordering && root->query_pathkeys != NIL) {
-        Oid function = pg_data_proxy_executor_function(pg_data_proxy_table_option(oid, "read_function"));
-        TupleDesc output = NULL;
-        List *keys = NIL;
+    if (root->query_pathkeys == NIL) {
+        return;
+    }
 
-        if (get_func_result_type(function, NULL, &output) == TYPEFUNC_COMPOSITE) {
-            keys = pg_data_proxy_order_keys(root, relation, oid, output);
-        }
-
-        if (output != NULL) {
-            FreeTupleDesc(output);
-        }
-
-        if (keys != NIL) {
-            /* Charge public sort overhead without consulting source data. */
-            add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, relation->rows, 0,
-                                                               startup * PG_DATA_PROXY_SORT_COST_FACTOR,
-                                                               total * PG_DATA_PROXY_SORT_COST_FACTOR,
-                                                               root->query_pathkeys, NULL, NULL, NIL, keys));
-        }
+    if (ordering) {
+        ordered_path(root, relation, oid);
+    } else {
+        pg_data_proxy_reject(relation, PROXY_REASON_ORDERING_OFF);
     }
 }
 
@@ -132,14 +153,16 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
         List *metadata = path->fdw_private;
         const List *filters = list_nth(metadata, PROXY_AGG_FILTERS);
 
-        return make_foreignscan(target_list, NIL, 0, lsecond(filters), list_make3(linitial(filters), NIL, metadata),
-                                list_nth(metadata, PROXY_AGG_TLIST), NIL, outer_plan);
+        return make_foreignscan(target_list, NIL, 0, lsecond(filters),
+                                list_make4(linitial(filters), NIL, NIL, metadata), list_nth(metadata, PROXY_AGG_TLIST),
+                                NIL, outer_plan);
     }
 
     predicates = pg_data_proxy_plan_predicates(relation, oid, clauses, &values);
 
     return make_foreignscan(target_list, extract_actual_clauses(clauses, false), relation->relid, values,
-                            list_make2(predicates, path->fdw_private), NIL, NIL, outer_plan);
+                            list_make4(predicates, path->fdw_private, list_copy(relation->fdw_private), NIL), NIL, NIL,
+                            outer_plan);
 }
 
 /** Register the supported read-only PostgreSQL FDW callbacks. */

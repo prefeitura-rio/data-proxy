@@ -40,6 +40,21 @@ Integer *pg_data_proxy_type_node(Oid type)
     return makeInteger((int)wire);
 }
 
+/** Record why work on this relation stays in PostgreSQL, and return false for the caller. */
+bool pg_data_proxy_reject(RelOptInfo *relation, ProxyReason reason)
+{
+    relation->fdw_private = list_append_unique_int(relation->fdw_private, (int)reason);
+
+    return false;
+}
+
+/** Record the reason that a node is not a plain column or bound value: a function or operator, or another shape. */
+bool pg_data_proxy_reject_node(RelOptInfo *relation, const Node *node)
+{
+    return pg_data_proxy_reject(relation, IsA(node, FuncExpr) || IsA(node, OpExpr) ? PROXY_REASON_FUNCTION
+                                                                                   : PROXY_REASON_EXPRESSION);
+}
+
 /** Map only known built-in integer and Boolean comparison functions. */
 static ProxyOperator comparison(Oid function)
 {
@@ -101,18 +116,28 @@ static ProxyOperator scan_comparison(Oid oid, const Var *column, Oid value_type)
 }
 
 /** Accept only supported columns of this scan, without casts or outer Vars. */
-static bool scan_column(Node *node, Index relation)
+static bool scan_column(Node *node, RelOptInfo *relation)
 {
     const Var *column;
 
     if (!IsA(node, Var)) {
-        return false;
+        return pg_data_proxy_reject_node(relation, node);
     }
 
     column = castNode(Var, node);
+    if ((Index)column->varno != relation->relid || column->varlevelsup != 0 || column->varattno <= 0) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_EXPRESSION);
+    }
 
-    return (Index)column->varno == relation && column->varlevelsup == 0 && column->varattno > 0 &&
-           !OidIsValid(column->varcollid) && (column->vartype == INT8OID || column->vartype == BOOLOID);
+    if (OidIsValid(column->varcollid)) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_COLLATION);
+    }
+
+    if (column->vartype != INT8OID && column->vartype != BOOLOID) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_TYPE);
+    }
+
+    return true;
 }
 
 /** One pushdown candidate: a scan column, a protocol operator and the value expression. */
@@ -123,26 +148,33 @@ typedef struct Candidate {
 } Candidate;
 
 /** Accept a constant or an external parameter as the compared value. */
-static bool bound_value(Node *node)
+static bool bound_value(Node *node, RelOptInfo *relation)
 {
-    return IsA(node, Const) || (IsA(node, Param) && ((Param *)node)->paramkind == PARAM_EXTERN);
+    if (IsA(node, Const) || (IsA(node, Param) && ((Param *)node)->paramkind == PARAM_EXTERN)) {
+        return true;
+    }
+
+    return pg_data_proxy_reject_node(relation, node);
 }
 
 /** Match a scan column compared with a bound value through a catalog operator. */
-static bool plan_operation(const OpExpr *operation, const RelOptInfo *relation, Candidate *candidate)
+static bool plan_operation(const OpExpr *operation, RelOptInfo *relation, Candidate *candidate)
 {
     Node *left;
     Node *right;
 
-    if (operation->opretset || operation->opresulttype != BOOLOID || OidIsValid(operation->inputcollid) ||
-        OidIsValid(operation->opcollid) || list_length(operation->args) != 2) {
-        return false;
+    if (OidIsValid(operation->inputcollid) || OidIsValid(operation->opcollid)) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_COLLATION);
+    }
+
+    if (operation->opretset || operation->opresulttype != BOOLOID || list_length(operation->args) != 2) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_FUNCTION);
     }
 
     left = linitial(operation->args);
     right = lsecond(operation->args);
 
-    if (!scan_column(left, relation->relid) || !bound_value(right)) {
+    if (!scan_column(left, relation) || !bound_value(right, relation)) {
         return false;
     }
 
@@ -150,23 +182,27 @@ static bool plan_operation(const OpExpr *operation, const RelOptInfo *relation, 
     candidate->operation = scan_comparison(operation->opno, candidate->column, exprType(right));
     candidate->value = (Expr *)right;
 
-    return candidate->operation != PROXY_INVALID_OPERATOR;
+    return candidate->operation != PROXY_INVALID_OPERATOR || pg_data_proxy_reject(relation, PROXY_REASON_FUNCTION);
 }
 
 /** Match a scan column compared with a bound array through ANY or ALL. */
-static bool plan_array_operation(const ScalarArrayOpExpr *operation, const RelOptInfo *relation, Candidate *candidate)
+static bool plan_array_operation(const ScalarArrayOpExpr *operation, RelOptInfo *relation, Candidate *candidate)
 {
     Node *left;
     Node *right;
 
-    if (OidIsValid(operation->inputcollid) || list_length(operation->args) != 2) {
-        return false;
+    if (OidIsValid(operation->inputcollid)) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_COLLATION);
+    }
+
+    if (list_length(operation->args) != 2) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_EXPRESSION);
     }
 
     left = linitial(operation->args);
     right = lsecond(operation->args);
 
-    if (!scan_column(left, relation->relid) || !bound_value(right)) {
+    if (!scan_column(left, relation) || !bound_value(right, relation)) {
         return false;
     }
 
@@ -184,13 +220,17 @@ static bool plan_array_operation(const ScalarArrayOpExpr *operation, const RelOp
         return true;
     }
 
-    return false;
+    return pg_data_proxy_reject(relation, PROXY_REASON_FUNCTION);
 }
 
 /** Match IS NULL and IS NOT NULL on a scan column. */
-static bool plan_null_test(NullTest *test, const RelOptInfo *relation, Candidate *candidate)
+static bool plan_null_test(NullTest *test, RelOptInfo *relation, Candidate *candidate)
 {
-    if (test->argisrow || !scan_column((Node *)test->arg, relation->relid)) {
+    if (test->argisrow) {
+        return pg_data_proxy_reject(relation, PROXY_REASON_EXPRESSION);
+    }
+
+    if (!scan_column((Node *)test->arg, relation)) {
         return false;
     }
 
@@ -202,7 +242,7 @@ static bool plan_null_test(NullTest *test, const RelOptInfo *relation, Candidate
 }
 
 /** Classify one clause into a candidate, or report that it stays local. */
-static bool plan_clause(Node *clause, const RelOptInfo *relation, Candidate *candidate)
+static bool plan_clause(Node *clause, RelOptInfo *relation, Candidate *candidate)
 {
     if (IsA(clause, OpExpr)) {
         return plan_operation(castNode(OpExpr, clause), relation, candidate);
@@ -216,7 +256,7 @@ static bool plan_clause(Node *clause, const RelOptInfo *relation, Candidate *can
         return plan_null_test(castNode(NullTest, clause), relation, candidate);
     }
 
-    return false;
+    return pg_data_proxy_reject_node(relation, clause);
 }
 
 /** Classify independent conjunction terms while retaining all local quals. */
@@ -229,10 +269,19 @@ List *pg_data_proxy_plan_predicates(RelOptInfo *relation, Oid oid, List *clauses
 
     foreach (cell, clauses) {
         RestrictInfo *restriction = lfirst_node(RestrictInfo, cell);
-        Candidate candidate;
+        Candidate candidate = {0};
 
-        if (restriction->pseudoconstant || !restriction_is_securely_promotable(restriction, relation) ||
-            !plan_clause((Node *)restriction->clause, relation, &candidate)) {
+        if (restriction->pseudoconstant) {
+            pg_data_proxy_reject(relation, PROXY_REASON_EXPRESSION);
+            continue;
+        }
+
+        if (!restriction_is_securely_promotable(restriction, relation)) {
+            pg_data_proxy_reject(relation, PROXY_REASON_UNSAFE_QUALIFICATION);
+            continue;
+        }
+
+        if (!plan_clause((Node *)restriction->clause, relation, &candidate)) {
             continue;
         }
 
@@ -474,9 +523,9 @@ static char *encode_json(const WireRequest *wire)
 Jsonb *pg_data_proxy_scan_request(ForeignScanState *node, const List *values)
 {
     const List *private = ((ForeignScan *)node->ss.ps.plan)->fdw_private;
-    List *predicates = linitial(private);
-    const List *ordering = lsecond(private);
-    const List *aggregate = list_length(private) > 2 ? lthird(private) : NIL;
+    List *predicates = list_nth(private, PROXY_PLAN_PREDICATES);
+    const List *ordering = list_nth(private, PROXY_PLAN_ORDERING);
+    const List *aggregate = list_nth(private, PROXY_PLAN_AGGREGATE);
     const List *group_metadata = aggregate == NIL ? NIL : list_nth(aggregate, PROXY_AGG_GROUPS);
     const List *item_metadata = aggregate == NIL ? NIL : list_nth(aggregate, PROXY_AGG_ITEMS);
     WireRequest wire = allocate_request(predicates, ordering, group_metadata, item_metadata, aggregate != NIL);
