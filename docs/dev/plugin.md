@@ -63,6 +63,14 @@ Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and
 
 The library builds with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `package.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
+## Engine comparison
+
+`matrix.sql` runs the same typed query in PostgreSQL and in DuckDB through `pg_duckdb`. It compares the value and the result type. It covers what the plugin pushes today: `bigint` comparisons at the int64 limits, `IN` lists with `NULL`, `NULL` tests, `boolean` tests, ordering with `NULLS FIRST` and `NULLS LAST`, the five aggregates, and `GROUP BY` on a `boolean`.
+
+Each case in `matrix_cases` states what it expects: `same`, or the list of `type` and `value`. A case that differs without a documented expectation fails the test. The test also checks that the harness reports the difference for `7 / 2`. The error cases run in psql, because `pg_duckdb` allows no subtransaction. The test records observations. It admits no capability.
+
+The known differences are `sum` (`numeric` in PostgreSQL, `HUGEINT` in DuckDB), `avg` (`numeric` against `double`), integer division, and the errors. `pg_duckdb` reports every DuckDB error as `XX000`, and DuckDB returns `Infinity` for a division by zero. Text, date and collation cases wait until the plugin supports those types.
+
 ## Generated cases
 
 `generated.sql` builds 300 queries from a fixed seed (default 20260101) and compares each result, or its SQLSTATE, with the same query over a native copy. It also tests an array of 20003 members, 200 levels of `NOT` and 200 generated `rows` option strings. It runs in both regression schedules.

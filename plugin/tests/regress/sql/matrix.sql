@@ -1,0 +1,170 @@
+\set ECHO none
+\set ON_ERROR_STOP on
+\pset format unaligned
+\pset tuples_only on
+
+-- =============================================================================
+-- matrix: the same typed query runs in PostgreSQL and in DuckDB through pg_duckdb.
+--
+-- Proves:
+--   * For every case below, both engines return the same value and result type, or the
+--     case names its documented difference: type, value or error.
+--   * The cases cover what the plugin pushes today: bigint comparisons at the int64
+--     limits, IN lists with NULL, NULL tests, boolean tests, ordering with NULLS FIRST
+--     and LAST, count, sum, avg, min and max over normal, empty and all-NULL input,
+--     GROUP BY on a boolean with a NULL group, and int64 overflow.
+--   * A case that claims two different engines agree fails the harness.
+--
+-- Reach: this records observations. It admits nothing. A passing case does not prove
+-- that other expressions agree. An engine upgrade that changes a result fails the case.
+-- Collation, timezone, text and date cases wait until the plugin supports those types.
+--
+-- Add a case: add a row to the INSERT below. `expect` is `same`, or the comma list of
+-- `type` and `value`. An error case goes to the Errors section instead. Use only syntax that both engines accept. The tokens
+-- @big, @small and @bool stand for a typed VALUES table named t with column x.
+--
+-- Needs:  pg_duckdb. No application, no pg_data_proxy.
+-- Output: one `ok - <group>: N cases agree` line per group, and one `ok - differs` line per
+--         documented difference with both observations. `expect SQLSTATE` marks provoked errors.
+-- =============================================================================
+
+SET client_min_messages = warning;
+
+-- ==== Harness =================================================================
+-- Run one query in both engines and return what differs: `same`, or a comma list of `type` and `value`,
+-- with both observations. pg_duckdb allows no subtransaction, so no EXCEPTION block may wrap a
+-- DuckDB call. An error in either engine ends the test. The error cases run in psql below.
+CREATE FUNCTION public.matrix_observe(query text, OUT observed text, OUT detail text)
+LANGUAGE plpgsql AS $$
+DECLARE
+  sql text := replace(replace(replace(query,
+    '@big', '(VALUES (CAST(NULL AS BIGINT)),(CAST(-9223372036854775807 - 1 AS BIGINT)),(-1),(0),(1),(CAST(9223372036854775807 AS BIGINT))) AS t(x)'),
+    '@small', '(VALUES (CAST(NULL AS BIGINT)),(-1),(0),(1),(5)) AS t(x)'),
+    '@bool', '(VALUES (CAST(NULL AS BOOLEAN)),(true),(false)) AS t(x)');
+  pt text; pv text; dt text; dv text;
+  found text[] := '{}';
+BEGIN
+  EXECUTE format('SELECT pg_typeof(v)::text, CAST(v AS text) FROM (%s) q(v)', sql) INTO pt, pv;
+  EXECUTE format($q$SELECT r['t']::text, r['v']::text FROM duckdb.query(%L) AS r$q$,
+    format('SELECT typeof(v) AS t, CAST(v AS VARCHAR) AS v FROM (%s) q(v)', sql)) INTO dt, dv;
+
+  pt := CASE pt WHEN 'double precision' THEN 'DOUBLE' WHEN 'text' THEN 'VARCHAR' ELSE upper(pt) END;
+  IF pt IS DISTINCT FROM dt THEN found := found || 'type'::text; END IF;
+  IF pv IS DISTINCT FROM dv THEN found := found || 'value'::text; END IF;
+
+  observed := coalesce(nullif(array_to_string(found, ','), ''), 'same');
+  detail := format('PostgreSQL %s %s, DuckDB %s %s', pt, coalesce(pv, 'NULL'), dt, coalesce(dv, 'NULL'));
+END
+$$;
+
+CREATE TABLE public.matrix_cases(ord serial, grp text, label text, expect text, query text, note text);
+
+-- ==== Cases ===================================================================
+-- Comparison of a bigint column with a constant, at the int64 limits and NULL.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'bigint comparison with a constant', format('x %s %s', op, k), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x NULLS FIRST) AS v FROM @big WHERE x %s %s$q$, op, k)
+FROM unnest(ARRAY['=','<>','<','<=','>','>=']) AS op,
+     unnest(ARRAY['0','-1','CAST(9223372036854775807 AS BIGINT)','CAST(-9223372036854775807 - 1 AS BIGINT)','CAST(NULL AS BIGINT)']) AS k;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'bigint IN list and NULL test', format('x %s', test), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x NULLS FIRST) AS v FROM @big WHERE x %s$q$, test)
+FROM unnest(ARRAY['IN (1, 0)','IN (1, NULL, 0)','NOT IN (1, 0)','NOT IN (1, NULL, 0)','IN (CAST(NULL AS BIGINT))','IS NULL','IS NOT NULL']) AS test;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'boolean test', format('x %s', test), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x NULLS FIRST) AS v FROM @bool WHERE x %s$q$, test)
+FROM unnest(ARRAY['= true','= false','<> true','<> false','IS NULL','IS NOT NULL']) AS test;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'ordering', format('%s ORDER BY x %s NULLS %s', src, dir, nulls), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x %s NULLS %s) AS v FROM %s$q$, dir, nulls, src)
+FROM unnest(ARRAY['@big','@bool']) AS src,
+     unnest(ARRAY['ASC','DESC']) AS dir,
+     unnest(ARRAY['FIRST','LAST']) AS nulls;
+
+-- count, min and max return the same value and type. Each runs over data, no rows and only NULL.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'count, min and max', format('%s where %s', fn, cond), 'same',
+  format($q$SELECT %s AS v FROM @small WHERE %s$q$, fn, cond)
+FROM unnest(ARRAY['count(*)','count(x)','min(x)','max(x)']) AS fn,
+     unnest(ARRAY['true','false','x IS NULL']) AS cond;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+VALUES
+  ('aggregate types', 'sum of bigint: numeric against hugeint', 'type', 'SELECT sum(x) AS v FROM @small'),
+  ('aggregate types', 'sum of bigint over no rows', 'type', 'SELECT sum(x) AS v FROM @small WHERE false'),
+  ('aggregate types', 'sum of bigint past int64', 'type',
+    'SELECT sum(x) AS v FROM (VALUES (CAST(9223372036854775807 AS BIGINT)),(CAST(9223372036854775807 AS BIGINT))) AS t(x)'),
+  ('aggregate types', 'avg of bigint: numeric against double', 'type,value', 'SELECT avg(x) AS v FROM @small'),
+  ('aggregate types', 'avg of bigint over no rows', 'type', 'SELECT avg(x) AS v FROM @small WHERE false');
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+VALUES
+  ('GROUP BY a boolean with a NULL group', 'count per group', 'same',
+    $q$SELECT string_agg(COALESCE(CAST(g AS VARCHAR), 'NULL') || ':' || CAST(c AS VARCHAR), ',' ORDER BY g NULLS FIRST) AS v FROM (SELECT x AS g, count(*) AS c FROM @bool GROUP BY x) AS s$q$);
+
+-- A case where the engines differ on purpose, kept as a documented difference.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+VALUES ('integer division', 'integer division 7 / 2', 'type,value', 'SELECT 7 / 2 AS v');
+
+-- ==== Run =====================================================================
+-- Fail on the first case whose observation differs from its `expect`. Keep the detail of each difference.
+DO $$
+DECLARE
+  current_case public.matrix_cases;
+  seen record;
+BEGIN
+  FOR current_case IN SELECT * FROM public.matrix_cases ORDER BY ord LOOP
+    SELECT * INTO seen FROM public.matrix_observe(current_case.query);
+    IF seen.observed <> current_case.expect THEN
+      RAISE EXCEPTION 'matrix difference in %: expected %, observed % (%)',
+        current_case.label, current_case.expect, seen.observed, seen.detail;
+    END IF;
+    IF current_case.expect <> 'same' THEN
+      UPDATE public.matrix_cases SET note = format('%s: %s', current_case.label, seen.detail) WHERE ord = current_case.ord;
+    END IF;
+  END LOOP;
+END
+$$;
+
+SELECT line FROM (
+  SELECT min(ord) AS position, 'ok - ' || grp || ': ' || count(*) || ' cases agree' AS line
+  FROM public.matrix_cases WHERE expect = 'same' GROUP BY grp
+  UNION ALL
+  SELECT ord, 'ok - differs (' || expect || '): ' || note FROM public.matrix_cases WHERE expect <> 'same'
+) AS report ORDER BY position;
+
+-- ==== Negative control ========================================================
+-- The harness must report a difference for 7 / 2. A harness that reports `same` here is blind.
+SELECT (public.matrix_observe('SELECT 7 / 2 AS v')).observed <> 'same' AS control_sees_difference \gset
+\if :control_sees_difference
+  \echo ok - the harness reports a difference when the engines differ
+\else
+  \echo not ok - the harness missed a difference
+  \quit 1
+\endif
+
+-- ==== Errors ==================================================================
+-- Each statement runs in PostgreSQL, then in DuckDB. psql prints the SQLSTATE of each failure.
+-- pg_duckdb reports every DuckDB error as XX000.
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+\echo cast of text to bigint: PostgreSQL 22P02, DuckDB XX000
+SELECT CAST('x' AS BIGINT);
+SELECT * FROM duckdb.query($q$SELECT CAST('x' AS BIGINT)$q$);
+\echo bigint addition past int64: PostgreSQL 22003, DuckDB XX000
+SELECT CAST(9223372036854775807 AS BIGINT) + 1;
+SELECT * FROM duckdb.query($q$SELECT CAST(9223372036854775807 AS BIGINT) + 1$q$);
+\echo bigint division by zero: PostgreSQL 22012, DuckDB returns Infinity
+SELECT CAST(1 AS BIGINT) / CAST(0 AS BIGINT);
+SELECT * FROM duckdb.query($q$SELECT CAST(1 AS BIGINT) / CAST(0 AS BIGINT)$q$);
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+
+-- ==== Cleanup =================================================================
+DROP TABLE public.matrix_cases;
+DROP FUNCTION public.matrix_observe(text);
+SELECT 'pg_data_proxy engine matrix passed';
+\set ECHO none

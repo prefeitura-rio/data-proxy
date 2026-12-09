@@ -6,6 +6,7 @@ test: lifecycle
 test: cleanup
 test: escapes
 test: duckdb
+test: matrix
 test: predicates
 test: ordering
 test: aggregates

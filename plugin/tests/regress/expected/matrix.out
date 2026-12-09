@@ -1,0 +1,24 @@
+\set ECHO none
+ok - bigint comparison with a constant: 30 cases agree
+ok - bigint IN list and NULL test: 7 cases agree
+ok - boolean test: 6 cases agree
+ok - ordering: 8 cases agree
+ok - count, min and max: 12 cases agree
+ok - differs (type): sum of bigint: numeric against hugeint: PostgreSQL NUMERIC 5, DuckDB HUGEINT 5
+ok - differs (type): sum of bigint over no rows: PostgreSQL NUMERIC NULL, DuckDB HUGEINT NULL
+ok - differs (type): sum of bigint past int64: PostgreSQL NUMERIC 18446744073709551614, DuckDB HUGEINT 18446744073709551614
+ok - differs (type,value): avg of bigint: numeric against double: PostgreSQL NUMERIC 1.2500000000000000, DuckDB DOUBLE 1.25
+ok - differs (type): avg of bigint over no rows: PostgreSQL NUMERIC NULL, DuckDB DOUBLE NULL
+ok - GROUP BY a boolean with a NULL group: 1 cases agree
+ok - differs (type,value): integer division 7 / 2: PostgreSQL INTEGER 3, DuckDB DOUBLE 3.5
+ok - the harness reports a difference when the engines differ
+cast of text to bigint: PostgreSQL 22P02, DuckDB XX000
+ERROR:  22P02
+ERROR:  XX000
+bigint addition past int64: PostgreSQL 22003, DuckDB XX000
+ERROR:  22003
+ERROR:  XX000
+bigint division by zero: PostgreSQL 22012, DuckDB returns Infinity
+ERROR:  22012
+Infinity
+pg_data_proxy engine matrix passed
