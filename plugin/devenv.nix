@@ -33,6 +33,7 @@
           postgrestPackage
         ];
         outputs.plugin = plugin;
+        outputs.pluginTarball = plugin.passthru.tarball;
         outputs.pluginChecks = stablePkgs.linkFarmFromDrvs "pg_data_proxy-checks" (
           lib.attrValues plugin.passthru.checks
         );

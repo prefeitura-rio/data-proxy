@@ -1,7 +1,7 @@
 ARG PG_DUCKDB_IMAGE=docker.io/pgduckdb/pgduckdb:18-v1.2.2@sha256:057e58e05e6390913561e60635ef211fb21f20e399fbba3f91973930d238aeef
 
-# The plugin that CI built and verified, or that Nix built for a local test image. Pass it as a named context:
-# docker buildx build --build-context plugin-local=<tree with lib/ and share/> ...
+# Empty by default. A local build passes the directory of a plugin tarball through a named context:
+# podman build --build-context plugin-local=<directory> --build-arg PG_DATA_PROXY_URL=file:///plugin/<file> ...
 FROM scratch AS plugin-local
 
 FROM ${PG_DUCKDB_IMAGE}
@@ -36,14 +36,21 @@ RUN version="${PG_DUCKDB_IMAGE#*:18-}" && version="${version%@*}" && \
   install -m 644 /tmp/pg_duckdb/extension/pg_duckdb* "$(pg_config --sharedir)/extension/" && \
   rm -rf /tmp/pg_duckdb /tmp/pg_duckdb.tar.gz
 
-COPY --from=plugin-local / /tmp/pg_data_proxy/
-RUN test -f /tmp/pg_data_proxy/lib/pg_data_proxy.so || \
-    { echo 'Pass the plugin tree as the plugin-local build context' >&2; exit 1; } && \
+# CI passes the release URL of the tested commit and the sha256 that the test job computed.
+ARG PG_DATA_PROXY_URL
+ARG PG_DATA_PROXY_SHA256
+
+RUN --mount=type=bind,from=plugin-local,target=/plugin \
+  test -n "${PG_DATA_PROXY_URL}" && test -n "${PG_DATA_PROXY_SHA256}" && \
+  curl -fsSL "${PG_DATA_PROXY_URL}" -o /tmp/pg_data_proxy.tar.gz && \
+  printf '%s  /tmp/pg_data_proxy.tar.gz\n' "${PG_DATA_PROXY_SHA256}" | sha256sum --check --strict && \
+  mkdir /tmp/pg_data_proxy && \
+  tar -xzf /tmp/pg_data_proxy.tar.gz --strip-components=1 -C /tmp/pg_data_proxy && \
   install -m 755 /tmp/pg_data_proxy/lib/pg_data_proxy.so "$(pg_config --pkglibdir)/pg_data_proxy.so" && \
   install -d "$(pg_config --pkglibdir)/bitcode" && \
   cp -r /tmp/pg_data_proxy/lib/bitcode/. "$(pg_config --pkglibdir)/bitcode/" && \
   install -m 644 /tmp/pg_data_proxy/share/postgresql/extension/* "$(pg_config --sharedir)/extension/" && \
-  rm -rf /tmp/pg_data_proxy
+  rm -rf /tmp/pg_data_proxy /tmp/pg_data_proxy.tar.gz
 
 RUN groupdel tape && \
   groupmod --gid 26 postgres && \

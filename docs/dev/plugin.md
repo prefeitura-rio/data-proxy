@@ -61,7 +61,7 @@ Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and
 
 ## CI and release
 
-A plugin change reaches production in one CI run on `main`. The run tests the plugin, builds the image from the tested binary and releases the chart.
+A plugin change reaches production in one CI run on `main`. The run tests the plugin, releases its binary, builds the image from that release and releases the chart.
 
 ```
 plugin/** change
@@ -70,25 +70,32 @@ plugin/** change
 test-plugin (amd64)
   C checks, outputs.pluginRegress, devenv --profile plugin test
   (Hurl + PostgREST, pg_regress, rollout, forced-execution reproducer)
-  build outputs.plugin ─ pack pg_data_proxy-<sha>-amd64.tar.gz + SHA256SUMS ─ upload artifact
-      │ main only
+      │ all green
+      ▼
+  build outputs.pluginTarball ─ sha256 ─ attest provenance
+  GitHub Release plugin-<short sha>: pg_data_proxy-<short sha>-amd64.tar.gz + SHA256SUMS   (main only)
+      │ outputs: url, sha256
       ▼
 push-images (matrix, postgres row)
-  download artifact ─ compare SHA256SUMS with the sha256 of the test job ─ unpack
-  build Containerfile.postgres with --build-context plugin-local=<tree> ─ push ─ sign
-      │
-      ├──► archive-plugin: attest provenance, GitHub Release plugin-<short sha> with the tarball
+  Containerfile.postgres --build-arg PG_DATA_PROXY_URL=<release url> --build-arg PG_DATA_PROXY_SHA256=<sha256>
+  download ─ sha256sum --check ─ install ─ CREATE EXTENSION pg_data_proxy ─ push ─ sign
       ▼
 plan-chart ─ release-chart: write the image digest in chart values, bump the chart version, publish
 ```
 
-1. **Test.** The `test-plugin` job runs the plugin gate for `plugin/**`, the runner, shared helpers and the workflow. The job checks the release inputs and builds `outputs.pluginChecks` and `outputs.pluginRegress`. Then it runs `devenv --profile plugin test`. That profile starts the PostgreSQL test image and runs Hurl and PostgREST, `pg_regress` and the rollout.
-2. **Build.** Only after the tests pass, the job builds `outputs.plugin`. It packs one tarball, writes `SHA256SUMS` and uploads both as the artifact `pg_data_proxy-amd64`. The job outputs the sha256.
-3. **Image.** The `push-images` job runs on `main`. For the PostgreSQL image it downloads the artifact and compares `SHA256SUMS` with the sha256 of the test job. It then checks the tarball with `sha256sum --check`. It unpacks the tarball and passes the tree to `Containerfile.postgres` as the build context `plugin-local`. The image compiles nothing and downloads no plugin. The final layer runs `CREATE EXTENSION pg_data_proxy`.
-4. **Archive.** The `archive-plugin` job attests the provenance and creates the GitHub Release `plugin-<short commit sha>` with the tarball and `SHA256SUMS`. A rerun of the same commit keeps the existing release.
-5. **Chart.** `plan-chart` selects the PostgreSQL image when `plugin/src/`, `plugin/Makefile`, the control file or the SQL files change, as well as `Containerfile.postgres` and `.dockerignore`. `release-chart` writes the image digest into the chart values and bumps the chart version with `cog`.
+`Containerfile.postgres` gets the plugin the same way it gets `pg_duckdb`: it downloads a tarball from a URL and checks a sha256. Only the values differ.
 
-The release version of the plugin is the commit. The extension version is the SQL contract: `default_version` in `pg_data_proxy.control` and the name of `pg_data_proxy--<version>.sql`. A C-only change leaves it as it is.
+| Build | `PG_DATA_PROXY_URL` | `PG_DATA_PROXY_SHA256` |
+|---|---|---|
+| CI | the release of the tested commit | the sha256 of the test job |
+| Local test image | the file `/plugin/pg_data_proxy.tar.gz` of the `plugin-local` build context, as a `file` URL | computed from the Nix tarball |
+
+1. **Test.** The `test-plugin` job runs for `plugin/**`, the runner, shared helpers and the workflow. It checks the release inputs and builds `outputs.pluginChecks` and `outputs.pluginRegress`. Then it runs `devenv --profile plugin test`. That profile starts the PostgreSQL test image and runs Hurl and PostgREST, `pg_regress` and the rollout.
+2. **Release.** Only after the tests pass, the job builds `outputs.pluginTarball`, a reproducible tarball of `outputs.plugin`. On `main` it attests the provenance and creates the GitHub Release `plugin-<short commit sha>` with the tarball and `SHA256SUMS`. A rerun of the same commit keeps the release and fails if the checksum differs.
+3. **Image.** The `push-images` job runs on `main`, and it builds the PostgreSQL image from the release URL and the checksum of the test job. A tarball that differs from the tested one fails the build. The image compiles nothing, and the final layer runs `CREATE EXTENSION pg_data_proxy`.
+4. **Chart.** `plan-chart` selects the PostgreSQL image when `plugin/src/`, `plugin/Makefile`, the control file or the SQL files change, as well as `Containerfile.postgres` and `.dockerignore`. `release-chart` writes the image digest into the chart values and bumps the chart version with `cog`.
+
+The extension version is the SQL contract: `default_version` in `pg_data_proxy.control` and the name of `pg_data_proxy--<version>.sql`. A C-only change leaves it as it is.
 
 ### Compatibility
 
@@ -96,11 +103,11 @@ The library links against the PostgreSQL 18.7 headers. It loads in PostgreSQL 18
 
 ### Roll back
 
-Redeploy an older image. Each image digest holds the plugin of its commit, and the Release `plugin-<short sha>` keeps the same binary. Never delete a release or move a tag.
+Redeploy an older image. Each image digest holds the plugin of its commit, and the Release `plugin-<short sha>` keeps the same binary. Never delete a release or move a tag, because the image build of that commit reads its URL.
 
 ### Local test image
 
-The test image builds the same `Containerfile.postgres`. `nix/services/postgres.nix` builds `outputs.plugin` from the branch and passes it as the `plugin-local` build context, so tests always run against the source of the branch.
+The test image builds the same `Containerfile.postgres`. `nix/services/postgres.nix` builds `outputs.pluginTarball` from the branch and passes its directory as the `plugin-local` build context, with a `file://` URL and the computed sha256. Tests always run against the source of the branch, and nothing needs the network or a release.
 
 ### ARM
 

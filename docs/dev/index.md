@@ -55,7 +55,7 @@ The `nixpkgs-stable` input selects NixOS 26.11 for the plugin package, and its P
 
 The extension name is `pg_data_proxy`. It serves API foreign tables through trusted private readers. See [pg_data_proxy development](plugin.md) for its executor contract and backend regression gate.
 
-Nix owns the plugin build and every C check. The `plugin/Makefile` holds only the PGXS facts: the module name, the objects, the extension files and the visibility flag. PGXS makes the library, the bitcode and the install layout, and `postgresqlBuildExtension` runs it. The image does not compile the plugin. It installs the tarball that CI built and verified, see [plugin CI and release](plugin.md#ci-and-release).
+Nix owns the plugin build and every C check. The `plugin/Makefile` holds only the PGXS facts: the module name, the objects, the extension files and the visibility flag. PGXS makes the library, the bitcode and the install layout, and `postgresqlBuildExtension` runs it. The image does not compile the plugin. It downloads the tarball that CI tested and released, see [plugin CI and release](plugin.md#ci-and-release).
 
 Build the plugin and run the C checks from the repository root:
 
@@ -104,7 +104,7 @@ devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 ```
 
-Product CI runs chart, plugin, sync, proxy and console checks. The plugin job also verifies the release inputs, then builds the plugin tarball that the PostgreSQL image installs. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
+Product CI runs chart, plugin, sync, proxy and console checks. The plugin job also verifies the release inputs, then releases the plugin tarball that the PostgreSQL image downloads. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
 
 Docs-only and provider-only changes use their independent workflows.
 Plugin runner and shared helper changes, CI workflow changes and its release-input test also trigger product CI.

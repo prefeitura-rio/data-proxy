@@ -46,6 +46,14 @@ postgresql_18.pkgs.callPackage (
     allowedReferences = [ ];
     env.NIX_DONT_SET_RPATH = "1";
 
+    passthru.tarball = runCommand "pg_data_proxy-tarball" { } ''
+      mkdir -p stage/pg_data_proxy "$out"
+      cp -rL ${finalAttrs.finalPackage}/lib ${finalAttrs.finalPackage}/share stage/pg_data_proxy/
+      chmod -R u+w stage
+      tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='@0' -C stage -cf - pg_data_proxy \
+        | gzip --no-name > "$out/pg_data_proxy.tar.gz"
+    '';
+
     passthru.checks = {
       format = mkSourceCheck "format" [ clang-tools ] "clang-format --dry-run --Werror src/*.c src/*.h";
       clang-warnings = mkSourceCheck "clang-warnings" [ clang ] ''

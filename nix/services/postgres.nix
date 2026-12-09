@@ -9,12 +9,12 @@ let
   inherit (data.credentials) postgres;
   container = utils.container "pg";
   containerfile = ../../Containerfile.postgres;
-  # The plugin that Nix builds from the branch. The test image installs it and skips the release download.
-  plugin = (
-    inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.callPackage
+  # The plugin tarball that Nix builds from the branch. CI points the same build argument to a GitHub release.
+  pluginTarball =
+    (inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.callPackage
       ../../plugin/package.nix
       { }
-  );
+    ).passthru.tarball;
   context = pkgs.runCommand "postgres-image-context" { } ''
     mkdir -p "$out"
     cp ${containerfile} "$out/Containerfile.postgres"
@@ -23,7 +23,7 @@ let
     builtins.substring 0 12 (
       builtins.hashString "sha256" (toString [
         context
-        plugin
+        pluginTarball
       ])
     )
   }";
@@ -46,7 +46,13 @@ in
     description = "Build the content-tagged PostgreSQL test image when it is absent.";
     before = [ (utils.processTask "pg") ];
     status = "podman image exists ${image}";
-    exec = "podman build --build-context plugin-local=${plugin} --file ${context}/Containerfile.postgres --tag ${image} ${context}";
+    exec = ''
+      sha256="$(sha256sum ${pluginTarball}/pg_data_proxy.tar.gz | cut -d' ' -f1)"
+      podman build --build-context plugin-local=${pluginTarball} \
+        --build-arg PG_DATA_PROXY_URL=file:///plugin/pg_data_proxy.tar.gz \
+        --build-arg PG_DATA_PROXY_SHA256="$sha256" \
+        --file ${context}/Containerfile.postgres --tag ${image} ${context}
+    '';
   };
 
   processes.pg =
