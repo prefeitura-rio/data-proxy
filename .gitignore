@@ -7,7 +7,6 @@ __pycache__/
 node_modules/
 dist/
 build/
-/plugin/.xmake/
 /plugin/*.so
 /plugin/src/*.o
 /plugin/src/*.bc

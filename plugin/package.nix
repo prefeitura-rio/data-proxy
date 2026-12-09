@@ -20,6 +20,23 @@ let
     ];
   };
 
+  clangDisabledWarnings = [
+    "cast-align" # Node and Expr casts follow the PostgreSQL node tag convention.
+    "used-but-marked-unused" # snprintf is a macro for pg_snprintf.
+    "gnu-statement-expression-from-macro-expansion" # castNode, lfirst_node and others expand to statement expressions.
+    "c++-keyword" # PostgreSQL names such as private and operator are valid C.
+    "switch-default" # We list every enum value, so a default label hides new values.
+    "covered-switch-default"
+    "reserved-identifier" # PostgreSQL headers define names that start with an underscore.
+    "reserved-macro-identifier"
+    "padded" # Struct layout is not tuned for padding.
+    "unsafe-buffer-usage" # Every array index and pointer step would need a span type.
+    "pre-c11-compat" # We build with C11.
+    "atomic-implicit-seq-cst" # PostgreSQL atomics use the default ordering.
+    "implicit-void-ptr-cast" # PostgreSQL allocators return void pointers.
+    "unused-command-line-argument" # The same flags go to every compile.
+  ];
+
   mkSourceCheck =
     name: tools: script:
     runCommand "pg_data_proxy-${name}"
@@ -28,10 +45,10 @@ let
       }
       ''
         cp -r --no-preserve=mode ${sources} work && cd work
-        includes="-I$(pg_config --includedir-server) -I$(pg_config --includedir)/internal -D_GNU_SOURCE"
-        system_includes="-isystem $(pg_config --includedir-server) -isystem $(pg_config --includedir)/internal -D_GNU_SOURCE"
-        flags="$includes $(pg_config --cppflags)"
-        system_flags="$system_includes $(pg_config --cppflags)"
+        server="$(pg_config --includedir-server)"
+        internal="$(pg_config --includedir)/internal"
+        includes="-I$server -I$internal -D_GNU_SOURCE"
+        flags="-isystem $server -isystem $internal -D_GNU_SOURCE $(pg_config --cppflags)"
         ${script}
         touch $out
       '';
@@ -59,12 +76,8 @@ postgresql_18.pkgs.callPackage (
       clang-warnings = mkSourceCheck "clang-warnings" [ clang ] ''
         for source in src/*.c; do
           clang -O2 -c -o /dev/null -Werror -Weverything \
-          -Wno-unused-command-line-argument -Wno-padded -Wno-unsafe-buffer-usage \
-          -Wno-reserved-identifier -Wno-reserved-macro-identifier -Wno-pre-c11-compat \
-          -Wno-atomic-implicit-seq-cst -Wno-c++-keyword -Wno-implicit-void-ptr-cast \
-          -Wno-cast-align -Wno-switch-default -Wno-covered-switch-default \
-          -Wno-used-but-marked-unused -Wno-gnu-statement-expression-from-macro-expansion \
-          $system_flags "$source"
+          ${lib.concatMapStringsSep " " (name: "-Wno-${name}") clangDisabledWarnings} \
+          $flags "$source"
         done
       '';
       gcc-warnings = mkSourceCheck "gcc-warnings" [ gcc ] ''
@@ -79,7 +92,7 @@ postgresql_18.pkgs.callPackage (
           -Wimplicit-fallthrough=5 -Wunused-macros -Wunused-const-variable=2 -Wtrampolines \
           -Wstack-protector -Wdate-time -Wpacked -Winit-self -Wmissing-include-dirs -Wenum-conversion \
           -Wmismatched-dealloc -Wuse-after-free=3 -Wdangling-pointer=2 -Wtrivial-auto-var-init \
-          $system_flags "$source"
+          $flags "$source"
         done
       '';
       tidy = mkSourceCheck "tidy" [

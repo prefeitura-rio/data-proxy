@@ -25,8 +25,6 @@
           ../nix/services/seaweedfs.nix
         ];
         packages = with pkgs; [
-          uv
-          python314
           curl
           hurl
           bear

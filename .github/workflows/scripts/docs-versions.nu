@@ -1,5 +1,7 @@
 #!/usr/bin/env nu
 
+# Write the stable documentation versions and the latest alias of the site to versions.json.
+
 use lib.nu fail
 
 try {
@@ -13,7 +15,7 @@ try {
     | str substring 1..
     | each {|value| try { $value | into semver } catch { null } }
     | compact
-    | where ($it.pre == '' and $it.build == '')
+    | where pre == '' and build == ''
     | sort --reverse
     | each {|version| $'v($version)' }
     | if 'latest' in $names { prepend latest } else { }

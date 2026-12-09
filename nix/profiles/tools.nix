@@ -83,7 +83,7 @@ in
           };
           "tools:lint:images" = {
             description = "Test release image inputs and paired build-tool pins.";
-            exec = "nu .github/workflows/scripts/test-plan-chart-release.nu";
+            exec = "nu .github/workflows/scripts/test-release-scripts.nu";
           };
           "tools:lint:ctr" = {
             description = "Lint the Containerfiles.";

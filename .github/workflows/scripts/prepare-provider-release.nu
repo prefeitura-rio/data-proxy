@@ -1,7 +1,10 @@
 #!/usr/bin/env nu
 
-use lib.nu [checked fail]
-use validate-provider-release.nu [provider-version validate-version]
+# Calculate the next provider version, write the changelog commit and tag, and push both to main.
+
+use lib.nu [checked fail provider-version write-outputs]
+
+let validator = path self | path dirname | path join validate-provider-release.nu
 
 try {
     let source = $env.GITHUB_SHA
@@ -21,7 +24,7 @@ try {
     let requested = $env.PROVIDER_RELEASE_TAG?
 
     let outputs = if ($requested | is-not-empty) {
-        validate-version $requested
+        with-env {PROVIDER_TAG: $requested} { checked 'Validate the provider version' nu --no-config-file $validator } | ignore
 
         let ref = $'refs/tags/($requested)'
 
@@ -65,7 +68,7 @@ try {
         if $tag == null {
             {skip: 'true', tag: ''}
         } else {
-            validate-version $tag
+            with-env {PROVIDER_TAG: $tag} { checked 'Validate the provider version' nu --no-config-file $validator } | ignore
 
             checked 'Configure release identity' git config user.name 'github-actions[bot]' | ignore
 
@@ -88,13 +91,7 @@ try {
         }
     }
 
-    let destination = $env.CI_OUTPUT_FILE? | default ($env.GITHUB_OUTPUT?)
-
-    $outputs
-    | items {|name, value| $'($name)=($value)' }
-    | append ''
-    | str join (char nl)
-    | if ($destination | is-empty) { print } else { save --append $destination }
+    $outputs | write-outputs
 } catch {|err|
     fail $'Prepare automatic provider release: ($err.msg)'
 }

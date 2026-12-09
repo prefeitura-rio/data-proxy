@@ -111,6 +111,7 @@ jobs:
         run: .github/workflows/scripts/validate-provider-release.nu
         env:
           PROVIDER_TAG: ${{ needs.prepare.outputs.tag }}
+          PROVIDER_CHECK_HISTORY: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}
           TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}

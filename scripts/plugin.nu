@@ -386,7 +386,15 @@ def assert-serving [url: string, kind: string, baseline: record]: nothing -> not
             assert (not ($plan | str contains '"Foreign Scan"')) 'rollback still uses a foreign scan'
         }
     } catch {|err|
-        error make {msg: $'Serving probe failed on ($url), expected relation kind ($kind)'}
+        error make {
+            msg: $'Serving probe failed on ($url), expected relation kind ($kind)'
+            labels: [
+                {
+                    text: 'probe failed'
+                    span: (metadata $kind).span
+                }
+            ]
+        }
         $err.raw
     }
 }
@@ -396,7 +404,7 @@ def 'main rollout' []: nothing -> nothing {
     # Ignore ambient libpq endpoints and credentials in this disposable stack.
     $env.PGHOSTADDR = '127.0.0.1'
     hide-env --ignore-errors PGSERVICE
-    load-env { PGPASSFILE: /dev/null, PGPASSWORD: '' }
+    load-env {PGPASSFILE: /dev/null, PGPASSWORD: ''}
     let tests = $env.DEVENV_ROOT | path join plugin tests regress rollout
     let output = mktemp --directory --tmpdir-path $env.DEVENV_STATE plugin-rollout.XXXXXX
     let primary = $output | path join primary
@@ -586,7 +594,7 @@ def repro-wait [
     while (not ($done | path exists)) and ((date now) - $start < $budget) {
         $samples ++= [
             {
-                elapsed_ms: (((date now) - $start) / 1ms)
+                elapsed: ((date now) - $start)
                 activity: (repro-activity $container $application)
             }
         ]
@@ -640,7 +648,7 @@ OPTIONS(read_function 'data_proxy.repro_read');
         let control = repro-sql $container (
             "SET duckdb.force_execution=off; SELECT jsonb_agg(r ORDER BY flag) FROM (" + $query + ") r"
         ) --seconds 5
-        let control_ms = ((date now) - $control_start) / 1ms
+        let control_elapsed = (date now) - $control_start
         let rows = $control | check-result 'Running the non-forced control' | from json
         assert equal $rows [
             {flag: false, n: 5}
@@ -672,7 +680,7 @@ SELECT 'backend usable';
         | ignore
         let cancelled = repro-wait $container plugin_repro_cancel $cancel_done 2sec
         assert $cancelled.finished 'The ordinary FDW scan did not cancel within two seconds'
-        let cancel_ms = ((date now) - $cancel_start) / 1ms
+        let cancel_elapsed = (date now) - $cancel_start
         let baseline = open $cancel_done
         assert equal $baseline.exit_code 0 $baseline.stderr
         assert ($baseline.stdout | str contains 'CANCEL_SQLSTATE 57014') 'Missing SQLSTATE 57014'
@@ -704,7 +712,7 @@ SELECT 'backend usable';
             $signals ++= [
                 {
                     signal: $stage.function
-                    elapsed_ms: (((date now) - $start) / 1ms)
+                    elapsed: ((date now) - $start)
                     result: $signal
                 }
             ]
@@ -716,11 +724,11 @@ SELECT 'backend usable';
         if ($activity | is-not-empty) { $outcome = 'stuck' }
         {
             outcome: $outcome
-            elapsed_ms: (((date now) - $start) / 1ms)
+            elapsed: ((date now) - $start)
             cancel_freed: ($outcome == cancelled)
             backend_freed: ($activity | is-empty)
-            control: {outcome: completed, elapsed_ms: $control_ms, rows: $rows}
-            cancel_control: {sqlstate: '57014', elapsed_ms: $cancel_ms, backend_usable: true}
+            control: {outcome: completed, elapsed: $control_elapsed, rows: $rows}
+            cancel_control: {sqlstate: '57014', elapsed: $cancel_elapsed, backend_usable: true}
             explain: $plan
             signals: $signals
             samples: $samples
@@ -753,13 +761,13 @@ SELECT 'backend usable';
     print $'Diagnostic report: ($output)/result.json'
     print (
         $report
-        | select --optional outcome elapsed_ms cancel_freed backend_freed cleanup_stopped
+        | select --optional outcome elapsed cancel_freed backend_freed cleanup_stopped
     )
     assert $report.cleanup_stopped $'Immediate shutdown failed. Retain container ($container) for inspection. No SIGKILL follows.'
     if $report.outcome == harness-error { fail $'The diagnostic harness failed: ($report.error)' }
     if $report.outcome == stuck { fail 'B02 remains stuck after cancellation and termination. See result.json.' }
     # The FDW must reject forced execution promptly, with its own message and no signal.
-    let rejected = $report.outcome == rejected and $report.elapsed_ms < 5000 and (
+    let rejected = $report.outcome == rejected and $report.elapsed < 5sec and (
         $report.client.stderr
         | str contains 'duckdb.force_execution is not supported on pg_data_proxy foreign tables'
     )

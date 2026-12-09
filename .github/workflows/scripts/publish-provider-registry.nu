@@ -1,25 +1,15 @@
 #!/usr/bin/env nu
 
-use lib.nu [checked fail]
-use validate-provider-release.nu provider-version
+# Write the static Terraform registry documents of the published provider releases and upload them to the bucket.
+
+use lib.nu [checked fail published-provider-releases]
 
 try {
     let fingerprint = $env.GPG_FINGERPRINT
 
     let armor = checked 'Export public provider key' gpg --batch --armor --export $fingerprint
 
-    let releases = checked 'Read published provider releases' gh api --paginate --slurp $'repos/($env.GITHUB_REPOSITORY)/releases'
-    | from json
-    | flatten
-    | where not $it.draft and not $it.prerelease
-    | each {|release|
-            let version = provider-version $release.tag_name
-
-            if ($version | is-not-empty) { $release | insert version ($version | into string) }
-        }
-    | compact
-
-    if ($releases | group-by version | values | any {|group| ($group | length) > 1 }) { fail 'Multiple provider releases contain the same semantic version' }
+    let releases = published-provider-releases | update version {|release| $release.version | into string }
 
     let namespace = $env.TERRAFORM_REGISTRY_NAMESPACE
 

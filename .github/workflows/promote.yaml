@@ -37,10 +37,11 @@ jobs:
       - name: Find the version to promote
         id: next
         env:
+          PROMOTE_ACTION: next
           VERSION: ${{ inputs.version }}
           CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_REGISTRY_USER: ${{ github.actor }}
-        run: nu --no-config-file .github/workflows/scripts/promote.nu next
+        run: nu --no-config-file .github/workflows/scripts/promote.nu
   promote:
     name: Promote to production (${{ needs.next.outputs.current }} to ${{ needs.next.outputs.version }})
     needs: next
@@ -55,8 +56,9 @@ jobs:
         uses: ./.github/actions/setup-devenv
       - name: Promote the approved chart
         env:
+          PROMOTE_ACTION: promote
           VERSION: ${{ needs.next.outputs.version }}
           LATEST_ONLY: ${{ github.event_name == 'workflow_run' }}
           CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_REGISTRY_USER: ${{ github.actor }}
-        run: nu --no-config-file .github/workflows/scripts/promote.nu promote
+        run: nu --no-config-file .github/workflows/scripts/promote.nu

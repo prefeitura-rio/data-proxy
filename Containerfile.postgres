@@ -1,7 +1,5 @@
 ARG PG_DUCKDB_IMAGE=docker.io/pgduckdb/pgduckdb:18-v1.2.2@sha256:057e58e05e6390913561e60635ef211fb21f20e399fbba3f91973930d238aeef
 
-# Empty by default. A local build passes the directory of a plugin tarball through a named context:
-# podman build --build-context plugin-local=<directory> --build-arg PG_DATA_PROXY_URL=file:///plugin/<file> ...
 FROM scratch AS plugin-local
 
 FROM ${PG_DUCKDB_IMAGE}
@@ -36,7 +34,6 @@ RUN version="${PG_DUCKDB_IMAGE#*:18-}" && version="${version%@*}" && \
   install -m 644 /tmp/pg_duckdb/extension/pg_duckdb* "$(pg_config --sharedir)/extension/" && \
   rm -rf /tmp/pg_duckdb /tmp/pg_duckdb.tar.gz
 
-# CI passes the release URL of the tested commit and the sha256 that the test job computed.
 ARG PG_DATA_PROXY_URL
 ARG PG_DATA_PROXY_SHA256
 

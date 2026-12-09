@@ -30,12 +30,12 @@ Start `promote.yaml` by hand with the input `version`, such as `2.11.0`. The job
 
 ## Commands
 
-| Command | Work |
+| `PROMOTE_ACTION` | Work |
 | --- | --- |
-| `promote.nu next` | Writes the version to promote, the version of production and whether they differ. |
-| `promote.nu promote` | Moves the tag `prod` to a released version. `VERSION` selects the chart. `LATEST_ONLY=true` skips an old version. |
+| `next` | Writes the version to promote, the version of production and whether they differ. |
+| `promote` | Moves the tag `prod` to a released version. `VERSION` selects the chart. `LATEST_ONLY=true` skips an old version. |
 
-Run these subcommands through `devenv --profile ci shell -- nu --no-config-file .github/workflows/scripts/promote.nu <subcommand>`.
+Run the script through `PROMOTE_ACTION=<action> devenv --profile ci shell -- nu --no-config-file .github/workflows/scripts/promote.nu`.
 
 ## Settings
 

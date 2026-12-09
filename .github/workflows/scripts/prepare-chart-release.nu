@@ -1,20 +1,16 @@
 #!/usr/bin/env nu
 
+# Pin the chart images, set the chart version and bump the DBOS application version when the sync source changed.
+
 use ../../../scripts/lib.nu IMAGES
-use lib.nu [checked fail]
+use lib.nu [checked fail registry-context]
 
 try {
     let version = $env.CHART_VERSION | into semver
 
     if $version.pre != '' or $version.build != '' { fail 'CHART_VERSION must be a stable version' }
 
-    let repository = $env.CI_REPOSITORY? | default ($env.GITHUB_REPOSITORY?)
-
-    if ($repository | is-empty) { fail 'The repository is required' }
-
-    let owner = $repository | parse '{owner}/{repository}' | get 0.owner
-
-    let registry = $env.CI_REGISTRY? | default ghcr.io
+    let context = registry-context
 
     let replacements = $IMAGES | each {|image|
 
@@ -25,7 +21,7 @@ try {
         let name = $env | get --optional $'($image.id | str uppercase)_IMAGE' | default $image.name
         {
             pattern: $image.values_pattern
-            line: $'  image: ($registry)/($owner)/($name):($sha)'
+            line: $'  image: ($context.registry)/($context.owner)/($name):($sha)'
         }
     }
 

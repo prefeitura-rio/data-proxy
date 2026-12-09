@@ -1,15 +1,41 @@
 #!/usr/bin/env nu
 
-export def fail [message: string]: nothing -> error {
-    error make {
-        msg: $message
-        labels: [
-            {
-                text: 'failed here'
-                span: (metadata $message).span
-            }
-        ]
+export use ../../../scripts/lib.nu [checked fail]
+use ../../../scripts/lib.nu [checked fail]
+
+# Read a stable provider version, or return null for an unrelated or invalid tag.
+# nu-lint-ignore: missing_output_type
+export def provider-version [tag: string]: any -> any {
+    try {
+        $tag
+        | parse '{prefix}v{version}'
+        | where prefix in ['' terraform-]
+        | get 0.version
+        | into semver
+        | if $in.pre == '' and $in.build == '' { $in } else { null }
+    } catch { null }
+}
+
+# List the published stable provider releases with their semantic version, and reject duplicate versions.
+export def published-provider-releases []: nothing -> table {
+    let releases = try {
+        checked 'Read published provider releases' gh api --paginate --slurp $'repos/($env.GITHUB_REPOSITORY)/releases'
+        | from json
+        | flatten
+        | where not $it.draft and not $it.prerelease
+        | each {|release|
+            let version = provider-version $release.tag_name
+
+            if ($version | is-not-empty) { $release | insert version $version }
+        }
+        | compact
+    } catch {|err|
+        fail $'Read published provider versions for ($env.GITHUB_REPOSITORY): ($err.msg)'
     }
+
+    if ($releases | group-by version | values | any {|group| ($group | length) > 1 }) { fail 'Multiple provider releases contain the same semantic version' }
+
+    $releases
 }
 
 # Extract one release section and report file errors with release context.
@@ -37,13 +63,36 @@ export def release-notes [changelog: path, tag: string, output: path]: nothing -
     }
 }
 
-# Forward stdin and return stdout, or fail with the command label and stderr.
-export def --wrapped checked [label: string, ...command: string]: nothing -> string, string -> string {
-    ^($command | first) ...($command | skip 1)
-    | complete
-    | if $in.exit_code != 0 {
-        fail $'($label): ($in.stderr | str trim)'
-    } else {
-        get stdout
+# Read the repository, owner, registry, user and token of the chart registry from the CI or GitHub environment.
+export def registry-context []: nothing -> record {
+    let repository = $env.CI_REPOSITORY? | default ($env.GITHUB_REPOSITORY?)
+
+    if ($repository | is-empty) { fail 'The repository is required' }
+
+    let owner = $repository | parse '{owner}/{repository}' | get --optional 0.owner
+
+    if ($owner | is-empty) { fail 'The repository must have an owner and name' }
+
+    {
+        repository: $repository
+        owner: $owner
+        registry: ($env.CI_REGISTRY? | default ghcr.io)
+        user: ($env.CI_REGISTRY_USER? | default ($env.GITHUB_ACTOR?))
+        token: ($env.CI_REGISTRY_TOKEN? | default ($env.GITHUB_TOKEN?))
     }
+}
+
+# Write a record as key=value lines to the step output file, or print it when no file is set.
+@example "Print step outputs" { {skip: 'true'} | write-outputs }
+export def write-outputs []: record -> nothing {
+    let outputs = $in
+    let destination = $env.CI_OUTPUT_FILE? | default ($env.GITHUB_OUTPUT?)
+
+    try {
+        $outputs
+        | items {|name, value| $'($name)=($value)' }
+        | append ''
+        | str join (char nl)
+        | if ($destination | is-empty) { print --no-newline } else { save --append $destination }
+    } catch {|err| fail $'Write the step outputs: ($err.msg)' }
 }
