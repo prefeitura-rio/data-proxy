@@ -64,6 +64,7 @@
 
         enterTest = ''
           ${runtimeChecks}
+          nu scripts/plugin.nu cancel
           nu scripts/plugin.nu http
           nu scripts/plugin.nu rollout
         '';
@@ -85,6 +86,10 @@
             description = "Write plugin/compile_commands.json for editors. Not part of any check.";
             exec = "bear -- make -B && make clean";
             cwd = "${config.devenv.root}/plugin";
+          };
+          "plugin:test:cancel" = {
+            description = "Cancel and terminate a long DuckDB scan within a deadline.";
+            exec = "nu scripts/plugin.nu cancel";
           };
           "plugin:test:rollout" = {
             description = "Rehearse SQL cutover and rollback on a primary and streaming standby.";

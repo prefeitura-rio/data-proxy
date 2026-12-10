@@ -6,4 +6,7 @@ ok - a reader that returns to SECURITY DEFINER works again
 expect SQLSTATE 57014 (query_canceled) from the slow reader:
 ERROR:  57014
 ok - the backend is usable after a cancel
+expect SQLSTATE 57014 (query_canceled) from the slow reader with pushdown off:
+ERROR:  57014
+ok - with pushdown off, a timeout still cancels and the backend stays usable
 pg_data_proxy lifecycle passed

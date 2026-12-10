@@ -608,3 +608,78 @@ GRANT SELECT ON api.parents TO plugin_http;
 GRANT SELECT ON api.children TO plugin_http;
 GRANT SELECT ON api.parent_reference TO plugin_http;
 GRANT SELECT ON api.child_reference TO plugin_http;
+
+
+-- 7. slow_rows (timeouts.hurl)
+
+-- PostgreSQL applies a role setting only at login, and PostgREST switches roles with SET LOCAL ROLE.
+-- So the timeout goes on the login role that PostgREST connects as. The fixture uses 2 s.
+ALTER ROLE plugin_test SET statement_timeout = '2s';
+
+CREATE TABLE api.slow_reference (
+    id bigint
+);
+
+INSERT INTO api.slow_reference (id)
+VALUES (1), (2), (3);
+
+CREATE FUNCTION data_proxy.http_slow_read(jsonb)
+RETURNS SETOF api.slow_reference
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT s.* FROM api.slow_reference AS s, pg_sleep(10)
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_slow_read(jsonb) IS
+$$Reader of api.slow_rows
+Sleeps 10 seconds and then returns every row. The role timeout of 2 seconds must end the request first.$$;
+
+CREATE FUNCTION data_proxy.http_slow_aggregate(request jsonb)
+RETURNS TABLE (result text[])
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT a.result FROM pg_sleep(10), data_proxy.http_aggregate(request, 'api.slow_reference') AS a
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_slow_aggregate(jsonb) IS
+$$Aggregate reader of api.slow_rows
+Sleeps 10 seconds before it answers, so a count obeys the role timeout.$$;
+
+CREATE FOREIGN TABLE api.slow_rows (
+    id bigint
+)
+SERVER plugin_http
+OPTIONS (
+    read_function      'data_proxy.http_slow_read',
+    aggregate_function 'data_proxy.http_slow_aggregate',
+    aggregation        'true'
+);
+
+COMMENT ON FOREIGN TABLE api.slow_rows IS
+$$Foreign table under test
+Every read takes longer than the role timeout.$$;
+
+COMMENT ON TABLE api.slow_reference IS
+$$Rows of api.slow_rows
+Three rows. Nothing compares them, because every request on api.slow_rows ends with the timeout.$$;
+
+CREATE FUNCTION api.effective_timeout()
+RETURNS text
+LANGUAGE sql STABLE
+AS $$
+    SELECT current_setting('statement_timeout')
+$$;
+
+COMMENT ON FUNCTION api.effective_timeout() IS
+$$The statement_timeout of the serving session
+SECURITY INVOKER, so it reports the setting of the role that PostgREST switched to.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_slow_read(jsonb) FROM public;
+REVOKE ALL ON FUNCTION data_proxy.http_slow_aggregate(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_slow_read(jsonb) TO plugin_http;
+GRANT EXECUTE ON FUNCTION data_proxy.http_slow_aggregate(jsonb) TO plugin_http;
+GRANT EXECUTE ON FUNCTION api.effective_timeout() TO plugin_http;
+GRANT SELECT ON api.slow_rows TO plugin_http;
+GRANT SELECT ON api.slow_reference TO plugin_http;

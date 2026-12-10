@@ -12,7 +12,7 @@
 --   * A result of 5000 rows (5 MB) spills the tuplestore at work_mem 64kB and loses no row.
 --   * A reader with the wrong tuple shape fails with datatype_mismatch, and the backend stays usable.
 --   * Changing the reader to SECURITY INVOKER is seen on the next scan (insufficient_privilege).
---   * A statement_timeout cancels a slow reader (SQLSTATE 57014), and the backend stays usable.
+--   * A statement_timeout cancels a slow reader (SQLSTATE 57014), with pushdown on or off, and the backend stays usable.
 --
 -- Needs:  only the extension. No application, no DuckDB.
 -- Output: each `ok - ...` line in expected/lifecycle.out is one passed check.
@@ -119,6 +119,19 @@ SELECT * FROM public.fdw_slow;
 \set VERBOSITY default
 RESET statement_timeout;
 SELECT public.test_ok('the backend is usable after a cancel', count(*) = 1) FROM public.fdw_types;
+
+-- Disabled pushdown must still obey the timeout: the reader runs either way.
+SET pg_data_proxy.pushdown = off;
+SET statement_timeout = '100ms';
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+\echo expect SQLSTATE 57014 (query_canceled) from the slow reader with pushdown off:
+SELECT count(*) FROM public.fdw_slow;
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+RESET statement_timeout;
+RESET pg_data_proxy.pushdown;
+SELECT public.test_ok('with pushdown off, a timeout still cancels and the backend stays usable', count(*) = 1) FROM public.fdw_types;
 
 -- ==== Cleanup =================================================================
 DROP FOREIGN TABLE public.fdw_slow;

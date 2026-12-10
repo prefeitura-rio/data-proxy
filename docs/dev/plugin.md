@@ -87,6 +87,20 @@ The library builds with a stack protector, fortified libc calls, zero-filled loc
 
 The `reasons.sql` test checks one case for each category except `unsafe qualification`. PostgreSQL keeps a leaky qualification above a security barrier before the scan sees it, so no query reaches that line. Fallback-source restrictions live in the reader views and have no reason here.
 
+## Cancellation
+
+`nu scripts/plugin.nu cancel` starts a long DuckDB scan through the plugin in one session. A second session cancels it with `pg_cancel_backend`. The scan must end within 10 seconds with a cancel error, and a new scan must return the right row. A second case runs the same scan under `statement_timeout = 2s` and requires the scan to end soon after 2 seconds. The command needs the `pg_duckdb` service, and `enterTest` runs it. It always drops its database. DuckDB runs inside the backend, so a backend that returns to idle proves that the DuckDB work stopped. `pg_duckdb` reports a cancel that reaches DuckDB as `XX000` with `Query cancelled`, and a cancel that arrives earlier as `57014`.
+
+`pg_terminate_backend` does not stop a scan that runs inside DuckDB. In a measurement, the backend stayed `active` with no wait event after 10 seconds, and the same happened for the DuckDB query run directly in a session without the plugin. The check does not run this case, because it fails until `pg_duckdb` changes. The cause inside `pg_duckdb` is not established. Use `pg_cancel_backend` to stop a runaway scan, then end the session. The other timeout cases are in `cleanup.sql`, `lifecycle.sql` and `aggregates.sql`.
+
+## Timeouts
+
+The plugin adds no row, byte or group cap. An exact count runs the full authorized query and obeys `statement_timeout`. Without that setting an exact count has no time bound. PostgREST `max-rows` limits the output page. It does not bound a count, a join or an aggregate. `counts.hurl` shows that an exact count reports the full total above the row cap.
+
+PostgreSQL applies the settings of a role only when that role logs in. PostgREST connects as one login and then switches role with `SET LOCAL ROLE`, which applies no role setting. The HTTP fixture therefore sets `statement_timeout` on its login role. `timeouts.hurl` reads the effective value in the serving session, rejects `0`, and requires `57014` with HTTP 500 for a slow scan, a slow exact count and a slow aggregate. A final request shows that the one pooled connection works after the cancels. The regress tests cover a slow scan, a slow aggregate and a slow scan with pushdown off.
+
+The chart sets `statement_timeout` on each request role (`create_roles.sql`). By the behavior above, that setting may not reach the serving session. Check the effective value on a real cluster, and set it on the serving login or the database if it reads `0`.
+
 ## Pushdown switches
 
 Two switches turn every pushdown off. Both disable optimization only. The reader still runs, so the permission, policy and reader checks stay in force.
