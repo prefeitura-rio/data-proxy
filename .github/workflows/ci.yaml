@@ -217,6 +217,8 @@ jobs:
   plan-chart:
     name: Plan Helm release
     needs: push-images
+    # Implicit success() would also require the intentionally skipped test jobs.
+    if: ${{ !cancelled() && needs.push-images.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -250,7 +252,9 @@ jobs:
     outputs:
       tag: ${{ steps.plan.outputs.skip != 'true' && steps.plan.outputs.tag || '' }}
     needs: plan-chart
-    if: needs.plan-chart.outputs.skip == 'false'
+    if: >-
+      ${{ !cancelled() && needs.plan-chart.result == 'success'
+          && needs.plan-chart.outputs.skip == 'false' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -308,7 +312,10 @@ jobs:
   publish-docs:
     name: Documentation
     needs: release-chart
-    if: github.ref == 'refs/heads/main' && needs.release-chart.outputs.tag != ''
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+          && needs.release-chart.result == 'success'
+          && needs.release-chart.outputs.tag != '' }}
     uses: ./.github/workflows/docs.yaml
     with:
       release_tag: ${{ needs.release-chart.outputs.tag }}
