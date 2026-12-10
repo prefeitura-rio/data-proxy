@@ -12,3 +12,4 @@ test: estimates_standalone
 test: generated
 test: reasons
 test: pushdown
+test: identity

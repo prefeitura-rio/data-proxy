@@ -87,6 +87,17 @@ The library builds with a stack protector, fortified libc calls, zero-filled loc
 
 The `reasons.sql` test checks one case for each category except `unsafe qualification`. PostgreSQL keeps a leaky qualification above a security barrier before the scan sees it, so no query reaches that line. Fallback-source restrictions live in the reader views and have no reason here.
 
+## Identity isolation
+
+`identity.sql` serves many callers in turn from one backend, as a transaction pooler does. The reader tags each row with the subject of the claim, so a leaked row shows at once. The test checks five cases:
+- Subjects `a`, `b`, `a`, none and `b` each see only their own rows.
+- After a scan that fails for one subject, the next subject sees only its own rows.
+- A nested-loop rescan under a claim that changes between outer rows reads the reader again.
+- One generic prepared plan returns `a` for subject `a`, then `b` for subject `b`, and an open cursor keeps its own rows.
+- After `SET LOCAL` ends, the scan sees no rows, with pushdown on and off.
+
+The plugin keeps no subject state between scans. A real pooler such as PgDog, with its own session state, is not part of this test.
+
 ## Cancellation
 
 `nu scripts/plugin.nu cancel` starts a long DuckDB scan through the plugin in one session. A second session cancels it with `pg_cancel_backend`. The scan must end within 10 seconds with a cancel error, and a new scan must return the right row. A second case runs the same scan under `statement_timeout = 2s` and requires the scan to end soon after 2 seconds. The command needs the `pg_duckdb` service, and `enterTest` runs it. It always drops its database. DuckDB runs inside the backend, so a backend that returns to idle proves that the DuckDB work stopped. `pg_duckdb` reports a cancel that reaches DuckDB as `XX000` with `Query cancelled`, and a cancel that arrives earlier as `57014`.

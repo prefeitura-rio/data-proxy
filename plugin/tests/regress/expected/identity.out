@@ -1,0 +1,17 @@
+\set ECHO none
+ok - subjects a, b, a, none and b each see only their own rows
+ok - a failing subject leaves no rows or state for the next subject
+ok - a missing claim sees no rows after a subject
+ok - a nested-loop rescan reads the reader again for each outer subject
+a
+b
+ok - one generic plan returned a for subject a, then b for subject b
+1|a
+2|a
+b
+ok - a cursor of subject a kept its rows while subject b scanned
+a
+-
+ok - after the transaction, the claim of SET LOCAL is gone and the scan sees no rows
+ok - with pushdown off, subjects a, b and none stay isolated
+pg_data_proxy identity isolation passed

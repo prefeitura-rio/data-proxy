@@ -9,6 +9,7 @@ test: duckdb
 test: matrix
 test: reasons
 test: pushdown
+test: identity
 test: predicates
 test: ordering
 test: aggregates
