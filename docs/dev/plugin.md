@@ -372,6 +372,8 @@ Aggregate readers keep their fixed `text[]` result shape.
 
 The FDW revalidates that boundary during execution. SPI retains the caller's function execution privilege checks. The callback owns authorization, row policy, source routing and snapshot validation.
 
+Every request carries `version`, and its value is `1`. The plugin writes it from `PROXY_PROTOCOL_VERSION_TEXT` in `wire.h`. The readers check it in `require_request_version` in `scan.sql`, which `scan_predicates`, `scan_order` and `scan_aggregate` call first. A missing, wrong or non-integer version raises `22023` with `Unsupported request version: got <value>, expected 1`. Any change to the shape of a request raises the number in both places in the same change. A reader answer carries no version, so only the reader checks. The image with the plugin and the sync that renders the readers must move together, and a mismatch fails at the first request.
+
 Requests contain `operation: scan` and optional typed predicate and ordering arrays. The FDW binds current parameter values during execution. PostgreSQL retains all original qualifications and every column needed for local operations.
 
 Supported predicates cover bigint comparisons, Boolean equality/inequality, NULL tests, `= ANY` and `<> ALL`. Unsupported expressions remain local. Integer values use decimal JSON strings to preserve signed int64 precision.

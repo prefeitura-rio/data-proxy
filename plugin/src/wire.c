@@ -331,7 +331,7 @@ static bool request(JsonOutput *output, const char *operation, const ProxyPredic
                     const ProxyOrder *ordering, size_t keys)
 {
     if ((count != 0 && predicates == NULL) || (keys != 0 && ordering == NULL) || !literal(output, "{\"operation\":") ||
-        !string(output, operation)) {
+        !string(output, operation) || !literal(output, ",\"version\":" PROXY_PROTOCOL_VERSION_TEXT)) {
         return false;
     }
 

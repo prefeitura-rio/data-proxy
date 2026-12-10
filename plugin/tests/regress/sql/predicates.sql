@@ -61,27 +61,27 @@ SERVER proxy_predicates OPTIONS (read_function 'data_proxy.predicate_rows');
 -- ==== Check: pushed and local predicates ======================================
 EXPLAIN (ANALYZE, FORMAT JSON) SELECT id FROM public.predicate_rows WHERE id > 1 AND length(payload) > 0;
 SELECT id FROM public.predicate_rows WHERE id > 1;
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}');
 SELECT id FROM public.predicate_rows WHERE id <= 2::smallint;
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"lte","type":"bigint","value":"2"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"lte","type":"bigint","value":"2"}]}');
 SELECT id FROM public.predicate_rows WHERE id <> 2::bigint;
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq","type":"bigint","value":"2"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq","type":"bigint","value":"2"}]}');
 SELECT id FROM public.predicate_rows WHERE id IS NULL;
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"is_null","type":"bigint"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"is_null","type":"bigint"}]}');
 SELECT id FROM public.predicate_rows WHERE flag IS NOT NULL;
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"is_not_null","type":"boolean"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"is_not_null","type":"boolean"}]}');
 SELECT id FROM public.predicate_rows WHERE id > 1 AND length(payload) > 0;
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}');
 SELECT id FROM public.predicate_rows WHERE id = 1 OR flag IS NULL;
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[1,2]::bigint[]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
 SELECT id FROM public.predicate_rows WHERE id::text = '2';
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 SELECT id FROM public.predicate_rows WHERE payload COLLATE "C" > 'one';
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 SELECT id FROM public.predicate_rows WHERE NOT (length(payload) = 3);
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 
 \echo ok - bigint and boolean comparisons are pushed. OR, casts, collations, NOT and local functions are not
 
@@ -91,18 +91,18 @@ CREATE FUNCTION public.predicate_gt(bigint, integer) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE AS 'BEGIN RETURN $1 < $2; END';
 CREATE OPERATOR public.> (LEFTARG=bigint, RIGHTARG=integer, FUNCTION=public.predicate_gt);
 SELECT id FROM public.predicate_rows WHERE id OPERATOR(public.>) 2;
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 CREATE OPERATOR public.= (LEFTARG=bigint, RIGHTARG=integer, FUNCTION=public.predicate_gt);
 SELECT id FROM public.predicate_rows WHERE id OPERATOR(public.=) ANY(ARRAY[1,2]);
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 DROP OPERATOR public.= (bigint, integer);
 DROP OPERATOR public.> (bigint, integer);
 DROP FUNCTION public.predicate_gt(bigint, integer);
 CREATE OPERATOR public.= (LEFTARG=bigint, RIGHTARG=bigint, FUNCTION=pg_catalog.int8eq);
 SELECT id FROM public.predicate_rows WHERE id OPERATOR(public.=) 2::bigint;
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 SELECT id FROM public.predicate_rows WHERE id OPERATOR(public.=) ANY(ARRAY[1,2]::bigint[]);
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 DROP OPERATOR public.= (bigint,bigint);
 
 \echo ok - user operators named > and = are never pushed, also with int8eq as the function
@@ -111,72 +111,72 @@ DROP OPERATOR public.= (bigint,bigint);
 SET plan_cache_mode = force_generic_plan;
 PREPARE predicate_parameter(bigint) AS SELECT id FROM public.predicate_rows WHERE id > $1;
 EXECUTE predicate_parameter(-9223372036854775808);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":"-9223372036854775808"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"-9223372036854775808"}]}');
 EXECUTE predicate_parameter(9223372036854775807);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":"9223372036854775807"}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"9223372036854775807"}]}');
 EXECUTE predicate_parameter(NULL);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":null}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":null}]}');
 DEALLOCATE predicate_parameter;
 \echo ok - a bigint parameter keeps int64 bounds and NULL exact on every execution
 PREPARE boolean_parameter(boolean) AS SELECT id FROM public.predicate_rows WHERE flag = $1;
 EXECUTE boolean_parameter(false);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq","type":"boolean","value":false}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"eq","type":"boolean","value":false}]}');
 EXECUTE boolean_parameter(true);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq","type":"boolean","value":true}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"eq","type":"boolean","value":true}]}');
 EXECUTE boolean_parameter(NULL);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq","type":"boolean","value":null}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"eq","type":"boolean","value":null}]}');
 DEALLOCATE boolean_parameter;
 \echo ok - a boolean parameter keeps true, false and NULL
 PREPARE boolean_inequality(boolean) AS SELECT id FROM public.predicate_rows WHERE flag <> $1;
 EXECUTE boolean_inequality(false);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"neq","type":"boolean","value":false}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"neq","type":"boolean","value":false}]}');
 DEALLOCATE boolean_inequality;
 \echo ok - a boolean inequality is pushed as neq
 PREPARE array_parameter(bigint[]) AS SELECT id FROM public.predicate_rows WHERE id = ANY($1);
 EXECUTE array_parameter(ARRAY[1,NULL,3,1]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1",null,"3","1"]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1",null,"3","1"]}]}');
 EXECUTE array_parameter(ARRAY[]::bigint[]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":[]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":[]}]}');
 EXECUTE array_parameter(NULL);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":null}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":null}]}');
 EXECUTE array_parameter('[-2:-1]={1,2}'::bigint[]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
 EXECUTE array_parameter(ARRAY[[1,2],[3,NULL]]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2","3",null]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2","3",null]}]}');
 EXECUTE array_parameter(ARRAY[-9223372036854775808,9223372036854775807]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["-9223372036854775808","9223372036854775807"]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["-9223372036854775808","9223372036854775807"]}]}');
 DEALLOCATE array_parameter;
 \echo ok - an array parameter keeps NULL members, empty, NULL, shifted bounds, 2-D shape and int64 bounds
 PREPARE array_exclusion(bigint[]) AS SELECT id FROM public.predicate_rows WHERE id <> ALL($1);
 EXECUTE array_exclusion(ARRAY[1,2,3,4,5,6,7,8,9,10]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":["1","2","3","4","5","6","7","8","9","10"]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":["1","2","3","4","5","6","7","8","9","10"]}]}');
 EXECUTE array_exclusion(ARRAY[2,NULL]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":["2",null]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":["2",null]}]}');
 EXECUTE array_exclusion(ARRAY[]::bigint[]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":[]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":[]}]}');
 EXECUTE array_exclusion(NULL);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":null}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":null}]}');
 DEALLOCATE array_exclusion;
 \echo ok - an exclusion array (neq_all) keeps 10 members, NULL, empty and NULL array
 SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[1,2]::smallint[]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
 SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[1,2]::integer[]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1","2"]}]}');
 \echo ok - smallint and integer arrays widen exactly to bigint
 PREPARE boolean_membership(boolean[]) AS SELECT id FROM public.predicate_rows WHERE flag = ANY($1);
 EXECUTE boolean_membership(ARRAY[false,NULL]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq_any","type":"boolean","value":[false,null]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"eq_any","type":"boolean","value":[false,null]}]}');
 EXECUTE boolean_membership(ARRAY[true]);
-SELECT data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"eq_any","type":"boolean","value":[true]}]}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"eq_any","type":"boolean","value":[true]}]}');
 DEALLOCATE boolean_membership;
 \echo ok - a boolean array keeps NULL and true
 SELECT id FROM public.predicate_rows WHERE id > ANY(ARRAY[1,2]);
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 SELECT id FROM public.predicate_rows WHERE payload = ANY(ARRAY['one','three']);
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 PREPARE array_expression(bigint) AS SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[$1]);
 EXECUTE array_expression(1);
-SELECT data_proxy.assert_predicates('{"operation":"scan"}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":1}');
 DEALLOCATE array_expression;
 \echo ok - ANY with another operator, a text array and a computed array stay local
 RESET plan_cache_mode;
@@ -192,24 +192,24 @@ BEGIN
     ('id = 7', 'eq', '"7"'), ('id <> 7', 'neq', '"7"'), ('id < 7', 'lt', '"7"'), ('id <= 7', 'lte', '"7"'),
     ('id > 7', 'gt', '"7"'), ('id >= 7', 'gte', '"7"')) AS v(condition, operator, value) LOOP
     EXECUTE format('SELECT id FROM public.predicate_rows WHERE %s', item.condition);
-    PERFORM data_proxy.assert_predicates(format('{"operation":"scan","predicates":[{"column":"id","operator":"%s","type":"bigint","value":%s}]}', item.operator, item.value)::jsonb);
+    PERFORM data_proxy.assert_predicates(format('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"%s","type":"bigint","value":%s}]}', item.operator, item.value)::jsonb);
   END LOOP;
   -- A Boolean column keeps equality and the NULL tests through parameters and IS NULL. A Boolean ordering operator stays local.
   EXECUTE 'SELECT id FROM public.predicate_rows WHERE flag > false';
-  PERFORM data_proxy.assert_predicates('{"operation":"scan"}');
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","version":1}');
   EXECUTE 'SELECT id FROM public.predicate_rows WHERE flag IS NULL';
-  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"flag","operator":"is_null","type":"boolean"}]}');
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"flag","operator":"is_null","type":"boolean"}]}');
   -- A bigint column accepts smallint and integer operands as exact widened values.
   EXECUTE 'SELECT id FROM public.predicate_rows WHERE id >= 3::integer';
-  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"gte","type":"bigint","value":"3"}]}');
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"gte","type":"bigint","value":"3"}]}');
   -- A column that is not bigint or boolean never reaches the request.
   EXECUTE 'SELECT id FROM public.predicate_rows WHERE payload = ''one''';
-  PERFORM data_proxy.assert_predicates('{"operation":"scan"}');
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","version":1}');
   -- Empty and NULL arrays stay distinct, and a NULL scalar stays a JSON null.
   EXECUTE 'SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[]::bigint[])';
-  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":[]}]}');
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":[]}]}');
   EXECUTE 'SELECT id FROM public.predicate_rows WHERE id <> ALL(NULL::bigint[])';
-  PERFORM data_proxy.assert_predicates('{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":null}]}');
+  PERFORM data_proxy.assert_predicates('{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq_all","type":"bigint","value":null}]}');
   -- int64 bounds stay exact strings. PostgreSQL chooses the order of the pushed qualifications, so compare them as a set.
   EXECUTE 'SELECT id FROM public.predicate_rows WHERE id >= -9223372036854775808 AND flag IS NOT NULL AND id <= 9223372036854775807';
   IF (SELECT jsonb_agg(p ORDER BY p::text) FROM jsonb_array_elements(current_setting('test.predicate_request')::jsonb -> 'predicates') p) IS DISTINCT FROM

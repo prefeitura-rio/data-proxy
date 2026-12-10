@@ -19,6 +19,10 @@ typedef enum ProxyType {
 
 enum { PROXY_UUID_BYTES = 16, PROXY_TEMPORAL_CAPACITY = 40 };
 
+/** Version of the request that the plugin sends to a reader. A change to the shape of a request raises it, and the
+ * readers in sync/src/sync/templates/postgres/views/routing/scan.sql reject any other value. */
+#define PROXY_PROTOCOL_VERSION_TEXT "1"
+
 typedef enum ProxyOperator {
     PROXY_EQ,
     PROXY_NEQ,

@@ -75,7 +75,7 @@ BEGIN
     ('flag','boolean','eq_any','null','flag=ANY(NULL::boolean[])'),
     ('flag','boolean','neq_all','null','flag<>ALL(NULL::boolean[])')
   ) AS cases(column_name,kind,operator,value,condition) LOOP
-    packet := jsonb_build_object('operation','scan','predicates',jsonb_build_array(jsonb_build_object(
+    packet := jsonb_build_object('operation', 'scan', 'version', 1,'predicates',jsonb_build_array(jsonb_build_object(
       'column',example.column_name,'type',example.kind,'operator',example.operator,'value',example.value)));
     PERFORM plugin_test.truth(packet,example.condition);
   END LOOP;
@@ -113,7 +113,7 @@ BEGIN
     ('eq_any','null','id=ANY(NULL::uuid[])'),
     ('eq','"ffffffff-ffff-ffff-ffff-ffffffffffff"','id=''ffffffff-ffff-ffff-ffff-ffffffffffff''::uuid')
   ) AS cases(operator,value,condition) LOOP
-    PERFORM plugin_test.uuid_truth(jsonb_build_object('operation','scan','predicates',jsonb_build_array(jsonb_build_object(
+    PERFORM plugin_test.uuid_truth(jsonb_build_object('operation', 'scan', 'version', 1,'predicates',jsonb_build_array(jsonb_build_object(
       'column','id','type','uuid','operator',example.operator,'value',example.value))),example.condition);
   END LOOP;
 END
@@ -125,13 +125,13 @@ DO $$
 DECLARE packet jsonb;
 BEGIN
   FOR packet IN SELECT value FROM jsonb_array_elements($json$[
-    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc999c0b4ef8bb6d6bb9bd380a11"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'');SELECT 1"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":7}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"gt","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq_any","value":["not-a-uuid"]}]}
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"uuid","operator":"eq","value":"A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc999c0b4ef8bb6d6bb9bd380a11"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'');SELECT 1"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"uuid","operator":"eq","value":7}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"uuid","operator":"gt","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"uuid","operator":"eq_any","value":["not-a-uuid"]}]}
   ]$json$::jsonb) LOOP
     PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,''{"id":"uuid"}'')',packet),'22023');
   END LOOP;
@@ -181,7 +181,7 @@ BEGIN
       ('timestamptz', 'eq', '"2026-11-01T06:30:00.000000Z"', $c$v = '2026-11-01 06:30:00+00'::timestamptz$c$),
       ('timestamptz', 'neq_all', '["1970-01-01T00:00:00.000000Z",null]', $c$v <> ALL(ARRAY['1970-01-01 00:00:00+00'::timestamptz, NULL])$c$)
     ) AS cases(kind, operator, value, condition) LOOP
-      PERFORM plugin_test.temporal_truth(example.kind, jsonb_build_object('operation', 'scan', 'predicates', jsonb_build_array(jsonb_build_object(
+      PERFORM plugin_test.temporal_truth(example.kind, jsonb_build_object('operation', 'scan', 'version', 1, 'predicates', jsonb_build_array(jsonb_build_object(
         'column', 'v', 'type', example.kind, 'operator', example.operator, 'value', example.value))), example.condition);
     END LOOP;
   END LOOP;
@@ -194,16 +194,16 @@ DO $$
 DECLARE packet jsonb; spec record;
 BEGIN
   FOR spec IN SELECT * FROM (VALUES
-    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":"2026-3-8"}]}'),
-    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":"2026-02-30"}]}'),
-    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":"infinity"}]}'),
-    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":20260308}]}'),
-    ('timestamp', '{"operation":"scan","predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08 02:30:00"}]}'),
-    ('timestamp', '{"operation":"scan","predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T02:30:00.000000Z"}]}'),
-    ('timestamp', '{"operation":"scan","predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T25:30:00.000000"}]}'),
-    ('timestamptz', '{"operation":"scan","predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000"}]}'),
-    ('timestamptz', '{"operation":"scan","predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000-05:00"}]}'),
-    ('timestamptz', '{"operation":"scan","predicates":[{"column":"v","type":"timestamptz","operator":"eq_any","value":["not a time"]}]}')
+    ('date', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"date","operator":"eq","value":"2026-3-8"}]}'),
+    ('date', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"date","operator":"eq","value":"2026-02-30"}]}'),
+    ('date', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"date","operator":"eq","value":"infinity"}]}'),
+    ('date', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"date","operator":"eq","value":20260308}]}'),
+    ('timestamp', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08 02:30:00"}]}'),
+    ('timestamp', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T02:30:00.000000Z"}]}'),
+    ('timestamp', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T25:30:00.000000"}]}'),
+    ('timestamptz', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000"}]}'),
+    ('timestamptz', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000-05:00"}]}'),
+    ('timestamptz', '{"operation":"scan","version":1,"predicates":[{"column":"v","type":"timestamptz","operator":"eq_any","value":["not a time"]}]}')
   ) AS cases(kind, text) LOOP
     packet := spec.text::jsonb;
     PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb, jsonb_build_object(''v'', %L))', packet, spec.kind), '22023');
@@ -212,31 +212,66 @@ END
 $$;
 \echo ok - 10 malformed temporal packets raise 22023
 
+-- ==== Check: the request version ==============================================
+-- Each reader entry point rejects a request without version 1, and names both versions. The plugin and the readers
+-- deploy separately, so a mismatch must fail at once and say why.
+DO $$
+DECLARE
+  reader record;
+  spec record;
+BEGIN
+  FOR reader IN SELECT * FROM (VALUES
+    ('scan_predicates', 'scan', '{"id":"bigint"}'),
+    ('scan_order', 'scan', '{"id":"bigint"}'),
+    ('scan_aggregate', 'aggregate', '{"id":"bigint"}')
+  ) AS readers(name, operation, columns) LOOP
+    FOR spec IN SELECT * FROM (VALUES
+      ('no version', ''::text, 'got none, expected 1'),
+      ('version 0', ',"version":0', 'got 0, expected 1'),
+      ('version 2', ',"version":2', 'got 2, expected 1'),
+      ('version as a string', ',"version":"1"', 'got "1", expected 1'),
+      ('version null', ',"version":null', 'got null, expected 1'),
+      ('version 1.0 as a decimal', ',"version":1.5', 'got 1.5, expected 1')
+    ) AS specs(label, field, message) LOOP
+      PERFORM plugin_test.error(format('SELECT * FROM data_proxy.%I(%L::jsonb, %L::jsonb)', reader.name,
+        '{"operation":"' || reader.operation || '"' || spec.field
+          || CASE reader.operation WHEN 'aggregate' THEN ',"group_by":[],"aggregates":[{"function":"count"}]' ELSE '' END || '}',
+        reader.columns), '22023', spec.message);
+    END LOOP;
+    EXECUTE format('SELECT * FROM data_proxy.%I(%L::jsonb, %L::jsonb)', reader.name,
+      '{"operation":"' || reader.operation || '","version":1'
+        || CASE reader.operation WHEN 'aggregate' THEN ',"group_by":[],"aggregates":[{"function":"count"}]' ELSE '' END || '}',
+      reader.columns);
+  END LOOP;
+END
+$$;
+\echo ok - scan_predicates, scan_order and scan_aggregate reject a missing, wrong or non-integer version with 22023 and name both versions, and accept version 1
+
 -- ==== Check: malformed predicate packets ======================================
 -- Reject malformed requests before any data execution or SQL interpolation.
 DO $$
 DECLARE packet jsonb;
 BEGIN
   FOR packet IN SELECT value FROM jsonb_array_elements($json$[
-    null,[],{}, {"operation":"aggregate"},{"operation":"scan","sql":"SELECT 1"},
-    {"operation":"scan","predicates":null},{"operation":"scan","predicates":{}},{"operation":"scan","predicates":[null]},
-    {"operation":"scan","predicates":[{"column":"other","type":"bigint","operator":"eq","value":"1"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq);SELECT 1","value":"1"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"numeric","operator":"eq","value":"1"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq","value":"1;SELECT 1"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq","value":"9223372036854775808"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq","value":1.5}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq"}]},
-    {"operation":"scan","predicates":[{"column":"flag","type":"boolean","operator":"gt","value":true}]},
-    {"operation":"scan","predicates":[{"column":"flag","type":"boolean","operator":"eq","value":"true"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":"2"}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[2]}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[false]}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[["2"]]}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[{}]}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"neq_all","value":["9223372036854775808"]}]},
-    {"operation":"scan","predicates":[{"column":"id","type":"bigint","operator":"neq_all","value":["2);SELECT 1"]}]},
-    {"operation":"scan","predicates":[{"column":"flag","type":"boolean","operator":"eq_any","value":["false"]}]}
+    null,[],{}, {"operation":"aggregate","version":1},{"operation":"scan","version":1,"sql":"SELECT 1"},
+    {"operation":"scan","version":1,"predicates":null},{"operation":"scan","version":1,"predicates":{}},{"operation":"scan","version":1,"predicates":[null]},
+    {"operation":"scan","version":1,"predicates":[{"column":"other","type":"bigint","operator":"eq","value":"1"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq);SELECT 1","value":"1"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"numeric","operator":"eq","value":"1"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq","value":"1;SELECT 1"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq","value":"9223372036854775808"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq","value":1.5}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"flag","type":"boolean","operator":"gt","value":true}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"flag","type":"boolean","operator":"eq","value":"true"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":"2"}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[2]}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[false]}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[["2"]]}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"eq_any","value":[{}]}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"neq_all","value":["9223372036854775808"]}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"id","type":"bigint","operator":"neq_all","value":["2);SELECT 1"]}]},
+    {"operation":"scan","version":1,"predicates":[{"column":"flag","type":"boolean","operator":"eq_any","value":["false"]}]}
   ]$json$::jsonb) LOOP
     PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,''{"id":"bigint","flag":"boolean"}'')',packet),'22023');
   END LOOP;
@@ -252,7 +287,7 @@ DECLARE kind jsonb; operator text; packet jsonb;
 BEGIN
   FOREACH kind IN ARRAY ARRAY['null'::jsonb,'"boolean"'::jsonb] LOOP
     FOREACH operator IN ARRAY ARRAY['eq','eq_any','neq_all'] LOOP
-      packet := jsonb_build_object('operation','scan','predicates',jsonb_build_array(jsonb_build_object(
+      packet := jsonb_build_object('operation', 'scan', 'version', 1,'predicates',jsonb_build_array(jsonb_build_object(
         'column','id','type','bigint','operator',operator,'value',CASE WHEN operator='eq' THEN '"2"'::jsonb ELSE '["2"]'::jsonb END)));
       IF data_proxy.scan_predicates(packet,jsonb_build_object('id',kind)) IS NOT NULL THEN
         RAISE EXCEPTION 'source mismatch did not retain local filtering';
@@ -288,7 +323,7 @@ $$;
 \echo ok - 12 invalid ordering packets raise 22023
 -- Trusted ordering capabilities must match exactly, including NULL metadata.
 DO $$
-DECLARE capability jsonb; packet jsonb := '{"operation":"scan","order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}';
+DECLARE capability jsonb; packet jsonb := '{"operation":"scan","version":1,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}';
 BEGIN
   FOREACH capability IN ARRAY ARRAY['null'::jsonb,'"boolean"'::jsonb,'"text"'::jsonb] LOOP
     PERFORM plugin_test.error(format('SELECT data_proxy.scan_order(%L::jsonb,%L::jsonb)',packet,jsonb_build_object('id',capability)),'22023');
@@ -304,7 +339,7 @@ DO $$
 DECLARE tail text; item record; ids bigint[] := ARRAY[]::bigint[];
 BEGIN
   tail := data_proxy.scan_order(
-    '{"operation":"scan","order_by":[{"column":"flag","type":"boolean","direction":"desc","nulls":"last"},{"column":"odd''name","type":"bigint","direction":"asc","nulls":"first"}]}',
+    '{"operation":"scan","version":1,"order_by":[{"column":"flag","type":"boolean","direction":"desc","nulls":"last"},{"column":"odd''name","type":"bigint","direction":"asc","nulls":"first"}]}',
     '{"flag":"boolean","odd''name":"bigint"}');
   FOR item IN EXECUTE format('SELECT r[''id'']::bigint AS id FROM duckdb.query(%L) r',
     'SELECT "odd''name" AS id FROM (VALUES (3,true),(1,true),(2,false),(NULL,true)) AS rows("odd''name",flag) ' || tail) LOOP

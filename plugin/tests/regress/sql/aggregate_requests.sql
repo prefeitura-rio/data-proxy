@@ -28,7 +28,7 @@ SET client_min_messages=warning;
 DO $$
 DECLARE spec record;
 BEGIN
-  SELECT * INTO spec FROM data_proxy.scan_aggregate('{"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"}]}','{"id":"bigint"}');
+  SELECT * INTO spec FROM data_proxy.scan_aggregate('{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"}]}','{"id":"bigint"}');
   IF spec.empty_result IS DISTINCT FROM ARRAY['0']::text[] OR spec.group_by<>'' THEN RAISE EXCEPTION 'incorrect ungrouped contract'; END IF;
 END
 $$;
@@ -40,19 +40,19 @@ DO $$
 DECLARE packet jsonb;
 BEGIN
   FOR packet IN SELECT value FROM jsonb_array_elements($json$[
-    null,[],{}, {"operation":"scan","group_by":[],"aggregates":[{"function":"count"}]},
-    {"operation":"aggregate","group_by":null,"aggregates":[{"function":"count"}]},
-    {"operation":"aggregate","group_by":[],"aggregates":[]},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"}],"limit":1},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"count);SELECT 1"}]},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"count","alias":"x);SELECT 1"}]},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"min","column":"flag","type":"boolean"}]},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"sum","column":"id","type":"numeric"}]},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"sum","column":"other","type":"bigint"}]},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"avg","column":"id);SELECT 1","type":"bigint"}]},
-    {"operation":"aggregate","group_by":[{"column":"name","type":"text"}],"aggregates":[{"function":"count"}]},
-    {"operation":"aggregate","group_by":[{"column":"id","type":"bigint","sql":"TRUE"}],"aggregates":[{"function":"count"}]},
-    {"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"}],"predicates":[{"column":"flag","type":"bigint","operator":"eq","value":"1"}]}
+    null,[],{}, {"operation":"scan","version":1,"group_by":[],"aggregates":[{"function":"count"}]},
+    {"operation":"aggregate","version":1,"group_by":null,"aggregates":[{"function":"count"}]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"}],"limit":1},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count);SELECT 1"}]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count","alias":"x);SELECT 1"}]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"min","column":"flag","type":"boolean"}]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"sum","column":"id","type":"numeric"}]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"sum","column":"other","type":"bigint"}]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"avg","column":"id);SELECT 1","type":"bigint"}]},
+    {"operation":"aggregate","version":1,"group_by":[{"column":"name","type":"text"}],"aggregates":[{"function":"count"}]},
+    {"operation":"aggregate","version":1,"group_by":[{"column":"id","type":"bigint","sql":"TRUE"}],"aggregates":[{"function":"count"}]},
+    {"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"}],"predicates":[{"column":"flag","type":"bigint","operator":"eq","value":"1"}]}
   ]$json$::jsonb) LOOP
     PERFORM plugin_test.error(format('SELECT * FROM data_proxy.scan_aggregate(%L::jsonb,''{"id":"bigint","flag":"boolean","name":null}'')',packet),'22023');
   END LOOP;
@@ -64,14 +64,14 @@ $$;
 -- ==== Check: a fallback-capable reader ========================================
 -- A fallback-capable reader cannot return partially aggregated source results.
 SELECT plugin_test.authenticate('all');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin_merged('{"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"}]}')$q$,'22023','single source');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin_merged('{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"}]}')$q$,'22023','single source');
 \echo ok - an aggregate request to a merged source raises 22023 (single source only)
 
 
 -- ==== Check: finishing an average =============================================
 -- PostgreSQL numeric finalization preserves exact digits and NULL averages.
 DO $$
-DECLARE request jsonb := '{"operation":"aggregate","group_by":[],"aggregates":[{"function":"avg","column":"id","type":"bigint"}]}';
+DECLARE request jsonb := '{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"avg","column":"id","type":"bigint"}]}';
   result text[];
   expected text;
 BEGIN

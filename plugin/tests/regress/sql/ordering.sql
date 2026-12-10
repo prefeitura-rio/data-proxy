@@ -188,7 +188,7 @@ BEGIN
     ('flag ASC NULLS LAST', 'flag', 'boolean', 'asc', 'last'), ('flag DESC NULLS FIRST', 'flag', 'boolean', 'desc', 'first')
   ) AS v(spec, column_name, type_name, direction, nulls) LOOP
     EXECUTE 'SELECT * FROM public.fdw_order ORDER BY ' || item.spec;
-    IF current_setting('test.order_request')::jsonb IS DISTINCT FROM jsonb_build_object('operation', 'scan', 'order_by', jsonb_build_array(
+    IF current_setting('test.order_request')::jsonb IS DISTINCT FROM jsonb_build_object('operation', 'scan', 'version', 1, 'order_by', jsonb_build_array(
         jsonb_build_object('column', item.column_name, 'type', item.type_name, 'direction', item.direction, 'nulls', item.nulls))) THEN
       RAISE EXCEPTION 'ordering request for % changed: %', item.spec, current_setting('test.order_request');
     END IF;
@@ -200,11 +200,11 @@ BEGIN
   END IF;
   -- An unordered scan sends no ordering key, and an unsupported key sends none either.
   EXECUTE 'SELECT * FROM public.fdw_order';
-  IF current_setting('test.order_request')::jsonb IS DISTINCT FROM '{"operation":"scan"}'::jsonb THEN
+  IF current_setting('test.order_request')::jsonb IS DISTINCT FROM '{"operation":"scan","version":1}'::jsonb THEN
     RAISE EXCEPTION 'an unordered scan sent an ordering key: %', current_setting('test.order_request');
   END IF;
   EXECUTE 'SELECT * FROM public.fdw_order ORDER BY payload COLLATE "C"';
-  IF current_setting('test.order_request')::jsonb IS DISTINCT FROM '{"operation":"scan"}'::jsonb THEN
+  IF current_setting('test.order_request')::jsonb IS DISTINCT FROM '{"operation":"scan","version":1}'::jsonb THEN
     RAISE EXCEPTION 'an unsupported key reached the reader: %', current_setting('test.order_request');
   END IF;
 END

@@ -103,52 +103,52 @@ $$;
 -- ==== Check: pushed predicates ================================================
 SELECT public.uuid_expect('uuid = constant is pushed, in lowercase',
   public.uuid_probe('id', 'WHERE id = ''A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'''),
-  '{"operation":"scan","predicates":[{"column":"id","operator":"eq","type":"uuid","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"}]}');
+  '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq","type":"uuid","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"}]}');
 SELECT public.uuid_expect('uuid <> constant is pushed as neq',
   public.uuid_probe('id', 'WHERE id <> ''00000000-0000-0000-0000-000000000000'''),
-  '{"operation":"scan","predicates":[{"column":"id","operator":"neq","type":"uuid","value":"00000000-0000-0000-0000-000000000000"}]}');
+  '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq","type":"uuid","value":"00000000-0000-0000-0000-000000000000"}]}');
 SELECT public.uuid_expect('the maximum uuid is pushed exactly',
   public.uuid_probe('id', 'WHERE id = ''ffffffff-ffff-ffff-ffff-ffffffffffff'''),
-  '{"operation":"scan","predicates":[{"column":"id","operator":"eq","type":"uuid","value":"ffffffff-ffff-ffff-ffff-ffffffffffff"}]}');
+  '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq","type":"uuid","value":"ffffffff-ffff-ffff-ffff-ffffffffffff"}]}');
 SELECT public.uuid_expect('uuid IS NULL is pushed',
   public.uuid_probe('flag', 'WHERE id IS NULL'),
-  '{"operation":"scan","predicates":[{"column":"id","operator":"is_null","type":"uuid"}]}');
+  '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"is_null","type":"uuid"}]}');
 SELECT public.uuid_expect('uuid IS NOT NULL is pushed',
   public.uuid_probe('flag', 'WHERE id IS NOT NULL'),
-  '{"operation":"scan","predicates":[{"column":"id","operator":"is_not_null","type":"uuid"}]}');
+  '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"is_not_null","type":"uuid"}]}');
 SELECT public.uuid_expect('= ANY with a NULL member is pushed with the NULL kept',
   public.uuid_probe('id', 'WHERE id = ANY(ARRAY[''00000000-0000-0000-0000-000000000001''::uuid, NULL])'),
-  '{"operation":"scan","predicates":[{"column":"id","operator":"eq_any","type":"uuid","value":["00000000-0000-0000-0000-000000000001",null]}]}');
+  '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"eq_any","type":"uuid","value":["00000000-0000-0000-0000-000000000001",null]}]}');
 SELECT public.uuid_expect('<> ALL is pushed as neq_all',
   public.uuid_probe('id', 'WHERE id <> ALL(ARRAY[''00000000-0000-0000-0000-000000000001''::uuid])'),
-  '{"operation":"scan","predicates":[{"column":"id","operator":"neq_all","type":"uuid","value":["00000000-0000-0000-0000-000000000001"]}]}');
+  '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"neq_all","type":"uuid","value":["00000000-0000-0000-0000-000000000001"]}]}');
 
 -- ==== Check: predicates that stay local =======================================
 SELECT public.uuid_expect('a range comparison on uuid stays local',
-  public.uuid_probe('id', 'WHERE id > ''00000000-0000-0000-0000-000000000001'''), '{"operation":"scan"}');
+  public.uuid_probe('id', 'WHERE id > ''00000000-0000-0000-0000-000000000001'''), '{"operation":"scan","version":1}');
 SELECT public.uuid_expect('a cast of uuid to text stays local',
-  public.uuid_probe('id', 'WHERE id::text = ''00000000-0000-0000-0000-000000000001'''), '{"operation":"scan"}');
+  public.uuid_probe('id', 'WHERE id::text = ''00000000-0000-0000-0000-000000000001'''), '{"operation":"scan","version":1}');
 SELECT public.uuid_expect('a bytea predicate stays local',
-  public.uuid_probe('id', 'WHERE raw = ''\x41'''), '{"operation":"scan"}');
+  public.uuid_probe('id', 'WHERE raw = ''\x41'''), '{"operation":"scan","version":1}');
 
 -- ==== Check: ordering =========================================================
 SELECT public.uuid_expect('ORDER BY uuid DESC NULLS LAST is sent to the reader',
   public.uuid_probe('id', 'ORDER BY id DESC NULLS LAST'),
-  '{"operation":"scan","order_by":[{"column":"id","type":"uuid","direction":"desc","nulls":"last"}]}');
+  '{"operation":"scan","version":1,"order_by":[{"column":"id","type":"uuid","direction":"desc","nulls":"last"}]}');
 SELECT public.uuid_expect('ORDER BY uuid ASC NULLS FIRST is sent to the reader',
   public.uuid_probe('id', 'ORDER BY id ASC NULLS FIRST'),
-  '{"operation":"scan","order_by":[{"column":"id","type":"uuid","direction":"asc","nulls":"first"}]}');
+  '{"operation":"scan","version":1,"order_by":[{"column":"id","type":"uuid","direction":"asc","nulls":"first"}]}');
 
 -- ==== Check: aggregates =======================================================
 SELECT public.uuid_expect('count(*) over a uuid filter goes to the aggregate reader',
   public.uuid_probe('count(*) AS n', 'WHERE id = ''00000000-0000-0000-0000-000000000001'''),
-  '{"operation":"aggregate","predicates":[{"column":"id","operator":"eq","type":"uuid","value":"00000000-0000-0000-0000-000000000001"}],"group_by":[],"aggregates":[{"function":"count"}]}');
+  '{"operation":"aggregate","version":1,"predicates":[{"column":"id","operator":"eq","type":"uuid","value":"00000000-0000-0000-0000-000000000001"}],"group_by":[],"aggregates":[{"function":"count"}]}');
 SELECT public.uuid_expect('count(id) goes to the aggregate reader',
   public.uuid_probe('count(id) AS n'),
-  '{"operation":"aggregate","group_by":[],"aggregates":[{"function":"count","column":"id","type":"uuid"}]}');
+  '{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count","column":"id","type":"uuid"}]}');
 SELECT public.uuid_expect('min(uuid) stays local, because PostgreSQL has no such function',
-  (SELECT CASE WHEN to_regprocedure('min(uuid)') IS NULL THEN '{"operation":"scan"}'::jsonb ELSE '{}'::jsonb END),
-  '{"operation":"scan"}');
+  (SELECT CASE WHEN to_regprocedure('min(uuid)') IS NULL THEN '{"operation":"scan","version":1}'::jsonb ELSE '{}'::jsonb END),
+  '{"operation":"scan","version":1}');
 
 -- ==== Cleanup =================================================================
 DROP FUNCTION public.uuid_expect(text, jsonb, jsonb);

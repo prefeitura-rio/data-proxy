@@ -96,8 +96,8 @@ $$;
 
 CREATE TABLE public.pushdown_cases(ord serial, label text, query text, pushed jsonb);
 INSERT INTO public.pushdown_cases(label, query, pushed) VALUES
-  ('a predicate', 'SELECT id FROM public.pushdown_rows WHERE id > 1', '{"operation":"scan","predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}'),
-  ('an ordering', 'SELECT id FROM public.pushdown_rows ORDER BY id DESC NULLS LAST', '{"operation":"scan","order_by":[{"column":"id","type":"bigint","direction":"desc","nulls":"last"}]}'),
+  ('a predicate', 'SELECT id FROM public.pushdown_rows WHERE id > 1', '{"operation":"scan","version":1,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}'),
+  ('an ordering', 'SELECT id FROM public.pushdown_rows ORDER BY id DESC NULLS LAST', '{"operation":"scan","version":1,"order_by":[{"column":"id","type":"bigint","direction":"desc","nulls":"last"}]}'),
   ('an aggregate', 'SELECT count(*), sum(id) FROM public.pushdown_rows WHERE id > 1', NULL);
 
 -- ==== Check: the control with pushdown on =====================================

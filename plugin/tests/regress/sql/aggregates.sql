@@ -101,12 +101,12 @@ DECLARE
 BEGIN
   EXECUTE 'SELECT flag, count(*), sum(id) FROM public.fdw_aggregates GROUP BY flag';
   request := current_setting('test.aggregate_request')::jsonb;
-  IF request IS DISTINCT FROM '{"operation":"aggregate","group_by":[{"column":"flag","type":"boolean"}],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}'::jsonb THEN
+  IF request IS DISTINCT FROM '{"operation":"aggregate","version":1,"group_by":[{"column":"flag","type":"boolean"}],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}'::jsonb THEN
     RAISE EXCEPTION 'grouped aggregate request changed: %', request;
   END IF;
   EXECUTE 'SELECT count(*), avg(id), min(id), max(id), count(flag) FROM public.fdw_aggregates';
   request := current_setting('test.aggregate_request')::jsonb;
-  IF request IS DISTINCT FROM '{"operation":"aggregate","group_by":[],"aggregates":[{"function":"count"},{"function":"avg","column":"id","type":"bigint"},{"function":"min","column":"id","type":"bigint"},{"function":"max","column":"id","type":"bigint"},{"function":"count","column":"flag","type":"boolean"}]}'::jsonb THEN
+  IF request IS DISTINCT FROM '{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"},{"function":"avg","column":"id","type":"bigint"},{"function":"min","column":"id","type":"bigint"},{"function":"max","column":"id","type":"bigint"},{"function":"count","column":"flag","type":"boolean"}]}'::jsonb THEN
     RAISE EXCEPTION 'ungrouped aggregate request changed: %', request;
   END IF;
   -- A bigint group key and a Boolean group key travel together in the order written.

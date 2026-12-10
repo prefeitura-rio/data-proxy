@@ -1,4 +1,19 @@
-{# Validate internal scan candidates and render exact integer and Boolean predicates. #}
+{# Validate internal scan candidates and render exact predicates. #}
+-- Require the version of the request that this reader understands. The plugin and the readers deploy at different
+-- times, so a request in another version fails here, before any predicate or order is read.
+CREATE OR REPLACE FUNCTION {{ schema }}.require_request_version(p_request jsonb) RETURNS void
+LANGUAGE plpgsql IMMUTABLE
+SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF jsonb_typeof(p_request) IS DISTINCT FROM 'object' OR p_request -> 'version' IS DISTINCT FROM '1'::jsonb THEN
+    RAISE EXCEPTION 'Unsupported request version: got %, expected 1',
+      CASE WHEN jsonb_typeof(p_request) = 'object' THEN coalesce((p_request -> 'version')::text, 'none') ELSE 'none' END
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION {{ schema }}.require_request_version(jsonb) FROM public;
+
 -- Render safe hints; PostgreSQL retains every original qualification.
 CREATE OR REPLACE FUNCTION {{ schema }}.scan_predicates(
   p_request jsonb, p_columns jsonb
@@ -22,8 +37,9 @@ BEGIN
   IF jsonb_typeof(p_request) IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION 'Internal scan request must be an object' USING ERRCODE = 'invalid_parameter_value';
   END IF;
+  PERFORM {{ schema }}.require_request_version(p_request);
   IF p_request -> 'operation' IS DISTINCT FROM '"scan"'::jsonb
-    OR p_request - ARRAY['operation', 'predicates', 'order_by'] <> '{}'::jsonb THEN
+    OR p_request - ARRAY['operation', 'version', 'predicates', 'order_by'] <> '{}'::jsonb THEN
     RAISE EXCEPTION 'Unsupported internal scan request' USING ERRCODE = 'invalid_parameter_value';
   END IF;
   IF NOT p_request ? 'predicates' THEN
@@ -149,6 +165,7 @@ DECLARE
   v_nulls text;
   v_parts text[] := ARRAY[]::text[];
 BEGIN
+  PERFORM {{ schema }}.require_request_version(p_request);
   IF NOT p_request ? 'order_by' THEN
     RETURN NULL;
   END IF;

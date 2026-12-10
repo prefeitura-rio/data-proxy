@@ -23,9 +23,10 @@ DECLARE
   v_index int := 0;
   v_scan jsonb;
 BEGIN
+  PERFORM {{ schema }}.require_request_version(p_request);
   IF jsonb_typeof(p_request) IS DISTINCT FROM 'object'
     OR p_request -> 'operation' IS DISTINCT FROM '"aggregate"'::jsonb
-    OR p_request - ARRAY['operation','predicates','group_by','aggregates'] <> '{}'::jsonb THEN
+    OR p_request - ARRAY['operation','version','predicates','group_by','aggregates'] <> '{}'::jsonb THEN
     RAISE EXCEPTION 'Invalid aggregate request' USING ERRCODE='invalid_parameter_value';
   END IF;
   IF jsonb_typeof(p_request -> 'group_by') IS DISTINCT FROM 'array'
