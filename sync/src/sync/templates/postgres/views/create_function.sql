@@ -15,7 +15,8 @@
     "rls_mappings": "SQL literal of the JSON list of unit mappings that rls_where reads.",
     "source_table": "SQL literal name of the source table, as stored in state.",
     "fallbacks": "Ordered list of {name, function, view} records for configured fallback sources.",
-    "user_role": "Role that reads the table view and so must run this function."
+    "user_role": "Role that reads the table view and so must run this function.",
+    "dollar_tag": "Tag of the dollar quotes, which no value of the mapping holds."
   }
 }
 #}
@@ -34,7 +35,7 @@ RETURNS TABLE(
 {% for column in columns %}
 {{ column.name }} {{ column.return_type }}{% if not loop.last %}, {% endif %}
 {% endfor %}
-) AS $$
+) AS ${{ dollar_tag }}$
 DECLARE
   v_subject text;
   v_where text;
@@ -94,17 +95,17 @@ BEGIN
       PERFORM {{ schema }}.{{ dl_function }}(
         v_where, v_snapshot::text, v_pinned IS NOT NULL, v_columns, v_tail
       );
-      RETURN QUERY EXECUTE $ducklake_query$
+      RETURN QUERY EXECUTE $ducklake_{{ dollar_tag }}$
 {{ return_query_select(columns) }}
 {{ duckdb_query_select(columns, duckdb_view) }}
-$ducklake_query$;
+$ducklake_{{ dollar_tag }}$;
 {% for f in fallbacks %}
     ELSIF v_plan.name = '{{ f.name }}' THEN
       PERFORM {{ schema }}.{{ f.function }}(v_where, v_plan.arg);
-      RETURN QUERY EXECUTE $fallback_query$
+      RETURN QUERY EXECUTE $fallback_{{ dollar_tag }}$
 {{ return_query_select(columns) }}
 {{ duckdb_query_select(columns, f.view) }}
-$fallback_query$;
+$fallback_{{ dollar_tag }}$;
 {% endfor %}
     END IF;
   END LOOP;
@@ -114,7 +115,7 @@ $fallback_query$;
     v_snapshot
   );
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER
+${{ dollar_tag }}$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 REVOKE ALL ON FUNCTION {{ schema }}.{{ function }}() FROM public;
