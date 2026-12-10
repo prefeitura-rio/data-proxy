@@ -61,7 +61,7 @@ tests:
       ingress.host: api.example.com
       ingress.retries.attempts: 2
       ingress.retries.perTryTimeout: "30s"
-      ingress.retries.retryOn: "503"
+      ingress.retries.retryOn: "reset,connect-failure"
     asserts:
       - equal:
           path: spec.http[0].retries.attempts
@@ -71,7 +71,7 @@ tests:
           value: 30s
       - equal:
           path: spec.http[0].retries.retryOn
-          value: "503"
+          value: "reset,connect-failure"
 
   - it: does not render timeout or retries by default
     set:

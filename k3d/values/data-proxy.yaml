@@ -151,7 +151,7 @@ ingress:
   retries:
     attempts: 2
     perTryTimeout: 30s
-    retryOn: "503"
+    retryOn: "reset,connect-failure"
   auth:
     enabled: true
     issuer: http://keycloak.keycloak.svc.cluster.local:8080/realms/dev
