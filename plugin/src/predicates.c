@@ -14,6 +14,7 @@
 #include "utils/builtins.h"
 #include "utils/fmgroids.h"
 #include "utils/lsyscache.h"
+#include "utils/uuid.h"
 
 /** Translate PostgreSQL scalar identifiers at the backend boundary. */
 static ProxyType wire_type(Oid type)
@@ -27,9 +28,20 @@ static ProxyType wire_type(Oid type)
         return PROXY_INT8;
     case BOOLOID:
         return PROXY_BOOL;
+    case UUIDOID:
+        return PROXY_UUID;
     default:
         return PROXY_UNSUPPORTED;
     }
+}
+
+/** Report whether a column of this type may appear in a pushed predicate, ordering or grouping: bigint, boolean and
+ * uuid. */
+bool pg_data_proxy_column_type(Oid type)
+{
+    const ProxyType wire = wire_type(type);
+
+    return wire == PROXY_INT8 || wire == PROXY_BOOL || wire == PROXY_UUID;
 }
 
 /** Store a column type in planner metadata as the integer of its wire type. */
@@ -63,12 +75,14 @@ static ProxyOperator comparison(Oid function)
     case F_INT84EQ:
     case F_INT82EQ:
     case F_BOOLEQ:
+    case F_UUID_EQ:
         return PROXY_EQ;
 
     case F_INT8NE:
     case F_INT84NE:
     case F_INT82NE:
     case F_BOOLNE:
+    case F_UUID_NE:
         return PROXY_NEQ;
 
     case F_INT8LT:
@@ -133,7 +147,7 @@ static bool scan_column(Node *node, RelOptInfo *relation)
         return pg_data_proxy_reject(relation, PROXY_REASON_COLLATION);
     }
 
-    if (column->vartype != INT8OID && column->vartype != BOOLOID) {
+    if (!pg_data_proxy_column_type(column->vartype)) {
         return pg_data_proxy_reject(relation, PROXY_REASON_TYPE);
     }
 
@@ -321,6 +335,9 @@ static ProxyAtom wire_value(const ExprState *expression, Datum datum, bool isnul
         break;
     case PROXY_BOOL:
         value.boolean = DatumGetBool(datum);
+        break;
+    case PROXY_UUID:
+        memcpy(value.uuid, DatumGetUUIDP(datum)->data, PROXY_UUID_BYTES);
         break;
     case PROXY_UNSUPPORTED:
         elog(ERROR, "unsupported pg_data_proxy value type");

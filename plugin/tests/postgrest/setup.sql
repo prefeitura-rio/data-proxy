@@ -683,3 +683,71 @@ GRANT EXECUTE ON FUNCTION data_proxy.http_slow_aggregate(jsonb) TO plugin_http;
 GRANT EXECUTE ON FUNCTION api.effective_timeout() TO plugin_http;
 GRANT SELECT ON api.slow_rows TO plugin_http;
 GRANT SELECT ON api.slow_reference TO plugin_http;
+
+
+-- 8. keys (keys.hurl)
+
+CREATE TABLE api.key_reference (
+    id    uuid,
+    label text
+);
+
+INSERT INTO api.key_reference (id, label)
+VALUES
+    ('00000000-0000-0000-0000-000000000000', 'nil'),
+    ('00000000-0000-0000-0000-000000000001', 'one'),
+
+    -- The text form is lowercase, whatever the input case.
+    ('A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11', 'mixed-case'),
+    ('ffffffff-ffff-ffff-ffff-ffffffffffff', 'max'),
+    (NULL, 'null-key');
+
+CREATE FUNCTION data_proxy.http_key_read(request jsonb)
+RETURNS SETOF api.key_reference
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    item     jsonb;
+    ordering text[] := ARRAY[]::text[];
+BEGIN
+    FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
+        ordering := array_append(
+            ordering,
+            format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls')
+        );
+    END LOOP;
+
+    RETURN QUERY EXECUTE
+        'SELECT * FROM api.key_reference'
+        || CASE
+               WHEN cardinality(ordering) = 0 THEN ''
+               ELSE ' ORDER BY ' || array_to_string(ordering, ', ')
+           END;
+END
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_key_read(jsonb) IS
+$$Reader of api.keys
+Returns every row, because PostgreSQL rechecks every filter.
+Sorts as the request says, because the table sets ordering and PostgreSQL then adds no sort.$$;
+
+CREATE FOREIGN TABLE api.keys (
+    id    uuid,
+    label text
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_key_read', ordering 'true');
+
+COMMENT ON FOREIGN TABLE api.keys IS
+$$Foreign table under test
+Must answer every request as api.key_reference does.$$;
+
+COMMENT ON TABLE api.key_reference IS
+$$Plain twin of api.keys
+A uuid column with the nil and the maximum value, a mixed-case input and a NULL key.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_key_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_key_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.keys TO plugin_http;
+GRANT SELECT ON api.key_reference TO plugin_http;

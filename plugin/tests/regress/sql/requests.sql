@@ -84,6 +84,61 @@ $$;
 \echo ok - 27 predicate forms have the same three-valued result in DuckDB and PostgreSQL
 
 
+-- ==== Check: uuid predicates equal PostgreSQL =================================
+-- The reader renders a uuid packet to DuckDB SQL. The result must equal PostgreSQL for each packet.
+CREATE FUNCTION plugin_test.uuid_truth(packet jsonb, expected_condition text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  condition text := data_proxy.scan_predicates(packet,'{"id":"uuid"}');
+  source text := '(VALUES (NULL::UUID),(''00000000-0000-0000-0000-000000000000''::UUID),(''00000000-0000-0000-0000-000000000001''::UUID),(''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''::UUID),(''ffffffff-ffff-ffff-ffff-ffffffffffff''::UUID)) AS rows(id)';
+  actual text[]; expected text[];
+BEGIN
+  EXECUTE format('SELECT array_agg(r[''id'']::text ORDER BY r[''id'']::text NULLS LAST) FROM duckdb.query(%L) r',
+    'SELECT CAST(id AS VARCHAR) AS id FROM ' || source || ' WHERE ' || condition) INTO actual;
+  EXECUTE 'SELECT array_agg(id::text ORDER BY id::text NULLS LAST) FROM ' || source || ' WHERE ' || expected_condition INTO expected;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'uuid truth mismatch: % -> % versus %',packet,actual,expected; END IF;
+END
+$$;
+DO $$
+DECLARE example record;
+BEGIN
+  FOR example IN SELECT * FROM (VALUES
+    ('eq','"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"'::jsonb,'id=''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''::uuid'),
+    ('neq','"00000000-0000-0000-0000-000000000000"','id<>''00000000-0000-0000-0000-000000000000''::uuid'),
+    ('eq','null','id=NULL::uuid'),
+    ('eq_any','["00000000-0000-0000-0000-000000000001",null]','id=ANY(ARRAY[''00000000-0000-0000-0000-000000000001''::uuid,NULL])'),
+    ('neq_all','["00000000-0000-0000-0000-000000000001",null]','id<>ALL(ARRAY[''00000000-0000-0000-0000-000000000001''::uuid,NULL])'),
+    ('eq_any','[]','id=ANY(ARRAY[]::uuid[])'),
+    ('neq_all','[]','id<>ALL(ARRAY[]::uuid[])'),
+    ('eq_any','null','id=ANY(NULL::uuid[])'),
+    ('eq','"ffffffff-ffff-ffff-ffff-ffffffffffff"','id=''ffffffff-ffff-ffff-ffff-ffffffffffff''::uuid')
+  ) AS cases(operator,value,condition) LOOP
+    PERFORM plugin_test.uuid_truth(jsonb_build_object('operation','scan','predicates',jsonb_build_array(jsonb_build_object(
+      'column','id','type','uuid','operator',example.operator,'value',example.value))),example.condition);
+  END LOOP;
+END
+$$;
+\echo ok - 9 uuid predicate forms have the same three-valued result in DuckDB and PostgreSQL
+
+-- A uuid packet that is not canonical lowercase, or uses a range operator, is rejected.
+DO $$
+DECLARE packet jsonb;
+BEGIN
+  FOR packet IN SELECT value FROM jsonb_array_elements($json$[
+    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"}]},
+    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc999c0b4ef8bb6d6bb9bd380a11"}]},
+    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1"}]},
+    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'');SELECT 1"}]},
+    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq","value":7}]},
+    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"gt","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"}]},
+    {"operation":"scan","predicates":[{"column":"id","type":"uuid","operator":"eq_any","value":["not-a-uuid"]}]}
+  ]$json$::jsonb) LOOP
+    PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,''{"id":"uuid"}'')',packet),'22023');
+  END LOOP;
+END
+$$;
+\echo ok - 7 malformed uuid packets raise 22023
+
 -- ==== Check: malformed predicate packets ======================================
 -- Reject malformed requests before any data execution or SQL interpolation.
 DO $$

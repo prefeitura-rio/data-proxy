@@ -10,6 +10,7 @@
 --   * Each rejection category prints its fixed reason under `pg_data_proxy local reasons`:
 --     join, HAVING, query shape, aggregate modifier, function or operator, type,
 --     collation, expression, local qualification, ordering key and the two option switches.
+--   * A uuid predicate and a uuid ordering are pushed. A bytea predicate stays local with the reason type.
 --   * A pushed query prints `none`.
 --   * EXPLAIN never runs a reader. Both readers raise when they run.
 --   * Two subjects see the same reasons for the same query.
@@ -48,6 +49,16 @@ $$;
 CREATE FOREIGN TABLE public.reason_rows(id bigint, flag boolean, payload text)
 SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_rows',
   aggregate_function 'data_proxy.reason_results', aggregation 'true', ordering 'true');
+-- A reader and a table with uuid and bytea columns.
+CREATE FUNCTION data_proxy.reason_key_rows(request jsonb)
+RETURNS TABLE(id uuid, raw bytea)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+  RAISE EXCEPTION 'the reader ran during EXPLAIN';
+END
+$$;
+CREATE FOREIGN TABLE public.reason_keys(id uuid, raw bytea)
+SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_key_rows', ordering 'true');
 -- The same reader with both switches off.
 CREATE FOREIGN TABLE public.reason_off(id bigint, flag boolean, payload text)
 SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_rows');
@@ -87,6 +98,10 @@ INSERT INTO public.reason_cases(label, query, expected) VALUES
   ('OR over two columns', 'SELECT id FROM public.reason_rows WHERE id = 1 OR flag IS NULL', 'expression'),
   ('a predicate without a column', 'SELECT id FROM public.reason_rows WHERE now() > timestamptz ''2000-01-01''', 'expression'),
   ('a local predicate under an aggregate', 'SELECT count(*) FROM public.reason_rows WHERE length(payload) > 0', 'function or operator, local qualification'),
+  ('a pushed uuid predicate', 'SELECT id FROM public.reason_keys WHERE id = ''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''', 'none'),
+  ('a pushed uuid ordering', 'SELECT id FROM public.reason_keys ORDER BY id', 'none'),
+  ('a uuid range comparison', 'SELECT id FROM public.reason_keys WHERE id > ''00000000-0000-0000-0000-000000000001''', 'function or operator'),
+  ('a bytea predicate', 'SELECT id FROM public.reason_keys WHERE raw = ''\x41''', 'type'),
   ('ordering by text', 'SELECT id FROM public.reason_rows ORDER BY payload', 'collation'),
   ('ordering by an expression', 'SELECT id FROM public.reason_rows ORDER BY id + 1', 'ordering key'),
   ('ordering with the option off', 'SELECT id FROM public.reason_off ORDER BY id', 'ordering option off'),
@@ -122,6 +137,8 @@ SELECT 'ok - ' || label || ' -> ' || expected FROM public.reason_cases ORDER BY 
 -- ==== Cleanup =================================================================
 DROP TABLE public.reason_cases;
 DROP FUNCTION public.reasons_of(text);
+DROP FOREIGN TABLE public.reason_keys;
+DROP FUNCTION data_proxy.reason_key_rows(jsonb);
 DROP FOREIGN TABLE public.reason_off;
 DROP FOREIGN TABLE public.reason_rows;
 DROP FUNCTION data_proxy.reason_results(jsonb);

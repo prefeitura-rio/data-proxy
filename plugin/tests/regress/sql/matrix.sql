@@ -37,10 +37,11 @@ SET client_min_messages = warning;
 CREATE FUNCTION public.matrix_observe(query text, OUT observed text, OUT detail text)
 LANGUAGE plpgsql AS $$
 DECLARE
-  sql text := replace(replace(replace(query,
+  sql text := replace(replace(replace(replace(query,
     '@big', '(VALUES (CAST(NULL AS BIGINT)),(CAST(-9223372036854775807 - 1 AS BIGINT)),(-1),(0),(1),(CAST(9223372036854775807 AS BIGINT))) AS t(x)'),
     '@small', '(VALUES (CAST(NULL AS BIGINT)),(-1),(0),(1),(5)) AS t(x)'),
-    '@bool', '(VALUES (CAST(NULL AS BOOLEAN)),(true),(false)) AS t(x)');
+    '@bool', '(VALUES (CAST(NULL AS BOOLEAN)),(true),(false)) AS t(x)'),
+    '@uuid', '(VALUES (CAST(NULL AS UUID)),(CAST(''00000000-0000-0000-0000-000000000000'' AS UUID)),(CAST(''00000000-0000-0000-0000-000000000001'' AS UUID)),(CAST(''A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'' AS UUID)),(CAST(''ffffffff-ffff-ffff-ffff-ffffffffffff'' AS UUID))) AS t(x)');
   pt text; pv text; dt text; dv text;
   found text[] := '{}';
 BEGIN
@@ -105,6 +106,40 @@ VALUES
   ('GROUP BY a boolean with a NULL group', 'count per group', 'same',
     $q$SELECT string_agg(COALESCE(CAST(g AS VARCHAR), 'NULL') || ':' || CAST(c AS VARCHAR), ',' ORDER BY g NULLS FIRST) AS v FROM (SELECT x AS g, count(*) AS c FROM @bool GROUP BY x) AS s$q$);
 
+-- uuid: the type that task 34 pushes. Every case must agree, or the type is not exact.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'uuid comparison with a constant', format('x %s %s', op, k), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x NULLS FIRST) AS v FROM @uuid WHERE x %s CAST(%s AS UUID)$q$, op, k)
+FROM unnest(ARRAY['=','<>','<','<=','>','>=']) AS op,
+     unnest(ARRAY['''00000000-0000-0000-0000-000000000000''','''ffffffff-ffff-ffff-ffff-ffffffffffff''','''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''','''A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11''']) AS k;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'uuid IN list and NULL test', format('x %s', test), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x NULLS FIRST) AS v FROM @uuid WHERE x %s$q$, test)
+FROM unnest(ARRAY[
+  'IN (CAST(''00000000-0000-0000-0000-000000000001'' AS UUID))',
+  'IN (CAST(''00000000-0000-0000-0000-000000000001'' AS UUID), NULL)',
+  'NOT IN (CAST(''00000000-0000-0000-0000-000000000001'' AS UUID))',
+  'NOT IN (CAST(''00000000-0000-0000-0000-000000000001'' AS UUID), NULL)',
+  'IS NULL', 'IS NOT NULL']) AS test;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'uuid ordering', format('ORDER BY x %s NULLS %s', dir, nulls), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x %s NULLS %s) AS v FROM @uuid$q$, dir, nulls)
+FROM unnest(ARRAY['ASC','DESC']) AS dir, unnest(ARRAY['FIRST','LAST']) AS nulls;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'uuid count', format('%s where %s', fn, cond), 'same',
+  format($q$SELECT %s AS v FROM @uuid WHERE %s$q$, fn, cond)
+FROM unnest(ARRAY['count(*)','count(x)','count(DISTINCT x)']) AS fn,
+     unnest(ARRAY['true','false','x IS NULL']) AS cond;
+
+-- PostgreSQL 18 has no min(uuid) and no max(uuid), but DuckDB has them. So the plugin cannot push them.
+
+-- bytea: the same literal means two things. PostgreSQL reads '\x' as an empty value in hex form, and DuckDB
+-- reads a backslash escape and rejects it as unterminated. So a bytea value has no single text form that both
+-- engines accept, and the type stays local. The case below records that as an error difference in psql.
+
 -- A case where the engines differ on purpose, kept as a documented difference.
 INSERT INTO public.matrix_cases(grp, label, expect, query)
 VALUES ('integer division', 'integer division 7 / 2', 'type,value', 'SELECT 7 / 2 AS v');
@@ -157,6 +192,9 @@ SELECT * FROM duckdb.query($q$SELECT CAST('x' AS BIGINT)$q$);
 \echo bigint addition past int64: PostgreSQL 22003, DuckDB XX000
 SELECT CAST(9223372036854775807 AS BIGINT) + 1;
 SELECT * FROM duckdb.query($q$SELECT CAST(9223372036854775807 AS BIGINT) + 1$q$);
+\echo bytea hex literal of an empty value: PostgreSQL returns length 0, DuckDB XX000
+SELECT length(CAST('\x' AS BYTEA));
+SELECT * FROM duckdb.query($q$SELECT length(CAST('\x' AS BLOB)) AS n$q$);
 \echo bigint division by zero: PostgreSQL 22012, DuckDB returns Infinity
 SELECT CAST(1 AS BIGINT) / CAST(0 AS BIGINT);
 SELECT * FROM duckdb.query($q$SELECT CAST(1 AS BIGINT) / CAST(0 AS BIGINT)$q$);

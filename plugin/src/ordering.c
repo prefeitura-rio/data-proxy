@@ -1,7 +1,9 @@
 #include "postgres.h"
 #include "ordering.h"
 #include "predicates.h"
-#include "catalog/pg_opfamily_d.h"
+#include "access/stratnum.h"
+#include "catalog/pg_am_d.h"
+#include "commands/defrem.h"
 #include "catalog/pg_type_d.h"
 #include "nodes/makefuncs.h"
 #include "utils/lsyscache.h"
@@ -16,7 +18,7 @@ static bool order_column(const Var *column, const RelOptInfo *relation, Oid oid,
 
     if ((Index)column->varno != relation->relid || column->varlevelsup != 0 || column->varattno <= 0 ||
         !bms_is_empty(column->varnullingrels) || OidIsValid(column->varcollid) ||
-        (column->vartype != INT8OID && column->vartype != BOOLOID)) {
+        !pg_data_proxy_column_type(column->vartype)) {
         return false;
     }
 
@@ -42,11 +44,12 @@ static bool order_column(const Var *column, const RelOptInfo *relation, Oid oid,
     return false;
 }
 
-/** Report whether the key sorts the column type through its default btree family. */
+/** Report whether the key sorts the column type through the btree family of its default operator class. */
 static bool order_family(const Var *column, const PathKey *key)
 {
-    return (column->vartype == INT8OID && key->pk_opfamily == INTEGER_BTREE_FAM_OID) ||
-           (column->vartype == BOOLOID && key->pk_opfamily == BOOL_BTREE_FAM_OID);
+    Oid operator_class = GetDefaultOpClass(column->vartype, BTREE_AM_OID);
+
+    return OidIsValid(operator_class) && key->pk_opfamily == get_opclass_family(operator_class);
 }
 
 /** Find the one scan column that represents the sort key, or NULL. */

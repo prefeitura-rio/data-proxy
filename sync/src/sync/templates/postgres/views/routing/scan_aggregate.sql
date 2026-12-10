@@ -55,12 +55,12 @@ BEGIN
     END IF;
     v_column := v_node ->> 'column';
     v_type := v_node ->> 'type';
-    IF v_type NOT IN ('bigint','boolean') OR p_columns ->> v_column IS DISTINCT FROM v_type THEN
+    IF v_type NOT IN ('bigint','boolean','uuid') OR p_columns ->> v_column IS DISTINCT FROM v_type THEN
       RAISE EXCEPTION 'Unsupported aggregate group' USING ERRCODE='invalid_parameter_value';
     END IF;
     v_alias := 'c' || v_index;
     v_select := array_append(v_select,format('%s::%s AS %I',{{ schema }}.quote_column(v_column),
-      CASE WHEN v_type='bigint' THEN 'BIGINT' ELSE 'BOOLEAN' END,v_alias));
+      upper(v_type),v_alias));
     v_carriers := array_append(v_carriers,format('r[%L]::text',v_alias));
     v_index := v_index+1;
     v_groups := v_groups+1;
@@ -89,12 +89,12 @@ BEGIN
       END IF;
       v_column := v_node ->> 'column';
       v_type := v_node ->> 'type';
-      IF v_type NOT IN ('bigint','boolean') OR p_columns ->> v_column IS DISTINCT FROM v_type
-        OR (v_type='boolean' AND v_function<>'count') THEN
+      IF v_type NOT IN ('bigint','boolean','uuid') OR p_columns ->> v_column IS DISTINCT FROM v_type
+        OR (v_type IN ('boolean','uuid') AND v_function<>'count') THEN
         RAISE EXCEPTION 'Unsupported aggregate input' USING ERRCODE='invalid_parameter_value';
       END IF;
       v_expression := format('%s(%s::%s)',CASE WHEN v_function='avg' THEN 'sum' ELSE v_function END,
-        {{ schema }}.quote_column(v_column),CASE WHEN v_type='bigint' THEN 'BIGINT' ELSE 'BOOLEAN' END);
+        {{ schema }}.quote_column(v_column),upper(v_type));
     END IF;
 
     v_alias := 'c' || v_index;

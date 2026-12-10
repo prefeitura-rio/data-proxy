@@ -17,6 +17,10 @@ ok - a text comparison after a cast -> collation
 ok - OR over two columns -> expression
 ok - a predicate without a column -> expression
 ok - a local predicate under an aggregate -> function or operator, local qualification
+ok - a pushed uuid predicate -> none
+ok - a pushed uuid ordering -> none
+ok - a uuid range comparison -> function or operator
+ok - a bytea predicate -> type
 ok - ordering by text -> collation
 ok - ordering by an expression -> ordering key
 ok - ordering with the option off -> ordering option off

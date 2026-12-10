@@ -5,7 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef enum ProxyType { PROXY_UNSUPPORTED, PROXY_INT2, PROXY_INT4, PROXY_INT8, PROXY_BOOL } ProxyType;
+typedef enum ProxyType { PROXY_UNSUPPORTED, PROXY_INT2, PROXY_INT4, PROXY_INT8, PROXY_BOOL, PROXY_UUID } ProxyType;
+
+enum { PROXY_UUID_BYTES = 16 };
 
 typedef enum ProxyOperator {
     PROXY_EQ,
@@ -25,6 +27,7 @@ typedef struct ProxyAtom {
     bool is_null;
     int64_t integer;
     bool boolean;
+    unsigned char uuid[PROXY_UUID_BYTES];
 } ProxyAtom;
 
 typedef struct ProxyPredicate {

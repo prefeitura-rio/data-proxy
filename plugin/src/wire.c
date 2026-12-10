@@ -12,18 +12,52 @@ static const char *operator_name(ProxyOperator operation)
     return operation >= PROXY_EQ && operation < PROXY_INVALID_OPERATOR ? operators[operation] : NULL;
 }
 
-/** Require exact Boolean pairs or supported signed integer widening. */
+/** What the protocol allows for one column type. */
+typedef struct TypeRule {
+    const char *name;
+    bool ordering;
+    bool equality_only;
+    bool numeric_aggregates;
+} TypeRule;
+
+static const TypeRule type_rules[] = {
+    [PROXY_INT8] = {.name = "bigint", .ordering = true, .numeric_aggregates = true},
+    [PROXY_BOOL] = {.name = "boolean", .ordering = true, .equality_only = true},
+    [PROXY_UUID] = {.name = "uuid", .ordering = true, .equality_only = true},
+};
+
+/** Return the rule of a column type, or NULL for a type that the protocol does not carry. */
+static const TypeRule *type_rule(ProxyType type)
+{
+    return type > PROXY_UNSUPPORTED && type < sizeof(type_rules) / sizeof(type_rules[0]) &&
+                   type_rules[type].name != NULL
+               ? &type_rules[type]
+               : NULL;
+}
+
+/** Report whether a column of this type may be a grouping or ordering key. */
+static bool type_is_key(ProxyType type)
+{
+    const TypeRule *rule = type_rule(type);
+
+    return rule != NULL && rule->ordering;
+}
+
+/** Require exact pairs of one type, or supported signed integer widening. Equality-only types allow no range operator.
+ */
 bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operation, ProxyType value)
 {
-    if (operator_name(operation) == NULL) {
+    const TypeRule *rule = type_rule(column);
+
+    if (operator_name(operation) == NULL || rule == NULL) {
         return false;
     }
 
-    if (column == PROXY_BOOL) {
-        return value == PROXY_BOOL && (operation == PROXY_EQ || operation == PROXY_NEQ || operation >= PROXY_IS_NULL);
+    if (rule->equality_only) {
+        return value == column && (operation == PROXY_EQ || operation == PROXY_NEQ || operation >= PROXY_IS_NULL);
     }
 
-    return column == PROXY_INT8 && value >= PROXY_INT2 && value <= PROXY_INT8;
+    return value >= PROXY_INT2 && value <= PROXY_INT8;
 }
 
 typedef struct JsonOutput {
@@ -99,6 +133,31 @@ static bool string(JsonOutput *output, const char *text)
     return literal(output, "\"");
 }
 
+/** The UUID text has 32 hex digits and 4 hyphens. A hyphen precedes the bytes at these positions. */
+enum { UUID_TEXT_CAPACITY = (2 * PROXY_UUID_BYTES) + 4 + 1, NIBBLE_BITS = 4, NIBBLE_MASK = 0x0F };
+
+static const bool uuid_hyphen_before[PROXY_UUID_BYTES] = {[4] = true, [6] = true, [8] = true, [10] = true};
+
+/** Emit a UUID as its canonical lowercase text, in the 8-4-4-4-12 form. */
+static bool uuid_text(JsonOutput *output, const unsigned char *bytes)
+{
+    static const char hex[] = "0123456789abcdef";
+    char text[UUID_TEXT_CAPACITY];
+    size_t position = 0;
+
+    for (size_t i = 0; i < PROXY_UUID_BYTES; i++) {
+        if (uuid_hyphen_before[i]) {
+            text[position++] = '-';
+        }
+        text[position++] = hex[bytes[i] >> NIBBLE_BITS];
+        text[position++] = hex[bytes[i] & NIBBLE_MASK];
+    }
+
+    text[position] = '\0';
+
+    return string(output, text);
+}
+
 /** Preserve integer precision by emitting decimal JSON strings. */
 static bool atom(JsonOutput *output, ProxyType type, const ProxyAtom *value)
 {
@@ -113,6 +172,10 @@ static bool atom(JsonOutput *output, ProxyType type, const ProxyAtom *value)
         return literal(output, value->boolean ? "true" : "false");
     }
 
+    if (type == PROXY_UUID) {
+        return uuid_text(output, value->uuid);
+    }
+
     length = snprintf(number, sizeof(number), "%" PRId64, value->integer);
     return length > 0 && (size_t)length < sizeof(number) && string(output, number);
 }
@@ -120,7 +183,9 @@ static bool atom(JsonOutput *output, ProxyType type, const ProxyAtom *value)
 /** Name the wire type of a supported column type. */
 static const char *type_name(ProxyType type)
 {
-    return type == PROXY_INT8 ? "bigint" : "boolean";
+    const TypeRule *rule = type_rule(type);
+
+    return rule != NULL ? rule->name : NULL;
 }
 
 /** Report whether the operation compares against an array. */
@@ -199,7 +264,7 @@ static bool predicate(JsonOutput *output, const ProxyPredicate *value)
 /** Encode complete ordering keys, never partially validated orderings. */
 static bool order(JsonOutput *output, const ProxyOrder *key)
 {
-    if (key->column == NULL || *key->column == '\0' || (key->type != PROXY_INT8 && key->type != PROXY_BOOL)) {
+    if (key->column == NULL || *key->column == '\0' || !type_is_key(key->type)) {
         return false;
     }
 
@@ -295,6 +360,8 @@ static const char *const aggregate_functions[] = {"count", "sum", "avg", "min", 
  */
 bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType type, bool star)
 {
+    const TypeRule *rule = type_rule(type);
+
     if (function < PROXY_COUNT || function >= PROXY_INVALID_AGGREGATE) {
         return false;
     }
@@ -303,13 +370,13 @@ bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType ty
         return function == PROXY_COUNT && type == PROXY_UNSUPPORTED;
     }
 
-    return type == PROXY_INT8 || (function == PROXY_COUNT && type == PROXY_BOOL);
+    return rule != NULL && (rule->numeric_aggregates || function == PROXY_COUNT);
 }
 
 /** Encode one grouping key. */
 static bool group(JsonOutput *output, const ProxyGroup *key)
 {
-    if (key->column == NULL || *key->column == '\0' || (key->type != PROXY_INT8 && key->type != PROXY_BOOL)) {
+    if (key->column == NULL || *key->column == '\0' || !type_is_key(key->type)) {
         return false;
     }
 

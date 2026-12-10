@@ -31,7 +31,7 @@ static bool aggregate_column(Node *node, RelOptInfo *input)
         return pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
     }
 
-    return column->vartype == INT8OID || column->vartype == BOOLOID || pg_data_proxy_reject(input, PROXY_REASON_TYPE);
+    return pg_data_proxy_column_type(column->vartype) || pg_data_proxy_reject(input, PROXY_REASON_TYPE);
 }
 
 /** Recognize only a non-null-extended whole row of this base relation. */
@@ -85,6 +85,19 @@ static ProxyAggregateKind aggregate_kind(Oid function)
     }
 }
 
+/** Name the wire type of an aggregate input column. */
+static ProxyType aggregate_type(Oid type)
+{
+    switch (type) {
+    case INT8OID:
+        return PROXY_INT8;
+    case UUIDOID:
+        return PROXY_UUID;
+    default:
+        return PROXY_BOOL;
+    }
+}
+
 /** Classify the single argument as a whole row (star) or a supported column type. */
 static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid table, bool *star, ProxyType *type)
 {
@@ -108,7 +121,7 @@ static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid t
         return false;
     }
 
-    *type = castNode(Var, argument->expr)->vartype == INT8OID ? PROXY_INT8 : PROXY_BOOL;
+    *type = aggregate_type(castNode(Var, argument->expr)->vartype);
 
     return true;
 }
@@ -154,6 +167,19 @@ typedef struct AggregatePlan {
     List *tlist;
 } AggregatePlan;
 
+/** Return the equality function that a grouping key of this type must use. */
+static Oid group_equality(Oid type)
+{
+    switch (type) {
+    case INT8OID:
+        return F_INT8EQ;
+    case UUIDOID:
+        return F_UUID_EQ;
+    default:
+        return F_BOOLEQ;
+    }
+}
+
 /** Accept only the supported grouping key shapes and operators. */
 static bool group_key_valid(Expr *expression, RelOptInfo *input, Index reference, const Query *parse)
 {
@@ -166,7 +192,7 @@ static bool group_key_valid(Expr *expression, RelOptInfo *input, Index reference
 
     column = castNode(Var, expression);
 
-    return get_opcode(clause->eqop) == (column->vartype == INT8OID ? F_INT8EQ : F_BOOLEQ) ||
+    return get_opcode(clause->eqop) == group_equality(column->vartype) ||
            pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
 }
 

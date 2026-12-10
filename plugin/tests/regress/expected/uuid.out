@@ -1,0 +1,17 @@
+\set ECHO none
+ok - uuid = constant is pushed, in lowercase
+ok - uuid <> constant is pushed as neq
+ok - the maximum uuid is pushed exactly
+ok - uuid IS NULL is pushed
+ok - uuid IS NOT NULL is pushed
+ok - = ANY with a NULL member is pushed with the NULL kept
+ok - <> ALL is pushed as neq_all
+ok - a range comparison on uuid stays local
+ok - a cast of uuid to text stays local
+ok - a bytea predicate stays local
+ok - ORDER BY uuid DESC NULLS LAST is sent to the reader
+ok - ORDER BY uuid ASC NULLS FIRST is sent to the reader
+ok - count(*) over a uuid filter goes to the aggregate reader
+ok - count(id) goes to the aggregate reader
+ok - min(uuid) stays local, because PostgreSQL has no such function
+pg_data_proxy uuid passed

@@ -7,6 +7,7 @@
 #include "utils/jsonb.h"
 
 Integer *pg_data_proxy_type_node(Oid type);
+bool pg_data_proxy_column_type(Oid type);
 bool pg_data_proxy_reject(RelOptInfo *relation, ProxyReason reason);
 bool pg_data_proxy_reject_node(RelOptInfo *relation, const Node *node);
 List *pg_data_proxy_plan_predicates(RelOptInfo *relation, Oid oid, List *clauses, List **values);

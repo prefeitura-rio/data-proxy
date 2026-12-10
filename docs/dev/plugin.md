@@ -63,6 +63,20 @@ Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and
 
 The library builds with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `package.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
+## Pushed types
+
+One table in `wire.c` (`type_rules`) states what each type may do. A new type needs one entry there, a case in `wire_type` and `wire_value`, and its operators in `predicates.c`.
+
+| Type | Predicates | Ordering and grouping | Aggregates |
+| --- | --- | --- | --- |
+| `bigint` | `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS NULL`, with `smallint` and `integer` widening | yes | `count`, `sum`, `avg`, `min`, `max` |
+| `boolean` | `=`, `<>`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
+| `uuid` | `=`, `<>`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
+
+The request carries a `uuid` value as canonical lowercase text, and the reader rejects any other form with `22023`. PostgreSQL has no `min(uuid)` or `max(uuid)`, and DuckDB has them, so the plugin cannot push them. A range comparison on `uuid` stays local, because the matrix records no case that proves it.
+
+`bytea` stays local. The same hex literal means two things: PostgreSQL reads `'\x'` as an empty value, and DuckDB rejects it as an unterminated escape. A `bytea` value has no text form that both engines accept, so the matrix records the difference and the plugin keeps the type local with the reason `type`.
+
 ## Local reasons in EXPLAIN
 
 `EXPLAIN` prints `pg_data_proxy local reasons` for each foreign scan. The value is `none` or a list of public categories. The planner records a reason at each point where it keeps work in PostgreSQL. A reason never holds a column name, a value, a claim or a policy. `EXPLAIN` runs no reader.
@@ -74,7 +88,7 @@ The library builds with a stack protector, fortified libc calls, zero-filled loc
 | `query shape` | Grouping sets, a window function, a set-returning function or an outer aggregate. |
 | `aggregate modifier` | `DISTINCT`, `FILTER`, `ORDER BY` or a variadic aggregate. |
 | `function or operator` | A function, operator or aggregate outside the supported list. |
-| `type` | A column type other than `bigint` and `boolean`. |
+| `type` | A column type other than `bigint`, `boolean` and `uuid`, such as `bytea`. |
 | `collation` | A column, comparison or ordering key that carries a collation, such as `text`. |
 | `expression` | A value or key that is not a plain column, constant or parameter. |
 | `unsafe qualification` | A qualification that PostgreSQL does not allow to cross the scan. |

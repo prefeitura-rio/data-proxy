@@ -10,6 +10,7 @@ test: matrix
 test: reasons
 test: pushdown
 test: identity
+test: uuid
 test: predicates
 test: ordering
 test: aggregates

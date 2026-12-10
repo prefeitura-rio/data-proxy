@@ -13,3 +13,4 @@ test: generated
 test: reasons
 test: pushdown
 test: identity
+test: uuid

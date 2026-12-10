@@ -47,7 +47,7 @@ BEGIN
     v_kind := v_node ->> 'type';
     v_operator := v_node ->> 'operator';
     v_value := v_node ->> 'value';
-    IF NOT p_columns ? v_column OR v_kind NOT IN ('bigint', 'boolean') THEN
+    IF NOT p_columns ? v_column OR v_kind NOT IN ('bigint', 'boolean', 'uuid') THEN
       RAISE EXCEPTION 'Unsupported scan column or type' USING ERRCODE = 'invalid_parameter_value';
     END IF;
 
@@ -65,7 +65,7 @@ BEGIN
         WHEN 'eq_any' THEN 'IN' WHEN 'neq_all' THEN 'NOT IN'
       END;
       IF v_comparator IS NULL OR NOT v_node ? 'value'
-        OR (v_kind = 'boolean' AND v_operator NOT IN ('eq', 'neq', 'eq_any', 'neq_all')) THEN
+        OR (v_kind IN ('boolean', 'uuid') AND v_operator NOT IN ('eq', 'neq', 'eq_any', 'neq_all')) THEN
         RAISE EXCEPTION 'Unsupported scan comparison' USING ERRCODE = 'invalid_parameter_value';
       END IF;
 
@@ -89,12 +89,16 @@ BEGIN
               OR NOT pg_input_is_valid(v_value, 'bigint') THEN
               RAISE EXCEPTION 'Invalid scan integer' USING ERRCODE = 'invalid_parameter_value';
             END IF;
+          ELSIF v_kind = 'uuid' THEN
+            IF jsonb_typeof(v_element) <> 'string'
+              OR v_value !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+              RAISE EXCEPTION 'Invalid scan uuid' USING ERRCODE = 'invalid_parameter_value';
+            END IF;
           ELSIF jsonb_typeof(v_element) <> 'boolean' THEN
             RAISE EXCEPTION 'Invalid scan Boolean' USING ERRCODE = 'invalid_parameter_value';
           END IF;
         END IF;
-        v_literals := array_append(v_literals, format('%L::%s', v_value,
-          CASE WHEN v_kind = 'bigint' THEN 'BIGINT' ELSE 'BOOLEAN' END));
+        v_literals := array_append(v_literals, format('%L::%s', v_value, upper(v_kind)));
       END LOOP;
 
       IF v_array THEN
@@ -165,7 +169,7 @@ BEGIN
     v_direction := v_node ->> 'direction';
     v_nulls := v_node ->> 'nulls';
 
-    IF v_kind NOT IN ('bigint', 'boolean')
+    IF v_kind NOT IN ('bigint', 'boolean', 'uuid')
       OR p_columns ->> v_column IS DISTINCT FROM v_kind
       OR v_direction NOT IN ('asc', 'desc') OR v_nulls NOT IN ('first', 'last') THEN
       RAISE EXCEPTION 'Unsupported scan ordering key' USING ERRCODE = 'invalid_parameter_value';
@@ -173,7 +177,7 @@ BEGIN
 
     v_parts := array_append(v_parts, format('%s::%s %s NULLS %s',
       {{ schema }}.quote_column(v_column),
-      CASE WHEN v_kind = 'bigint' THEN 'BIGINT' ELSE 'BOOLEAN' END,
+      upper(v_kind),
       CASE WHEN v_direction = 'asc' THEN 'ASC' ELSE 'DESC' END,
       CASE WHEN v_nulls = 'first' THEN 'FIRST' ELSE 'LAST' END));
   END LOOP;
