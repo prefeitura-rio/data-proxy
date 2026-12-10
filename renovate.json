@@ -11,6 +11,11 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "Propose only versions that pnpm (minimumReleaseAge) and uv (exclude-newer) accept to lock",
+      "matchDatasources": ["npm", "pypi"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
       "matchDatasources": ["docker"],
       "matchPackageNames": ["docker.io/pgduckdb/pgduckdb"],
       "versioning": "regex:^(?<compatibility>18)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
