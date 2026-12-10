@@ -1,28 +1,36 @@
 # Production deploys
 
-Staging deploys every release. Production runs one chart version that a person approves.
+Staging deploys every release in its version range. Production runs one chart version that a person approves.
 
 ## How the versions move
 
-- The staging HelmRelease follows the range `2.x`, so Flux deploys each new chart within five minutes.
-- The production HelmRelease follows the chart tag `prod` in `ghcr.io/prefeitura-rio/charts/data-proxy`. The tag points to one version, and production stays on it until the tag moves.
+- The staging HelmRelease follows the range `4.x`, so Flux deploys each new chart of that major version within five minutes. Staging serves `https://staging.proxy.dados.rio`.
+- The production HelmRelease follows the chart tag `prod` in `ghcr.io/prefeitura-rio/charts/data-proxy`. The tag points to one version, and production stays on it until the tag moves. Production serves `https://proxy.dados.rio`.
 
-Staging runs version 2.11.0. CI then releases versions 2.12.0 and 2.13.0, and staging runs the last one. Production still runs 2.11.0. After an approval, production runs version 2.13.0. Each chart has every change before it. Version 2.13.0 includes version 2.12.0.
+Staging runs version 4.0.5. CI then releases versions 4.1.0 and 4.2.0, and staging runs the last one. Production still runs 4.0.5. After an approval, production runs version 4.2.0. Each chart has every change before it. Version 4.2.0 includes version 4.1.0.
+
+## When the chart crosses a major version
+
+A range stops at the next major version. A breaking change makes CI release version 5.0.0, and the range `4.x` skips that chart. Staging stays on the last 4.x chart.
+
+The Promote run does not know the range. It offers the newest chart, so it offers version 5.0.0 while staging still runs a 4.x chart. Production has no range, so an approval moves it to the new major.
+
+Staging runs the new major only after someone raises the range in the infra repository and applies the change. Do that before you approve, because the check in step 2 of the next section needs staging on the version that you promote.
 
 ## Approve a deploy
 
 The workflow `promote.yaml` runs after each CI run on `main`. It compares the newest chart with the version of the tag `prod`. When they differ, it starts the job `Promote to production` in the environment `production`, and the job waits for a reviewer. The job name shows the version that production runs and the version to promote.
 
 1. Open the run in GitHub Actions and choose Review deployments.
-2. Check that staging is healthy with the version that you promote.
-3. Approve. The job moves the tag `prod` and writes `prod: 2.11.0 to 2.13.0` in its summary.
+2. Check that staging runs the version that you promote and is healthy. The HelmRelease `data-proxy` in the namespace `data-proxy` reports the chart version. A `GET` of `https://staging.proxy.dados.rio/health` without a token answers `200` while the service is healthy. Do not check `staging.data-proxy.dados.rio`. That older stack follows the range `2.x` and receives no chart after version 2.20.6.
+3. Approve. The job moves the tag `prod` and writes `prod: 4.0.5 to 4.2.0` in its summary.
 4. Flux deploys the chart to production within five minutes.
 
 Each new Promote run cancels the previous run, including a run that waits for review. Only the newest run remains active. The promotion command refuses an automatic promotion when a newer chart exists.
 
 ## Roll back or choose a version
 
-Start `promote.yaml` by hand with the input `version`, such as `2.11.0`. The job needs the same approval. A rollback leaves staging alone. The next Promote run cancels a rollback that waits, even when production already runs the newest chart. Approve the rollback before the next merge, or start it again.
+Start `promote.yaml` by hand with the input `version`, such as `4.0.5`. The job needs the same approval. A rollback leaves staging alone. The next Promote run cancels a rollback that waits, even when production already runs the newest chart. Approve the rollback before the next merge, or start it again.
 
 ## Commands
 
@@ -35,4 +43,4 @@ Run these subcommands through `devenv --profile ci shell -- nu --no-config-file 
 
 ## Settings
 
-The reviewers are in the GitHub settings of the repository, under Environments and `production`. The infra repository has the production HelmRelease. It reads the tag with an `OCIRepository` whose `ref.tag` is `prod`.
+The reviewers are in the GitHub settings of the repository, under Environments and `production`. The infra repository defines both HelmReleases in `data-proxy/modules/k8s/release.tf`. The staging one has the range in the field `version`. The production one reads the tag with an `OCIRepository` whose `ref.tag` is `prod`. The hosts are in `data-proxy/modules/gcp/main.tf`.
