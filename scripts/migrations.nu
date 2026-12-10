@@ -100,7 +100,7 @@ def dump-schema [url: string]: nothing -> list<string> {
 }
 
 # Check the checksums and the manifest of the migration files.
-def 'main lint checksums' []: nothing -> nothing {
+def "main lint checksums" []: nothing -> nothing {
     let root = git-root
     let manifest = $root | path join migrations SHA256SUMS
     sha256sum --check --strict --quiet $manifest
@@ -120,7 +120,7 @@ def 'main lint checksums' []: nothing -> nothing {
 }
 
 # Lint the migrations that are new against main with squawk.
-def 'main lint squawk' []: nothing -> nothing {
+def "main lint squawk" []: nothing -> nothing {
     let root = git-root
     let files = new-migrations | each {|file| $root | path join $file }
 
@@ -136,7 +136,7 @@ def 'main lint squawk' []: nothing -> nothing {
 }
 
 # Lint the table comments of the migrated schema with tbls.
-def 'main lint tbls' []: nothing -> nothing {
+def "main lint tbls" []: nothing -> nothing {
     let config = git-root | path join migrations .tbls.yaml
     try {
         migrate lint_tbls
@@ -153,7 +153,7 @@ def 'main lint tbls' []: nothing -> nothing {
 }
 
 # List the schema, relation, function and procedure that have no comment.
-def 'main lint comments' []: nothing -> nothing {
+def "main lint comments" []: nothing -> nothing {
     let schemas = $APPLICATION_SCHEMAS | each {|name| "'" + $name + "'" } | str join ', '
     let query = [
         "SELECT 'schema ' || n.nspname FROM pg_namespace AS n"
@@ -192,7 +192,7 @@ def 'main lint comments' []: nothing -> nothing {
 }
 
 # Show what a migration changes, and with --comments-only require that it changes only comments.
-def 'main diff' [
+def "main diff" [
     --version: int # Version to compare with the version before it. Defaults to the latest console file.
     --comments-only # Fail when the migration changes anything except COMMENT statements
 ]: nothing -> nothing {
