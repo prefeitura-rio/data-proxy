@@ -39,11 +39,13 @@ BEGIN
 
   v_scan := (p_request - ARRAY['group_by','aggregates']) || '{"operation":"scan"}'::jsonb;
   predicate := {{ schema }}.scan_predicates(v_scan,p_columns);
-  FOR v_node IN SELECT jsonb_array_elements(coalesce(p_request -> 'predicates','[]'::jsonb)) LOOP
-    IF p_columns ->> (v_node ->> 'column') IS DISTINCT FROM v_node ->> 'type' THEN
-      RAISE EXCEPTION 'Aggregate predicates require exact source capabilities' USING ERRCODE='invalid_parameter_value';
-    END IF;
-  END LOOP;
+  -- PostgreSQL does not recheck a pushed aggregate input, so every comparison in every tree needs an exact source.
+  IF EXISTS (
+    SELECT 1 FROM jsonb_path_query(coalesce(p_request -> 'predicates','[]'::jsonb), 'strict $.**') leaf
+    WHERE jsonb_typeof(leaf) = 'object' AND leaf ? 'column' AND p_columns ->> (leaf ->> 'column') IS DISTINCT FROM leaf ->> 'type'
+  ) THEN
+    RAISE EXCEPTION 'Aggregate predicates require exact source capabilities' USING ERRCODE='invalid_parameter_value';
+  END IF;
 
   FOR v_node IN SELECT jsonb_array_elements(p_request -> 'group_by') LOOP
     IF jsonb_typeof(v_node) IS DISTINCT FROM 'object' THEN
@@ -56,12 +58,13 @@ BEGIN
     END IF;
     v_column := v_node ->> 'column';
     v_type := v_node ->> 'type';
-    IF v_type NOT IN ('bigint','boolean','uuid','date','timestamp','timestamptz') OR p_columns ->> v_column IS DISTINCT FROM v_type THEN
+    IF v_type NOT IN ('bigint','boolean','uuid','date','timestamp','timestamptz','text','numeric') OR p_columns ->> v_column IS DISTINCT FROM v_type THEN
       RAISE EXCEPTION 'Unsupported aggregate group' USING ERRCODE='invalid_parameter_value';
     END IF;
     v_alias := 'c' || v_index;
-    v_select := array_append(v_select,format('%s::%s AS %I',{{ schema }}.quote_column(v_column),
-      upper(v_type),v_alias));
+    -- A numeric key keeps its own scale, because a cast to NUMERIC would round it to three digits.
+    v_select := array_append(v_select,format('%s%s AS %I',{{ schema }}.quote_column(v_column),
+      CASE WHEN v_type='numeric' THEN '' WHEN v_type='text' THEN '::VARCHAR' ELSE '::'||upper(v_type) END,v_alias));
     v_carriers := array_append(v_carriers,format('r[%L]::text',v_alias));
     v_index := v_index+1;
     v_groups := v_groups+1;
@@ -90,12 +93,16 @@ BEGIN
       END IF;
       v_column := v_node ->> 'column';
       v_type := v_node ->> 'type';
-      IF v_type NOT IN ('bigint','boolean','uuid','date','timestamp','timestamptz') OR p_columns ->> v_column IS DISTINCT FROM v_type
-        OR (v_type IN ('boolean','uuid','date','timestamp','timestamptz') AND v_function<>'count') THEN
+      IF v_type NOT IN ('bigint','boolean','uuid','date','timestamp','timestamptz','text','numeric') OR p_columns ->> v_column IS DISTINCT FROM v_type
+        OR NOT (v_function = 'count' OR (v_type, v_function) IN (
+          ('bigint','sum'),('bigint','avg'),('bigint','min'),('bigint','max'),
+          ('date','min'),('date','max'),('timestamp','min'),('timestamp','max'),('timestamptz','min'),('timestamptz','max'),
+          ('text','min'),('text','max'),('numeric','sum'),('numeric','avg'),('numeric','min'),('numeric','max'))) THEN
         RAISE EXCEPTION 'Unsupported aggregate input' USING ERRCODE='invalid_parameter_value';
       END IF;
-      v_expression := format('%s(%s::%s)',CASE WHEN v_function='avg' THEN 'sum' ELSE v_function END,
-        {{ schema }}.quote_column(v_column),upper(v_type));
+      v_expression := format('%s(%s%s)',CASE WHEN v_function='avg' THEN 'sum' ELSE v_function END,
+        {{ schema }}.quote_column(v_column),
+        CASE WHEN v_type='numeric' THEN '' WHEN v_type='text' THEN '::VARCHAR' ELSE '::'||upper(v_type) END);
     END IF;
 
     v_alias := 'c' || v_index;
@@ -104,7 +111,7 @@ BEGIN
     empty_result := array_append(empty_result,CASE WHEN v_function='count' THEN '0' ELSE NULL END);
     IF v_function='avg' THEN
       v_alias := 'n' || v_index;
-      v_select := array_append(v_select,format('CAST(count(%s::BIGINT) AS VARCHAR) AS %I',{{ schema }}.quote_column(v_column),v_alias));
+      v_select := array_append(v_select,format('CAST(count(%s) AS VARCHAR) AS %I',{{ schema }}.quote_column(v_column),v_alias));
       v_counts := array_append(v_counts,format('r[%L]::text',v_alias));
     END IF;
     v_index := v_index+1;

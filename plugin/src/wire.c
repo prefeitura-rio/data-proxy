@@ -3,8 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-static const char *const operators[] = {"eq",  "neq",     "lt",          "lte",    "gt",
-                                        "gte", "is_null", "is_not_null", "eq_any", "neq_all"};
+static const char *const operators[] = {"eq",      "neq",         "lt",     "lte",     "gt",      "gte",
+                                        "is_null", "is_not_null", "eq_any", "neq_all", "distinct"};
 
 /** Map supported operations to their fixed protocol names. */
 static const char *operator_name(ProxyOperator operation)
@@ -15,19 +15,30 @@ static const char *operator_name(ProxyOperator operation)
 /** What the protocol allows for one column type. */
 typedef struct TypeRule {
     const char *name;
+    unsigned aggregates;
     bool ordering;
     bool equality_only;
-    bool numeric_aggregates;
-    bool temporal;
+    bool textual;
 } TypeRule;
 
+/** The aggregates that a type allows beyond count, as a mask of ProxyAggregateKind bits. */
+#define AGGREGATE_BIT(kind) (1U << (kind))
+#define MIN_MAX (AGGREGATE_BIT(PROXY_MIN) | AGGREGATE_BIT(PROXY_MAX))
+
 static const TypeRule type_rules[] = {
-    [PROXY_INT8] = {.name = "bigint", .ordering = true, .numeric_aggregates = true},
+    [PROXY_INT8] = {.name = "bigint",
+                    .ordering = true,
+                    .aggregates = AGGREGATE_BIT(PROXY_SUM) | AGGREGATE_BIT(PROXY_AVG) | MIN_MAX},
     [PROXY_BOOL] = {.name = "boolean", .ordering = true, .equality_only = true},
     [PROXY_UUID] = {.name = "uuid", .ordering = true, .equality_only = true},
-    [PROXY_DATE] = {.name = "date", .ordering = true, .temporal = true},
-    [PROXY_TIMESTAMP] = {.name = "timestamp", .ordering = true, .temporal = true},
-    [PROXY_TIMESTAMPTZ] = {.name = "timestamptz", .ordering = true, .temporal = true},
+    [PROXY_DATE] = {.name = "date", .ordering = true, .textual = true, .aggregates = MIN_MAX},
+    [PROXY_TIMESTAMP] = {.name = "timestamp", .ordering = true, .textual = true, .aggregates = MIN_MAX},
+    [PROXY_TIMESTAMPTZ] = {.name = "timestamptz", .ordering = true, .textual = true, .aggregates = MIN_MAX},
+    [PROXY_TEXT] = {.name = "text", .ordering = true, .textual = true, .aggregates = MIN_MAX},
+    [PROXY_NUMERIC] = {.name = "numeric",
+                       .ordering = true,
+                       .textual = true,
+                       .aggregates = AGGREGATE_BIT(PROXY_SUM) | AGGREGATE_BIT(PROXY_AVG) | MIN_MAX},
 };
 
 /** Return the rule of a column type, or NULL for a type that the protocol does not carry. */
@@ -39,12 +50,12 @@ static const TypeRule *type_rule(ProxyType type)
                : NULL;
 }
 
-/** Report whether a column of this type carries its value as canonical text built by PostgreSQL. */
-static bool type_is_temporal(ProxyType type)
+/** Report whether a column of this type carries its value as text that PostgreSQL builds. */
+static bool type_is_textual(ProxyType type)
 {
     const TypeRule *rule = type_rule(type);
 
-    return rule != NULL && rule->temporal;
+    return rule != NULL && rule->textual;
 }
 
 /** Report whether a column of this type may be a grouping or ordering key. */
@@ -69,7 +80,7 @@ bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operatio
         return value == column && (operation == PROXY_EQ || operation == PROXY_NEQ || operation >= PROXY_IS_NULL);
     }
 
-    if (rule->temporal) {
+    if (rule->textual) {
         return value == column;
     }
 
@@ -192,8 +203,8 @@ static bool atom(JsonOutput *output, ProxyType type, const ProxyAtom *value)
         return uuid_text(output, value->uuid);
     }
 
-    if (type_is_temporal(type)) {
-        return string(output, value->temporal);
+    if (type_is_textual(type)) {
+        return string(output, value->text);
     }
 
     length = snprintf(number, sizeof(number), "%" PRId64, value->integer);
@@ -217,7 +228,7 @@ static bool is_array_operation(ProxyOperator operation)
 /** Check the predicate shape: NULL and empty arrays are valid, other mixes are not. */
 static bool predicate_valid(const ProxyPredicate *value)
 {
-    if (value->column == NULL || *value->column == '\0' ||
+    if (value->child_count != 0 || value->column == NULL || *value->column == '\0' ||
         !pg_data_proxy_comparison_supported(value->type, value->operation, value->type)) {
         return false;
     }
@@ -253,9 +264,40 @@ static bool predicate_array(JsonOutput *output, const ProxyPredicate *value)
     return literal(output, "]}");
 }
 
-/** Validate and encode one typed predicate, including NULL and empty arrays. */
-static bool predicate(JsonOutput *output, const ProxyPredicate *value)
+static bool predicate(JsonOutput *output, const ProxyPredicate *value, size_t depth);
+
+static const char *const combinators[] = {NULL, "and", "or", "not"};
+
+/** Encode AND, OR or NOT over child nodes. NOT takes exactly one child, and the others at least one. */
+static bool predicate_tree(JsonOutput *output, const ProxyPredicate *value, size_t depth)
 {
+    if (value->combine > PROXY_NOT || value->child_count == 0 || value->children == NULL ||
+        (value->combine == PROXY_NOT && value->child_count != 1) || !literal(output, "{\"op\":") ||
+        !string(output, combinators[value->combine]) || !literal(output, ",\"args\":[")) {
+        return false;
+    }
+
+    for (size_t i = 0; i < value->child_count; i++) {
+        if ((i != 0 && !literal(output, ",")) || !predicate(output, &value->children[i], depth + 1)) {
+            return false;
+        }
+    }
+
+    return literal(output, "]}");
+}
+
+/** Validate and encode one typed predicate node, including NULL and empty arrays. A node deeper than the limit fails.
+ */
+static bool predicate(JsonOutput *output, const ProxyPredicate *value, size_t depth)
+{
+    if (depth > PROXY_TREE_DEPTH) {
+        return false;
+    }
+
+    if (value->combine != PROXY_LEAF) {
+        return predicate_tree(output, value, depth);
+    }
+
     if (!predicate_valid(value)) {
         return false;
     }
@@ -302,7 +344,7 @@ static bool predicate_list(JsonOutput *output, const ProxyPredicate *predicates,
     }
 
     for (size_t i = 0; i < count; i++) {
-        if ((i != 0 && !literal(output, ",")) || !predicate(output, &predicates[i])) {
+        if ((i != 0 && !literal(output, ",")) || !predicate(output, &predicates[i], 1)) {
             return false;
         }
     }
@@ -327,11 +369,22 @@ static bool order_list(JsonOutput *output, const ProxyOrder *ordering, size_t ke
 }
 
 /** Build one request during both the measuring pass and the writing pass. */
-static bool request(JsonOutput *output, const char *operation, const ProxyPredicate *predicates, size_t count,
-                    const ProxyOrder *ordering, size_t keys)
+/** Encode the fetch limit of a request. */
+static bool limit_field(JsonOutput *output, int64_t fetch)
 {
-    if ((count != 0 && predicates == NULL) || (keys != 0 && ordering == NULL) || !literal(output, "{\"operation\":") ||
-        !string(output, operation) || !literal(output, ",\"version\":" PROXY_PROTOCOL_VERSION_TEXT)) {
+    char number[INT64_DECIMAL_CAPACITY];
+    int length = snprintf(number, sizeof(number), "%" PRId64, fetch);
+
+    return fetch >= 0 && length > 0 && (size_t)length < sizeof(number) && literal(output, ",\"limit\":") &&
+           literal(output, number);
+}
+
+static bool request(JsonOutput *output, const char *operation, const ProxyPredicate *predicates, size_t count,
+                    const ProxyOrder *ordering, size_t keys, const int64_t *fetch)
+{
+    if ((count != 0 && predicates == NULL) || (keys != 0 && ordering == NULL) || (fetch != NULL && keys == 0) ||
+        !literal(output, "{\"operation\":") || !string(output, operation) ||
+        !literal(output, ",\"version\":" PROXY_PROTOCOL_VERSION_TEXT)) {
         return false;
     }
 
@@ -343,18 +396,22 @@ static bool request(JsonOutput *output, const char *operation, const ProxyPredic
         return false;
     }
 
+    if (fetch != NULL && !limit_field(output, *fetch)) {
+        return false;
+    }
+
     return literal(output, "}");
 }
 
 /** Return required capacity including NUL, or zero without touching output on
  * failure. */
 size_t pg_data_proxy_request_json(const ProxyPredicate *predicates, size_t count, const ProxyOrder *ordering,
-                                  size_t keys, char *output, size_t capacity)
+                                  size_t keys, const int64_t *fetch, char *output, size_t capacity)
 {
     JsonOutput measured = {0};
     JsonOutput written = {.data = output, .capacity = capacity};
 
-    if (!request(&measured, "scan", predicates, count, ordering, keys)) {
+    if (!request(&measured, "scan", predicates, count, ordering, keys, fetch)) {
         return 0;
     }
 
@@ -366,7 +423,7 @@ size_t pg_data_proxy_request_json(const ProxyPredicate *predicates, size_t count
         return 0;
     }
 
-    if (!request(&written, "scan", predicates, count, ordering, keys)) {
+    if (!request(&written, "scan", predicates, count, ordering, keys, fetch)) {
         return 0;
     }
 
@@ -390,7 +447,7 @@ bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType ty
         return function == PROXY_COUNT && type == PROXY_UNSUPPORTED;
     }
 
-    return rule != NULL && (rule->numeric_aggregates || function == PROXY_COUNT);
+    return rule != NULL && (function == PROXY_COUNT || (rule->aggregates & AGGREGATE_BIT(function)) != 0);
 }
 
 /** Encode one grouping key. */
@@ -460,7 +517,7 @@ static bool aggregate_request(JsonOutput *output, const ProxyPredicate *predicat
                               const ProxyGroup *groups, size_t keys, const ProxyAggregate *aggregates, size_t items)
 {
     if (items == 0 || aggregates == NULL || (keys != 0 && groups == NULL) ||
-        !request(output, "aggregate", predicates, count, NULL, 0)) {
+        !request(output, "aggregate", predicates, count, NULL, 0, NULL)) {
         return false;
     }
 

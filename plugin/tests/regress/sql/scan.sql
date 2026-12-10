@@ -45,7 +45,7 @@ SET search_path = pg_catalog AS $$
 DECLARE
   subject text := current_setting('request.jwt.claims', true)::jsonb ->> 'sub';
 BEGIN
-  IF (request - 'predicates') <> '{"operation":"scan","version":1}'::jsonb THEN
+  IF (request - 'predicates') <> '{"operation":"scan","version":3}'::jsonb THEN
     RAISE EXCEPTION 'unexpected request: %', request;
   END IF;
   IF subject = 'planning-must-not-execute' THEN

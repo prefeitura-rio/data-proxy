@@ -363,8 +363,9 @@ MICROSECOND_PREDICATE_TYPES: Final = frozenset(
     {"DATE", "TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}
 )
 EXACT_PREDICATE_KINDS: Final = frozenset(
-    {"bigint", "boolean", "date", "timestamp", "timestamptz"}
+    {"bigint", "boolean", "date", "timestamp", "timestamptz", "text", "numeric"}
 )
+TEXT_PREDICATE_TYPES: Final = frozenset({"VARCHAR", "TEXT", "STRING"})
 
 
 def predicate_type(duckdb_type: str) -> str | None:
@@ -372,12 +373,17 @@ def predicate_type(duckdb_type: str) -> str | None:
 
     A whole number, a flag, a date and a timestamp with microseconds are exact in both engines. A second or
     millisecond timestamp reaches PostgreSQL as a timestamp, but its source keeps less precision, and a nanosecond
-    timestamp reaches it as text, so those columns keep filtering in PostgreSQL.
+    timestamp reaches it as text, so those columns keep filtering in PostgreSQL. A text column pushes, and the plugin
+    decides by collation. A decimal of 18 digits or less is exact, and a wider decimal stays local.
     """
     kind = pg_scalar_type(duckdb_type)
     if kind not in EXACT_PREDICATE_KINDS:
         return None
     base = duckdb_type.upper().split("(")[0].strip()
+    if kind == "text":
+        return kind if base in TEXT_PREDICATE_TYPES else None
+    if kind == "numeric":
+        return kind if base == "DECIMAL" and is_exact_numeric(duckdb_type) else None
     exact_source = kind in {"bigint", "boolean"} or base in MICROSECOND_PREDICATE_TYPES
     return kind if exact_source else None
 
@@ -441,6 +447,23 @@ def serving_definition_signature(
     return json_digest(definitions)
 
 
+def unique_key_option(
+    table: TableConfig, columns: list[tuple[str, str]]
+) -> Literal | str:
+    """Return the unique_key option value, or an empty string when the table cannot use it.
+
+    A fallback table reads more than one source, so no one source can cut the rows. A key that the table does not
+    describe, or that has a type outside the protocol, never reaches the plugin.
+    """
+    key = table.unique_key
+    if key is None or (isinstance(table, PartitionedTable) and table.fallback):
+        return ""
+    kinds = dict(columns)
+    if key not in kinds or predicate_type(kinds[key]) is None:
+        return ""
+    return Literal(key)
+
+
 def foreign_table_mapping(
     schema: str, table: TableConfig, columns: list[tuple[str, str]]
 ) -> dict[str, TemplateValue]:
@@ -466,6 +489,7 @@ def foreign_table_mapping(
         "pushdown": "false"
         if isinstance(table, PartitionedTable) and table.fallback
         else "true",
+        "unique_key": unique_key_option(table, columns),
     }
 
 

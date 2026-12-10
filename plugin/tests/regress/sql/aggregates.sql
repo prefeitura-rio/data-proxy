@@ -11,7 +11,7 @@
 --     bigint or boolean key, go to the aggregate reader. PostgreSQL adds no Aggregate node.
 --   * The results equal the native table, including NULL groups, int64 overflow-adjacent
 --     values and count(whole row) of a row whose fields are all NULL.
---   * These stay local: DISTINCT, FILTER, HAVING, ROLLUP, text or float arguments,
+--   * These stay local: DISTINCT, FILTER, HAVING, ROLLUP, float arguments and text arguments other than count,
 --     expressions, a join, a subquery, a local WHERE and an outer-join count.
 --   * The request encodes group keys first, then aggregates, in the written order.
 --   * A malformed aggregate result fails with 42804 or 22P02. A timeout cancels with 57014.
@@ -85,6 +85,122 @@ SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*),count(*),count(id),s
 SELECT data_proxy.assert_aggregate('flag,count(fdw_aggregates.*),sum(id)','GROUP BY flag ORDER BY flag NULLS LAST',true);
 \echo ok - count, sum, avg, min and max, with and without GROUP BY, go to the aggregate reader
 
+-- ==== Check: every pushed type and function pair ===============================
+-- A typed table with NULLs, duplicates and a NULL group, an empty table, and a table with only NULL rows. Each case runs over the
+-- foreign table and its native twin. The rows must be equal, and PostgreSQL must add an Aggregate node exactly when the case
+-- stays local.
+CREATE TABLE public.typed_data(id bigint, day date, stamp timestamp, at timestamptz, code text COLLATE "C", label text,
+  amount numeric(18,4), wide numeric(30,2));
+INSERT INTO public.typed_data VALUES
+  (1, '2024-01-01', '2024-01-01 10:00:00.000001', '2024-01-01 10:00:00+00', 'a', 'a', 1.5000, 1.50),
+  (2, '2024-02-29', '2024-02-29 00:00:00', '2024-03-10 07:30:00+00', 'a ', 'a ', -12.0001, 2.25),
+  (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+  (7, '2024-03-01', '2024-03-01 00:00:00', '2024-03-01 00:00:00+00', 'z', 'z', 12.3456, 12.35),
+  (NULL, '2024-01-01', '2024-01-01 10:00:00.000001', '2024-01-01 10:00:00+00', 'a', 'a', 1.5000, 1.50),
+  (1, '9999-12-31', '9999-12-31 23:59:59.999999', '2026-11-01 06:30:00+00', '', '', 99999999999999.9999, 3.00),
+  (2, '1970-01-01', '1970-01-01 00:00:00', '1970-01-01 00:00:00+00', 'it''s', 'it''s', 0.0000, NULL);
+CREATE TABLE public.typed_empty (LIKE public.typed_data);
+CREATE TABLE public.typed_nulls (LIKE public.typed_data);
+INSERT INTO public.typed_nulls VALUES (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL), (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+
+-- Aggregate reader: it computes the aggregates over the table that the foreign table name selects.
+CREATE FUNCTION data_proxy.typed_results(request jsonb, source regclass) RETURNS TABLE(result text[])
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE item jsonb; fields text[] := ARRAY[]::text[]; groups text[] := ARRAY[]::text[];
+BEGIN
+  PERFORM set_config('test.aggregate_request', request::text, false);
+  FOR item IN SELECT jsonb_array_elements(request -> 'group_by') LOOP
+    fields := array_append(fields, format('%I::text', item ->> 'column'));
+    groups := array_append(groups, format('%I', item ->> 'column'));
+  END LOOP;
+  FOR item IN SELECT jsonb_array_elements(request -> 'aggregates') LOOP
+    fields := array_append(fields, format('%s(%s)::text', item ->> 'function',
+      CASE WHEN item ? 'column' THEN format('%I', item ->> 'column') ELSE '*' END));
+  END LOOP;
+  RETURN QUERY EXECUTE 'SELECT ARRAY[' || array_to_string(fields, ',') || '] FROM ' || source
+    || CASE WHEN cardinality(groups) = 0 THEN '' ELSE ' GROUP BY ' || array_to_string(groups, ',') END;
+END
+$$;
+CREATE FUNCTION data_proxy.typed_rows(request jsonb) RETURNS SETOF public.typed_data LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT * FROM public.typed_data';
+CREATE FUNCTION data_proxy.typed_no_rows(request jsonb) RETURNS SETOF public.typed_data LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT * FROM public.typed_empty';
+CREATE FUNCTION data_proxy.typed_null_rows(request jsonb) RETURNS SETOF public.typed_data LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT * FROM public.typed_nulls';
+CREATE FUNCTION data_proxy.typed_full(request jsonb) RETURNS TABLE(result text[]) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT * FROM data_proxy.typed_results(request, ''public.typed_data''::regclass)';
+CREATE FUNCTION data_proxy.typed_none(request jsonb) RETURNS TABLE(result text[]) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT * FROM data_proxy.typed_results(request, ''public.typed_empty''::regclass)';
+CREATE FUNCTION data_proxy.typed_only_nulls(request jsonb) RETURNS TABLE(result text[]) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT * FROM data_proxy.typed_results(request, ''public.typed_nulls''::regclass)';
+CREATE FOREIGN TABLE public.fdw_typed_data(id bigint, day date, stamp timestamp, at timestamptz, code text COLLATE "C", label text,
+  amount numeric(18,4), wide numeric(30,2))
+SERVER proxy_aggregates OPTIONS (read_function 'data_proxy.typed_rows', aggregate_function 'data_proxy.typed_full', aggregation 'true');
+CREATE FOREIGN TABLE public.fdw_typed_empty(id bigint, day date, stamp timestamp, at timestamptz, code text COLLATE "C", label text,
+  amount numeric(18,4), wide numeric(30,2))
+SERVER proxy_aggregates OPTIONS (read_function 'data_proxy.typed_no_rows', aggregate_function 'data_proxy.typed_none', aggregation 'true');
+CREATE FOREIGN TABLE public.fdw_typed_nulls(id bigint, day date, stamp timestamp, at timestamptz, code text COLLATE "C", label text,
+  amount numeric(18,4), wide numeric(30,2))
+SERVER proxy_aggregates OPTIONS (read_function 'data_proxy.typed_null_rows', aggregate_function 'data_proxy.typed_only_nulls', aggregation 'true');
+
+-- Helper: run a projection over a foreign table and its twin, compare the rows, and check where PostgreSQL aggregates.
+CREATE FUNCTION data_proxy.assert_typed(subject text, projection text, suffix text, remote boolean) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE query text := format('SELECT %s FROM public.fdw_typed_%s %s', projection, subject, suffix); actual jsonb; expected jsonb; plan jsonb;
+BEGIN
+  EXECUTE 'SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text), ''[]'') FROM (' || query || ') r' INTO actual;
+  EXECUTE 'SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text), ''[]'') FROM (' || replace(query, 'fdw_typed_', 'typed_') || ') r' INTO expected;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION '% on %: % versus %', projection, subject, actual, expected; END IF;
+  EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
+  IF jsonb_path_exists(plan, '$.** ? (@."Node Type" == "Aggregate")') = remote THEN
+    RAISE EXCEPTION 'incorrect placement of % on %: %', projection, subject, plan;
+  END IF;
+END
+$$;
+
+-- Each pair that pushes runs over data, no rows and only NULL rows. The twins of the empty and NULL tables are typed_empty and typed_nulls.
+DO $$
+DECLARE subject text; projection text;
+BEGIN
+  FOREACH subject IN ARRAY ARRAY['data', 'empty', 'nulls'] LOOP
+    FOREACH projection IN ARRAY ARRAY[
+      'min(day), max(day), count(day)', 'min(stamp), max(stamp)', 'min(at), max(at)', 'min(code), max(code), count(code)', 'count(label)',
+      'min(amount), max(amount), sum(amount), avg(amount), count(amount)', 'sum(id), avg(id), min(id), max(id)'] LOOP
+      PERFORM data_proxy.assert_typed(subject, projection, '', true);
+    END LOOP;
+  END LOOP;
+END
+$$;
+\echo ok - min, max, sum, avg and count of each pushed type equal the native result over data, no rows and only NULL rows
+
+-- Group keys keep the NULL group, the trailing space, and one group for equal values.
+DO $$
+DECLARE projection text; suffix text;
+BEGIN
+  FOREACH projection IN ARRAY ARRAY['code, count(*)', 'label, count(*), min(amount)', 'amount, count(*)', 'day, count(*), max(stamp)',
+    'at, count(*)', 'stamp, count(*), min(at)', 'id, label, count(*)'] LOOP
+    PERFORM data_proxy.assert_typed('data', projection, 'GROUP BY ' || split_part(projection, ',', 1) ||
+      CASE WHEN projection LIKE 'id, label%' THEN ', label' ELSE '' END, true);
+  END LOOP;
+  PERFORM data_proxy.assert_typed('nulls', 'code, count(*)', 'GROUP BY code', true);
+  PERFORM data_proxy.assert_typed('empty', 'code, count(*)', 'GROUP BY code', true);
+END
+$$;
+\echo ok - group keys of text, numeric, date, timestamp and timestamptz keep the NULL group and the trailing space
+
+-- The pairs that stay local still return the native result, and PostgreSQL aggregates them.
+DO $$
+DECLARE subject text; projection text;
+BEGIN
+  FOREACH subject IN ARRAY ARRAY['data', 'empty', 'nulls'] LOOP
+    FOREACH projection IN ARRAY ARRAY['min(label), max(label)', 'sum(wide), avg(wide)', 'min(wide), count(wide)'] LOOP
+      PERFORM data_proxy.assert_typed(subject, projection, '', false);
+    END LOOP;
+  END LOOP;
+END
+$$;
+\echo ok - min and max of text under the default collation, and numeric(30,2) aggregates, stay local and equal the native result
+
 -- ==== Check: aggregates that stay local =======================================
 SELECT data_proxy.assert_aggregate('count(DISTINCT fdw_aggregates.*)','',false);
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*) FILTER(WHERE flag)','',false);
@@ -101,12 +217,12 @@ DECLARE
 BEGIN
   EXECUTE 'SELECT flag, count(*), sum(id) FROM public.fdw_aggregates GROUP BY flag';
   request := current_setting('test.aggregate_request')::jsonb;
-  IF request IS DISTINCT FROM '{"operation":"aggregate","version":1,"group_by":[{"column":"flag","type":"boolean"}],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}'::jsonb THEN
+  IF request IS DISTINCT FROM '{"operation":"aggregate","version":3,"group_by":[{"column":"flag","type":"boolean"}],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}'::jsonb THEN
     RAISE EXCEPTION 'grouped aggregate request changed: %', request;
   END IF;
   EXECUTE 'SELECT count(*), avg(id), min(id), max(id), count(flag) FROM public.fdw_aggregates';
   request := current_setting('test.aggregate_request')::jsonb;
-  IF request IS DISTINCT FROM '{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"},{"function":"avg","column":"id","type":"bigint"},{"function":"min","column":"id","type":"bigint"},{"function":"max","column":"id","type":"bigint"},{"function":"count","column":"flag","type":"boolean"}]}'::jsonb THEN
+  IF request IS DISTINCT FROM '{"operation":"aggregate","version":3,"group_by":[],"aggregates":[{"function":"count"},{"function":"avg","column":"id","type":"bigint"},{"function":"min","column":"id","type":"bigint"},{"function":"max","column":"id","type":"bigint"},{"function":"count","column":"flag","type":"boolean"}]}'::jsonb THEN
     RAISE EXCEPTION 'ungrouped aggregate request changed: %', request;
   END IF;
   -- A bigint group key and a Boolean group key travel together in the order written.
@@ -132,7 +248,7 @@ SELECT data_proxy.assert_aggregate('sum(id+0)','',false);
 SELECT data_proxy.assert_aggregate('count(id ORDER BY id)','',false);
 SELECT data_proxy.assert_aggregate('flag,count(*)','GROUP BY ROLLUP(flag) ORDER BY GROUPING(flag),flag NULLS LAST',false);
 SELECT data_proxy.assert_aggregate('count(*)','JOIN public.aggregate_reference r ON r.id=public.fdw_aggregates.id',false);
-\echo ok - ordering and LIMIT go remote. HAVING, text keys, floats, DISTINCT, expressions, ROLLUP and joins stay local
+\echo ok - ordering and LIMIT go remote. HAVING, a text key with a COLLATE clause, floats, DISTINCT, expressions, ROLLUP and joins stay local
 
 -- ==== Check: rescan ===========================================================
 -- Upper scans must rebuild aggregate carriers when PostgreSQL rescans them.
@@ -152,7 +268,7 @@ RESET enable_material;
 -- A non-null composite can contain only NULL fields and must still count.
 INSERT INTO public.aggregate_reference VALUES (NULL,NULL,NULL,NULL,NULL);
 SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*),count(*),count(id),count(flag)','',true);
-SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*),count(label)','',false);
+SELECT data_proxy.assert_aggregate('count(fdw_aggregates.*),count(label)','',true);
 DO $$
 DECLARE n bigint; all_rows bigint; nonnull_rows bigint; actual bigint; expected bigint; plan jsonb;
   query text := 'SELECT count(b.*) FROM (VALUES (1::bigint),(999::bigint)) a(k) LEFT JOIN public.fdw_aggregates b ON a.k=b.id';
@@ -250,6 +366,11 @@ END $$;
 
 -- ==== Cleanup =================================================================
 DROP FUNCTION data_proxy.assert_aggregate(text,text,boolean);
+DROP FUNCTION data_proxy.assert_typed(text,text,text,boolean);
+DROP FOREIGN TABLE public.fdw_typed_data, public.fdw_typed_empty, public.fdw_typed_nulls;
+DROP FUNCTION data_proxy.typed_full(jsonb), data_proxy.typed_none(jsonb), data_proxy.typed_only_nulls(jsonb),
+  data_proxy.typed_rows(jsonb), data_proxy.typed_no_rows(jsonb), data_proxy.typed_null_rows(jsonb), data_proxy.typed_results(jsonb, regclass);
+DROP TABLE public.typed_data, public.typed_empty, public.typed_nulls;
 DROP FOREIGN TABLE public.fdw_aggregates;
 DROP FUNCTION data_proxy.aggregate_results(jsonb),data_proxy.aggregate_rows(jsonb);
 DROP TABLE public.aggregate_reference;

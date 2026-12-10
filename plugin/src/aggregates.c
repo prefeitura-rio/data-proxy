@@ -27,11 +27,7 @@ static bool aggregate_column(Node *node, RelOptInfo *input)
         return pg_data_proxy_reject(input, PROXY_REASON_EXPRESSION);
     }
 
-    if (OidIsValid(column->varcollid)) {
-        return pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
-    }
-
-    return pg_data_proxy_column_type(column->vartype) || pg_data_proxy_reject(input, PROXY_REASON_TYPE);
+    return pg_data_proxy_column_type(column) || pg_data_proxy_reject(input, PROXY_REASON_TYPE);
 }
 
 /** Recognize only a non-null-extended whole row of this base relation. */
@@ -48,13 +44,10 @@ static bool aggregate_whole_row(Node *node, const RelOptInfo *input, Oid table)
            bms_is_empty(row->varnullingrels) && !OidIsValid(row->varcollid) && row->vartype == get_rel_type_id(table);
 }
 
-/** Reject aggregates with modifiers that change the result: levels, distinct, order, filter, collation. */
+/** Reject aggregates with modifiers that change the result: levels, distinct, order, filter. Only count reaches text,
+ * and it ignores the collation. */
 static bool aggregate_plain(const Aggref *aggregate, RelOptInfo *input)
 {
-    if (OidIsValid(aggregate->inputcollid) || OidIsValid(aggregate->aggcollid)) {
-        return pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
-    }
-
     if (aggregate->aggdistinct != NIL || aggregate->aggorder != NIL || aggregate->aggfilter != NULL ||
         aggregate->aggdirectargs != NIL || aggregate->aggvariadic) {
         return pg_data_proxy_reject(input, PROXY_REASON_AGGREGATE_MODIFIER);
@@ -65,7 +58,8 @@ static bool aggregate_plain(const Aggref *aggregate, RelOptInfo *input)
            pg_data_proxy_reject(input, PROXY_REASON_QUERY_SHAPE);
 }
 
-/** Map the supported bigint aggregate function identities to protocol kinds. */
+/** Map the built-in aggregate function identities to protocol kinds. The type table decides which kinds each type
+ * allows. */
 static ProxyAggregateKind aggregate_kind(Oid function)
 {
     switch (function) {
@@ -73,12 +67,24 @@ static ProxyAggregateKind aggregate_kind(Oid function)
     case F_COUNT_ANY:
         return PROXY_COUNT;
     case F_SUM_INT8:
+    case F_SUM_NUMERIC:
         return PROXY_SUM;
     case F_AVG_INT8:
+    case F_AVG_NUMERIC:
         return PROXY_AVG;
     case F_MIN_INT8:
+    case F_MIN_DATE:
+    case F_MIN_TIMESTAMP:
+    case F_MIN_TIMESTAMPTZ:
+    case F_MIN_TEXT:
+    case F_MIN_NUMERIC:
         return PROXY_MIN;
     case F_MAX_INT8:
+    case F_MAX_DATE:
+    case F_MAX_TIMESTAMP:
+    case F_MAX_TIMESTAMPTZ:
+    case F_MAX_TEXT:
+    case F_MAX_NUMERIC:
         return PROXY_MAX;
     default:
         return PROXY_INVALID_AGGREGATE;
@@ -99,6 +105,10 @@ static ProxyType aggregate_type(Oid type)
         return PROXY_TIMESTAMP;
     case TIMESTAMPTZOID:
         return PROXY_TIMESTAMPTZ;
+    case TEXTOID:
+        return PROXY_TEXT;
+    case NUMERICOID:
+        return PROXY_NUMERIC;
     default:
         return PROXY_BOOL;
     }
@@ -163,6 +173,12 @@ static ProxyAggregateKind aggregate_name(const Aggref *aggregate, RelOptInfo *in
         return PROXY_INVALID_AGGREGATE;
     }
 
+    /* min and max of text compare by bytes in DuckDB, so they need a byte collation. count ignores the collation. */
+    if (type == PROXY_TEXT && function != PROXY_COUNT && !pg_data_proxy_collation_exact(aggregate->inputcollid, true)) {
+        pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
+        return PROXY_INVALID_AGGREGATE;
+    }
+
     return function;
 }
 
@@ -187,6 +203,10 @@ static Oid group_equality(Oid type)
         return F_TIMESTAMP_EQ;
     case TIMESTAMPTZOID:
         return F_TIMESTAMPTZ_EQ;
+    case TEXTOID:
+        return F_TEXTEQ;
+    case NUMERICOID:
+        return F_NUMERIC_EQ;
     default:
         return F_BOOLEQ;
     }
@@ -203,6 +223,9 @@ static bool group_key_valid(Expr *expression, RelOptInfo *input, Index reference
     }
 
     column = castNode(Var, expression);
+    if (!pg_data_proxy_collation_exact(column->varcollid, false)) {
+        return pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
+    }
 
     return get_opcode(clause->eqop) == group_equality(column->vartype) ||
            pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);

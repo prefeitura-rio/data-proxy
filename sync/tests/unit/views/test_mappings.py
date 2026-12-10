@@ -55,6 +55,58 @@ class TestForeignTableMapping:
         assert "aggregation 'false'" in rendered
 
 
+class TestUniqueKey:
+    """The foreign table declares a unique key only when one source can cut the rows and the key is usable."""
+
+    @staticmethod
+    def render(
+        table: FullTable | PartitionedTable, columns: list[tuple[str, str]]
+    ) -> str:
+        return render_template(
+            "postgres/views/create_foreign_table",
+            utils.foreign_table_mapping("app", table, columns),
+        )
+
+    def test_a_declared_key_reaches_the_option(self) -> None:
+        table = FullTable(name="p.d.people", unique_key="cpf")
+        assert "unique_key 'cpf'" in self.render(table, [("cpf", "BIGINT")])
+
+    def test_no_key_writes_no_option(self) -> None:
+        table = FullTable(name="p.d.people")
+        assert "unique_key" not in self.render(table, [("cpf", "BIGINT")])
+
+    @pytest.mark.parametrize(
+        ("columns", "id"),
+        [
+            pytest.param([("other", "BIGINT")], "unknown column", id="unknown"),
+            pytest.param([("cpf", "DOUBLE")], "type outside the protocol", id="double"),
+            pytest.param([("cpf", "VARIANT")], "nested type", id="variant"),
+        ],
+    )
+    def test_an_unusable_key_writes_no_option(
+        self, columns: list[tuple[str, str]], id: str
+    ) -> None:
+        table = FullTable(name="p.d.people", unique_key="cpf")
+        assert "unique_key" not in self.render(table, columns), id
+
+    def test_a_fallback_table_writes_no_option(self) -> None:
+        table = PartitionedTable(name="p.d.people", fallback=True, unique_key="cpf")
+        assert "unique_key" not in self.render(table, [("cpf", "BIGINT")])
+
+    def test_a_partitioned_table_without_fallback_keeps_the_key(self) -> None:
+        table = PartitionedTable(name="p.d.people", unique_key="cpf")
+        assert "unique_key 'cpf'" in self.render(table, [("cpf", "BIGINT")])
+
+    def test_an_empty_key_is_rejected(self) -> None:
+        with pytest.raises(ValueError):
+            FullTable(name="p.d.people", unique_key="")
+
+    def test_the_key_does_not_change_the_sync_signature(self) -> None:
+        with_key = FullTable(name="p.d.people", unique_key="cpf")
+        without = FullTable(name="p.d.people")
+        assert with_key.config_signature_fields() == without.config_signature_fields()
+
+
 class TestPredicateType:
     """A source column pushes a predicate only when its type keeps exact semantics in the protocol."""
 
@@ -71,6 +123,10 @@ class TestPredicateType:
                 "TIMESTAMP WITH TIME ZONE", "timestamptz", id="timestamptz long name"
             ),
             pytest.param("timestamp", "timestamp", id="lower case"),
+            pytest.param("VARCHAR", "text", id="varchar"),
+            pytest.param("TEXT", "text", id="text"),
+            pytest.param("DECIMAL(18,4)", "numeric", id="decimal of 18 digits"),
+            pytest.param("DECIMAL(10,2)", "numeric", id="decimal of 10 digits"),
         ],
     )
     def test_exact_types_push_down(self, source: str, expected: str) -> None:
@@ -84,9 +140,10 @@ class TestPredicateType:
             pytest.param("TIMESTAMP_NS", id="nanoseconds reach PostgreSQL as text"),
             pytest.param("TIME", id="time stays local"),
             pytest.param("INTERVAL", id="interval stays local"),
-            pytest.param("DECIMAL(10,2)", id="decimal stays local"),
+            pytest.param("DECIMAL(19,2)", id="decimal of 19 digits stays local"),
+            pytest.param("DECIMAL(38,0)", id="wide decimal stays local"),
             pytest.param("DOUBLE", id="double stays local"),
-            pytest.param("VARCHAR", id="text stays local"),
+            pytest.param("VARCHAR[]", id="list of text stays local"),
             pytest.param("UUID", id="uuid has no source mapping yet"),
             pytest.param("BLOB", id="bytea stays local"),
         ],

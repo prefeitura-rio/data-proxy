@@ -12,6 +12,9 @@ test: pushdown
 test: identity
 test: uuid
 test: temporal
+test: text
+test: trees
+test: pagination
 test: predicates
 test: ordering
 test: aggregates

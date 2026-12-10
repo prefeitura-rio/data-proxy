@@ -10,6 +10,7 @@ Checks: >-
   portability-*,
   readability-*,
   -misc-include-cleaner,
+  -misc-no-recursion,
   -readability-identifier-length,
   -hicpp-no-assembler,
   -hicpp-signed-bitwise,

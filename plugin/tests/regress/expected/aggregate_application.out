@@ -1,5 +1,5 @@
 \set ECHO none
-ok - 24 aggregate queries equal the native table, and each stays remote or local as expected
+ok - 36 aggregate queries equal the native table, and each stays remote or local as expected
 ok - a denied subject gets count 0 and NULL sums, and no group
 ok - a pinned snapshot gives count 3, sum 6 and average 2, and a forged filter header changes nothing
 ok - a generic aggregate rebinds its value: 6 rows above 0, none above the int64 maximum

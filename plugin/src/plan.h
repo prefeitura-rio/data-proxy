@@ -10,10 +10,11 @@
  * holds a column name. The metadata stores no pointer and no value of the caller.
  * The executor binds the values from fdw_exprs at each execution.
  *
- *   plan        (predicates, ordering, reasons, aggregate), in the order of ProxyPlan
+ *   plan        (predicates, ordering, reasons, aggregate, limit), in the order of ProxyPlan
  *   scan        aggregate is NIL
  *   aggregate   ordering is NIL, reasons is NIL and aggregate is (table, groups, aggregates, tlist, filters)
  *   reasons     an integer list of ProxyReason values, in no order. EXPLAIN prints them in enum order.
+ *   limit       NIL, or a list of one String that holds the decimal count of rows to fetch (LIMIT plus OFFSET)
  *
  *   predicate   (String column, Integer ProxyOperator, Integer ProxyType)
  *   order key   (String column, Integer ProxyType, Integer descending, Integer nulls_first)
@@ -26,7 +27,8 @@ typedef enum ProxyPlan {
     PROXY_PLAN_PREDICATES,
     PROXY_PLAN_ORDERING,
     PROXY_PLAN_REASONS,
-    PROXY_PLAN_AGGREGATE
+    PROXY_PLAN_AGGREGATE,
+    PROXY_PLAN_LIMIT
 } ProxyPlan;
 
 /** Why work stays in PostgreSQL. Each value names a public category and never a column, value or claim. */
@@ -46,6 +48,7 @@ typedef enum ProxyReason {
     PROXY_REASON_AGGREGATION_OFF,
     PROXY_REASON_PUSHDOWN_GUC_OFF,
     PROXY_REASON_PUSHDOWN_TABLE_OFF,
+    PROXY_REASON_NO_UNIQUE_KEY,
     PROXY_REASON_COUNT
 } ProxyReason;
 

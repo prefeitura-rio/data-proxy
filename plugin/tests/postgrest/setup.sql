@@ -829,3 +829,346 @@ REVOKE ALL ON FUNCTION data_proxy.http_moment_read(jsonb) FROM public;
 GRANT EXECUTE ON FUNCTION data_proxy.http_moment_read(jsonb) TO plugin_http;
 GRANT SELECT ON api.moments TO plugin_http;
 GRANT SELECT ON api.moment_reference TO plugin_http;
+
+
+-- 10. texts (texts.hurl)
+
+CREATE TABLE api.text_reference (
+    id     bigint,
+    label  text,
+    code   text COLLATE "C",
+    amount numeric(18,4)
+);
+
+INSERT INTO api.text_reference (id, label, code, amount)
+VALUES
+    (1, 'plain', 'plain', 1.5000),
+    (2, 'trailing ', 'trailing ', -12.0001),
+    (3, '', '', 0.0000),
+    (4, 'it''s', 'it''s', 99999999999999.9999),
+    (5, 'back\slash', 'back\slash', -99999999999999.9999),
+    (6, 'é', 'é', 2.5000),
+    (7, 'é', 'é', 7.0000),
+    (8, 'Zed', 'Zed', NULL),
+    (9, NULL, NULL, 0.1000);
+
+CREATE FUNCTION data_proxy.http_text_read(request jsonb)
+RETURNS SETOF api.text_reference
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    item     jsonb;
+    ordering text[] := ARRAY[]::text[];
+BEGIN
+    FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
+        ordering := array_append(
+            ordering,
+            format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls')
+        );
+    END LOOP;
+
+    RETURN QUERY EXECUTE
+        'SELECT * FROM api.text_reference'
+        || CASE
+               WHEN cardinality(ordering) = 0 THEN ''
+               ELSE ' ORDER BY ' || array_to_string(ordering, ', ')
+           END;
+END
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_text_read(jsonb) IS
+$$Reader of api.texts
+Returns every row, because PostgreSQL rechecks every filter.
+Sorts as the request says, because the table sets ordering and PostgreSQL then adds no sort.$$;
+
+CREATE FOREIGN TABLE api.texts (
+    id     bigint,
+    label  text,
+    code   text COLLATE "C",
+    amount numeric(18,4)
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_text_read', ordering 'true');
+
+COMMENT ON FOREIGN TABLE api.texts IS
+$$Foreign table under test
+Must answer every request as api.text_reference does.$$;
+
+COMMENT ON TABLE api.text_reference IS
+$$Plain twin of api.texts
+Text with a trailing space, an empty value, a quote, a backslash, a composed and a decomposed accent, a NULL, and a numeric(18,4) column with both extremes.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_text_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_text_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.texts TO plugin_http;
+GRANT SELECT ON api.text_reference TO plugin_http;
+
+
+-- 11. trees (trees.hurl)
+
+CREATE TABLE api.tree_reference (
+    id    bigint,
+    flag  boolean,
+    label text,
+    day   date
+);
+
+INSERT INTO api.tree_reference (id, flag, label, day)
+VALUES
+    (1, true, 'a', '2024-01-01'),
+    (2, false, 'b', '2024-02-29'),
+    (3, NULL, 'c', NULL),
+    (NULL, true, 'a', '2024-01-01'),
+    (NULL, NULL, NULL, NULL),
+    (1, NULL, 'b', '2025-03-04'),
+    (2, true, NULL, '2024-01-01'),
+    (3, false, 'a', NULL);
+
+CREATE FUNCTION data_proxy.http_tree_read(jsonb)
+RETURNS SETOF api.tree_reference
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT * FROM api.tree_reference
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_tree_read(jsonb) IS
+$$Reader of api.trees
+Returns every row, because PostgreSQL rechecks every filter.$$;
+
+CREATE FOREIGN TABLE api.trees (
+    id    bigint,
+    flag  boolean,
+    label text,
+    day   date
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_tree_read');
+
+COMMENT ON FOREIGN TABLE api.trees IS
+$$Foreign table under test
+Must answer every request as api.tree_reference does.$$;
+
+COMMENT ON TABLE api.tree_reference IS
+$$Plain twin of api.trees
+Four column types with a NULL in each, so an OR, a NOT and an AND meet NULL in every branch.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_tree_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_tree_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.trees TO plugin_http;
+GRANT SELECT ON api.tree_reference TO plugin_http;
+
+
+-- 12. summary_rows (summaries.hurl)
+
+CREATE TABLE api.summary_reference (
+    id     bigint,
+    day    date,
+    at     timestamptz,
+    code   text COLLATE "C",
+    amount numeric(18,4)
+);
+
+INSERT INTO api.summary_reference (id, day, at, code, amount)
+VALUES
+    (1, '2024-01-01', '2024-01-01 10:00:00+00', 'a', 1.5000),
+    (2, '2024-02-29', '2024-03-10 07:30:00+00', 'a ', -12.0001),
+    (3, NULL, NULL, NULL, NULL),
+    (NULL, '2024-01-01', '2024-01-01 10:00:00+00', 'a', 1.5000),
+    (1, '9999-12-31', '2026-11-01 06:30:00+00', '', 99999999999999.9999),
+    (2, '1970-01-01', '1970-01-01 00:00:00+00', 'it''s', 0.0000);
+
+CREATE FUNCTION data_proxy.http_summary_read(jsonb)
+RETURNS SETOF api.summary_reference
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT * FROM api.summary_reference
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_summary_read(jsonb) IS
+$$Reader of api.summary_rows
+Returns every row and ignores the request.$$;
+
+CREATE FUNCTION data_proxy.http_summary_aggregate(request jsonb)
+RETURNS TABLE (result text[])
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    item   jsonb;
+    fields text[] := ARRAY[]::text[];
+    groups text[] := ARRAY[]::text[];
+BEGIN
+    FOR item IN SELECT jsonb_array_elements(request -> 'group_by') LOOP
+        fields := array_append(fields, format('%I::text', item ->> 'column'));
+        groups := array_append(groups, format('%I', item ->> 'column'));
+    END LOOP;
+
+    FOR item IN SELECT jsonb_array_elements(request -> 'aggregates') LOOP
+        fields := array_append(
+            fields,
+            format(
+                '%s(%s)::text',
+                item ->> 'function',
+                CASE WHEN item ? 'column' THEN format('%I', item ->> 'column') ELSE '*' END
+            )
+        );
+    END LOOP;
+
+    RETURN QUERY EXECUTE
+        'SELECT ARRAY[' || array_to_string(fields, ', ') || '] FROM api.summary_reference'
+        || CASE
+               WHEN cardinality(groups) = 0 THEN ''
+               ELSE ' GROUP BY ' || array_to_string(groups, ', ')
+           END;
+END
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_summary_aggregate(jsonb) IS
+$$Aggregate reader of api.summary_rows
+Computes each requested aggregate and group key over api.summary_reference.
+Applies no predicate, so the tests send none.$$;
+
+CREATE FOREIGN TABLE api.summary_rows (
+    id     bigint,
+    day    date,
+    at     timestamptz,
+    code   text COLLATE "C",
+    amount numeric(18,4)
+)
+SERVER plugin_http
+OPTIONS (
+    read_function      'data_proxy.http_summary_read',
+    aggregate_function 'data_proxy.http_summary_aggregate',
+    aggregation        'true'
+);
+
+COMMENT ON FOREIGN TABLE api.summary_rows IS
+$$Foreign table under test
+Must answer every request as api.summary_reference does.$$;
+
+COMMENT ON TABLE api.summary_reference IS
+$$Plain twin of api.summary_rows
+A date, a timestamptz, a text under C and a numeric(18,4) column with NULLs, a trailing space, both extremes and a duplicate.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_summary_read(jsonb) FROM public;
+REVOKE ALL ON FUNCTION data_proxy.http_summary_aggregate(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_summary_read(jsonb) TO plugin_http;
+GRANT EXECUTE ON FUNCTION data_proxy.http_summary_aggregate(jsonb) TO plugin_http;
+GRANT SELECT ON api.summary_rows TO plugin_http;
+GRANT SELECT ON api.summary_reference TO plugin_http;
+
+
+-- 13. page_rows (pages.hurl)
+
+CREATE TABLE api.page_reference (
+    id    bigint NOT NULL,
+    grp   bigint,
+    label text COLLATE "C"
+);
+
+INSERT INTO api.page_reference (id, grp, label)
+VALUES
+    (1, 1, 'a'), (2, 1, 'b'), (3, 1, 'c'), (4, 2, 'd'), (5, 2, 'e'),
+    (6, 3, 'f'), (7, NULL, 'g'), (8, NULL, 'h'), (9, 4, 'i'), (10, 4, NULL);
+
+CREATE FUNCTION data_proxy.http_page_condition(node jsonb)
+RETURNS text
+LANGUAGE plpgsql IMMUTABLE
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    child jsonb;
+    parts text[] := ARRAY[]::text[];
+BEGIN
+    IF node ? 'op' THEN
+        FOR child IN SELECT jsonb_array_elements(node -> 'args') LOOP
+            parts := array_append(parts, data_proxy.http_page_condition(child));
+        END LOOP;
+
+        RETURN CASE node ->> 'op'
+                   WHEN 'not' THEN '(NOT ' || parts[1] || ')'
+                   ELSE '(' || array_to_string(parts, CASE node ->> 'op' WHEN 'or' THEN ' OR ' ELSE ' AND ' END) || ')'
+               END;
+    END IF;
+
+    RETURN CASE node ->> 'operator'
+               WHEN 'is_null' THEN format('%I IS NULL', node ->> 'column')
+               WHEN 'is_not_null' THEN format('%I IS NOT NULL', node ->> 'column')
+               ELSE format(
+                   '%I %s %L',
+                   node ->> 'column',
+                   CASE node ->> 'operator'
+                       WHEN 'eq' THEN '='
+                       WHEN 'neq' THEN '<>'
+                       WHEN 'lt' THEN '<'
+                       WHEN 'lte' THEN '<='
+                       WHEN 'gt' THEN '>'
+                       ELSE '>='
+                   END,
+                   node ->> 'value'
+               )
+           END;
+END
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_page_condition(jsonb) IS
+$$Render one pushed predicate node as SQL
+A reader that cuts rows at a limit must apply every pushed predicate first.$$;
+
+CREATE FUNCTION data_proxy.http_page_read(request jsonb)
+RETURNS SETOF api.page_reference
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    item       jsonb;
+    ordering   text[] := ARRAY[]::text[];
+    conditions text[] := ARRAY[]::text[];
+BEGIN
+    FOR item IN SELECT jsonb_array_elements(request -> 'predicates') LOOP
+        conditions := array_append(conditions, data_proxy.http_page_condition(item));
+    END LOOP;
+
+    FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
+        ordering := array_append(
+            ordering,
+            format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls')
+        );
+    END LOOP;
+
+    RETURN QUERY EXECUTE
+        'SELECT * FROM api.page_reference'
+        || CASE WHEN cardinality(conditions) = 0 THEN '' ELSE ' WHERE ' || array_to_string(conditions, ' AND ') END
+        || CASE WHEN cardinality(ordering) = 0 THEN '' ELSE ' ORDER BY ' || array_to_string(ordering, ', ') END
+        || CASE WHEN request ? 'limit' THEN ' LIMIT ' || (request ->> 'limit') ELSE '' END;
+END
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_page_read(jsonb) IS
+$$Reader of api.pages
+Applies the pushed predicates, sorts as the request says and cuts the rows at the limit, as the real reader does.$$;
+
+CREATE FOREIGN TABLE api.pages (
+    id    bigint NOT NULL,
+    grp   bigint,
+    label text COLLATE "C"
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_page_read', ordering 'true', unique_key 'id');
+
+COMMENT ON FOREIGN TABLE api.pages IS
+$$Foreign table under test
+Must answer every page request as api.page_reference does.$$;
+
+COMMENT ON TABLE api.page_reference IS
+$$Plain twin of api.pages
+Ten rows in four groups, so the first order key has ties, with a NULL group and a NULL label.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_page_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_page_read(jsonb) TO plugin_http;
+REVOKE ALL ON FUNCTION data_proxy.http_page_condition(jsonb) FROM public;
+GRANT SELECT ON api.pages TO plugin_http;
+GRANT SELECT ON api.page_reference TO plugin_http;

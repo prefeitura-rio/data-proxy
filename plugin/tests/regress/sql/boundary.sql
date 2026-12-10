@@ -76,10 +76,10 @@ BEGIN
   SELECT coalesce(jsonb_object_agg(coalesce(flag::text, 'null'), n), '{}') INTO groups FROM (
     SELECT flag, count(*) AS n FROM default__plugin.boundary_rows GROUP BY flag) g;
   SELECT coalesce(jsonb_agg(id ORDER BY id NULLS LAST), '[]') INTO reader_ids
-    FROM data_proxy.read_plugin('{"operation":"scan","version":1}');
+    FROM data_proxy.read_plugin('{"operation":"scan","version":3}');
   SELECT result INTO aggregate_rows FROM (
     SELECT to_jsonb(r.result) AS result FROM data_proxy.agg_plugin(
-      '{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}') r) q;
+      '{"operation":"aggregate","version":3,"group_by":[],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}') r) q;
   IF whole IS DISTINCT FROM star THEN
     RAISE EXCEPTION 'whole-row count % differs from count(*) %', whole, star;
   END IF;
@@ -159,8 +159,8 @@ SET ROLE dp_policy;
 SELECT plugin_test.error('SELECT count(*) FROM default__plugin.boundary_rows', '42501');
 SELECT plugin_test.error('SELECT count(t.*) FROM default__plugin.boundary_rows t', '42501');
 SELECT plugin_test.error('SELECT flag, count(*) FROM default__plugin.boundary_rows GROUP BY flag', '42501');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":1}')$q$, '42501');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin('{"operation":"aggregate","version":1,"group_by":[],"aggregates":[{"function":"count"}]}')$q$, '42501');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":3}')$q$, '42501');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin('{"operation":"aggregate","version":3,"group_by":[],"aggregates":[{"function":"count"}]}')$q$, '42501');
 RESET ROLE;
 \echo ok - dp_policy gets 42501 on a count, a whole-row count, a group-by, the scan reader and the aggregate reader
 
@@ -195,7 +195,7 @@ CREATE FUNCTION plugin_test.boundary_page() RETURNS jsonb LANGUAGE sql AS $$
     'count', (SELECT count(*) FROM default__plugin.boundary_rows),
     'page', (SELECT coalesce(jsonb_agg(id), '[]') FROM (SELECT id FROM default__plugin.boundary_rows ORDER BY id NULLS LAST LIMIT 4 OFFSET 2) p),
     'groups', (SELECT coalesce(jsonb_object_agg(coalesce(flag::text, 'null'), n), '{}') FROM (SELECT flag, count(*) AS n FROM default__plugin.boundary_rows GROUP BY flag) g),
-    'reader', (SELECT count(*) FROM data_proxy.read_plugin('{"operation":"scan","version":1}')))
+    'reader', (SELECT count(*) FROM data_proxy.read_plugin('{"operation":"scan","version":3}')))
 $$;
 GRANT EXECUTE ON FUNCTION plugin_test.boundary_page() TO "user";
 CREATE TEMP TABLE boundary_before(result jsonb);

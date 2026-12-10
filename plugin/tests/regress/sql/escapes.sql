@@ -81,7 +81,7 @@ BEGIN
   FOR item IN SELECT position, name FROM public.escape_names ORDER BY position LOOP
     EXECUTE format('SELECT * FROM public.escape_rows WHERE %I = %s', item.name, item.position * 1000);
     PERFORM public.escape_check('predicate ' || item.position,
-      jsonb_build_object('operation', 'scan', 'version', 1, 'predicates', jsonb_build_array(
+      jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(
         jsonb_build_object('column', item.name, 'operator', 'eq', 'type', 'bigint', 'value', (item.position * 1000)::text))));
   END LOOP;
 END $$;
@@ -94,12 +94,12 @@ DECLARE
 BEGIN
   EXECUTE format('SELECT * FROM public.escape_rows WHERE %I = ANY (ARRAY[-9223372036854775808, NULL, 9223372036854775807]::bigint[])', name);
   PERFORM public.escape_check('array predicate',
-    jsonb_build_object('operation', 'scan', 'version', 1, 'predicates', jsonb_build_array(
+    jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(
       jsonb_build_object('column', name, 'operator', 'eq_any', 'type', 'bigint',
         'value', jsonb_build_array('-9223372036854775808', NULL, '9223372036854775807')))));
   EXECUTE format('SELECT * FROM public.escape_rows WHERE %I <> ALL (ARRAY[]::bigint[])', name);
   PERFORM public.escape_check('empty array predicate',
-    jsonb_build_object('operation', 'scan', 'version', 1, 'predicates', jsonb_build_array(
+    jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(
       jsonb_build_object('column', name, 'operator', 'neq_all', 'type', 'bigint', 'value', jsonb_build_array()))));
 END $$;
 \echo ok - an array predicate keeps NULL and both int64 bounds exact, and an empty array stays empty
@@ -114,7 +114,7 @@ BEGIN
   FOR item IN SELECT position, name FROM public.escape_names ORDER BY position LOOP
     EXECUTE format('SELECT * FROM public.escape_rows ORDER BY %I DESC NULLS FIRST', item.name);
     PERFORM public.escape_check('order ' || item.position,
-      jsonb_build_object('operation', 'scan', 'version', 1, 'order_by', jsonb_build_array(
+      jsonb_build_object('operation', 'scan', 'version', 3, 'order_by', jsonb_build_array(
         jsonb_build_object('column', item.name, 'type', 'bigint', 'direction', 'desc', 'nulls', 'first'))));
   END LOOP;
 END $$;
@@ -131,7 +131,7 @@ DECLARE
 BEGIN
   EXECUTE format('SELECT %1$I, count(*), sum(%2$I) FROM public.escape_rows GROUP BY %1$I', group_name, value_name);
   PERFORM public.escape_check('aggregate',
-    jsonb_build_object('operation', 'aggregate', 'version', 1,
+    jsonb_build_object('operation', 'aggregate', 'version', 3,
       'group_by', jsonb_build_array(jsonb_build_object('column', group_name, 'type', 'bigint')),
       'aggregates', jsonb_build_array(
         jsonb_build_object('function', 'count'),
@@ -139,7 +139,7 @@ BEGIN
   -- A name with a quote and a backslash also works as a whole-row count input and a predicate together.
   EXECUTE format('SELECT count(*) FROM public.escape_rows WHERE %I > 0', public.escape_name(1));
   PERFORM public.escape_check('aggregate predicate',
-    jsonb_build_object('operation', 'aggregate', 'version', 1, 'group_by', jsonb_build_array(),
+    jsonb_build_object('operation', 'aggregate', 'version', 3, 'group_by', jsonb_build_array(),
       'predicates', jsonb_build_array(jsonb_build_object('column', public.escape_name(1), 'operator', 'gt', 'type', 'bigint', 'value', '0')),
       'aggregates', jsonb_build_array(jsonb_build_object('function', 'count'))));
 END $$;

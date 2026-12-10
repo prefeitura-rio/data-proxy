@@ -24,6 +24,7 @@ DECLARE
 {% else %}
   v_predicate text;
   v_order text;
+  v_limit text;
 {% if aggregate %}
   v_aggregate record;
   v_row record;
@@ -38,12 +39,13 @@ BEGIN
 {% else %}
   v_predicate := {{ app_schema }}.scan_predicates(request, {{ filter_columns }}::jsonb);
   v_order := {{ app_schema }}.scan_order(request, {{ filter_columns }}::jsonb);
+  v_limit := {{ app_schema }}.scan_limit(request, {{ filter_columns }}::jsonb);
 {% endif %}
 {% if fallback_sources %}
 {% if aggregate %}
   RAISE EXCEPTION 'Aggregate scans require a single source' USING ERRCODE = 'invalid_parameter_value';
 {% endif %}
-  IF v_order IS NOT NULL THEN
+  IF v_order IS NOT NULL OR v_limit IS NOT NULL THEN
     RAISE EXCEPTION 'Ordered scans require a single source' USING ERRCODE = 'invalid_parameter_value';
   END IF;
 {% endif %}
@@ -132,7 +134,7 @@ $aggregate_query$, v_aggregate.carrier_list,
       RETURN QUERY EXECUTE format($ducklake_query$
 {{ return_query_select(columns) }}
     FROM duckdb.query(%L) r
-$ducklake_query$, {{ sql_literal(duckdb_select(columns, duckdb_view)) }} || ' ' || coalesce(v_order, ''));
+$ducklake_query$, {{ sql_literal(duckdb_select(columns, duckdb_view)) }} || ' ' || coalesce(v_order, '') || ' ' || coalesce(v_limit, ''));
 {% else %}
       RETURN QUERY EXECUTE $ducklake_query$
 {{ return_query_select(columns) }}

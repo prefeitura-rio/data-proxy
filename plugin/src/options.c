@@ -66,6 +66,18 @@ static pg_noreturn void invalid_parameter(const char *message)
     ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("%s", message)));
 }
 
+/** Return the declared unique key column, or NULL. The column must exist in the foreign table. */
+const char *pg_data_proxy_unique_key(Oid relation)
+{
+    const char *key = pg_data_proxy_table_option(relation, "unique_key");
+
+    if (key != NULL && get_attnum(relation, key) <= 0) {
+        invalid_parameter("unique_key must name a column of the foreign table");
+    }
+
+    return key;
+}
+
 /** Look up the schema-qualified reader that takes one jsonb request. */
 static Oid reader_lookup(const char *name)
 {
@@ -188,6 +200,7 @@ typedef struct SeenOptions {
     bool rows;
     bool ordering;
     bool pushdown;
+    bool unique_key;
     bool aggregate;
     bool aggregation;
     bool aggregation_enabled;
@@ -196,8 +209,8 @@ typedef struct SeenOptions {
 /** Report whether the name is a supported option. */
 static bool option_known(const char *name)
 {
-    static const char *const names[] = {"read_function",      "rows",        "ordering",
-                                        "aggregate_function", "aggregation", "pushdown"};
+    static const char *const names[] = {"read_function", "rows",     "ordering",  "aggregate_function",
+                                        "aggregation",   "pushdown", "unique_key"};
 
     for (size_t i = 0; i < lengthof(names); i++) {
         if (strcmp(name, names[i]) == 0) {
@@ -252,6 +265,16 @@ static void validate_switch(DefElem *option, bool *seen)
     *seen = true;
 }
 
+/** Accept the unique key once, as a non-empty column name. */
+static void validate_unique_key(DefElem *option, SeenOptions *seen)
+{
+    if (seen->unique_key || *defGetString(option) == '\0') {
+        invalid_parameter("invalid or duplicate unique_key option");
+    }
+
+    seen->unique_key = true;
+}
+
 /** Accept the public row estimate once. */
 static void validate_rows(DefElem *option, SeenOptions *seen)
 {
@@ -277,6 +300,8 @@ static void validate_option(DefElem *option, SeenOptions *seen)
         validate_switch(option, &seen->ordering);
     } else if (strcmp(option->defname, "pushdown") == 0) {
         validate_switch(option, &seen->pushdown);
+    } else if (strcmp(option->defname, "unique_key") == 0) {
+        validate_unique_key(option, seen);
     } else {
         validate_rows(option, seen);
     }

@@ -125,6 +125,8 @@ class Table(BaseModel):
     rls: list[RlsRule] | None = None
     cache_ttl: int | None = None
     """Lifetime of a proxy cache entry for this table, in seconds."""
+    unique_key: NonEmptyString | None = None
+    """A column that is unique and never NULL. The plugin pushes LIMIT only for an order that ends with it."""
     ducklake: DuckLakeTableConfig = Field(default_factory=DuckLakeTableConfig)
     resolved_schema: str = ""
     """The schema this table is nested under. Stamped by SyncConfig, never user input."""

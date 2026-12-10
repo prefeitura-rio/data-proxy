@@ -15,6 +15,8 @@
 
 /* Read one option of a foreign table, or NULL when it is absent. */
 const char *pg_data_proxy_table_option(Oid relation, const char *name);
+/* Return the declared unique key column, or NULL. Raise 22023 when the foreign table has no such column. */
+const char *pg_data_proxy_unique_key(Oid relation);
 /* Resolve the trusted reader of the read_function option, or raise an error. */
 Oid pg_data_proxy_executor_function(const char *name);
 /* Resolve the trusted reader of the aggregate_function option, or raise an error. */

@@ -9,5 +9,8 @@ CREATE FOREIGN TABLE {{ schema }}.{{ view_name }} (
   aggregate_function {{ aggregate_reader }},
   ordering '{{ pushdown }}',
   aggregation '{{ pushdown }}',
+{% if unique_key is defined and unique_key != "" %}
+  unique_key {{ unique_key }},
+{% endif %}
   rows '1000'
 );

@@ -11,6 +11,9 @@
 --     SQLSTATE, as the same query over a native copy of the rows. The queries mix
 --     predicates (comparisons, NULL tests, arrays with NULL, NOT, OR), orderings and
 --     aggregates with and without GROUP BY. Values include the int64 limits and NULL.
+--   * 300 generated predicate trees of AND, OR, NOT, IS DISTINCT FROM and four column types, up to four levels deep,
+--     return the same rows as the native table.
+--   * 300 generated pages (an order, a qualification, LIMIT and OFFSET over rows with ties and NULLs) return the native page.
 --   * An array of 20003 members and a 200-level NOT nesting keep the native result.
 --   * 200 generated option strings for `rows` either work or raise 22023.
 --
@@ -193,6 +196,136 @@ END
 $$;
 \echo ok - 300 generated queries match the native result or its SQLSTATE
 
+-- ==== Check: generated predicate trees equal the native result ================
+-- Each tree nests AND, OR and NOT over leaves of four column types, up to four levels, with NULLs in every column.
+-- The same seed builds the same trees. A failing seed prints the tree and the two results.
+
+CREATE TABLE public.gen_tree_reference(id bigint, flag boolean, label text, day date);
+INSERT INTO public.gen_tree_reference SELECT * FROM (VALUES
+  (1, true, 'a', '2024-01-01'::date), (2, false, 'b', '2024-02-29'), (3, NULL, 'c', NULL), (NULL, true, 'a', '2024-01-01'),
+  (NULL, NULL, NULL, NULL), (1, NULL, 'b', '2025-03-04'), (2, true, NULL, '2024-01-01'), (3, false, 'a', NULL),
+  (0, false, '', '1970-01-01'), (-1, NULL, 'it''s', '2024-02-29')) AS v;
+CREATE FUNCTION data_proxy.gen_tree_rows(request jsonb) RETURNS SETOF public.gen_tree_reference
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$ SELECT * FROM public.gen_tree_reference $$;
+CREATE FOREIGN TABLE public.fdw_gen_tree(id bigint, flag boolean, label text, day date)
+SERVER proxy_generated OPTIONS (read_function 'data_proxy.gen_tree_rows');
+
+-- Helper: build one random tree as SQL text. Depth 0 is a leaf. A deeper node is AND, OR or NOT over smaller trees.
+CREATE FUNCTION pg_temp.tree(seed int, n int, path text, depth int) RETURNS text
+LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  leaves text[] := ARRAY[
+    'id = 1', 'id = 2', 'id <> 1', 'id < 2', 'id >= 2', 'id IS NULL', 'id IS NOT NULL', 'id IS DISTINCT FROM 1',
+    'id IS NOT DISTINCT FROM NULL::bigint', 'id = ANY(ARRAY[1, NULL]::bigint[])', 'id <> ALL(ARRAY[2, 3]::bigint[])',
+    'flag = true', 'flag IS NULL', 'flag IS NOT NULL', 'flag IS DISTINCT FROM false',
+    'label = ''a''', 'label <> ''b''', 'label IS NULL', 'label IS DISTINCT FROM ''a''', 'label = ANY(ARRAY[''a'', NULL])',
+    'label COLLATE "C" > ''a''', 'day = ''2024-01-01''::date', 'day > ''2024-02-01''::date', 'day IS NULL',
+    'day IS DISTINCT FROM ''2024-01-01''::date', 'length(label) = 1', 'flag'];
+  kind int := abs(hashtext(format('%s:%s:%s:k', seed, n, path))) % 5;
+BEGIN
+  IF depth = 0 OR kind = 0 THEN
+    RETURN leaves[1 + abs(hashtext(format('%s:%s:%s:l', seed, n, path))) % cardinality(leaves)];
+  END IF;
+  IF kind = 1 THEN
+    RETURN format('NOT (%s)', pg_temp.tree(seed, n, path || 'n', depth - 1));
+  END IF;
+  RETURN format('(%s %s %s)', pg_temp.tree(seed, n, path || 'l', depth - 1), CASE WHEN kind = 2 THEN 'AND' ELSE 'OR' END,
+    pg_temp.tree(seed, n, path || 'r', depth - 1));
+END
+$$;
+
+DO $$
+DECLARE
+  seed int := current_setting('generated.seed')::int;
+  n int;
+  tree text;
+  native text;
+  actual text;
+  mismatches int := 0;
+BEGIN
+  FOR n IN 1..300 LOOP
+    tree := pg_temp.tree(seed, n, '', 4);
+    native := pg_temp.outcome(format('SELECT * FROM public.gen_tree_reference WHERE %s', tree));
+    actual := pg_temp.outcome(format('SELECT * FROM public.fdw_gen_tree WHERE %s', tree));
+    IF native IS DISTINCT FROM actual THEN
+      mismatches := mismatches + 1;
+      RAISE WARNING 'generated tree % differs for seed %: %', n, seed, tree;
+    END IF;
+  END LOOP;
+  IF mismatches > 0 THEN
+    RAISE EXCEPTION '% generated trees differ from the native result (seed %)', mismatches, seed;
+  END IF;
+END
+$$;
+\echo ok - 300 generated predicate trees match the native result
+
+-- ==== Check: generated pages equal the native result ==========================
+-- Each case picks an order that ends with the unique id (or one that does not), a qualification (exact or local), a LIMIT and an
+-- OFFSET. The foreign table must return the native page. The same seed builds the same cases.
+CREATE TABLE public.gen_page_reference(id bigint NOT NULL, grp bigint, flag boolean, label text COLLATE "C");
+INSERT INTO public.gen_page_reference SELECT n, CASE WHEN n % 7 = 0 THEN NULL ELSE n % 4 END,
+  CASE n % 3 WHEN 0 THEN NULL WHEN 1 THEN true ELSE false END, CASE WHEN n % 5 = 0 THEN NULL ELSE chr(97 + n % 6) END FROM generate_series(1, 40) n;
+CREATE FUNCTION data_proxy.gen_page_condition(node jsonb) RETURNS text
+LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
+DECLARE child jsonb; parts text[] := ARRAY[]::text[];
+BEGIN
+  IF node ? 'op' THEN
+    FOR child IN SELECT jsonb_array_elements(node -> 'args') LOOP parts := array_append(parts, data_proxy.gen_page_condition(child)); END LOOP;
+    RETURN CASE node ->> 'op' WHEN 'not' THEN '(NOT ' || parts[1] || ')'
+      ELSE '(' || array_to_string(parts, CASE node ->> 'op' WHEN 'or' THEN ' OR ' ELSE ' AND ' END) || ')' END;
+  END IF;
+  RETURN CASE node ->> 'operator'
+    WHEN 'is_null' THEN format('%I IS NULL', node ->> 'column')
+    WHEN 'is_not_null' THEN format('%I IS NOT NULL', node ->> 'column')
+    WHEN 'distinct' THEN format('%I IS DISTINCT FROM %L', node ->> 'column', node ->> 'value')
+    ELSE format('%I %s %L', node ->> 'column',
+      CASE node ->> 'operator' WHEN 'eq' THEN '=' WHEN 'neq' THEN '<>' WHEN 'lt' THEN '<' WHEN 'lte' THEN '<=' WHEN 'gt' THEN '>' ELSE '>=' END,
+      node ->> 'value') END;
+END
+$$;
+CREATE FUNCTION data_proxy.gen_page_rows(request jsonb) RETURNS SETOF public.gen_page_reference
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE item jsonb; ordering text[] := ARRAY[]::text[]; conditions text[] := ARRAY[]::text[];
+BEGIN
+  FOR item IN SELECT jsonb_array_elements(request -> 'predicates') LOOP conditions := array_append(conditions, data_proxy.gen_page_condition(item)); END LOOP;
+  FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
+    ordering := array_append(ordering, format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls'));
+  END LOOP;
+  RETURN QUERY EXECUTE 'SELECT * FROM public.gen_page_reference'
+    || CASE WHEN cardinality(conditions) = 0 THEN '' ELSE ' WHERE ' || array_to_string(conditions, ' AND ') END
+    || CASE WHEN cardinality(ordering) = 0 THEN '' ELSE ' ORDER BY ' || array_to_string(ordering, ', ') END
+    || CASE WHEN request ? 'limit' THEN ' LIMIT ' || (request ->> 'limit') ELSE '' END;
+END
+$$;
+CREATE FOREIGN TABLE public.fdw_gen_page(id bigint NOT NULL, grp bigint, flag boolean, label text COLLATE "C")
+SERVER proxy_generated OPTIONS (read_function 'data_proxy.gen_page_rows', ordering 'true', unique_key 'id');
+
+DO $$
+DECLARE
+  seed int := current_setting('generated.seed')::int;
+  orders text[] := ARRAY['ORDER BY id', 'ORDER BY id DESC', 'ORDER BY grp NULLS LAST, id', 'ORDER BY grp DESC NULLS FIRST, id DESC',
+    'ORDER BY label NULLS FIRST, grp, id', 'ORDER BY flag, label DESC NULLS LAST, id', 'ORDER BY id, grp'];
+  wheres text[] := ARRAY['', '', 'WHERE grp = 1', 'WHERE grp IS NOT NULL AND label > ''b''', 'WHERE grp = 2 OR flag IS NULL',
+    'WHERE NOT (label = ''a'' OR grp = 3)', 'WHERE id IS DISTINCT FROM 5', 'WHERE length(label) = 1', 'WHERE grp = 1 OR length(label) = 1', 'WHERE id > 100'];
+  n int; where_clause text; order_clause text; query text; native text; actual text; mismatches int := 0;
+BEGIN
+  FOR n IN 1..300 LOOP
+    where_clause := pg_temp.pick(wheres, seed, n, 1);
+    order_clause := pg_temp.pick(orders, seed, n, 2);
+    query := format('SELECT id FROM %%s %s %s LIMIT %s OFFSET %s', where_clause, order_clause,
+      abs(hashtext(format('%s:%s:l', seed, n))) % 12, abs(hashtext(format('%s:%s:o', seed, n))) % 30);
+    native := pg_temp.outcome(format(query, 'public.gen_page_reference'));
+    actual := pg_temp.outcome(format(query, 'public.fdw_gen_page'));
+    IF native IS DISTINCT FROM actual THEN
+      mismatches := mismatches + 1;
+      RAISE WARNING 'generated page % differs for seed %: %', n, seed, format(query, 'public.fdw_gen_page');
+    END IF;
+  END LOOP;
+  IF mismatches > 0 THEN RAISE EXCEPTION '% generated pages differ from the native result (seed %)', mismatches, seed; END IF;
+END
+$$;
+\echo ok - 300 generated pages with ties, NULL keys, exact and local qualifications match the native result
+
 -- ==== Check: size and nesting boundaries ======================================
 
 DO $$
@@ -256,7 +389,11 @@ $$;
 
 -- ==== Cleanup =================================================================
 
-DROP FOREIGN TABLE public.fdw_gen;
+DROP FOREIGN TABLE public.fdw_gen, public.fdw_gen_tree, public.fdw_gen_page;
+DROP FUNCTION data_proxy.gen_page_rows(jsonb), data_proxy.gen_page_condition(jsonb);
+DROP TABLE public.gen_page_reference;
+DROP FUNCTION data_proxy.gen_tree_rows(jsonb);
+DROP TABLE public.gen_tree_reference;
 DROP FUNCTION data_proxy.gen_rows(jsonb), data_proxy.gen_aggregates(jsonb);
 DROP TABLE public.gen_reference;
 DROP SERVER proxy_generated;

@@ -1,0 +1,43 @@
+\set ECHO none
+ok - text = constant keeps the trailing space
+ok - text <> constant is pushed
+ok - the empty string is pushed
+ok - a quote is pushed as sent
+ok - a backslash is escaped in the JSON
+ok - a composed accent is pushed as sent
+ok - a decomposed accent is a different value
+ok - IN with a NULL member is pushed with the NULL kept
+ok - NOT IN is pushed as neq_all
+ok - text IS NULL is pushed
+ok - a text of 255 bytes is pushed
+ok - a text of 256 bytes stays local
+ok - a text array with one long member stays local
+ok - a range comparison under the default collation stays local
+ok - a range comparison under C is pushed
+ok - equality under C is pushed
+ok - a COLLATE clause on a column keeps the comparison local
+ok - equality under a nondeterministic collation stays local
+ok - a char(4) comparison stays local
+ok - ORDER BY text under the default collation stays local
+ok - ORDER BY text under C is sent to the reader
+ok - count(label) goes to the aggregate reader
+ok - min(text) under C goes to the aggregate reader
+ok - max(text) under C goes to the aggregate reader
+ok - min(text) under the default collation stays local
+ok - a text grouping key goes to the aggregate reader
+ok - numeric = constant is pushed in plain decimal text
+ok - a negative numeric of 18 digits is pushed
+ok - numeric IN is pushed
+ok - numeric IS NULL is pushed
+ok - a numeric constant of 19 digits stays local
+ok - a NaN constant stays local
+ok - a numeric(30,2) column stays local
+ok - ORDER BY numeric is sent to the reader
+ok - sum(numeric) goes to the aggregate reader
+ok - min(numeric) goes to the aggregate reader
+ok - a numeric grouping key goes to the aggregate reader
+ok - sum(numeric(30,2)) stays local
+ok - count(amount) goes to the aggregate reader
+ok - a text parameter of 256 bytes raises an error
+2
+pg_data_proxy text passed

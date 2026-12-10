@@ -7,10 +7,11 @@
 -- aggregate_application: aggregates over real DuckLake data equal the native table.
 --
 -- Proves, for default__plugin.aggregate_rows:
---   * 24 aggregate queries equal plugin_test.reference, and PostgreSQL aggregates remotely
+--   * 36 aggregate queries equal plugin_test.reference, and PostgreSQL aggregates remotely
 --     only where the reader can: count, sum, avg, min, max, GROUP BY on id or flag, a
---     whole-row count and WHERE on id go remote. DISTINCT, FILTER, HAVING, text or numeric
---     arguments, min and max of timestamps, a collated key and WHERE on name stay local.
+--     whole-row count, min and max of timestamps, sum, avg, min and max of numeric(18,2), text, numeric and timestamp group keys and WHERE on id go remote. DISTINCT,
+--     FILTER, HAVING, min and max of text under the default collation, a key
+--     with a COLLATE clause and WHERE on name stay local.
 --   * A denied subject gets the native empty-input row (count 0, NULL sums) and no group.
 --   * A pinned snapshot gives the historical result, and a forged filter header changes nothing.
 --   * A generic plan rebinds its value, and the unit grant, the project, the schema scope
@@ -31,7 +32,7 @@ SET client_min_messages=warning;
 
 -- ==== Fixture =================================================================
 CREATE SERVER plugin_aggregate_api FOREIGN DATA WRAPPER pg_data_proxy;
-CREATE FOREIGN TABLE default__plugin.aggregate_rows(id bigint,flag boolean,name text,amount numeric,payload jsonb,stamp timestamp)
+CREATE FOREIGN TABLE default__plugin.aggregate_rows(id bigint,flag boolean,name text,amount numeric(18,2),payload jsonb,stamp timestamp)
 SERVER plugin_aggregate_api OPTIONS(read_function 'data_proxy.read_plugin',aggregate_function 'data_proxy.agg_plugin',aggregation 'true');
 GRANT SELECT ON default__plugin.aggregate_rows TO "user";
 INSERT INTO plugin_test.reference VALUES(5,true,'published',5,NULL,NULL);
@@ -42,8 +43,9 @@ LANGUAGE plpgsql AS $$
 DECLARE query text; actual jsonb; expected jsonb; plan jsonb;
 BEGIN
   query:='SELECT ' || projection || ' FROM default__plugin.aggregate_rows ' || suffix;
-  EXECUTE 'SELECT jsonb_agg(to_jsonb(r)) FROM (' || query || ') r' INTO actual;
-  EXECUTE 'SELECT jsonb_agg(to_jsonb(r)) FROM (' || replace(replace(query,'default__plugin.aggregate_rows','plugin_test.reference'),'aggregate_rows.*','reference.*') || ') r' INTO expected;
+  -- Rows with no ORDER BY arrive in any order, so compare them as a sorted set.
+  EXECUTE 'SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM (' || query || ') r' INTO actual;
+  EXECUTE 'SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM (' || replace(replace(query,'default__plugin.aggregate_rows','plugin_test.reference'),'aggregate_rows.*','reference.*') || ') r' INTO expected;
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'DuckLake aggregate differs for %: % versus %',query,actual,expected; END IF;
   EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
   IF jsonb_path_exists(plan,'$.** ? (@."Node Type" == "Aggregate")')=remote THEN
@@ -76,10 +78,22 @@ SELECT plugin_test.aggregate_rows('sum(id)','WHERE length(name)>0',false);
 SELECT plugin_test.aggregate_rows('count(DISTINCT id)','',false);
 SELECT plugin_test.aggregate_rows('count(*) FILTER(WHERE flag)','',false);
 SELECT plugin_test.aggregate_rows('flag,count(*)','GROUP BY flag HAVING count(*)>1 ORDER BY flag NULLS LAST',false);
-SELECT plugin_test.aggregate_rows('sum(amount),avg(amount)','',false);
-SELECT plugin_test.aggregate_rows('min(stamp),max(stamp)','',false);
+SELECT plugin_test.aggregate_rows('sum(amount),avg(amount),min(amount),max(amount),count(amount)');
+SELECT plugin_test.aggregate_rows('amount,count(*)','GROUP BY amount');
+SELECT plugin_test.aggregate_rows('flag,sum(amount),avg(amount)','GROUP BY flag');
+SELECT plugin_test.aggregate_rows('sum(amount),min(amount)','WHERE id=-1');
+SELECT plugin_test.aggregate_rows('sum(amount),avg(amount),min(amount),max(amount)','WHERE id=2');
+SELECT plugin_test.aggregate_rows('min(stamp),max(stamp)');
+SELECT plugin_test.aggregate_rows('count(stamp),count(name)');
+SELECT plugin_test.aggregate_rows('min(stamp),max(stamp),count(*)','WHERE id>1');
+SELECT plugin_test.aggregate_rows('flag,min(stamp),max(stamp)','GROUP BY flag ORDER BY flag NULLS LAST');
+SELECT plugin_test.aggregate_rows('min(stamp)','WHERE id=-1');
 SELECT plugin_test.aggregate_rows('name,count(*)','GROUP BY name ORDER BY name COLLATE "C"',false);
-\echo ok - 24 aggregate queries equal the native table, and each stays remote or local as expected
+SELECT plugin_test.aggregate_rows('name,count(*),min(id)','GROUP BY name');
+SELECT plugin_test.aggregate_rows('stamp,count(*)','GROUP BY stamp');
+SELECT plugin_test.aggregate_rows('name,flag,count(*)','GROUP BY name,flag');
+SELECT plugin_test.aggregate_rows('min(name),max(name)','',false);
+\echo ok - 36 aggregate queries equal the native table, and each stays remote or local as expected
 
 
 -- ==== Check: a denied subject =================================================

@@ -39,6 +39,30 @@ ok - ts NULL test, ordering and count in America/New_York: 5 cases agree
 ok - tstz NULL test, ordering and count in America/New_York: 5 cases agree
 ok - time NULL test, ordering and count in America/New_York: 5 cases agree
 ok - tstz text depends on the zone: 3 cases agree
+ok - text equality, IN and NULL tests: 15 cases agree
+ok - text range under the C collation: 20 cases agree
+ok - text ordering and aggregates under the C collation: 6 cases agree
+ok - differs (value): order asc: PostgreSQL VARCHAR NULL|| |_|😀|10|9| a|a|a |A|a%b|B|back\slash|é|é|it's|z|Z, DuckDB VARCHAR NULL|| | a|10|9|A|B|Z|_|a|a |a%b|back\slash|é|it's|z|é|😀
+ok - differs (value): max: PostgreSQL VARCHAR Z, DuckDB VARCHAR 😀
+ok - text ordering under the default locale collation: 1 cases agree
+ok - varchar(4): 1 cases agree
+ok - differs (type,value): char(4) ignores trailing spaces in a comparison: PostgreSQL CHARACTER VARYING true, DuckDB VARCHAR false
+ok - differs (type,value): char(4) against varchar: PostgreSQL CHARACTER VARYING true, DuckDB VARCHAR false
+ok - differs (type): char(4) length: a trailing space is not counted by either engine: PostgreSQL CHARACTER VARYING 1, DuckDB VARCHAR 1
+ok - numeric(18,4) comparison with a constant: 30 cases agree
+ok - numeric(18,4) NULL, ordering and count: 5 cases agree
+ok - differs (type): min: PostgreSQL NUMERIC -99999999999999.9999, DuckDB DECIMAL(18,4) -99999999999999.9999
+ok - differs (type): max: PostgreSQL NUMERIC 99999999999999.9999, DuckDB DECIMAL(18,4) 99999999999999.9999
+ok - differs (type): sum: PostgreSQL NUMERIC -10.5001, DuckDB DECIMAL(38,4) -10.5001
+ok - differs (type,value): avg: PostgreSQL NUMERIC -1.7500166666666667, DuckDB DOUBLE -1.7500166666666666
+ok - min and max of date, timestamp and timestamptz: 12 cases agree
+ok - min and max of timestamptz under three zones: 6 cases agree
+ok - min and max of text under C: 3 cases agree
+ok - differs (type): min: PostgreSQL NUMERIC NULL, DuckDB DECIMAL(18,4) NULL
+ok - differs (type): max: PostgreSQL NUMERIC NULL, DuckDB DECIMAL(18,4) NULL
+ok - differs (type): sum over no rows: PostgreSQL NUMERIC NULL, DuckDB DECIMAL(38,4) NULL
+ok - differs (type): sum of three values at the largest scale: PostgreSQL NUMERIC 299999999999999.9997, DuckDB DECIMAL(38,4) 299999999999999.9997
+ok - group keys: 9 cases agree
 ok - differs (type,value): integer division 7 / 2: PostgreSQL INTEGER 3, DuckDB DOUBLE 3.5
 ok - the harness reports a difference when the engines differ
 cast of text to bigint: PostgreSQL 22P02, DuckDB XX000

@@ -94,6 +94,9 @@ static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 
     relation->tuples = rows;
     relation->rows = clamp_row_est(rows);
+
+    /* Reject an unknown unique_key column at the first plan, not only when a LIMIT needs it. */
+    (void)pg_data_proxy_unique_key(oid);
 }
 
 /** Offer the ordered path when the table enables ordering and the requested sort is eligible. */
@@ -161,6 +164,7 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
 {
     List *values;
     List *predicates;
+    List *fetch = NIL;
     (void)root;
 
     if (relation->reloptkind == RELOPT_UPPER_REL) {
@@ -168,8 +172,8 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
         const List *filters = list_nth(metadata, PROXY_AGG_FILTERS);
 
         return make_foreignscan(target_list, NIL, 0, lsecond(filters),
-                                list_make4(linitial(filters), NIL, NIL, metadata), list_nth(metadata, PROXY_AGG_TLIST),
-                                NIL, outer_plan);
+                                list_make5(linitial(filters), NIL, NIL, metadata, NIL),
+                                list_nth(metadata, PROXY_AGG_TLIST), NIL, outer_plan);
     }
 
     if (pg_data_proxy_pushdown_off(relation, oid)) {
@@ -177,11 +181,13 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
         values = NIL;
     } else {
         predicates = pg_data_proxy_plan_predicates(relation, oid, clauses, &values);
+        fetch = pg_data_proxy_fetch_limit((const PlannerInfo *)root, relation, oid, path->fdw_private,
+                                          list_length(predicates) == list_length(clauses));
     }
 
     return make_foreignscan(target_list, extract_actual_clauses(clauses, false), relation->relid, values,
-                            list_make4(predicates, path->fdw_private, list_copy(relation->fdw_private), NIL), NIL, NIL,
-                            outer_plan);
+                            list_make5(predicates, path->fdw_private, list_copy(relation->fdw_private), NIL, fetch),
+                            NIL, NIL, outer_plan);
 }
 
 /** Register the supported read-only PostgreSQL FDW callbacks. */

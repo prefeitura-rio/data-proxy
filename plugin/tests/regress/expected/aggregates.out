@@ -1,8 +1,11 @@
 \set ECHO none
 ok - count, sum, avg, min and max, with and without GROUP BY, go to the aggregate reader
+ok - min, max, sum, avg and count of each pushed type equal the native result over data, no rows and only NULL rows
+ok - group keys of text, numeric, date, timestamp and timestamptz keep the NULL group and the trailing space
+ok - min and max of text under the default collation, and numeric(30,2) aggregates, stay local and equal the native result
 ok - DISTINCT, FILTER, a local WHERE and ROW() counts stay local
 ok - the request lists group keys, then aggregates, in the written order
-ok - ordering and LIMIT go remote. HAVING, text keys, floats, DISTINCT, expressions, ROLLUP and joins stay local
+ok - ordering and LIMIT go remote. HAVING, a text key with a COLLATE clause, floats, DISTINCT, expressions, ROLLUP and joins stay local
 ok - an aggregate rescan keeps every row
 ok - a row with only NULL fields counts, an unmatched outer-join row does not, and both stay local
 ok - planning does not run the aggregate reader

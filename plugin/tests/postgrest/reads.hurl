@@ -212,8 +212,8 @@ HTTP 206
 body == {{reference}}
 header "Content-Range" == {{reference_range}}
 
-# An unsupported input predicate keeps the entire aggregate local.
-GET http://{{host}}/count_reference?select=n:count()&label=eq.absent
+# An input predicate that the protocol does not carry (a Boolean range) keeps the entire aggregate local.
+GET http://{{host}}/count_reference?select=n:count()&flag=gt.true
 
 HTTP 200
 [Captures]
@@ -222,14 +222,14 @@ reference: body
 jsonpath "$[0].n" == 0
 
 # The foreign table returns the same empty count as the native table.
-GET http://{{host}}/count_rows?select=n:count()&label=eq.absent
+GET http://{{host}}/count_rows?select=n:count()&flag=gt.true
 
 HTTP 200
 [Asserts]
 body == {{reference}}
 
 # The plan keeps the aggregate local, so it shows no DuckDB aggregation.
-GET http://{{host}}/count_rows?select=n:count()&label=eq.absent
+GET http://{{host}}/count_rows?select=n:count()&flag=gt.true
 Accept: application/vnd.pgrst.plan+json
 
 HTTP 200

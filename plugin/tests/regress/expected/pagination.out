@@ -1,0 +1,24 @@
+\set ECHO none
+ok - five pages of three rows, the last one empty, equal the native pages and send limit offset + 3
+ok - a first page sends LIMIT
+ok - LIMIT 0 reads nothing and returns no row
+ok - an offset past the end sends the sum and returns no row
+ok - a descending order with NULLS FIRST
+ok - a text key under C ahead of the unique key
+ok - a pushed qualification with a page
+ok - an OR tree with a page
+ok - FETCH FIRST n ROWS ONLY
+ok - no unique_key option sends no limit
+ok - an order without the key sends no limit
+ok - an order with the key second sends the limit
+ok - a local qualification sends no limit
+ok - a local OR branch sends no limit
+ok - WITH TIES sends no limit
+ok - an offset without an order sends no limit
+ok - a table with ordering off sends no limit
+ok - no LIMIT sends no limit
+ok - DISTINCT, GROUP BY and a join send no limit
+ok - a LIMIT parameter in a generic plan sends no limit
+ok - EXPLAIN prints the fetch limit, and the reason no unique key when the table has none
+ok - an unknown, an empty and a repeated unique_key raise 22023
+pg_data_proxy pagination passed

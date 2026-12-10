@@ -1,6 +1,8 @@
 \set ECHO none
 ok - an ungrouped count has the empty result 0 and no group-by clause
-ok - 16 invalid aggregate packets raise 22023 and never become remote SQL
+ok - 18 invalid aggregate packets raise 22023 and never become remote SQL
+ok - the rendered numeric sum, min, max and the average carriers, and the text min and max, equal PostgreSQL over typed values
+ok - 13 type and function pairs outside the type table raise 22023 although the source type matches
 ok - an aggregate request to a merged source raises 22023 (single source only)
 ok - an average of two int64 maxima keeps every digit, a negative average keeps its sign, an empty average is NULL
 ok - a result of the wrong width, a negative count, a NULL count and a zero count with a value raise 42804

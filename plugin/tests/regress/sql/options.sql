@@ -115,6 +115,19 @@ SELECT data_proxy.test_error(
   'CREATE SERVER bad_aggregation FOREIGN DATA WRAPPER pg_data_proxy OPTIONS (aggregation ''true'')', 'HV00D');
 \echo ok - ordering and aggregation reject non-boolean values, a missing aggregate_function and server scope
 
+-- ==== Check: the unique_key option ============================================
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE empty_key(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', unique_key '''')', '22023');
+SELECT data_proxy.test_error(
+  'CREATE SERVER bad_key FOREIGN DATA WRAPPER pg_data_proxy OPTIONS (unique_key ''id'')', 'HV00D');
+CREATE FOREIGN TABLE keyed(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.test_rows', unique_key 'id');
+SELECT data_proxy.test_error('ALTER FOREIGN TABLE keyed OPTIONS (ADD unique_key ''id'')', '42710');
+ALTER FOREIGN TABLE keyed OPTIONS (SET unique_key 'missing');
+SELECT data_proxy.test_error('SELECT id FROM keyed', '22023');
+ALTER FOREIGN TABLE keyed OPTIONS (DROP unique_key);
+DROP FOREIGN TABLE keyed;
+\echo ok - unique_key rejects an empty value, server scope and a repeat, and a column that the table lacks raises 22023 at plan time
+
 -- ==== Check: the rows estimate ================================================
 
 CREATE FOREIGN TABLE valid_options(id bigint) SERVER pg_data_proxy_test

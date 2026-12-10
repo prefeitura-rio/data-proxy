@@ -37,7 +37,7 @@ SET client_min_messages = warning;
 CREATE FUNCTION public.matrix_observe(query text, zone text, OUT observed text, OUT detail text)
 LANGUAGE plpgsql AS $$
 DECLARE
-  sql text := replace(replace(replace(replace(replace(replace(replace(replace(query,
+  sql text := replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(query,
     '@big', '(VALUES (CAST(NULL AS BIGINT)),(CAST(-9223372036854775807 - 1 AS BIGINT)),(-1),(0),(1),(CAST(9223372036854775807 AS BIGINT))) AS t(x)'),
     '@small', '(VALUES (CAST(NULL AS BIGINT)),(-1),(0),(1),(5)) AS t(x)'),
     '@bool', '(VALUES (CAST(NULL AS BOOLEAN)),(true),(false)) AS t(x)'),
@@ -45,7 +45,10 @@ DECLARE
     '@date', '(VALUES (CAST(NULL AS DATE)),(CAST(''1970-01-01'' AS DATE)),(CAST(''2024-02-29'' AS DATE)),(CAST(''2026-03-08'' AS DATE)),(CAST(''9999-12-31'' AS DATE))) AS t(x)'),
     '@tsval', '(VALUES (CAST(NULL AS TIMESTAMP)),(CAST(''1970-01-01 00:00:00'' AS TIMESTAMP)),(CAST(''2026-01-01 00:00:00.123456'' AS TIMESTAMP)),(CAST(''2026-03-08 02:30:00'' AS TIMESTAMP)),(CAST(''2026-11-01 01:30:00'' AS TIMESTAMP)),(CAST(''9999-12-31 23:59:59.999999'' AS TIMESTAMP))) AS t(x)'),
     '@tstzval', '(VALUES (CAST(NULL AS TIMESTAMPTZ)),(CAST(''1970-01-01 00:00:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 06:59:59.999999+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 07:00:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-11-01 05:30:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-11-01 06:30:00+00'' AS TIMESTAMPTZ))) AS t(x)'),
-    '@time', '(VALUES (CAST(NULL AS TIME)),(CAST(''00:00:00'' AS TIME)),(CAST(''12:34:56.123456'' AS TIME)),(CAST(''23:59:59.999999'' AS TIME))) AS t(x)');
+    '@time', '(VALUES (CAST(NULL AS TIME)),(CAST(''00:00:00'' AS TIME)),(CAST(''12:34:56.123456'' AS TIME)),(CAST(''23:59:59.999999'' AS TIME))) AS t(x)'),
+    '@text', '(VALUES (CAST(NULL AS VARCHAR)),(''''),('' ''),(''a''),(''a ''),('' a''),(''A''),(''B''),(''_''),(''Z''),(''z''),(''é''),(''é''),(''😀''),(''back\slash''),(''it''''s''),(''a%b''),(''10''),(''9'')) AS t(x)'),
+    '@vc4', '(VALUES (CAST(NULL AS VARCHAR(4))),(CAST(''ab'' AS VARCHAR(4))),(CAST(''abcd'' AS VARCHAR(4))),(CAST(''abcd'' AS VARCHAR(4)))) AS t(x)'),
+    '@num', '(VALUES (CAST(NULL AS DECIMAL(18,4))),(CAST(''0.0000'' AS DECIMAL(18,4))),(CAST(''-0.0000'' AS DECIMAL(18,4))),(CAST(''1.5000'' AS DECIMAL(18,4))),(CAST(''-12.0001'' AS DECIMAL(18,4))),(CAST(''99999999999999.9999'' AS DECIMAL(18,4))),(CAST(''-99999999999999.9999'' AS DECIMAL(18,4)))) AS t(x)');
   pt text; pv text; dt text; dv text;
   found text[] := '{}';
 BEGIN
@@ -179,6 +182,110 @@ INSERT INTO public.matrix_cases(grp, label, expect, query, zone)
 SELECT 'tstz text depends on the zone', format('the text of one instant in %s', zone), 'same',
   $q$SELECT string_agg(CAST(x AS VARCHAR), ',') AS v FROM (SELECT CAST('2026-03-08 12:00:00+00' AS TIMESTAMPTZ) AS x) AS t$q$, zone
 FROM unnest(ARRAY['UTC','America/Sao_Paulo','America/New_York']) AS zone;
+
+-- Text under a PostgreSQL collation. DuckDB compares by bytes, so a case must agree under `C`. A locale collation may differ.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'text equality, IN and NULL tests', format('x %s', test), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x COLLATE "C" NULLS FIRST) AS v FROM @text WHERE x %s$q$, test)
+FROM unnest(ARRAY[$t$= 'a'$t$, $t$= 'a '$t$, $t$= ''$t$, $t$<> 'a'$t$, $t$<> 'a '$t$,
+  $t$IN ('a', 'A')$t$, $t$IN ('a', NULL)$t$, $t$NOT IN ('a', NULL)$t$, $t$NOT IN ('a')$t$, 'IS NULL', 'IS NOT NULL',
+  $t$= 'é'$t$, $t$= 'é'$t$, $t$= 'it''s'$t$, $t$= 'back\slash'$t$]) AS test;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'text range under the C collation', format('x %s %L', op, k), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x COLLATE "C" NULLS FIRST) AS v FROM @text WHERE x COLLATE "C" %s %L$q$, op, k)
+FROM unnest(ARRAY['<','<=','>','>=']) AS op, unnest(ARRAY['a','B','_','Z','é']) AS k;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'text ordering and aggregates under the C collation', test, 'same',
+  format($q$SELECT %s AS v FROM @text$q$, agg)
+FROM (VALUES
+  ('order asc', $a$string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x COLLATE "C" ASC NULLS FIRST)$a$),
+  ('order desc', $a$string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x COLLATE "C" DESC NULLS LAST)$a$),
+  ('count', 'count(x)'), ('count distinct', 'count(DISTINCT x)'),
+  ('min', $a$min(x COLLATE "C")$a$), ('max', $a$max(x COLLATE "C")$a$)) AS t(test, agg);
+
+-- The default collation of the test database is en_US.utf8. PostgreSQL orders by the locale and DuckDB by bytes, so an
+-- ordering differs in value. That is why a text key under a locale collation stays local. min and max pick the
+-- empty string here in both engines, because it sorts first in both, so they agree for this data and say nothing more.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+VALUES
+  ('text ordering under the default locale collation', 'order asc', 'value',
+    $a$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x ASC NULLS FIRST) AS v FROM @text$a$),
+  ('text ordering under the default locale collation', 'max', 'value', $a$SELECT max(x) AS v FROM @text$a$),
+  ('text ordering under the default locale collation', 'min (the empty string sorts first in both)', 'same', $a$SELECT min(x) AS v FROM @text$a$);
+
+-- char(n) pads with spaces and PostgreSQL ignores them in a comparison. DuckDB has no padded type, so a comparison
+-- of char values differs. That is why a bpchar column stays local.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+VALUES
+  ('varchar(4)', 'varchar(4) equality', 'same',
+    $a$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x COLLATE "C" NULLS FIRST) AS v FROM @vc4 WHERE x = 'abcd'$a$),
+  ('char(4)', 'char(4) ignores trailing spaces in a comparison', 'type,value',
+    $a$SELECT CAST(CAST('a' AS CHAR(4)) = CAST('a   ' AS CHAR(4)) AS VARCHAR) AS v$a$),
+  ('char(4)', 'char(4) against varchar', 'type,value',
+    $a$SELECT CAST(CAST('a' AS CHAR(4)) = CAST('a    ' AS VARCHAR) AS VARCHAR) AS v$a$),
+  ('char(4)', 'char(4) length: a trailing space is not counted by either engine', 'type',
+    $a$SELECT CAST(length(CAST('a' AS CHAR(4))) AS VARCHAR) AS v$a$);
+
+-- numeric(18,4): equality, range, ordering and the aggregates.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'numeric(18,4) comparison with a constant', format('x %s %s', op, k), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x NULLS FIRST) AS v FROM @num WHERE x %s CAST(%L AS DECIMAL(18,4))$q$, op, k)
+FROM unnest(ARRAY['=','<>','<','<=','>','>=']) AS op,
+     unnest(ARRAY['0.0000','1.5','1.5000','-12.0001','99999999999999.9999']) AS k;
+
+-- PostgreSQL names the type of min and max of numeric(18,4) as numeric, and DuckDB as DECIMAL(18,4). The values agree.
+-- sum widens to a type that differs, as the bigint sum does. avg differs in value, because DuckDB averages in a double.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'numeric(18,4) NULL, ordering and count', test, 'same',
+  format($q$SELECT %s AS v FROM @num$q$, agg)
+FROM (VALUES
+  ('order asc', $a$string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x ASC NULLS FIRST)$a$),
+  ('order desc', $a$string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x DESC NULLS LAST)$a$),
+  ('count distinct', 'count(DISTINCT x)'), ('count', 'count(x)'),
+  ('IS NULL', 'count(*) FILTER (WHERE x IS NULL)')) AS t(test, agg);
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'numeric(18,4) min, max, sum and avg', test, 'type', format($q$SELECT %s AS v FROM @num$q$, agg)
+FROM (VALUES ('min', 'min(x)'), ('max', 'max(x)'), ('sum', 'sum(x)')) AS t(test, agg);
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'numeric(18,4) min, max, sum and avg', test, 'type,value', format($q$SELECT %s AS v FROM @num$q$, agg)
+FROM (VALUES ('avg', 'avg(x)')) AS t(test, agg);
+
+-- min and max of the temporal types, the group keys, and the numeric sum past the width of one value. The aggregate
+-- reader returns each result as text and PostgreSQL parses it into the column type, so a result that differs only in the
+-- type name is safe, and a result that differs in value is not.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'min and max of date, timestamp and timestamptz', format('%s of %s%s', fn, tok, CASE WHEN empty THEN ' over no rows' ELSE '' END), 'same',
+  format('SELECT %s(x) AS v FROM %s%s', fn, tok, CASE WHEN empty THEN ' WHERE false' ELSE '' END)
+FROM unnest(ARRAY['min','max']) AS fn, unnest(ARRAY['@date','@tsval','@tstzval']) AS tok, unnest(ARRAY[false, true]) AS empty;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query, zone)
+SELECT 'min and max of timestamptz under three zones', format('%s in %s', fn, z), 'same',
+  format('SELECT %s(x) AS v FROM @tstzval', fn), z
+FROM unnest(ARRAY['min','max']) AS fn, unnest(ARRAY['UTC','America/New_York','Asia/Kolkata']) AS z;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+VALUES
+  ('min and max of text under C', 'min', 'same', $a$SELECT min(x COLLATE "C") AS v FROM @text$a$),
+  ('min and max of text under C', 'max', 'same', $a$SELECT max(x COLLATE "C") AS v FROM @text$a$),
+  ('min and max of text under C', 'max over no rows', 'same', $a$SELECT max(x COLLATE "C") AS v FROM @text WHERE false$a$),
+  ('numeric(18,4) min and max over no rows', 'min', 'type', 'SELECT min(x) AS v FROM @num WHERE false'),
+  ('numeric(18,4) min and max over no rows', 'max', 'type', 'SELECT max(x) AS v FROM @num WHERE false'),
+  ('numeric(18,4) sum', 'sum over no rows', 'type', 'SELECT sum(x) AS v FROM @num WHERE false'),
+  ('numeric(18,4) sum', 'sum of three values at the largest scale', 'type',
+    'SELECT sum(x) AS v FROM (VALUES (CAST(''99999999999999.9999'' AS DECIMAL(18,4))),(CAST(''99999999999999.9999'' AS DECIMAL(18,4))),(CAST(''99999999999999.9999'' AS DECIMAL(18,4)))) AS t(x)');
+
+-- A group key keeps its NULL group, its trailing space, and one group for 1.5, 1.50 and 1.5000.
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+SELECT 'group keys', format('count by %s', tok), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(g AS VARCHAR), 'NULL') || ':' || n, '|' ORDER BY CAST(g AS VARCHAR) COLLATE "C" NULLS FIRST) AS v FROM (SELECT x AS g, count(*) AS n FROM %s GROUP BY x) q$q$, tok)
+FROM unnest(ARRAY['@text','@num','@date','@tsval','@tstzval','@big','@uuid','@bool']) AS tok;
+INSERT INTO public.matrix_cases(grp, label, expect, query)
+VALUES ('group keys', 'one group for 1.5, 1.50 and 1.5000', 'same',
+  $q$SELECT string_agg(CAST(g AS VARCHAR) || ':' || n, '|' ORDER BY g) AS v FROM (SELECT x AS g, count(*) AS n FROM (VALUES (CAST('1.5' AS DECIMAL(18,4))),(CAST('1.50' AS DECIMAL(18,4))),(CAST('1.5000' AS DECIMAL(18,4)))) t(x) GROUP BY x) q$q$);
 
 -- A case where the engines differ on purpose, kept as a documented difference.
 INSERT INTO public.matrix_cases(grp, label, expect, query)

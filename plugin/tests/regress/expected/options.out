@@ -3,6 +3,7 @@ ok - a server option, a missing option, an unknown option and a bad estimate are
 ok - a reader outside data_proxy, with SECURITY INVOKER, with an untrusted owner, VOLATILE or unqualified is rejected
 ok - a reader that returns an anonymous record is rejected
 ok - ordering and aggregation reject non-boolean values, a missing aggregate_function and server scope
+ok - unique_key rejects an empty value, server scope and a repeat, and a column that the table lacks raises 22023 at plan time
 ok - dropping read_function is rejected
 ok - ALTER rejects 16 invalid rows values (NaN, Infinity, negative, padded, partial, overflow)
 ok - 9 accepted rows values reach the planner, rounded and clamped to one row

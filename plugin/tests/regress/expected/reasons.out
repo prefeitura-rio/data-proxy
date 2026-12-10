@@ -7,14 +7,56 @@ ok - HAVING -> HAVING
 ok - ROLLUP -> query shape
 ok - count DISTINCT -> aggregate modifier
 ok - an aggregate outside the list -> function or operator
-ok - an aggregate over text -> collation
-ok - a text grouping key -> collation
+ok - count over text -> none
+ok - min over text under the default collation -> collation
+ok - min over a C text column -> none
+ok - max over a C text column -> none
+ok - sum over text -> function or operator
+ok - a text grouping key under a deterministic collation -> none
+ok - a numeric grouping key -> none
+ok - a text grouping key with min of a numeric -> none
+ok - a date aggregate -> none
+ok - a timestamptz aggregate -> none
+ok - an aggregate outside the list -> function or operator
+ok - count over uuid -> none
+ok - min over a time column -> function or operator
+ok - count over a time column -> type
+ok - a numeric(30,2) aggregate -> type
 ok - an expression grouping key -> function or operator, ordering key
-ok - a text predicate -> collation
+ok - a text equality predicate -> none
+ok - a text range under the default collation -> collation
+ok - a text range on a C column -> none
+ok - a text range after COLLATE -> expression
+ok - a text constant of 256 bytes -> expression
+ok - a char(n) predicate -> type
+ok - a numeric predicate -> none
+ok - a numeric constant of 19 digits -> expression
+ok - a limit without a unique key -> no unique key
+ok - a page with the unique key in the order -> none
+ok - a page with the key after a C column -> none
+ok - a page with a key under the default collation -> collation, no unique key
+ok - a limit with an order that omits the key -> no unique key
+ok - a limit with a local qualification -> function or operator, local qualification
+ok - a limit that is a join -> join
+ok - a limit over a grouped query -> none
+ok - a numeric sum -> none
+ok - a numeric avg -> none
+ok - a numeric min and max -> none
 ok - a function in a predicate -> function or operator
 ok - arithmetic in a predicate -> function or operator
-ok - a text comparison after a cast -> collation
-ok - OR over two columns -> expression
+ok - a text comparison after a cast -> expression
+ok - OR over two columns -> none
+ok - an AND inside an OR -> none
+ok - NOT over a comparison -> none
+ok - IS DISTINCT FROM -> none
+ok - IS NOT DISTINCT FROM -> none
+ok - IS DISTINCT FROM with a range operator -> function or operator
+ok - an OR with one local leaf -> function or operator
+ok - an OR with a local text range -> collation
+ok - a NOT over a local leaf -> function or operator
+ok - an aggregate over an OR -> none
+ok - a bare Boolean column in an OR -> expression
+ok - an aggregate over a local OR -> function or operator, local qualification
 ok - a predicate without a column -> expression
 ok - a local predicate under an aggregate -> function or operator, local qualification
 ok - a pushed uuid predicate -> none
@@ -29,7 +71,11 @@ ok - a timestamptz against now() -> function or operator
 ok - an infinite date constant -> expression
 ok - a bytea predicate -> type
 ok - ordering by text -> collation
+ok - ordering by a C column -> none
+ok - ordering by text after COLLATE -> ordering key
 ok - ordering by an expression -> ordering key
 ok - ordering with the option off -> ordering option off
 ok - aggregation with the option off -> aggregation option off
+ok - a tree of 30 levels -> none
+ok - a tree of 33 levels -> expression
 pg_data_proxy local reasons passed

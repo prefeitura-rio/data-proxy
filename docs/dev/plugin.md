@@ -6,7 +6,7 @@ The plugin serves read-only foreign tables through SPI and trusted private execu
 
 All plugin tests live under `plugin/tests/`. They are native PostgreSQL regressions and Hurl requests. The plugin has no C unit test and no mock of a PostgreSQL API.
 
-- `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures. It also holds the primary and standby rollout rehearsal. The file `plugin/tests/regress/README.md` explains how to write a test and how to read an output file.
+- `regress/` contains native PostgreSQL regression cases, expected output, schedules and SQL fixtures. It also holds the primary and standby rollout rehearsal.
 - `postgrest/` contains Hurl requests and `setup.sql`, a local SQL fixture for PostgreSQL and PostgREST integration. The header of `setup.sql` maps each Hurl file to its fixture section. Each Hurl request has a `#` title directly above it. A pair of requests has one title for the native table and one for the foreign table.
 
 The regressions cover the request protocol through the real planner: the encoded predicates, ordering keys and aggregates, exact int64 values, NULLs, empty arrays, escaped column names and the row estimate parser.
@@ -17,6 +17,92 @@ The regression tests exercise the exposed SQL API. They cover options, privilege
 The runtime cases also use real migrations, RBAC and S3-backed DuckLake snapshots. They compare foreign-table results with native PostgreSQL tables and check execution placement through EXPLAIN.
 
 No plugin test uses pytest or a Python test runner.
+
+## Review guide
+
+This section is for the reviewer of the C code and the SQL readers. It describes the structure after P5. The structure is frozen, so a finding becomes a fix and a test, and never a new module.
+
+### Modules
+
+| File | Lines | What it does | Entry point |
+| --- | --- | --- | --- |
+| `plugin/src/extension.c` | 210 | Registers the callbacks. Offers the scan, ordered and aggregate paths. Builds the plan. | `pg_data_proxy_handler`, `scan_plan` |
+| `plugin/src/options.c` | 345 | Validates the table options. Checks that a reader is trusted. Holds the setting `pg_data_proxy.pushdown`. | `pg_data_proxy_validator`, `pg_data_proxy_executor_function` |
+| `plugin/src/predicates.c` | 916 | Plans predicate trees, collation and bounded values. Binds values and encodes the request. | `pg_data_proxy_plan_predicates`, `pg_data_proxy_scan_request` |
+| `plugin/src/ordering.c` | 210 | Plans the order keys and the fetch limit. | `pg_data_proxy_order_keys`, `pg_data_proxy_fetch_limit` |
+| `plugin/src/aggregates.c` | 382 | Plans aggregate paths, group keys and the allowed function and type pairs. | `pg_data_proxy_add_aggregate_path` |
+| `plugin/src/wire.c` | 553 | Holds `type_rules` and the JSON encoder. It uses no backend API. | `pg_data_proxy_request_json`, `pg_data_proxy_aggregate_json` |
+| `plugin/src/scan.c` | 502 | Runs the reader through SPI. Checks the reader descriptor. Converts rows. | `load_scan`, `pg_data_proxy_iterate_scan` |
+| `plugin/src/explain.c` | 78 | Prints the reasons and the fetch limit. | `pg_data_proxy_explain_scan` |
+| `plugin/src/plan.h` | 55 | States the layout of `fdw_private` and the list of reasons. | none |
+| `routing/scan.sql` | 317 | Renders predicates, order and limit from the request, and checks the version. | `scan_predicates`, `scan_order`, `scan_limit`, `scan_condition` |
+| `routing/scan_aggregate.sql` | 165 | Renders aggregates and finishes averages. | `scan_aggregate`, `finish_aggregate` |
+| `macros.sql` | 162 | Shapes the reader function: permission, scope, row policy, snapshot and source. | `scan_body` |
+
+The sync readers live in `sync/src/sync/templates/postgres/views/`. They run as `SECURITY DEFINER` and belong to the extension owner.
+
+### The path of a request
+
+1. The planner calls `relation_paths`. The plugin offers a plain path and, with `ordering 'true'`, an ordered path.
+2. `scan_plan` calls `pg_data_proxy_plan_predicates` and `pg_data_proxy_fetch_limit`. The result goes into `fdw_private`, as Integer and String nodes only. The layout is in `plan.h`.
+3. The executor calls `pg_data_proxy_begin_scan`, which only prepares the expressions. The first `pg_data_proxy_iterate_scan` calls `load_scan`. It evaluates each bound value and builds a `ProxyPredicate` tree with `bind_node`.
+4. `wire.c` measures the request, then writes it. It returns JSON as `jsonb`.
+5. `scan.c` calls the reader through SPI with that `jsonb`, and reads every row through a cursor into a tuplestore. The whole result loads before the first row returns, and `work_mem` bounds the memory before it spills.
+6. The reader renders SQL from the validated fields, runs DuckDB, and returns rows. The plugin checks the descriptor of the reader, converts each row and hands it to PostgreSQL. PostgreSQL rechecks every qualification.
+
+### Trust boundaries
+
+- **The caller and the planner.** The plugin reads only the parse tree and the catalog. It never runs a reader during planning. `EXPLAIN` runs no reader.
+- **The plugin and the reader.** The reader must be `STABLE`, `SECURITY DEFINER`, in the extension schema, owned by the extension owner, with a fixed row type. `reader_trusted` in `options.c` checks this. The reader owns permission, row policy, snapshot and source routing.
+- **The reader and DuckDB.** The reader builds SQL only from fields that it validated: a fixed list of types, operators and functions, a regular expression for each value, a quoted column name. A value never reaches DuckDB as free text.
+- **The session.** The plugin keeps no subject state between scans. The claim lives in a session setting that the reader reads at each call.
+
+### Invariants and their guards
+
+| Invariant | Guard |
+| --- | --- |
+| PostgreSQL rechecks every qualification. The plugin only adds a hint. | `scan_plan` passes every clause to `extract_actual_clauses`. `boundary.sql` compares every path with a native mirror. |
+| A predicate tree pushes whole or not at all. A pushed OR never omits a branch. | `trees.sql`, 300 generated trees in `generated.sql`, 300 trees in DuckDB in `requests.sql`. The mutants that drop a branch and turn OR into AND fail. |
+| A dropped leaf drops the whole top-level node. | `requests.sql`, the check of a tree with one mismatched leaf. |
+| A pushed aggregate has no recheck, so every input is exact. | `aggregate_requests.sql`, `aggregate_application.sql`, `reasons.sql`. |
+| Text equality is exact under a deterministic collation. Text order needs `C`. | `matrix.sql`, `text.sql`, and the reason cases for collation. |
+| A text or numeric value never truncates. A parameter that does not fit raises `22001`. | `text.sql`, `pushed_text` in `predicates.c`. |
+| A limit needs a total order and no local filter after the cut. | `pagination.sql`, 300 generated pages, the cut test in `requests.sql`. |
+| A request in another protocol version fails first. | `require_request_version` in `scan.sql`, `requests.sql`. |
+| A reader that returns another row shape fails with `42804`. | `descriptors.sql`. |
+| The plugin keeps no state between scans, and a failed scan leaves none. | `identity.sql`, `cleanup.sql`, `lifecycle.sql`. |
+| A cancel and a timeout end a scan and release its memory. | `scripts/plugin.nu cancel`, `timeouts.hurl`, `lifecycle.sql`. |
+
+### Where to read first
+
+These are the places where a mistake loses rows or leaks them. Read them in this order.
+
+1. `plan_node`, `plan_tree` and `bind_node` in `predicates.c`. They keep the values and the nodes in step.
+2. `collation_ok` and `pg_data_proxy_collation_exact` in `predicates.c`. They decide when DuckDB agrees with PostgreSQL.
+3. `pg_data_proxy_fetch_limit` and `plain_limit` in `ordering.c`. They decide when the reader may cut rows.
+4. `scan_condition` and `scan_limit` in `scan.sql`. They decide which leaf drops and what a drop does to the limit.
+5. `scan_aggregate` in `scan_aggregate.sql`. The table of allowed type and function pairs mirrors `type_rules`.
+6. `reader_trusted` and the validator in `options.c`.
+7. `run_in_spi`, `read_cursor` and `check_reader_columns` in `scan.c`. They own memory, the SPI frame and the descriptor check.
+8. `type_rules` and `predicate` in `wire.c`. They encode the tree and cap its depth.
+9. `unique_key_option` in `sync/src/sync/views/mappings.py`. It decides when sync writes the key.
+10. `wire_value` and `value_text` in `predicates.c`. They copy bounded values out of backend memory.
+
+### What the tests do not cover
+
+- **No sanitizer or assertion build.** By decision. `generated.sql` is the bounded generated test, with a fixed seed.
+- **No PgDog test.** By decision. `identity.sql` models a pooler with one backend and many callers.
+- **F-A.** `pg_terminate_backend` does not stop a scan inside DuckDB. Use `pg_cancel_backend`.
+- **F-B.** A role setting applies only at login. The `statement_timeout` on the request roles may not reach the PostgREST session. Check on a cluster.
+- **F-C.** The claim relies on PostgREST setting `request.jwt.claims` with `SET LOCAL`. Unchecked.
+- **F-D.** The reason `unsafe qualification` has no test, and a limit has no reason for a fallback source. A fallback table sets no `unique_key`, so it sends no limit.
+- **F-E.** The tarball name carries `amd64` only.
+- **Memory of a large result.** The plugin loads the whole reader result into a tuplestore before the first row returns. `work_mem` bounds the memory and the rest spills to disk. The plugin adds no row cap, by decision, so a scan with no limit can read a large table. `statement_timeout` is the only bound. A pushed limit shortens the read, and `K5` sets the DuckDB budgets.
+- **The `unique_key` declaration.** The plugin trusts it. A column that is not unique returns wrong pages, and nothing detects it.
+- **An old reader with a new plugin.** The version check rejects it, but no test runs both.
+- **Zones and collations.** The HTTP tests run under UTC and the default collation. The regress tests cover three zones for dates and the `C` collation for text. No test runs a database with a non-UTF-8 encoding. The plugin keeps text local there.
+- **The recursion exemption.** `plugin/.clang-tidy` turns off `misc-no-recursion`, because a predicate tree is recursive. The depth cap of 32 and `check_stack_depth` bound it. Review that cap.
+- **Independent review.** I wrote all of the C and the SQL, and I cannot review it independently. The densest code is `predicates.c`, `wire.c` and `scan.c`. A reviewer should treat the checks of this section as claims to verify, not as proof.
 
 ## Build and test
 
@@ -72,17 +158,37 @@ One table in `wire.c` (`type_rules`) states what each type may do. A new type ne
 | `bigint` | `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS NULL`, with `smallint` and `integer` widening | yes | `count`, `sum`, `avg`, `min`, `max` |
 | `boolean` | `=`, `<>`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
 | `uuid` | `=`, `<>`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
-| `date` | `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
-| `timestamp` | the same as `date` | yes | `count` |
-| `timestamptz` | the same as `date`, with a constant or a parameter only | yes | `count` |
+| `date` | `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS NULL` | yes | `count`, `min`, `max` |
+| `timestamp` | the same as `date` | yes | `count`, `min`, `max` |
+| `timestamptz` | the same as `date`, with a constant or a parameter only | yes | `count`, `min`, `max` |
+| `text` | `=`, `<>`, `IN`, `NOT IN`, `IS NULL` under a deterministic collation. `<`, `<=`, `>`, `>=` only under `C` or `POSIX` | ordering only under `C` or `POSIX`. Grouping under a deterministic collation | `count`. `min` and `max` only under `C` or `POSIX` |
+| `numeric(p,s)`, p of 18 or less | `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS NULL` | yes | `count`, `sum`, `avg`, `min`, `max` |
 
 The request carries a `uuid` value as canonical lowercase text, and the reader rejects any other form with `22023`. PostgreSQL has no `min(uuid)` or `max(uuid)`, and DuckDB has them, so the plugin cannot push them. A range comparison on `uuid` stays local, because the matrix records no case that proves it.
 
 A `date`, a `timestamp` and a `timestamptz` value travel as canonical text: `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS.ffffff`, and the same with a `Z` for `timestamptz`. PostgreSQL decodes the value in the backend, so the text never depends on `TimeZone` or `DateStyle`. A `timestamptz` request is the instant in UTC, so a literal that a zone skips or repeats becomes the instant that PostgreSQL chooses before the plugin sees it. The reader accepts only that form and raises `22023` for any other. The matrix shows that PostgreSQL and DuckDB agree in UTC, America/Sao_Paulo and America/New_York, with the New York skipped and repeated hours.
 
-These stay local: `time`, `interval` and `timetz`, an infinite value, the mixed signatures `date` against `timestamp` and `timestamp` against `timestamptz`, and any `now()` or other stable function. A source column that keeps less than microseconds (`TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`) keeps filtering in PostgreSQL, as `predicate_type` in `mappings.py` decides.
+A `text` value travels as a JSON string of 255 bytes or less. A constant of 256 bytes or more keeps the predicate local with the reason `expression`. A parameter of 256 bytes or more raises `22001` when the scan starts, and the plugin never truncates a value. DuckDB compares text by bytes. The matrix shows that equality, `IN` and the NULL tests agree under every deterministic collation, including a trailing space, the empty string, and a composed against a decomposed accent. The range comparisons and the ordering agree only under a byte collation, and the default `en_US.utf8` collation orders `_ 😀 10 9 a A B` where DuckDB gives `A B Z _ a`. So a range or an ordering under another collation keeps the reason `collation`. A text column needs a UTF-8 database. `min` and `max` of text stay local.
+
+A `numeric` value travels as plain decimal text with its own scale, and the reader writes it as a bare number so that DuckDB keeps the scale. The column needs a declared precision of 18 digits or less. A value of more digits, a NaN and an infinity stay local.
+
+The aggregate reader returns each result as text, and PostgreSQL parses it into the column type. A result that differs only in the type name is safe, so `min`, `max` and `sum` of `numeric` push. DuckDB names the sum `DECIMAL(38,s)`, and the value is the same. DuckDB averages in a double, so `avg` of `numeric` pushes as a sum and a count, and PostgreSQL divides them in `numeric`, as it does for `bigint`. A `CAST` to `NUMERIC` in DuckDB keeps three digits, so the reader never casts a `numeric` column. The `min` and `max` of `date`, `timestamp` and `timestamptz` agree under three time zones, with no rows and with only NULL. Equal values group together: `1.5`, `1.50` and `1.5000` form one group, and the NULL group and the trailing space of a text key survive.
+
+PostgreSQL has no `min(uuid)`, `max(uuid)`, `min(boolean)` or `max(boolean)`, so the planner never sees a function to push, and the reader rejects those pairs with `22023`. A `type_rules` entry for them would have no effect.
+
+These stay local: `char(n)` (PostgreSQL pads it and ignores the trailing spaces in a comparison, and DuckDB does not), a column under a nondeterministic collation, `time`, `interval` and `timetz`, an infinite value, the mixed signatures `date` against `timestamp` and `timestamp` against `timestamptz`, and any `now()` or other stable function. A source column that keeps less than microseconds (`TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`) keeps filtering in PostgreSQL, as `predicate_type` in `mappings.py` decides.
 
 `bytea` stays local. The same hex literal means two things: PostgreSQL reads `'\x'` as an empty value, and DuckDB rejects it as an unterminated escape. A `bytea` value has no text form that both engines accept, so the matrix records the difference and the plugin keeps the type local with the reason `type`.
+
+## Predicate trees
+
+A top-level qualification pushes as one node. A node is a comparison, or `AND`, `OR` or `NOT` over child nodes, and `IS DISTINCT FROM` is a comparison. The request writes a combination as `{"op":"or","args":[...]}` and a comparison as before. PostgreSQL folds `NOT` over a comparison into the inverse comparison and splits a top-level `AND` into separate terms, so the request often has no `not` and no `and` node.
+
+A tree pushes only when every node is exact. One node that stays local keeps the whole top-level qualification local, and the planner records the reason of that node. A pushed `OR` therefore never omits a branch, and PostgreSQL rechecks every qualification anyway. A tree of more than 32 levels stays local with the reason `expression`. A bare Boolean column such as `WHERE flag` stays local.
+
+The reader renders a node with the same three-valued logic as PostgreSQL. `scan_condition` returns NULL when a comparison names a source column of another type. That drops the whole top-level node and never one branch. A pushed aggregate has no recheck, so `scan_aggregate` requires an exact source type for every comparison in every tree.
+
+The `trees.sql` regression covers each shape with its exact request. The `generated.sql` regression compares 300 generated trees with the native table, and `requests.sql` compares 300 generated trees in DuckDB and in PostgreSQL. Both use the fixed seed 20260101, and `--set=seed=<n>` reproduces a failure.
 
 ## Local reasons in EXPLAIN
 
@@ -95,8 +201,8 @@ These stay local: `time`, `interval` and `timetz`, an infinite value, the mixed 
 | `query shape` | Grouping sets, a window function, a set-returning function or an outer aggregate. |
 | `aggregate modifier` | `DISTINCT`, `FILTER`, `ORDER BY` or a variadic aggregate. |
 | `function or operator` | A function, operator or aggregate outside the supported list. |
-| `type` | A column type other than `bigint`, `boolean`, `uuid`, `date`, `timestamp` and `timestamptz`, such as `bytea` and `time`. |
-| `collation` | A column, comparison or ordering key that carries a collation, such as `text`. |
+| `type` | A column type other than `bigint`, `boolean`, `uuid`, `date`, `timestamp`, `timestamptz`, `text` and `numeric` of 18 digits or less, such as `bytea`, `char(n)` and `time`. |
+| `collation` | A nondeterministic collation, a range comparison or ordering key under a collation other than `C`, or any text grouping key. |
 | `expression` | A value or key that is not a plain column, constant or parameter. |
 | `unsafe qualification` | A qualification that PostgreSQL does not allow to cross the scan. |
 | `local qualification` | An aggregate query with a filter that stays in PostgreSQL. |
@@ -105,6 +211,7 @@ These stay local: `time`, `interval` and `timetz`, an infinite value, the mixed 
 | `aggregation option off` | The table sets `aggregation` to `false` or leaves it unset. |
 | `pg_data_proxy.pushdown off` | The setting `pg_data_proxy.pushdown` is `off`. |
 | `table option pushdown off` | The table sets `pushdown` to `false`. |
+| `no unique key` | A `LIMIT` has no declared `unique_key`, or the pushed order does not contain it. |
 
 The `reasons.sql` test checks one case for each category except `unsafe qualification`. PostgreSQL keeps a leaky qualification above a security barrier before the scan sees it, so no query reaches that line. Fallback-source restrictions live in the reader views and have no reason here.
 
@@ -132,6 +239,19 @@ The plugin adds no row, byte or group cap. An exact count runs the full authoriz
 PostgreSQL applies the settings of a role only when that role logs in. PostgREST connects as one login and then switches role with `SET LOCAL ROLE`, which applies no role setting. The HTTP fixture therefore sets `statement_timeout` on its login role. `timeouts.hurl` reads the effective value in the serving session, rejects `0`, and requires `57014` with HTTP 500 for a slow scan, a slow exact count and a slow aggregate. A final request shows that the one pooled connection works after the cancels. The regress tests cover a slow scan, a slow aggregate and a slow scan with pushdown off.
 
 The chart sets `statement_timeout` on each request role (`create_roles.sql`). By the behavior above, that setting may not reach the serving session. Check the effective value on a real cluster, and set it on the serving login or the database if it reads `0`.
+
+## Pagination
+
+A scan sends `"limit":n` only when PostgreSQL would cut the same rows that the reader cuts. The reader applies `ORDER BY ... LIMIT n`, and PostgreSQL keeps its own `Limit` node, so it still applies the count and the offset. The number `n` is the `LIMIT` plus the `OFFSET`. The plugin sends it only when all of these hold.
+
+- The query reads one table, with a constant `LIMIT` of the default kind, and an optional constant `OFFSET`. `WITH TIES`, a parameter, a join, `GROUP BY`, `DISTINCT`, a window function and a set operation send no limit.
+- The table has the option `unique_key`, and the pushed order contains that column. A unique key makes the order total. Without it, DuckDB and PostgreSQL may keep different rows among equal keys, and a page can repeat or skip a row.
+- Every qualification pushes, so no local filter runs after the cut. A local filter after a cut would lose rows.
+- The reader renders the limit only when every predicate in the request renders. A source column of another type drops its predicate, and then the reader sends no limit.
+
+`EXPLAIN` prints `pg_data_proxy fetch limit` when a limit is pushed. The reason `no unique key` marks a `LIMIT` that stays local for the key, and the other reasons name the rest.
+
+The operator declares the key. Sync has no uniqueness information, so the table config in sync takes `unique_key: <column>`, and sync writes it into the foreign table. The column must be unique and never NULL. A wrong declaration returns wrong pages, and nothing in the plugin can detect it. Sync writes the option only for a table with one source, so a fallback table never gets it, and only for a column of a type that the protocol carries. The option changes no sync signature, so a change of the key never forces a resync. An unknown column raises `22023` at the first plan.
 
 ## Pushdown switches
 
@@ -372,15 +492,15 @@ Aggregate readers keep their fixed `text[]` result shape.
 
 The FDW revalidates that boundary during execution. SPI retains the caller's function execution privilege checks. The callback owns authorization, row policy, source routing and snapshot validation.
 
-Every request carries `version`, and its value is `1`. The plugin writes it from `PROXY_PROTOCOL_VERSION_TEXT` in `wire.h`. The readers check it in `require_request_version` in `scan.sql`, which `scan_predicates`, `scan_order` and `scan_aggregate` call first. A missing, wrong or non-integer version raises `22023` with `Unsupported request version: got <value>, expected 1`. Any change to the shape of a request raises the number in both places in the same change. A reader answer carries no version, so only the reader checks. The image with the plugin and the sync that renders the readers must move together, and a mismatch fails at the first request.
+Every request carries `version`, and its value is `3`. The plugin writes it from `PROXY_PROTOCOL_VERSION_TEXT` in `wire.h`. The readers check it in `require_request_version` in `scan.sql`, which `scan_predicates`, `scan_order` and `scan_aggregate` call first. A missing, wrong or non-integer version raises `22023` with `Unsupported request version: got <value>, expected 3`. Any change to the shape of a request raises the number in both places in the same change. A reader answer carries no version, so only the reader checks. The image with the plugin and the sync that renders the readers must move together, and a mismatch fails at the first request.
 
 Requests contain `operation: scan` and optional typed predicate and ordering arrays. The FDW binds current parameter values during execution. PostgreSQL retains all original qualifications and every column needed for local operations.
 
-Supported predicates cover bigint comparisons, Boolean equality/inequality, NULL tests, `= ANY` and `<> ALL`. Unsupported expressions remain local. Integer values use decimal JSON strings to preserve signed int64 precision.
+The predicates that push depend on the column type, as [Pushed types](#pushed-types) lists. A predicate tree pushes whole, as [Predicate trees](#predicate-trees) describes. Unsupported expressions remain local. Integer values use decimal JSON strings to preserve signed int64 precision.
 
-Ordering requires trusted table option `ordering 'true'`. The callback must guarantee one global order. Compatible bigint and Boolean keys support explicit direction and NULL placement. Unsupported keys and callbacks without opt-in retain local sorting. Fallback-capable callbacks reject ordered requests.
+Ordering requires trusted table option `ordering 'true'`. The callback must guarantee one global order. A key of a type that allows ordering supports explicit direction and NULL placement, and a text key needs the `C` collation. Unsupported keys and callbacks without opt-in retain local sorting. Fallback-capable callbacks reject ordered requests and limits.
 
-All row bounds, joins and unsupported aggregates remain PostgreSQL-local. The public `rows` estimate defaults to 1000. Planning never queries private cardinalities or invokes the reader.
+A row bound pushes only under the rule in [Pagination](#pagination). Joins and unsupported aggregates remain PostgreSQL-local. The public `rows` estimate defaults to 1000. Planning never queries private cardinalities or invokes the reader.
 
 ## Planned and estimated counts
 

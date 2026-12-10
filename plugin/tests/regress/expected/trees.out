@@ -1,0 +1,33 @@
+\set ECHO none
+ok - OR of two columns
+ok - AND inside OR
+ok - NOT over a comparison becomes the inverse comparison
+ok - NOT over an OR becomes two inverse comparisons
+ok - NOT over an AND becomes an OR of inverse comparisons
+ok - NOT over an OR with a NULL test keeps the NOT
+ok - a double NOT folds to the comparison
+ok - NOT over IS NULL
+ok - IS DISTINCT FROM a value
+ok - IS DISTINCT FROM NULL
+ok - IS NOT DISTINCT FROM a value
+ok - NOT of IS DISTINCT FROM
+ok - OR with an IN list
+ok - OR of an IN list and a NULL test
+ok - OR across four types
+ok - three AND terms stay separate predicates
+ok - an OR with one local leaf stays local
+ok - an OR with a local text range stays local
+ok - NOT over a local leaf stays local
+ok - a bare Boolean column in an OR stays local
+ok - an AND inside an OR with one local leaf stays local
+ok - a range comparison under IS DISTINCT FROM stays local
+ok - a tree of 30 levels pushes and a tree of 33 levels stays local
+1
+3
+3
+
+ok - a generic plan binds the parameters of a tree in order
+1
+1
+ok - a NULL parameter inside IS DISTINCT FROM stays NULL
+pg_data_proxy trees passed

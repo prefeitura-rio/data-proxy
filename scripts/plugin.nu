@@ -248,7 +248,7 @@ def create-readers [
         columns: (
             try { open $columns_file } catch {|err| fail $'Cannot read columns.json: ($err.msg)' }
         )
-        filter_columns: r#'E'{"id":"bigint","flag":"boolean","name":null,"amount":null,"payload":null,"stamp":null}''#
+        filter_columns: r#'E'{"id":"bigint","flag":"boolean","name":"text","amount":"numeric","payload":null,"stamp":"timestamp"}''#
         claim_setting: "'app.claim_sub'"
         rls_mappings: r#'E'[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]''#
         source_table: "'p.default__plugin.rows'"
