@@ -18,12 +18,16 @@ typedef struct TypeRule {
     bool ordering;
     bool equality_only;
     bool numeric_aggregates;
+    bool temporal;
 } TypeRule;
 
 static const TypeRule type_rules[] = {
     [PROXY_INT8] = {.name = "bigint", .ordering = true, .numeric_aggregates = true},
     [PROXY_BOOL] = {.name = "boolean", .ordering = true, .equality_only = true},
     [PROXY_UUID] = {.name = "uuid", .ordering = true, .equality_only = true},
+    [PROXY_DATE] = {.name = "date", .ordering = true, .temporal = true},
+    [PROXY_TIMESTAMP] = {.name = "timestamp", .ordering = true, .temporal = true},
+    [PROXY_TIMESTAMPTZ] = {.name = "timestamptz", .ordering = true, .temporal = true},
 };
 
 /** Return the rule of a column type, or NULL for a type that the protocol does not carry. */
@@ -33,6 +37,14 @@ static const TypeRule *type_rule(ProxyType type)
                    type_rules[type].name != NULL
                ? &type_rules[type]
                : NULL;
+}
+
+/** Report whether a column of this type carries its value as canonical text built by PostgreSQL. */
+static bool type_is_temporal(ProxyType type)
+{
+    const TypeRule *rule = type_rule(type);
+
+    return rule != NULL && rule->temporal;
 }
 
 /** Report whether a column of this type may be a grouping or ordering key. */
@@ -55,6 +67,10 @@ bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operatio
 
     if (rule->equality_only) {
         return value == column && (operation == PROXY_EQ || operation == PROXY_NEQ || operation >= PROXY_IS_NULL);
+    }
+
+    if (rule->temporal) {
+        return value == column;
     }
 
     return value >= PROXY_INT2 && value <= PROXY_INT8;
@@ -174,6 +190,10 @@ static bool atom(JsonOutput *output, ProxyType type, const ProxyAtom *value)
 
     if (type == PROXY_UUID) {
         return uuid_text(output, value->uuid);
+    }
+
+    if (type_is_temporal(type)) {
+        return string(output, value->temporal);
     }
 
     length = snprintf(number, sizeof(number), "%" PRId64, value->integer);

@@ -51,13 +51,13 @@ SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_rows',
   aggregate_function 'data_proxy.reason_results', aggregation 'true', ordering 'true');
 -- A reader and a table with uuid and bytea columns.
 CREATE FUNCTION data_proxy.reason_key_rows(request jsonb)
-RETURNS TABLE(id uuid, raw bytea)
+RETURNS TABLE(id uuid, raw bytea, day date, stamp timestamp, at timestamptz, clock time)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
   RAISE EXCEPTION 'the reader ran during EXPLAIN';
 END
 $$;
-CREATE FOREIGN TABLE public.reason_keys(id uuid, raw bytea)
+CREATE FOREIGN TABLE public.reason_keys(id uuid, raw bytea, day date, stamp timestamp, at timestamptz, clock time)
 SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_key_rows', ordering 'true');
 -- The same reader with both switches off.
 CREATE FOREIGN TABLE public.reason_off(id bigint, flag boolean, payload text)
@@ -101,6 +101,13 @@ INSERT INTO public.reason_cases(label, query, expected) VALUES
   ('a pushed uuid predicate', 'SELECT id FROM public.reason_keys WHERE id = ''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''', 'none'),
   ('a pushed uuid ordering', 'SELECT id FROM public.reason_keys ORDER BY id', 'none'),
   ('a uuid range comparison', 'SELECT id FROM public.reason_keys WHERE id > ''00000000-0000-0000-0000-000000000001''', 'function or operator'),
+  ('a pushed date predicate', 'SELECT id FROM public.reason_keys WHERE day >= ''2026-03-08''', 'none'),
+  ('a pushed timestamp ordering', 'SELECT id FROM public.reason_keys ORDER BY stamp DESC', 'none'),
+  ('a pushed timestamptz predicate', 'SELECT id FROM public.reason_keys WHERE at > ''2026-03-08 06:59:59+00''', 'none'),
+  ('a time predicate', 'SELECT id FROM public.reason_keys WHERE clock = ''12:00:00''', 'type'),
+  ('a date against a timestamp', 'SELECT id FROM public.reason_keys WHERE day = stamp', 'expression'),
+  ('a timestamptz against now()', 'SELECT id FROM public.reason_keys WHERE at > now()', 'function or operator'),
+  ('an infinite date constant', 'SELECT id FROM public.reason_keys WHERE day = ''infinity''', 'expression'),
   ('a bytea predicate', 'SELECT id FROM public.reason_keys WHERE raw = ''\x41''', 'type'),
   ('ordering by text', 'SELECT id FROM public.reason_rows ORDER BY payload', 'collation'),
   ('ordering by an expression', 'SELECT id FROM public.reason_rows ORDER BY id + 1', 'ordering key'),

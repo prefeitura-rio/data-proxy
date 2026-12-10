@@ -1,0 +1,26 @@
+\set ECHO none
+ok - date = the leap day
+ok - date <> the epoch
+ok - date < 9999-12-31
+ok - date >= the epoch
+ok - date IS NULL
+ok - date = ANY with a NULL member
+ok - timestamp = microseconds
+ok - timestamp > the New York skipped hour
+ok - timestamp <= the New York repeated hour
+ok - timestamp < the last microsecond
+ok - timestamptz > the spring-forward instant
+ok - timestamptz = the repeated instant
+ok - timestamptz given in another offset
+ok - timestamptz IS NOT NULL
+ok - time stays local
+ok - interval stays local
+ok - now() stays local
+ok - date against timestamp stays local
+ok - timestamp against timestamptz stays local
+ok - an infinite date is not pushed as a constant
+ok - an infinite timestamptz is not pushed as a constant
+ok - a New York local time that is skipped or repeated becomes the instant that PostgreSQL chooses (07:30Z and 06:30Z), in Z form
+ok - ordering by timestamp and timestamptz and a date count go to the reader under all three zones
+ok - a timestamptz parameter is the same instant in Z form under two zones, and NULL stays NULL
+pg_data_proxy temporal passed

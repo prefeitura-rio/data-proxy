@@ -55,7 +55,7 @@ BEGIN
     END IF;
     v_column := v_node ->> 'column';
     v_type := v_node ->> 'type';
-    IF v_type NOT IN ('bigint','boolean','uuid') OR p_columns ->> v_column IS DISTINCT FROM v_type THEN
+    IF v_type NOT IN ('bigint','boolean','uuid','date','timestamp','timestamptz') OR p_columns ->> v_column IS DISTINCT FROM v_type THEN
       RAISE EXCEPTION 'Unsupported aggregate group' USING ERRCODE='invalid_parameter_value';
     END IF;
     v_alias := 'c' || v_index;
@@ -89,8 +89,8 @@ BEGIN
       END IF;
       v_column := v_node ->> 'column';
       v_type := v_node ->> 'type';
-      IF v_type NOT IN ('bigint','boolean','uuid') OR p_columns ->> v_column IS DISTINCT FROM v_type
-        OR (v_type IN ('boolean','uuid') AND v_function<>'count') THEN
+      IF v_type NOT IN ('bigint','boolean','uuid','date','timestamp','timestamptz') OR p_columns ->> v_column IS DISTINCT FROM v_type
+        OR (v_type IN ('boolean','uuid','date','timestamp','timestamptz') AND v_function<>'count') THEN
         RAISE EXCEPTION 'Unsupported aggregate input' USING ERRCODE='invalid_parameter_value';
       END IF;
       v_expression := format('%s(%s::%s)',CASE WHEN v_function='avg' THEN 'sum' ELSE v_function END,

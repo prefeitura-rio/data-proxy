@@ -139,6 +139,79 @@ END
 $$;
 \echo ok - 7 malformed uuid packets raise 22023
 
+-- ==== Check: temporal predicates equal PostgreSQL =============================
+-- The reader renders a date, timestamp or timestamptz packet to DuckDB SQL. Each result must equal PostgreSQL,
+-- and a timestamptz literal carries its own Z, so the session zone must not change the result.
+CREATE FUNCTION plugin_test.temporal_truth(kind text, packet jsonb, expected_condition text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+  condition text := data_proxy.scan_predicates(packet, jsonb_build_object('v', kind));
+  source text := CASE kind
+    WHEN 'date' THEN $s$(VALUES (NULL::DATE),('1970-01-01'::DATE),('2024-02-29'::DATE),('2026-03-08'::DATE),('9999-12-31'::DATE)) AS rows(v)$s$
+    WHEN 'timestamp' THEN $s$(VALUES (NULL::TIMESTAMP),('1970-01-01 00:00:00'::TIMESTAMP),('2026-01-01 00:00:00.123456'::TIMESTAMP),('2026-03-08 02:30:00'::TIMESTAMP),('9999-12-31 23:59:59.999999'::TIMESTAMP)) AS rows(v)$s$
+    ELSE $s$(VALUES (NULL::TIMESTAMPTZ),('1970-01-01 00:00:00+00'::TIMESTAMPTZ),('2026-03-08 06:59:59.999999+00'::TIMESTAMPTZ),('2026-03-08 07:00:00+00'::TIMESTAMPTZ),('2026-11-01 06:30:00+00'::TIMESTAMPTZ)) AS rows(v)$s$
+  END;
+  engine_format text := CASE kind WHEN 'date' THEN '%Y-%m-%d' ELSE '%Y-%m-%dT%H:%M:%S.%f' END;
+  native_format text := CASE kind WHEN 'date' THEN 'YYYY-MM-DD' ELSE 'YYYY-MM-DD"T"HH24:MI:SS.US' END;
+  native_source text := replace(replace(replace(source, '::DATE', '::date'), '::TIMESTAMPTZ', '::timestamptz'), '::TIMESTAMP', '::timestamp');
+  actual text[]; expected text[];
+BEGIN
+  EXECUTE format('SELECT array_agg(r[''v'']::text ORDER BY r[''v'']::text) FROM duckdb.query(%L) r',
+    format('SELECT strftime(v%s, %L) AS v FROM %s WHERE %s', CASE kind WHEN 'timestamptz' THEN ' AT TIME ZONE ''UTC''' ELSE '' END, engine_format, source, condition)) INTO actual;
+  EXECUTE format('SELECT array_agg(to_char(v%s, %L) ORDER BY to_char(v%s, %L)) FROM %s WHERE %s',
+    CASE kind WHEN 'timestamptz' THEN ' AT TIME ZONE ''UTC''' ELSE '' END, native_format,
+    CASE kind WHEN 'timestamptz' THEN ' AT TIME ZONE ''UTC''' ELSE '' END, native_format, native_source, expected_condition) INTO expected;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'temporal truth mismatch: % % -> % versus %', kind, packet, actual, expected; END IF;
+END
+$$;
+DO $$
+DECLARE example record; zone text;
+BEGIN
+  FOREACH zone IN ARRAY ARRAY['UTC', 'America/Sao_Paulo', 'America/New_York'] LOOP
+    PERFORM set_config('TimeZone', zone, true);
+    FOR example IN SELECT * FROM (VALUES
+      ('date', 'eq', '"2024-02-29"'::jsonb, $c$v = '2024-02-29'::date$c$),
+      ('date', 'neq', '"1970-01-01"', $c$v <> '1970-01-01'::date$c$),
+      ('date', 'gte', '"2026-03-08"', $c$v >= '2026-03-08'::date$c$),
+      ('date', 'eq_any', '["9999-12-31",null]', $c$v = ANY(ARRAY['9999-12-31'::date, NULL])$c$),
+      ('timestamp', 'eq', '"2026-01-01T00:00:00.123456"', $c$v = '2026-01-01 00:00:00.123456'::timestamp$c$),
+      ('timestamp', 'lt', '"2026-03-08T02:30:00.000000"', $c$v < '2026-03-08 02:30:00'::timestamp$c$),
+      ('timestamp', 'lte', '"9999-12-31T23:59:59.999999"', $c$v <= '9999-12-31 23:59:59.999999'::timestamp$c$),
+      ('timestamptz', 'gt', '"2026-03-08T06:59:59.999999Z"', $c$v > '2026-03-08 06:59:59.999999+00'::timestamptz$c$),
+      ('timestamptz', 'eq', '"2026-11-01T06:30:00.000000Z"', $c$v = '2026-11-01 06:30:00+00'::timestamptz$c$),
+      ('timestamptz', 'neq_all', '["1970-01-01T00:00:00.000000Z",null]', $c$v <> ALL(ARRAY['1970-01-01 00:00:00+00'::timestamptz, NULL])$c$)
+    ) AS cases(kind, operator, value, condition) LOOP
+      PERFORM plugin_test.temporal_truth(example.kind, jsonb_build_object('operation', 'scan', 'predicates', jsonb_build_array(jsonb_build_object(
+        'column', 'v', 'type', example.kind, 'operator', example.operator, 'value', example.value))), example.condition);
+    END LOOP;
+  END LOOP;
+END
+$$;
+\echo ok - 10 date, timestamp and timestamptz predicate forms have the same result in DuckDB and PostgreSQL under three zones
+
+-- A temporal packet in the wrong form, or with an operator that the type does not take, is rejected.
+DO $$
+DECLARE packet jsonb; spec record;
+BEGIN
+  FOR spec IN SELECT * FROM (VALUES
+    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":"2026-3-8"}]}'),
+    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":"2026-02-30"}]}'),
+    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":"infinity"}]}'),
+    ('date', '{"operation":"scan","predicates":[{"column":"v","type":"date","operator":"eq","value":20260308}]}'),
+    ('timestamp', '{"operation":"scan","predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08 02:30:00"}]}'),
+    ('timestamp', '{"operation":"scan","predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T02:30:00.000000Z"}]}'),
+    ('timestamp', '{"operation":"scan","predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T25:30:00.000000"}]}'),
+    ('timestamptz', '{"operation":"scan","predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000"}]}'),
+    ('timestamptz', '{"operation":"scan","predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000-05:00"}]}'),
+    ('timestamptz', '{"operation":"scan","predicates":[{"column":"v","type":"timestamptz","operator":"eq_any","value":["not a time"]}]}')
+  ) AS cases(kind, text) LOOP
+    packet := spec.text::jsonb;
+    PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb, jsonb_build_object(''v'', %L))', packet, spec.kind), '22023');
+  END LOOP;
+END
+$$;
+\echo ok - 10 malformed temporal packets raise 22023
+
 -- ==== Check: malformed predicate packets ======================================
 -- Reject malformed requests before any data execution or SQL interpolation.
 DO $$

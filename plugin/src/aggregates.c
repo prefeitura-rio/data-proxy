@@ -93,6 +93,12 @@ static ProxyType aggregate_type(Oid type)
         return PROXY_INT8;
     case UUIDOID:
         return PROXY_UUID;
+    case DATEOID:
+        return PROXY_DATE;
+    case TIMESTAMPOID:
+        return PROXY_TIMESTAMP;
+    case TIMESTAMPTZOID:
+        return PROXY_TIMESTAMPTZ;
     default:
         return PROXY_BOOL;
     }
@@ -175,6 +181,12 @@ static Oid group_equality(Oid type)
         return F_INT8EQ;
     case UUIDOID:
         return F_UUID_EQ;
+    case DATEOID:
+        return F_DATE_EQ;
+    case TIMESTAMPOID:
+        return F_TIMESTAMP_EQ;
+    case TIMESTAMPTZOID:
+        return F_TIMESTAMPTZ_EQ;
     default:
         return F_BOOLEQ;
     }

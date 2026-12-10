@@ -72,8 +72,15 @@ One table in `wire.c` (`type_rules`) states what each type may do. A new type ne
 | `bigint` | `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS NULL`, with `smallint` and `integer` widening | yes | `count`, `sum`, `avg`, `min`, `max` |
 | `boolean` | `=`, `<>`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
 | `uuid` | `=`, `<>`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
+| `date` | `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS NULL` | yes | `count` |
+| `timestamp` | the same as `date` | yes | `count` |
+| `timestamptz` | the same as `date`, with a constant or a parameter only | yes | `count` |
 
 The request carries a `uuid` value as canonical lowercase text, and the reader rejects any other form with `22023`. PostgreSQL has no `min(uuid)` or `max(uuid)`, and DuckDB has them, so the plugin cannot push them. A range comparison on `uuid` stays local, because the matrix records no case that proves it.
+
+A `date`, a `timestamp` and a `timestamptz` value travel as canonical text: `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS.ffffff`, and the same with a `Z` for `timestamptz`. PostgreSQL decodes the value in the backend, so the text never depends on `TimeZone` or `DateStyle`. A `timestamptz` request is the instant in UTC, so a literal that a zone skips or repeats becomes the instant that PostgreSQL chooses before the plugin sees it. The reader accepts only that form and raises `22023` for any other. The matrix shows that PostgreSQL and DuckDB agree in UTC, America/Sao_Paulo and America/New_York, with the New York skipped and repeated hours.
+
+These stay local: `time`, `interval` and `timetz`, an infinite value, the mixed signatures `date` against `timestamp` and `timestamp` against `timestamptz`, and any `now()` or other stable function. A source column that keeps less than microseconds (`TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`) keeps filtering in PostgreSQL, as `predicate_type` in `mappings.py` decides.
 
 `bytea` stays local. The same hex literal means two things: PostgreSQL reads `'\x'` as an empty value, and DuckDB rejects it as an unterminated escape. A `bytea` value has no text form that both engines accept, so the matrix records the difference and the plugin keeps the type local with the reason `type`.
 
@@ -88,7 +95,7 @@ The request carries a `uuid` value as canonical lowercase text, and the reader r
 | `query shape` | Grouping sets, a window function, a set-returning function or an outer aggregate. |
 | `aggregate modifier` | `DISTINCT`, `FILTER`, `ORDER BY` or a variadic aggregate. |
 | `function or operator` | A function, operator or aggregate outside the supported list. |
-| `type` | A column type other than `bigint`, `boolean` and `uuid`, such as `bytea`. |
+| `type` | A column type other than `bigint`, `boolean`, `uuid`, `date`, `timestamp` and `timestamptz`, such as `bytea` and `time`. |
 | `collation` | A column, comparison or ordering key that carries a collation, such as `text`. |
 | `expression` | A value or key that is not a plain column, constant or parameter. |
 | `unsafe qualification` | A qualification that PostgreSQL does not allow to cross the scan. |

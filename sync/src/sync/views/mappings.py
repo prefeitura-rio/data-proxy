@@ -359,10 +359,27 @@ def aggregate_function_mapping(
     return mapping
 
 
+MICROSECOND_PREDICATE_TYPES: Final = frozenset(
+    {"DATE", "TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}
+)
+EXACT_PREDICATE_KINDS: Final = frozenset(
+    {"bigint", "boolean", "date", "timestamp", "timestamptz"}
+)
+
+
 def predicate_type(duckdb_type: str) -> str | None:
-    """Allow pushdown only when the source retains exact integer or Boolean semantics."""
+    """Allow pushdown only when the source keeps exact semantics under the protocol.
+
+    A whole number, a flag, a date and a timestamp with microseconds are exact in both engines. A second or
+    millisecond timestamp reaches PostgreSQL as a timestamp, but its source keeps less precision, and a nanosecond
+    timestamp reaches it as text, so those columns keep filtering in PostgreSQL.
+    """
     kind = pg_scalar_type(duckdb_type)
-    return kind if kind in {"bigint", "boolean"} else None
+    if kind not in EXACT_PREDICATE_KINDS:
+        return None
+    base = duckdb_type.upper().split("(")[0].strip()
+    exact_source = kind in {"bigint", "boolean"} or base in MICROSECOND_PREDICATE_TYPES
+    return kind if exact_source else None
 
 
 def executor_function_mapping(

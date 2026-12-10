@@ -14,6 +14,31 @@ ok - uuid comparison with a constant: 24 cases agree
 ok - uuid IN list and NULL test: 6 cases agree
 ok - uuid ordering: 4 cases agree
 ok - uuid count: 9 cases agree
+ok - date comparison in UTC: 18 cases agree
+ok - ts comparison in UTC: 18 cases agree
+ok - tstz comparison in UTC: 18 cases agree
+ok - time comparison in UTC: 12 cases agree
+ok - date comparison in America/Sao_Paulo: 18 cases agree
+ok - ts comparison in America/Sao_Paulo: 18 cases agree
+ok - tstz comparison in America/Sao_Paulo: 18 cases agree
+ok - time comparison in America/Sao_Paulo: 12 cases agree
+ok - date comparison in America/New_York: 18 cases agree
+ok - ts comparison in America/New_York: 18 cases agree
+ok - tstz comparison in America/New_York: 18 cases agree
+ok - time comparison in America/New_York: 12 cases agree
+ok - date NULL test, ordering and count in UTC: 5 cases agree
+ok - ts NULL test, ordering and count in UTC: 5 cases agree
+ok - tstz NULL test, ordering and count in UTC: 5 cases agree
+ok - time NULL test, ordering and count in UTC: 5 cases agree
+ok - date NULL test, ordering and count in America/Sao_Paulo: 5 cases agree
+ok - ts NULL test, ordering and count in America/Sao_Paulo: 5 cases agree
+ok - tstz NULL test, ordering and count in America/Sao_Paulo: 5 cases agree
+ok - time NULL test, ordering and count in America/Sao_Paulo: 5 cases agree
+ok - date NULL test, ordering and count in America/New_York: 5 cases agree
+ok - ts NULL test, ordering and count in America/New_York: 5 cases agree
+ok - tstz NULL test, ordering and count in America/New_York: 5 cases agree
+ok - time NULL test, ordering and count in America/New_York: 5 cases agree
+ok - tstz text depends on the zone: 3 cases agree
 ok - differs (type,value): integer division 7 / 2: PostgreSQL INTEGER 3, DuckDB DOUBLE 3.5
 ok - the harness reports a difference when the engines differ
 cast of text to bigint: PostgreSQL 22P02, DuckDB XX000

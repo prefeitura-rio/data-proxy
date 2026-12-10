@@ -2,6 +2,8 @@
 ok - 27 predicate forms have the same three-valued result in DuckDB and PostgreSQL
 ok - 9 uuid predicate forms have the same three-valued result in DuckDB and PostgreSQL
 ok - 7 malformed uuid packets raise 22023
+ok - 10 date, timestamp and timestamptz predicate forms have the same result in DuckDB and PostgreSQL under three zones
+ok - 10 malformed temporal packets raise 22023
 ok - 25 malformed predicate packets raise 22023
 ok - a source with a NULL or boolean type for a bigint column returns no predicate, so PostgreSQL filters
 ok - 12 invalid ordering packets raise 22023

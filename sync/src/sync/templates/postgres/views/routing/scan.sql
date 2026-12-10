@@ -47,7 +47,7 @@ BEGIN
     v_kind := v_node ->> 'type';
     v_operator := v_node ->> 'operator';
     v_value := v_node ->> 'value';
-    IF NOT p_columns ? v_column OR v_kind NOT IN ('bigint', 'boolean', 'uuid') THEN
+    IF NOT p_columns ? v_column OR v_kind NOT IN ('bigint', 'boolean', 'uuid', 'date', 'timestamp', 'timestamptz') THEN
       RAISE EXCEPTION 'Unsupported scan column or type' USING ERRCODE = 'invalid_parameter_value';
     END IF;
 
@@ -93,6 +93,14 @@ BEGIN
             IF jsonb_typeof(v_element) <> 'string'
               OR v_value !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
               RAISE EXCEPTION 'Invalid scan uuid' USING ERRCODE = 'invalid_parameter_value';
+            END IF;
+          ELSIF v_kind IN ('date', 'timestamp', 'timestamptz') THEN
+            IF jsonb_typeof(v_element) <> 'string'
+              OR NOT pg_input_is_valid(v_value, v_kind)
+              OR (v_kind = 'date' AND v_value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+              OR (v_kind = 'timestamp' AND v_value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}$')
+              OR (v_kind = 'timestamptz' AND v_value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z$') THEN
+              RAISE EXCEPTION 'Invalid scan temporal value' USING ERRCODE = 'invalid_parameter_value';
             END IF;
           ELSIF jsonb_typeof(v_element) <> 'boolean' THEN
             RAISE EXCEPTION 'Invalid scan Boolean' USING ERRCODE = 'invalid_parameter_value';
@@ -169,7 +177,7 @@ BEGIN
     v_direction := v_node ->> 'direction';
     v_nulls := v_node ->> 'nulls';
 
-    IF v_kind NOT IN ('bigint', 'boolean', 'uuid')
+    IF v_kind NOT IN ('bigint', 'boolean', 'uuid', 'date', 'timestamp', 'timestamptz')
       OR p_columns ->> v_column IS DISTINCT FROM v_kind
       OR v_direction NOT IN ('asc', 'desc') OR v_nulls NOT IN ('first', 'last') THEN
       RAISE EXCEPTION 'Unsupported scan ordering key' USING ERRCODE = 'invalid_parameter_value';

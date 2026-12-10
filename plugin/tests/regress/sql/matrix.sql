@@ -34,22 +34,29 @@ SET client_min_messages = warning;
 -- Run one query in both engines and return what differs: `same`, or a comma list of `type` and `value`,
 -- with both observations. pg_duckdb allows no subtransaction, so no EXCEPTION block may wrap a
 -- DuckDB call. An error in either engine ends the test. The error cases run in psql below.
-CREATE FUNCTION public.matrix_observe(query text, OUT observed text, OUT detail text)
+CREATE FUNCTION public.matrix_observe(query text, zone text, OUT observed text, OUT detail text)
 LANGUAGE plpgsql AS $$
 DECLARE
-  sql text := replace(replace(replace(replace(query,
+  sql text := replace(replace(replace(replace(replace(replace(replace(replace(query,
     '@big', '(VALUES (CAST(NULL AS BIGINT)),(CAST(-9223372036854775807 - 1 AS BIGINT)),(-1),(0),(1),(CAST(9223372036854775807 AS BIGINT))) AS t(x)'),
     '@small', '(VALUES (CAST(NULL AS BIGINT)),(-1),(0),(1),(5)) AS t(x)'),
     '@bool', '(VALUES (CAST(NULL AS BOOLEAN)),(true),(false)) AS t(x)'),
-    '@uuid', '(VALUES (CAST(NULL AS UUID)),(CAST(''00000000-0000-0000-0000-000000000000'' AS UUID)),(CAST(''00000000-0000-0000-0000-000000000001'' AS UUID)),(CAST(''A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'' AS UUID)),(CAST(''ffffffff-ffff-ffff-ffff-ffffffffffff'' AS UUID))) AS t(x)');
+    '@uuid', '(VALUES (CAST(NULL AS UUID)),(CAST(''00000000-0000-0000-0000-000000000000'' AS UUID)),(CAST(''00000000-0000-0000-0000-000000000001'' AS UUID)),(CAST(''A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'' AS UUID)),(CAST(''ffffffff-ffff-ffff-ffff-ffffffffffff'' AS UUID))) AS t(x)'),
+    '@date', '(VALUES (CAST(NULL AS DATE)),(CAST(''1970-01-01'' AS DATE)),(CAST(''2024-02-29'' AS DATE)),(CAST(''2026-03-08'' AS DATE)),(CAST(''9999-12-31'' AS DATE))) AS t(x)'),
+    '@tsval', '(VALUES (CAST(NULL AS TIMESTAMP)),(CAST(''1970-01-01 00:00:00'' AS TIMESTAMP)),(CAST(''2026-01-01 00:00:00.123456'' AS TIMESTAMP)),(CAST(''2026-03-08 02:30:00'' AS TIMESTAMP)),(CAST(''2026-11-01 01:30:00'' AS TIMESTAMP)),(CAST(''9999-12-31 23:59:59.999999'' AS TIMESTAMP))) AS t(x)'),
+    '@tstzval', '(VALUES (CAST(NULL AS TIMESTAMPTZ)),(CAST(''1970-01-01 00:00:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 06:59:59.999999+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 07:00:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-11-01 05:30:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-11-01 06:30:00+00'' AS TIMESTAMPTZ))) AS t(x)'),
+    '@time', '(VALUES (CAST(NULL AS TIME)),(CAST(''00:00:00'' AS TIME)),(CAST(''12:34:56.123456'' AS TIME)),(CAST(''23:59:59.999999'' AS TIME))) AS t(x)');
   pt text; pv text; dt text; dv text;
   found text[] := '{}';
 BEGIN
+  -- Both engines run in the same zone. pg_duckdb copies the PostgreSQL zone to DuckDB for each query.
+  PERFORM set_config('TimeZone', zone, true);
+  PERFORM set_config('DateStyle', 'ISO, MDY', true);
   EXECUTE format('SELECT pg_typeof(v)::text, CAST(v AS text) FROM (%s) q(v)', sql) INTO pt, pv;
   EXECUTE format($q$SELECT r['t']::text, r['v']::text FROM duckdb.query(%L) AS r$q$,
     format('SELECT typeof(v) AS t, CAST(v AS VARCHAR) AS v FROM (%s) q(v)', sql)) INTO dt, dv;
 
-  pt := CASE pt WHEN 'double precision' THEN 'DOUBLE' WHEN 'text' THEN 'VARCHAR' ELSE upper(pt) END;
+  pt := CASE pt WHEN 'double precision' THEN 'DOUBLE' WHEN 'text' THEN 'VARCHAR' WHEN 'timestamp without time zone' THEN 'TIMESTAMP' WHEN 'timestamp with time zone' THEN 'TIMESTAMP WITH TIME ZONE' WHEN 'time without time zone' THEN 'TIME' ELSE upper(pt) END;
   IF pt IS DISTINCT FROM dt THEN found := found || 'type'::text; END IF;
   IF pv IS DISTINCT FROM dv THEN found := found || 'value'::text; END IF;
 
@@ -58,7 +65,7 @@ BEGIN
 END
 $$;
 
-CREATE TABLE public.matrix_cases(ord serial, grp text, label text, expect text, query text, note text);
+CREATE TABLE public.matrix_cases(ord serial, grp text, label text, expect text, query text, note text, zone text DEFAULT 'UTC');
 
 -- ==== Cases ===================================================================
 -- Comparison of a bigint column with a constant, at the int64 limits and NULL.
@@ -140,6 +147,39 @@ FROM unnest(ARRAY['count(*)','count(x)','count(DISTINCT x)']) AS fn,
 -- reads a backslash escape and rejects it as unterminated. So a bytea value has no single text form that both
 -- engines accept, and the type stays local. The case below records that as an error difference in psql.
 
+-- Temporal types, under three zones. Each case runs with the zone set on both engines.
+-- A case that both engines accept in the same text, in three zones. `kind` picks the token and the constants.
+INSERT INTO public.matrix_cases(grp, label, expect, query, zone)
+SELECT format('%s comparison in %s', kind, zone), format('x %s %s', op, k), 'same',
+  format($q$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), ',' ORDER BY x NULLS FIRST) AS v FROM @%s WHERE x %s CAST(%L AS %s)$q$,
+    CASE kind WHEN 'ts' THEN 'tsval' WHEN 'tstz' THEN 'tstzval' ELSE kind END, op, k, CASE kind WHEN 'tstz' THEN 'TIMESTAMPTZ' WHEN 'ts' THEN 'TIMESTAMP' ELSE upper(kind) END), zone
+FROM (VALUES ('date','2026-03-08'),('date','1970-01-01'),('date','9999-12-31'),
+             ('ts','2026-03-08 02:30:00'),('ts','2026-01-01 00:00:00.123456'),('ts','2026-11-01 01:30:00'),
+             ('tstz','2026-03-08 07:00:00+00'),('tstz','2026-11-01 05:30:00+00'),('tstz','1970-01-01 00:00:00+00'),
+             ('time','12:34:56.123456'),('time','00:00:00')) AS consts(kind, k),
+     unnest(ARRAY['=','<>','<','<=','>','>=']) AS op,
+     unnest(ARRAY['UTC','America/Sao_Paulo','America/New_York']) AS zone;
+
+INSERT INTO public.matrix_cases(grp, label, expect, query, zone)
+SELECT format('%s NULL test, ordering and count in %s', kind, zone), test, 'same',
+  format($q$SELECT %s AS v FROM @%s WHERE %s$q$, agg, CASE kind WHEN 'ts' THEN 'tsval' WHEN 'tstz' THEN 'tstzval' ELSE kind END, filter), zone
+FROM unnest(ARRAY['date','ts','tstz','time']) AS kind,
+     unnest(ARRAY['UTC','America/Sao_Paulo','America/New_York']) AS zone,
+     LATERAL (VALUES
+       ('x IS NULL', 'count(*)', 'x IS NULL'),
+       ('x IS NOT NULL', 'count(x)', 'x IS NOT NULL'),
+       ('count(DISTINCT x)', 'count(DISTINCT x)', 'true'),
+       ('ordered desc', 'string_agg(COALESCE(CAST(x AS VARCHAR), ''NULL''), '','' ORDER BY x DESC NULLS LAST)', 'true'),
+       ('ordered asc', 'string_agg(COALESCE(CAST(x AS VARCHAR), ''NULL''), '','' ORDER BY x ASC NULLS FIRST)', 'true')
+     ) AS t(test, agg, filter);
+
+-- Control: the value text of a timestamptz depends on the zone. If both engines ignored the zone, the three zones
+-- would print the same text. The text is compared between zones here, so a harness that fails to set the zone fails.
+INSERT INTO public.matrix_cases(grp, label, expect, query, zone)
+SELECT 'tstz text depends on the zone', format('the text of one instant in %s', zone), 'same',
+  $q$SELECT string_agg(CAST(x AS VARCHAR), ',') AS v FROM (SELECT CAST('2026-03-08 12:00:00+00' AS TIMESTAMPTZ) AS x) AS t$q$, zone
+FROM unnest(ARRAY['UTC','America/Sao_Paulo','America/New_York']) AS zone;
+
 -- A case where the engines differ on purpose, kept as a documented difference.
 INSERT INTO public.matrix_cases(grp, label, expect, query)
 VALUES ('integer division', 'integer division 7 / 2', 'type,value', 'SELECT 7 / 2 AS v');
@@ -152,7 +192,7 @@ DECLARE
   seen record;
 BEGIN
   FOR current_case IN SELECT * FROM public.matrix_cases ORDER BY ord LOOP
-    SELECT * INTO seen FROM public.matrix_observe(current_case.query);
+    SELECT * INTO seen FROM public.matrix_observe(current_case.query, current_case.zone);
     IF seen.observed <> current_case.expect THEN
       RAISE EXCEPTION 'matrix difference in %: expected %, observed % (%)',
         current_case.label, current_case.expect, seen.observed, seen.detail;
@@ -161,6 +201,17 @@ BEGIN
       UPDATE public.matrix_cases SET note = format('%s: %s', current_case.label, seen.detail) WHERE ord = current_case.ord;
     END IF;
   END LOOP;
+END
+$$;
+
+-- The three texts of the control must differ from each other, which proves that the zone reached both engines.
+DO $$
+DECLARE distinct_texts int;
+BEGIN
+  SELECT count(DISTINCT detail) INTO distinct_texts FROM (
+    SELECT (public.matrix_observe(query, zone)).detail AS detail FROM public.matrix_cases WHERE grp = 'tstz text depends on the zone'
+  ) AS t;
+  IF distinct_texts <> 3 THEN RAISE EXCEPTION 'the zone did not change the text of a timestamptz: % distinct', distinct_texts; END IF;
 END
 $$;
 
@@ -173,7 +224,7 @@ SELECT line FROM (
 
 -- ==== Negative control ========================================================
 -- The harness must report a difference for 7 / 2. A harness that reports `same` here is blind.
-SELECT (public.matrix_observe('SELECT 7 / 2 AS v')).observed <> 'same' AS control_sees_difference \gset
+SELECT (public.matrix_observe('SELECT 7 / 2 AS v', 'UTC')).observed <> 'same' AS control_sees_difference \gset
 \if :control_sees_difference
   \echo ok - the harness reports a difference when the engines differ
 \else
@@ -203,6 +254,6 @@ SELECT * FROM duckdb.query($q$SELECT CAST(1 AS BIGINT) / CAST(0 AS BIGINT)$q$);
 
 -- ==== Cleanup =================================================================
 DROP TABLE public.matrix_cases;
-DROP FUNCTION public.matrix_observe(text);
+DROP FUNCTION public.matrix_observe(text, text);
 SELECT 'pg_data_proxy engine matrix passed';
 \set ECHO none

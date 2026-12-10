@@ -55,6 +55,46 @@ class TestForeignTableMapping:
         assert "aggregation 'false'" in rendered
 
 
+class TestPredicateType:
+    """A source column pushes a predicate only when its type keeps exact semantics in the protocol."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("BIGINT", "bigint", id="bigint"),
+            pytest.param("INTEGER", "bigint", id="integer widens to bigint"),
+            pytest.param("BOOLEAN", "boolean", id="boolean"),
+            pytest.param("DATE", "date", id="date"),
+            pytest.param("TIMESTAMP", "timestamp", id="timestamp with microseconds"),
+            pytest.param("TIMESTAMPTZ", "timestamptz", id="timestamptz"),
+            pytest.param(
+                "TIMESTAMP WITH TIME ZONE", "timestamptz", id="timestamptz long name"
+            ),
+            pytest.param("timestamp", "timestamp", id="lower case"),
+        ],
+    )
+    def test_exact_types_push_down(self, source: str, expected: str) -> None:
+        assert utils.predicate_type(source) == expected
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("TIMESTAMP_S", id="seconds keep less precision"),
+            pytest.param("TIMESTAMP_MS", id="milliseconds keep less precision"),
+            pytest.param("TIMESTAMP_NS", id="nanoseconds reach PostgreSQL as text"),
+            pytest.param("TIME", id="time stays local"),
+            pytest.param("INTERVAL", id="interval stays local"),
+            pytest.param("DECIMAL(10,2)", id="decimal stays local"),
+            pytest.param("DOUBLE", id="double stays local"),
+            pytest.param("VARCHAR", id="text stays local"),
+            pytest.param("UUID", id="uuid has no source mapping yet"),
+            pytest.param("BLOB", id="bytea stays local"),
+        ],
+    )
+    def test_other_types_stay_local(self, source: str) -> None:
+        assert utils.predicate_type(source) is None
+
+
 class TestListColumns:
     """The rls rule of a list column."""
 

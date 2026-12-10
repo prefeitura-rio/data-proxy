@@ -20,6 +20,13 @@ ok - a local predicate under an aggregate -> function or operator, local qualifi
 ok - a pushed uuid predicate -> none
 ok - a pushed uuid ordering -> none
 ok - a uuid range comparison -> function or operator
+ok - a pushed date predicate -> none
+ok - a pushed timestamp ordering -> none
+ok - a pushed timestamptz predicate -> none
+ok - a time predicate -> type
+ok - a date against a timestamp -> expression
+ok - a timestamptz against now() -> function or operator
+ok - an infinite date constant -> expression
 ok - a bytea predicate -> type
 ok - ordering by text -> collation
 ok - ordering by an expression -> ordering key

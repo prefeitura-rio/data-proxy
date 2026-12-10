@@ -751,3 +751,81 @@ REVOKE ALL ON FUNCTION data_proxy.http_key_read(jsonb) FROM public;
 GRANT EXECUTE ON FUNCTION data_proxy.http_key_read(jsonb) TO plugin_http;
 GRANT SELECT ON api.keys TO plugin_http;
 GRANT SELECT ON api.key_reference TO plugin_http;
+
+
+-- 9. moments (moments.hurl)
+
+CREATE TABLE api.moment_reference (
+    id    bigint,
+    day   date,
+    stamp timestamp,
+    at    timestamptz
+);
+
+INSERT INTO api.moment_reference (id, day, stamp, at)
+VALUES
+    -- The epoch.
+    (1, '1970-01-01', '1970-01-01 00:00:00', '1970-01-01 00:00:00+00'),
+
+    -- A leap day, and microseconds in the last digit.
+    (2, '2024-02-29', '2026-01-01 00:00:00.123456', '2026-03-08 06:59:59.999999+00'),
+
+    -- New York skips 02:30 on this day and repeats 01:30 on 2026-11-01.
+    (3, '2026-03-08', '2026-03-08 02:30:00', '2026-03-08 07:00:00+00'),
+    (4, '2026-11-01', '2026-11-01 01:30:00', '2026-11-01 05:30:00+00'),
+
+    -- The largest values.
+    (5, '9999-12-31', '9999-12-31 23:59:59.999999', '2026-11-01 06:30:00+00'),
+    (6, NULL, NULL, NULL);
+
+CREATE FUNCTION data_proxy.http_moment_read(request jsonb)
+RETURNS SETOF api.moment_reference
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    item     jsonb;
+    ordering text[] := ARRAY[]::text[];
+BEGIN
+    FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
+        ordering := array_append(
+            ordering,
+            format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls')
+        );
+    END LOOP;
+
+    RETURN QUERY EXECUTE
+        'SELECT * FROM api.moment_reference'
+        || CASE
+               WHEN cardinality(ordering) = 0 THEN ''
+               ELSE ' ORDER BY ' || array_to_string(ordering, ', ')
+           END;
+END
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_moment_read(jsonb) IS
+$$Reader of api.moments
+Returns every row, because PostgreSQL rechecks every filter.
+Sorts as the request says, because the table sets ordering and PostgreSQL then adds no sort.$$;
+
+CREATE FOREIGN TABLE api.moments (
+    id    bigint,
+    day   date,
+    stamp timestamp,
+    at    timestamptz
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_moment_read', ordering 'true');
+
+COMMENT ON FOREIGN TABLE api.moments IS
+$$Foreign table under test
+Must answer every request as api.moment_reference does, in every time zone.$$;
+
+COMMENT ON TABLE api.moment_reference IS
+$$Plain twin of api.moments
+A date, a timestamp and a timestamptz column with the epoch, a leap day, microseconds, the largest values, the New York skipped and repeated hours, and a NULL row.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_moment_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_moment_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.moments TO plugin_http;
+GRANT SELECT ON api.moment_reference TO plugin_http;

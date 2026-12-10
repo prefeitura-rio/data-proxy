@@ -15,6 +15,10 @@
 #include "utils/fmgroids.h"
 #include "utils/lsyscache.h"
 #include "utils/uuid.h"
+#include "utils/date.h"
+#include "utils/datetime.h"
+#include "utils/timestamp.h"
+#include "datatype/timestamp.h"
 
 /** Translate PostgreSQL scalar identifiers at the backend boundary. */
 static ProxyType wire_type(Oid type)
@@ -30,6 +34,12 @@ static ProxyType wire_type(Oid type)
         return PROXY_BOOL;
     case UUIDOID:
         return PROXY_UUID;
+    case DATEOID:
+        return PROXY_DATE;
+    case TIMESTAMPOID:
+        return PROXY_TIMESTAMP;
+    case TIMESTAMPTZOID:
+        return PROXY_TIMESTAMPTZ;
     default:
         return PROXY_UNSUPPORTED;
     }
@@ -41,7 +51,8 @@ bool pg_data_proxy_column_type(Oid type)
 {
     const ProxyType wire = wire_type(type);
 
-    return wire == PROXY_INT8 || wire == PROXY_BOOL || wire == PROXY_UUID;
+    return wire == PROXY_INT8 || wire == PROXY_BOOL || wire == PROXY_UUID || wire == PROXY_DATE ||
+           wire == PROXY_TIMESTAMP || wire == PROXY_TIMESTAMPTZ;
 }
 
 /** Store a column type in planner metadata as the integer of its wire type. */
@@ -76,6 +87,9 @@ static ProxyOperator comparison(Oid function)
     case F_INT82EQ:
     case F_BOOLEQ:
     case F_UUID_EQ:
+    case F_DATE_EQ:
+    case F_TIMESTAMP_EQ:
+    case F_TIMESTAMPTZ_EQ:
         return PROXY_EQ;
 
     case F_INT8NE:
@@ -83,26 +97,41 @@ static ProxyOperator comparison(Oid function)
     case F_INT82NE:
     case F_BOOLNE:
     case F_UUID_NE:
+    case F_DATE_NE:
+    case F_TIMESTAMP_NE:
+    case F_TIMESTAMPTZ_NE:
         return PROXY_NEQ;
 
     case F_INT8LT:
     case F_INT84LT:
     case F_INT82LT:
+    case F_DATE_LT:
+    case F_TIMESTAMP_LT:
+    case F_TIMESTAMPTZ_LT:
         return PROXY_LT;
 
     case F_INT8LE:
     case F_INT84LE:
     case F_INT82LE:
+    case F_DATE_LE:
+    case F_TIMESTAMP_LE:
+    case F_TIMESTAMPTZ_LE:
         return PROXY_LTE;
 
     case F_INT8GT:
     case F_INT84GT:
     case F_INT82GT:
+    case F_DATE_GT:
+    case F_TIMESTAMP_GT:
+    case F_TIMESTAMPTZ_GT:
         return PROXY_GT;
 
     case F_INT8GE:
     case F_INT84GE:
     case F_INT82GE:
+    case F_DATE_GE:
+    case F_TIMESTAMP_GE:
+    case F_TIMESTAMPTZ_GE:
         return PROXY_GTE;
 
     default:
@@ -161,10 +190,32 @@ typedef struct Candidate {
     Expr *value;
 } Candidate;
 
+/** Report whether a constant is an infinite date, timestamp or timestamptz, which has no ISO text in the protocol. */
+static bool temporal_infinite(const Const *constant)
+{
+    if (constant->constisnull) {
+        return false;
+    }
+
+    switch (constant->consttype) {
+    case DATEOID:
+        return DATE_NOT_FINITE(DatumGetDateADT(constant->constvalue));
+    case TIMESTAMPOID:
+    case TIMESTAMPTZOID:
+        return TIMESTAMP_NOT_FINITE(DatumGetTimestamp(constant->constvalue));
+    default:
+        return false;
+    }
+}
+
 /** Accept a constant or an external parameter as the compared value. */
 static bool bound_value(Node *node, RelOptInfo *relation)
 {
-    if (IsA(node, Const) || (IsA(node, Param) && ((Param *)node)->paramkind == PARAM_EXTERN)) {
+    if (IsA(node, Const)) {
+        return !temporal_infinite(castNode(Const, node)) || pg_data_proxy_reject(relation, PROXY_REASON_EXPRESSION);
+    }
+
+    if (IsA(node, Param) && ((Param *)node)->paramkind == PARAM_EXTERN) {
         return true;
     }
 
@@ -308,6 +359,35 @@ List *pg_data_proxy_plan_predicates(RelOptInfo *relation, Oid oid, List *clauses
     return predicates;
 }
 
+/** Write a date, a timestamp or a timestamptz as the canonical ISO text of the protocol. PostgreSQL decodes the value,
+ * in UTC for a timestamptz, so the session zone and DateStyle do not change the text. */
+static void temporal_text(ProxyType type, Datum datum, char *text)
+{
+    struct pg_tm tm;
+    fsec_t fsec = 0;
+    int failed = 0;
+
+    if (type == PROXY_DATE && !DATE_NOT_FINITE(DatumGetDateADT(datum))) {
+        j2date(DatumGetDateADT(datum) + POSTGRES_EPOCH_JDATE, &tm.tm_year, &tm.tm_mon, &tm.tm_mday);
+        snprintf(text, PROXY_TEMPORAL_CAPACITY, "%04d-%02d-%02d", tm.tm_year, tm.tm_mon, tm.tm_mday);
+        return;
+    }
+
+    if (type != PROXY_DATE && !TIMESTAMP_NOT_FINITE(DatumGetTimestamp(datum))) {
+        failed = timestamp2tm(DatumGetTimestamp(datum), NULL, &tm, &fsec, NULL, NULL);
+    } else {
+        failed = 1;
+    }
+
+    if (failed != 0) {
+        ereport(ERROR, (errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+                        errmsg("an infinite or out-of-range date or timestamp cannot be pushed to the reader")));
+    }
+
+    snprintf(text, PROXY_TEMPORAL_CAPACITY, "%04d-%02d-%02dT%02d:%02d:%02d.%06d%s", tm.tm_year, tm.tm_mon, tm.tm_mday,
+             tm.tm_hour, tm.tm_min, tm.tm_sec, (int)fsec, type == PROXY_TIMESTAMPTZ ? "Z" : "");
+}
+
 /** Copy one backend scalar or array element into a backend-free wire value. */
 static ProxyAtom wire_value(const ExprState *expression, Datum datum, bool isnull)
 {
@@ -338,6 +418,11 @@ static ProxyAtom wire_value(const ExprState *expression, Datum datum, bool isnul
         break;
     case PROXY_UUID:
         memcpy(value.uuid, DatumGetUUIDP(datum)->data, PROXY_UUID_BYTES);
+        break;
+    case PROXY_DATE:
+    case PROXY_TIMESTAMP:
+    case PROXY_TIMESTAMPTZ:
+        temporal_text(wire_type(type), datum, value.temporal);
         break;
     case PROXY_UNSUPPORTED:
         elog(ERROR, "unsupported pg_data_proxy value type");

@@ -11,6 +11,7 @@ test: reasons
 test: pushdown
 test: identity
 test: uuid
+test: temporal
 test: predicates
 test: ordering
 test: aggregates
