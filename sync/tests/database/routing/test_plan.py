@@ -1,4 +1,3 @@
-import json
 from typing import Final
 
 import psycopg
@@ -133,30 +132,6 @@ class TestRoutingPlan:
         assert error.value.sqlstate == "PT404"
 
     @pytest.mark.parametrize(
-        ("sources", "expected"),
-        [
-            pytest.param(["ducklake"], "ducklake", id="ducklake"),
-            pytest.param(["bigquery"], "bigquery", id="bigquery"),
-            pytest.param(["ducklake", "bigquery"], "ducklake+bigquery", id="both"),
-            pytest.param([], None, id="none"),
-        ],
-    )
-    async def test_source_label_names_the_sources_queried(
-        self,
-        routing: Postgres,
-        sources: list[str],
-        expected: str | None,
-    ) -> None:
-        """Names the sources queried."""
-        label = await scalar(
-            routing,
-            "SELECT data_proxy.source_label(%s)",
-            sources,
-        )
-
-        assert label == expected
-
-    @pytest.mark.parametrize(
         ("where", "condition", "expected"),
         [
             pytest.param("", None, "", id="nothing-to-add"),
@@ -179,35 +154,6 @@ class TestRoutingPlan:
         )
 
         assert combined == expected
-
-    @pytest.mark.parametrize(
-        ("label", "snapshot", "expected"),
-        [
-            pytest.param(
-                "ducklake",
-                7,
-                [{"X-Source": "ducklake"}, {"X-DuckLake-Snapshot": "7"}],
-                id="source-and-snapshot",
-            ),
-            pytest.param(
-                "bigquery", None, [{"X-Source": "bigquery"}], id="source-only"
-            ),
-            pytest.param(None, None, [], id="no-headers"),
-        ],
-    )
-    async def test_set_response_headers_sets_the_postgrest_response_headers(
-        self,
-        routing: Postgres,
-        label: str | None,
-        snapshot: int | None,
-        expected: list[dict[str, str]],
-    ) -> None:
-        await routing.connection.execute(
-            "SELECT data_proxy.set_response_headers(%s, %s)", (label, snapshot)
-        )
-
-        raw = await scalar(routing, "SELECT current_setting('response.headers', true)")
-        assert json.loads(str(raw)) == expected
 
 
 pytestmark = pytest.mark.postgres

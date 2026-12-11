@@ -194,8 +194,3 @@ def partitioned_table_signature(
 def partition_sort_key(partition_id: str) -> tuple[int, int]:
     """Return the publication order key, which sorts integers by value and puts __NULL__ last."""
     return (1, 0) if partition_id == "__NULL__" else (0, int(partition_id))
-
-
-def order_partition_ids(changed: set[str]) -> list[str]:
-    """Return changed partition ids in publication order with __NULL__ last."""
-    return sorted(changed, key=partition_sort_key)

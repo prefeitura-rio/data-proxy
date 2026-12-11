@@ -9,7 +9,7 @@ RETURNS TABLE(
 {{ column.name }} {{ column.return_type }}{% if not loop.last %}, {% endif %}
 {% endfor %}
 ) AS $$
-{{ scan_body(true) }}
+{{ scan_body() }}
 $$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ app_schema }}, pg_temp;
 

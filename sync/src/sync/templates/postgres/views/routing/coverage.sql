@@ -52,13 +52,3 @@ BEGIN
   );
 END;
 $$;
-
-CREATE OR REPLACE FUNCTION {{ schema }}.covered_by_fallback(p_table text) RETURNS text
-LANGUAGE sql STABLE AS $$
-  SELECT CASE
-    WHEN covered.condition IS NULL THEN 'TRUE'
-    WHEN covered.condition = 'TRUE' THEN NULL
-    ELSE 'NOT (' || covered.condition || ')'
-  END
-  FROM (SELECT {{ schema }}.covered_by_dl(p_table) AS condition) AS covered
-$$;

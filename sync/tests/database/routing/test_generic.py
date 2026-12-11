@@ -15,16 +15,13 @@ from tests.constants import FULL, ROUTED_TABLE
 from tests.fixtures.types import Postgres
 from tests.helpers.core import fetch_all, scalar, set_setting
 from tests.helpers.routing import (
+    STUB_COLUMNS,
     act_as_token,
-    aggregate,
-    call_aggregate_function,
     grant_everything,
-    grant_unit,
     insert_access_policy,
-    install_aggregate_function,
+    install_executor_stub,
     install_schema_rpc,
-    install_view_over_stub,
-    total,
+    install_table_function,
 )
 from tests.helpers.state import put_state
 
@@ -38,26 +35,13 @@ async def call(pg: Postgres, sql: str, *params: object) -> object:
 
 
 @pytest.fixture
-async def served(aggregate_function: Postgres) -> Postgres:
+async def served(executor_stub: Postgres) -> Postgres:
     """Install the wrappers and the row of meta for the stub table, with the grant that reads every row."""
-    await install_aggregate_function(aggregate_function, has_rls=False, fallbacks=[])
-    await put_state(aggregate_function, ROUTED_TABLE, FULL)
-    await grant_everything(aggregate_function)
-    await act_as_token(
-        aggregate_function, "dp_admin", aggregate_function.namespace.schema
-    )
-    return aggregate_function
-
-
-@pytest.fixture
-async def ruled(aggregate_function: Postgres) -> Postgres:
-    """Install the wrappers for a table with a row rule on unit_id."""
-    await install_aggregate_function(aggregate_function, has_rls=True, fallbacks=[])
-    await put_state(aggregate_function, ROUTED_TABLE, FULL)
-    await act_as_token(
-        aggregate_function, "dp_admin", aggregate_function.namespace.schema
-    )
-    return aggregate_function
+    await install_executor_stub(executor_stub, has_rls=False, fallbacks=[])
+    await put_state(executor_stub, ROUTED_TABLE, FULL)
+    await grant_everything(executor_stub)
+    await act_as_token(executor_stub, "dp_admin", executor_stub.namespace.schema)
+    return executor_stub
 
 
 class TestTheTableArgument:
@@ -77,8 +61,6 @@ class TestTheTableArgument:
     @pytest.mark.parametrize(
         "sql",
         [
-            pytest.param("agg(%s)", id="agg"),
-            pytest.param("hll(%s, 'qty', NULL, 12)", id="hll"),
             pytest.param("changes(%s, 1, 2)", id="changes"),
         ],
     )
@@ -88,13 +70,10 @@ class TestTheTableArgument:
         """The answer is the refusal of an unknown table, and no statement of the name runs."""
         schema = served.namespace.schema
 
-        query = (
-            "data_proxy." + sql.replace("(", f"('{schema}', ", 1)
-            if sql.startswith(("agg(", "hll("))
-            else f"{schema}.{sql}"
-        )
         with pytest.raises(psycopg.errors.InsufficientPrivilege) as error:
-            await served.connection.execute(f"SELECT * FROM {query}".encode(), (table,))
+            await served.connection.execute(
+                f"SELECT * FROM {schema}.{sql}".encode(), (table,)
+            )
 
         assert "no access to this table" in str(error.value)
 
@@ -103,11 +82,11 @@ class TestTheTableArgument:
     ) -> None:
         """A token whose claim lacks the schema gets the answer of an unknown table, so it cannot tell the two apart."""
         schema = served.namespace.schema
-        await act_as_token(served, "dp_api", "other")
+        await act_as_token(served, "dp_admin", "other", project="elsewhere")
 
         with pytest.raises(psycopg.errors.InsufficientPrivilege) as error:
             await served.connection.execute(
-                f"SELECT data_proxy.agg('{schema}', 't')".encode()
+                f"SELECT * FROM {schema}.changes('t', 1, 2)".encode()
             )
 
         assert "no access to this table" in str(error.value)
@@ -115,10 +94,6 @@ class TestTheTableArgument:
     @pytest.mark.parametrize(
         ("sql", "role"),
         [
-            pytest.param("agg('t')", "dp_policy", id="agg-needs-read_api"),
-            pytest.param(
-                "hll('t', 'qty', NULL, 12)", "dp_policy", id="hll-needs-read_api"
-            ),
             pytest.param(
                 "changes('t', 1, 2)", "dp_api", id="changes-needs-read_ducklake"
             ),
@@ -132,102 +107,9 @@ class TestTheTableArgument:
         await act_as_token(served, role, schema)
 
         with pytest.raises(psycopg.errors.InsufficientPrivilege) as error:
-            query = (
-                "data_proxy." + sql.replace("(", f"('{schema}', ", 1)
-                if sql.startswith(("agg(", "hll("))
-                else f"{schema}.{sql}"
-            )
-            await served.connection.execute(f"SELECT * FROM {query}".encode())
+            await served.connection.execute(f"SELECT * FROM {schema}.{sql}".encode())
 
         assert "permission" in str(error.value)
-
-
-class TestTheHllFunction:
-    """The estimate of the distinct values of a column."""
-
-    @pytest.mark.parametrize(
-        "column",
-        [
-            pytest.param("tags", id="json-column"),
-            pytest.param("ratio", id="double-column"),
-            pytest.param("amount", id="decimal-column"),
-            pytest.param("nothing", id="unknown-column"),
-            pytest.param('qty"; DROP TABLE x;--', id="statement-in-the-column"),
-        ],
-    )
-    async def test_refuses_a_column_that_cannot_group(
-        self, served: Postgres, column: str
-    ) -> None:
-        """Only a text, whole-number, date or true-or-false column has an estimate."""
-        schema = served.namespace.schema
-
-        with pytest.raises(psycopg.errors.InvalidParameterValue):
-            await served.connection.execute(
-                f"SELECT data_proxy.hll('{schema}', 't', %s, NULL, 12)".encode(),
-                (column,),
-            )
-
-    async def test_refuses_a_group_column_that_cannot_group(
-        self, served: Postgres
-    ) -> None:
-        """The group_by column follows the same rule as the column."""
-        schema = served.namespace.schema
-
-        with pytest.raises(psycopg.errors.InvalidParameterValue):
-            await served.connection.execute(
-                f"SELECT data_proxy.hll('{schema}', 't', 'qty', 'tags', 12)".encode()
-            )
-
-    @pytest.mark.parametrize("lg_k", [0, 3, 22, 100, -1])
-    async def test_refuses_a_precision_out_of_range(
-        self, served: Postgres, lg_k: int
-    ) -> None:
-        """A sketch of lg_k outside 4 to 21 is not a sketch that the extension builds."""
-        schema = served.namespace.schema
-
-        with pytest.raises(psycopg.errors.InvalidParameterValue) as error:
-            await served.connection.execute(
-                f"SELECT data_proxy.hll('{schema}', 't', 'qty', NULL, %s)".encode(),
-                (lg_k,),
-            )
-
-        assert "lg_k" in str(error.value)
-
-    async def test_gives_no_row_to_a_subject_without_a_grant(
-        self, ruled: Postgres
-    ) -> None:
-        """A table with a row rule and a subject with no unit gets an empty list, as the aggregate function gives."""
-        await set_setting(ruled, "app.claim_sub", "nobody")
-        schema = ruled.namespace.schema
-
-        answer = await call(
-            ruled, f"SELECT data_proxy.hll('{schema}', 't', 'unit_id', NULL, 12)::text"
-        )
-
-        assert answer == []
-
-    async def test_estimates_the_distinct_values_of_a_column(
-        self, served: Postgres
-    ) -> None:
-        """The six rows hold three distinct units. A sketch of a small set is exact."""
-        schema = served.namespace.schema
-
-        answer = await call(
-            served, f"SELECT data_proxy.hll('{schema}', 't', 'unit_id', NULL, 12)::text"
-        )
-
-        assert answer == [{"estimate": 3}]
-
-    async def test_groups_the_estimate_by_a_column(self, served: Postgres) -> None:
-        """One object for each group, in the order of the group column."""
-        schema = served.namespace.schema
-
-        answer = await call(
-            served,
-            f"SELECT data_proxy.hll('{schema}', 't', 'unit_id', 'grp', 12)::text",
-        )
-
-        assert answer == [{"grp": "a", "estimate": 2}, {"grp": "b", "estimate": 3}]
 
 
 RESERVED_ARGUMENTS: Final = frozenset(
@@ -301,40 +183,34 @@ async def test_only_the_request_role_can_call_a_wrapper(wrappers: Postgres) -> N
 class TestRangeGrants:
     """Typed grants compare values, not their text representations."""
 
-    async def test_normal_reads_aggregates_and_hll_share_range_enforcement(
-        self, aggregate_function: Postgres
+    async def test_normal_reads_share_range_enforcement(
+        self, executor_stub: Postgres
     ) -> None:
-        pg = aggregate_function
-        mappings = [{"col": "qty", "ut": "quantity", "ty": "BIGINT", "grp": None}]
-        await install_aggregate_function(pg, has_rls=False, fallbacks=[])
-        await install_view_over_stub(pg, mappings=mappings)
-        await put_state(pg, ROUTED_TABLE, FULL)
-        await pg.connection.execute(
-            "UPDATE data_proxy.meta SET rls_mappings = %s WHERE schema_name = %s",
-            (Jsonb(mappings), pg.namespace.schema),
+        pg = executor_stub
+        rules = [
+            {
+                "column": "qty",
+                "unit_type": "quantity",
+                "duckdb_type": "BIGINT",
+                "group": "",
+            }
+        ]
+        await install_table_function(
+            pg, has_rls=True, fallbacks=[], rules=rules, columns=STUB_COLUMNS
         )
+        await put_state(pg, ROUTED_TABLE, FULL)
         await pg.connection.execute(
             "INSERT INTO access.policy (subject, scope, unit_type, range) VALUES ('u', '', 'quantity', %s)",
             (Jsonb({"type": "number", "lower": "2", "upper": "8", "bounds": "[)"}),),
         )
         await set_setting(pg, "app.claim_sub", "u")
-        result, _ = await call_aggregate_function(
-            pg, aggregate({"fn": "sum", "column": "qty", "alias": "total"})
+        await act_as_token(pg, "dp_api", pg.namespace.schema)
+
+        cursor = await pg.connection.execute(
+            b'SELECT qty FROM data_proxy.t_fn(\'{"version": 3, "operation": "scan"}\'::jsonb) ORDER BY qty'
         )
-        assert result == [{"total": 6}]
-        estimate = await scalar(
-            pg,
-            f"SELECT data_proxy.hll('{pg.namespace.schema}', 't', 'qty', NULL, 12)::text",
-        )
-        assert isinstance(estimate, str)
-        assert json.loads(estimate) == [{"estimate": 2}]
-        await set_setting(pg, "request.headers", "{}")
-        rows = await (
-            await pg.connection.execute(
-                f"SELECT qty FROM {pg.namespace.schema}.t_view ORDER BY qty".encode()
-            )
-        ).fetchall()
-        assert rows == [(2,), (4,)]
+
+        assert await cursor.fetchall() == [(2,), (4,)]
 
     async def test_deleted_preimages_obey_the_range(
         self, routing: Postgres, tmp_path: Path
@@ -537,17 +413,17 @@ async def grant(pg: Postgres, grants: str) -> str:
     [pytest.param(*case, id=f"{case[0]}-{case[1]}-{case[2]}") for case in MACRO_OUTPUT],
 )
 async def test_gives_the_where_text_that_the_macro_gave(
-    aggregate_function: Postgres,
+    executor_stub: Postgres,
     name: str,
     list_form: bool,
     grants: str,
     expected: str | None,
 ) -> None:
     """Every rule shape, with each grant of a subject, gives the same text as before."""
-    pg = aggregate_function
+    pg = executor_stub
     schema = pg.namespace.schema
     await pg.connection.execute(
-        b"SELECT set_config('rbac.schemas', ',x,', false), set_config('rbac.permissions', '', false)"
+        b"SELECT set_config('rbac.schemas', '{x}', false), set_config('rbac.permissions', '', false)"
     )
     subject = await grant(pg, grants)
     mappings = json.dumps(
@@ -610,31 +486,17 @@ def test_the_comparison_ignores_the_order_of_a_list_and_nothing_else(
     assert (normalize(first) == normalize(second)) is same
 
 
-async def test_the_table_function_and_the_aggregate_read_the_same_rows(
-    aggregate_function: Postgres,
-) -> None:
-    """One subject with the unit u1 sums the same rows through the aggregate as the view shows, because one function builds both policies."""
-    pg = aggregate_function
-    await install_aggregate_function(pg, has_rls=True, fallbacks=[])
-    await put_state(pg, ROUTED_TABLE, FULL)
-    await grant_unit(pg, "u")
-
-    answer, _ = await call_aggregate_function(pg, aggregate(total()))
-
-    assert answer == [{"n": 7}]
-
-
 async def test_a_long_list_of_grants_stays_in_the_same_order_of_time(
-    aggregate_function: Postgres,
+    executor_stub: Postgres,
 ) -> None:
     """With 2,000 grants for one subject the call finishes in a fraction of a second. The old inline form took about the same time.
 
     The test records the time in the failure message and asserts only a loose bound, so a slow machine does not make it flaky.
     """
-    pg = aggregate_function
+    pg = executor_stub
     schema = pg.namespace.schema
     await pg.connection.execute(
-        b"SELECT set_config('rbac.schemas', ',x,', false), set_config('rbac.permissions', '', false)"
+        b"SELECT set_config('rbac.schemas', '{x}', false), set_config('rbac.permissions', '', false)"
     )
     for index in range(2000):
         await insert_access_policy(pg, "u", "unit", f"unit_{index}")

@@ -286,43 +286,27 @@ class TestSourceMappings:
     """Source adapter and table function mapping behavior."""
 
     @pytest.mark.parametrize(
-        ("duckdb_type", "exact", "ordered"),
+        ("duckdb_type", "exact"),
         [
-            pytest.param("BIGINT", True, True, id="bigint"),
-            pytest.param("INTEGER", True, True, id="integer"),
+            pytest.param("BIGINT", True, id="bigint"),
+            pytest.param("INTEGER", True, id="integer"),
             pytest.param(
-                "HUGEINT", False, True, id="hugeint-overflows-where-numeric-does-not"
+                "HUGEINT", False, id="hugeint-overflows-where-numeric-does-not"
             ),
-            pytest.param("DECIMAL(18,2)", True, True, id="decimal"),
-            pytest.param(
-                "DECIMAL(38,0)", False, True, id="wide-decimal-overflows-in-a-sum"
-            ),
-            pytest.param("DOUBLE", False, True, id="double-differs-in-the-last-digits"),
-            pytest.param("FLOAT", False, True, id="float-differs-in-the-last-digits"),
-            pytest.param("DATE", False, True, id="date-has-an-order-and-no-sum"),
-            pytest.param(
-                "TIMESTAMP", False, True, id="timestamp-has-an-order-and-no-sum"
-            ),
-            pytest.param(
-                "TIMESTAMPTZ",
-                False,
-                False,
-                id="timestamptz-offset-is-written-differently",
-            ),
-            pytest.param("TIMESTAMP_NS", False, False, id="nanoseconds-are-text"),
-            pytest.param("VARCHAR", False, False, id="text-sorts-by-collation"),
-            pytest.param("BOOLEAN", False, False, id="boolean-has-no-order-here"),
-            pytest.param("STRUCT(id BIGINT)", False, False, id="json"),
+            pytest.param("DECIMAL(18,2)", True, id="decimal"),
+            pytest.param("DECIMAL(38,0)", False, id="wide-decimal-overflows-in-a-sum"),
+            pytest.param("DOUBLE", False, id="double-differs-in-the-last-digits"),
+            pytest.param("FLOAT", False, id="float-differs-in-the-last-digits"),
+            pytest.param("DATE", False, id="date-has-no-sum"),
+            pytest.param("VARCHAR", False, id="text-has-no-sum"),
+            pytest.param("STRUCT(id BIGINT)", False, id="json"),
         ],
     )
-    def test_marks_the_types_that_sum_average_min_and_max_may_run_in_duckdb(
-        self, duckdb_type: str, exact: bool, ordered: bool
+    def test_marks_the_types_that_a_decimal_predicate_may_push(
+        self, duckdb_type: str, exact: bool
     ) -> None:
-        """Sum and average run only on a type where DuckDB gives the number that PostgreSQL gives. Min and max also run on a date and a timestamp."""
-        column = utils.function_columns([("c", duckdb_type)], raw_json=True)[0]
-
-        assert column["exact_numeric"] is exact
-        assert column["ordered"] is ordered
+        """A decimal pushes only when DuckDB compares it to the digit, and a whole number always does."""
+        assert utils.is_exact_numeric(duckdb_type) is exact
 
     @pytest.mark.parametrize("duckdb_type", ["STRUCT(id BIGINT)", "VARIANT"])
     def test_marks_nested_columns_as_json(self, duckdb_type: str) -> None:
@@ -335,7 +319,6 @@ class TestSourceMappings:
         assert columns[0]["is_json"] is True
         assert columns[0]["pg_type"] == "text"
         assert columns[0]["return_type"] == "text"
-        assert columns[0]["countable"] is False
         assert columns[1]["is_json"] is False
         assert columns[1]["pg_type"] == "bigint"
 
@@ -356,24 +339,6 @@ class TestSourceMappings:
     def test_marks_every_json_and_nested_type_as_json(self, duckdb_type: str) -> None:
         """Every nested type reaches the boundary view as JSON text, so the view can convert it."""
         assert utils.is_nested_or_json(duckdb_type) is True
-
-    @pytest.mark.parametrize(
-        "duckdb_type",
-        [
-            pytest.param("JSON", id="json"),
-            pytest.param("VARIANT", id="variant"),
-            pytest.param("STRUCT(id BIGINT)", id="struct"),
-            pytest.param("BIGINT[]", id="list"),
-            pytest.param("MAP(VARCHAR, BIGINT)", id="map"),
-        ],
-    )
-    def test_converts_every_nested_column_to_jsonb_in_the_boundary_view(
-        self, duckdb_type: str
-    ) -> None:
-        """A client and a JSON path in PostgREST see jsonb, as on a native table."""
-        mapping = utils.boundary_view_mapping("app", "t", "t_fn", [("c", duckdb_type)])
-
-        assert mapping["columns"] == ['"c"::jsonb AS "c"']
 
     @pytest.mark.parametrize(
         ("duckdb_type", "expected"),
@@ -423,28 +388,6 @@ class TestSourceMappings:
         assert 'CAST(to_json("tags") AS VARCHAR) AS "tags"' in sql
         assert 'CAST(to_json("payload") AS VARCHAR) AS "payload"' in sql
         assert 'to_json("n")' not in sql
-
-    @pytest.mark.parametrize(
-        ("duckdb_type", "sortable"),
-        [
-            pytest.param("BIGINT", True, id="bigint"),
-            pytest.param("INTEGER", True, id="integer"),
-            pytest.param("DATE", True, id="date"),
-            pytest.param("BOOLEAN", True, id="boolean"),
-            pytest.param("VARCHAR", False, id="text-sorts-by-collation"),
-            pytest.param("DOUBLE", False, id="double-reaches-postgresql-as-text"),
-            pytest.param("TIMESTAMP", False, id="timestamp-reaches-postgresql-as-text"),
-            pytest.param("STRUCT(id BIGINT)", False, id="json"),
-            pytest.param("INTERVAL", False, id="interval"),
-        ],
-    )
-    def test_marks_the_columns_that_both_engines_sort_the_same_way(
-        self, duckdb_type: str, sortable: bool
-    ) -> None:
-        """Mark a column sortable only when PostgreSQL receives a bigint, a date, or a boolean."""
-        columns = utils.function_columns([("c", duckdb_type)], raw_json=True)
-
-        assert columns[0]["sortable"] is sortable
 
     @pytest.mark.parametrize(
         ("table", "fallback_names", "rls_columns"),
@@ -510,62 +453,15 @@ class TestSourceMappings:
 class TestAggregateFunction:
     """The aggregate function of a table has a name that PostgreSQL keeps whole."""
 
-    @pytest.mark.parametrize(
-        ("duckdb_type", "groupable"),
-        [
-            pytest.param("VARCHAR", True, id="text"),
-            pytest.param("BIGINT", True, id="bigint"),
-            pytest.param("INTEGER", True, id="integer"),
-            pytest.param("DATE", True, id="date"),
-            pytest.param("BOOLEAN", True, id="boolean"),
-            pytest.param("varchar", True, id="text-in-lower-case"),
-            pytest.param("DOUBLE", False, id="double-reaches-postgresql-as-text"),
-            pytest.param(
-                "DECIMAL(18,3)", False, id="decimal-reaches-postgresql-as-text"
-            ),
-            pytest.param("SMALLINT", False, id="smallint-reaches-postgresql-as-text"),
-            pytest.param("TIMESTAMP", False, id="timestamp-reaches-postgresql-as-text"),
-            pytest.param("STRUCT(id BIGINT)", False, id="json"),
-        ],
-    )
-    def test_marks_the_types_that_a_group_by_gives_as_the_table_does(
-        self, duckdb_type: str, groupable: bool
-    ) -> None:
-        """Mark a column groupable only when DuckDB and the table function give the same value."""
-        columns = utils.function_columns([("c", duckdb_type)], raw_json=True)
+    def test_maps_the_column_names_of_meta(self) -> None:
+        """The change feed reads the names in order, so a column never moves."""
+        table = FullTable(name="p.d.people", resolved_source="bigquery")
 
-        assert columns[0]["groupable"] is groupable
+        mapping = utils.meta_mapping(
+            "p__d", table, [("unit_id", "VARCHAR"), ("qty", "BIGINT")], "email"
+        )
 
-    def test_maps_the_columns_of_a_table_for_the_generic_functions(self) -> None:
-        """Keep the flags that the generic functions read, so they never read a column type again."""
-        columns = [
-            ("id", "BIGINT"),
-            ("name", "VARCHAR"),
-            ("amount", "DECIMAL(18,2)"),
-            ("ratio", "DOUBLE"),
-            ("stamp", "TIMESTAMP"),
-            ("doc", "JSON"),
-        ]
-
-        meta = {entry["name"]: entry for entry in utils.meta_columns(columns)}
-
-        assert {
-            name: (
-                entry["groupable"],
-                entry["countable"],
-                entry["exact_numeric"],
-                entry["ordered"],
-                entry["timestamp"],
-            )
-            for name, entry in meta.items()
-        } == {
-            "id": (True, True, True, True, False),
-            "name": (True, True, False, False, False),
-            "amount": (False, True, True, True, False),
-            "ratio": (False, True, False, True, False),
-            "stamp": (False, True, False, True, True),
-            "doc": (False, False, False, False, False),
-        }
+        assert mapping["column_names"].as_string(None) == "'{unit_id,qty}'"  # type: ignore[union-attr]
 
     def test_maps_the_row_of_meta(self) -> None:
         """The row carries the scope, the claim setting, the cap and the rules, as the generic functions read them."""
@@ -599,8 +495,8 @@ class TestAggregateFunction:
                         )
                     ],
                 ),
-                "postgres/views/create_function",
-                utils.table_function_mapping,
+                "postgres/views/create_executor",
+                utils.executor_function_mapping,
                 True,
                 id="table-without-fallback",
             ),
@@ -615,8 +511,8 @@ class TestAggregateFunction:
                         )
                     ],
                 ),
-                "postgres/views/create_function",
-                utils.table_function_mapping,
+                "postgres/views/create_executor",
+                utils.executor_function_mapping,
                 False,
                 id="table-with-fallback",
             ),
@@ -651,11 +547,11 @@ def test_quotes_legacy_claims_without_quoting_json_values(claim: str) -> None:
         resolved_source="bigquery",
         rls=[RlsRule(conditions=[condition])],
     )
-    mapping = utils.table_function_mapping(
+    mapping = utils.executor_function_mapping(
         "app", table, [("unit_id", "VARCHAR")], claim
     )
 
-    rendered = render_template("postgres/views/create_function", mapping)
+    rendered = render_template("postgres/views/create_executor", mapping)
 
     literal = Literal(f"app.claim_{claim}").as_string(None)
     assert f"current_setting({literal}, true)" in rendered

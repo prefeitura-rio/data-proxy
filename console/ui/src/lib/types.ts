@@ -124,7 +124,6 @@ export const SchemaRow = v.object({
 	updated_by: v.string()
 });
 
-export const SchemaName = v.pick(SchemaRow, ['name']);
 export const CatalogPath = v.object({ path: v.string() });
 export const CatalogEntry = v.object({ table_name: nullableString, path: nullableString });
 export const SchemaFlags = v.pick(SchemaRow, ['name', 'encrypted']);

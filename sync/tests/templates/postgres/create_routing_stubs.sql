@@ -3,15 +3,11 @@ CREATE FUNCTION {{ schema }}.snapshot() RETURNS bigint
 LANGUAGE sql AS 'SELECT 7::bigint';
 
 CREATE FUNCTION {{ schema }}.t_dl_fn(
-  p_where text, p_arg text, p_validate_snapshot boolean, p_columns text[], p_tail text
+  p_where text, p_arg text, p_validate_snapshot boolean
 )
 RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM set_config(
-    'test.columns', coalesce(array_to_string(p_columns, ','), '<all>'), false
-  );
-  PERFORM set_config('test.tail', coalesce(p_tail, '<none>'), false);
   IF current_setting('test.dl_empty', true) = 'on' THEN
     PERFORM duckdb.raw_query(
       'CREATE OR REPLACE VIEW dl_t AS ' ||

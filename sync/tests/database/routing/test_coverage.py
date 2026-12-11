@@ -115,38 +115,28 @@ class TestRoutingCoverage:
         assert rendered == selection_condition(selection).as_string(None)
 
     @pytest.mark.parametrize(
-        ("state", "ducklake", "fallback"),
+        ("state", "ducklake"),
         [
-            pytest.param(None, None, "TRUE", id="table-not-in-state"),
-            pytest.param(FULL, "TRUE", None, id="full-table"),
-            pytest.param(
-                partitioned(23, 25),
-                TWO_DAYS,
-                f"NOT ({TWO_DAYS})",
-                id="partitions-with-gap",
-            ),
-            pytest.param(partitioned(), "FALSE", "NOT (FALSE)", id="no-partitions"),
+            pytest.param(None, None, id="table-not-in-state"),
+            pytest.param(FULL, "TRUE", id="full-table"),
+            pytest.param(partitioned(23, 25), TWO_DAYS, id="partitions-with-gap"),
+            pytest.param(partitioned(), "FALSE", id="no-partitions"),
         ],
     )
-    async def test_covered_by_splits_the_table_between_the_sources(
+    async def test_covered_by_dl_gives_the_partitions_that_ducklake_holds(
         self,
         routing: Postgres,
         state: TableState | None,
         ducklake: str | None,
-        fallback: str | None,
     ) -> None:
-        """Splits the table between the sources."""
+        """Gives the condition of the partitions that DuckLake holds."""
         await put_state(routing, ROUTED_TABLE, state)
 
         covered_by_dl = await scalar(
             routing, "SELECT data_proxy.covered_by_dl(%s)", ROUTED_TABLE
         )
-        covered_by_fallback = await scalar(
-            routing, "SELECT data_proxy.covered_by_fallback(%s)", ROUTED_TABLE
-        )
 
         assert covered_by_dl == ducklake
-        assert covered_by_fallback == fallback
 
     async def test_delete_removed_state_keeps_only_the_listed_tables(
         self, routing: Postgres

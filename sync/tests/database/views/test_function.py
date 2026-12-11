@@ -33,20 +33,19 @@ FULL: Final = TableState(strategy=Strategy.FULL, signature="s")
 class TestTableFunction:
     """The function of a table, with the checks of the token and the access policy."""
 
-    async def test_view_function_stops_a_denied_user_before_any_source_and_sets_no_headers(
+    async def test_view_function_stops_a_denied_user_before_any_source(
         self, table_function: Postgres
     ) -> None:
-        """Stops a denied user before any source and sets no headers."""
+        """Stops a denied user before any source."""
         await install_table_function(
             table_function, has_rls=True, fallbacks=["bigquery"]
         )
         await put_state(table_function, ROUTED_TABLE, partitioned(23, 25))
         await set_setting(table_function, "app.claim_sub", "nobody")
 
-        rows, headers = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert rows == []
-        assert headers == {}
 
     @pytest.mark.parametrize(
         ("role", "schemas", "outcome"),
@@ -75,7 +74,7 @@ class TestTableFunction:
             assert error.value.sqlstate == "42501"
             return
 
-        rows, _ = await call_table_function(table_function, role, schemas)
+        rows = await call_table_function(table_function, role, schemas)
 
         assert rows == ([("ducklake", "", "7")] if outcome == "rows" else [])
 
@@ -119,17 +118,14 @@ class TestTableFunction:
         )
 
     @pytest.mark.parametrize(
-        ("state", "fallbacks", "pinned", "sources", "label", "snapshot"),
+        ("state", "fallbacks", "pinned", "sources", "snapshot"),
         [
-            pytest.param(
-                FULL, ["bigquery"], None, ["ducklake"], "ducklake", "7", id="full-table"
-            ),
+            pytest.param(FULL, ["bigquery"], None, ["ducklake"], "7", id="full-table"),
             pytest.param(
                 None,
                 ["bigquery"],
                 None,
                 ["bigquery"],
-                "bigquery",
                 None,
                 id="unpublished",
             ),
@@ -138,7 +134,6 @@ class TestTableFunction:
                 ["bigquery"],
                 None,
                 ["bigquery", "ducklake"],
-                "ducklake+bigquery",
                 "7",
                 id="partitioned-with-fallback",
             ),
@@ -147,7 +142,6 @@ class TestTableFunction:
                 [],
                 None,
                 ["ducklake"],
-                "ducklake",
                 "7",
                 id="fallback-disabled",
             ),
@@ -156,7 +150,6 @@ class TestTableFunction:
                 ["bigquery"],
                 "5",
                 ["ducklake"],
-                "ducklake",
                 "5",
                 id="pinned-version",
             ),
@@ -169,7 +162,6 @@ class TestTableFunction:
         fallbacks: list[str],
         pinned: str | None,
         sources: list[str],
-        label: str,
         snapshot: str | None,
     ) -> None:
         """Calls only the planned helpers."""
@@ -179,11 +171,12 @@ class TestTableFunction:
         if pinned is not None:
             await set_request_headers(table_function, {"x-ducklake-snapshot": pinned})
 
-        rows, headers = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert [row[0] for row in rows] == sources
-        assert headers.get("X-Source") == label
-        assert headers.get("X-DuckLake-Snapshot") == snapshot
+        assert [row[2] for row in rows if row[0] == "ducklake"] == (
+            [] if snapshot is None else [snapshot]
+        )
 
     async def test_view_function_passes_the_rls_predicate_and_the_bigquery_coverage(
         self, table_function: Postgres
@@ -195,7 +188,7 @@ class TestTableFunction:
         await put_state(table_function, ROUTED_TABLE, partitioned(23, 25))
         await grant_unit(table_function, "u")
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert rows == [
             ("bigquery", RLS_WHERE, f"NOT ({TWO_DAYS})"),
@@ -211,7 +204,7 @@ class TestTableFunction:
         await grant_unit(table_function, "u")
         await insert_access_policy(table_function, "u", "unit", "u2")
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert len(rows) == 1
         source, where_value, snapshot = rows[0]
@@ -254,7 +247,7 @@ class TestTableFunction:
         await grant_unit(table_function, "u")
         await insert_access_policy(table_function, "u", "unit", "u2")
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert re.fullmatch(pattern, str(rows[-1][1])) is not None
 
@@ -284,7 +277,7 @@ class TestTableFunction:
         for unit_type, unit_id in grants:
             await insert_access_policy(table_function, "u", unit_type, unit_id)
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
         where = str(rows[-1][1]).replace("unit_id", "area")
 
         duck = duckdb.connect()
@@ -389,7 +382,7 @@ class TestTableFunction:
         for unit_type, unit_id in grants:
             await insert_access_policy(table_function, "u", unit_type, unit_id)
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         found: list[int] = []
 
@@ -415,7 +408,7 @@ class TestTableFunction:
         await install_table_function(table_function, has_rls=True, fallbacks=[])
         await put_state(table_function, ROUTED_TABLE, FULL)
 
-        rows, _ = await call_table_function(table_function, schemas="*")
+        rows = await call_table_function(table_function, schemas="*")
 
         assert rows == [("ducklake", "", "7")]
 
@@ -426,7 +419,7 @@ class TestTableFunction:
         await install_table_function(table_function, has_rls=True, fallbacks=[])
         await put_state(table_function, ROUTED_TABLE, FULL)
 
-        rows, _ = await call_table_function(
+        rows = await call_table_function(
             table_function, schemas=f"{table_function.namespace.schema}:*"
         )
 
@@ -440,7 +433,7 @@ class TestTableFunction:
         await put_state(table_function, ROUTED_TABLE, FULL)
         await grant_unit(table_function, "u")
 
-        rows, _ = await call_table_function(table_function, schemas="other:*")
+        rows = await call_table_function(table_function, schemas="other:*")
 
         assert rows == []
 
@@ -453,7 +446,7 @@ class TestTableFunction:
         await set_setting(table_function, "app.claim_sub", "u")
         await insert_access_policy(table_function, "u", "*", "*")
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert rows == [("ducklake", "", "7")]
 
@@ -473,7 +466,7 @@ class TestTableFunction:
         await set_setting(table_function, "app.claim_sub", "u")
         await insert_access_policy(table_function, subject, unit_type, unit_id)
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert rows == []
 
@@ -484,7 +477,7 @@ class TestTableFunction:
         await install_table_function(table_function, has_rls=True, fallbacks=[])
         await put_state(table_function, ROUTED_TABLE, FULL)
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert rows == []
 
@@ -521,7 +514,7 @@ class TestTableFunction:
             else schemas.replace("SCHEMA", table_function.namespace.schema)
         )
 
-        rows, _ = await call_table_function(table_function, schemas=claim)
+        rows = await call_table_function(table_function, schemas=claim)
 
         assert rows == ([("ducklake", "", "7")] if reads else [])
 
@@ -534,7 +527,7 @@ class TestTableFunction:
         await set_setting(table_function, "app.claim_sub", "u")
         await insert_access_policy(table_function, "other", "*", "*")
 
-        rows, _ = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert rows == []
 
@@ -549,10 +542,9 @@ class TestTableFunction:
         await grant_unit(table_function, "u")
         await set_setting(table_function, "test.dl_empty", "on")
 
-        rows, headers = await call_table_function(table_function)
+        rows = await call_table_function(table_function)
 
         assert rows == []
-        assert headers["X-Source"] == "ducklake"
 
 
 TWO_DAYS: Final = (

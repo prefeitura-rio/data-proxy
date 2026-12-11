@@ -3,7 +3,6 @@ import { parseTotal } from '../list';
 
 /** The schemas that PostgREST serves for the console: the configuration, and the runs with their controls. */
 export const CONFIG = 'config';
-export const CONSOLE = 'console';
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
 

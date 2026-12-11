@@ -30,10 +30,8 @@ ROUTING_TEMPLATES: Final = (
     "coverage",
     "plan",
     "response",
-    "filter",
     "scan",
     "scan_aggregate",
-    "aggregate",
     "ranges",
     "generic",
 )

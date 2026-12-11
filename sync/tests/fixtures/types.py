@@ -2,7 +2,7 @@ import subprocess
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from os import environ
-from typing import ClassVar, Self, TypedDict, final
+from typing import ClassVar, Self, final
 from unittest.mock import AsyncMock
 
 from dbos import error as dbos_error
@@ -169,13 +169,6 @@ class Psql:
         output = result.stdout + result.stderr
         assert result.returncode == 0, output
         return output
-
-
-class FilterCase(TypedDict):
-    """One case of the shared fixture that the Lua parser specs and the filter tests read."""
-
-    name: str
-    expected: dict[str, JsonValue] | None
 
 
 @dataclass(frozen=True, slots=True)

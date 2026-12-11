@@ -32,7 +32,6 @@ from sync.planning import (
 from sync.postgres import Postgres
 from sync.sources.partitions import (
     RangeSelection,
-    order_partition_ids,
     partition_sort_key,
 )
 from sync.sources.source import Source
@@ -520,25 +519,6 @@ class TestTableSignature:
 
 
 class TestPartitionOrdering:
-    @given(
-        partition_ids=st.lists(
-            st.integers(0, 10_000).map(str), min_size=0, max_size=12, unique=True
-        ),
-        include_remainder=st.booleans(),
-    )
-    def test_orders_numeric_ids_before_remainder(
-        self, partition_ids: list[str], include_remainder: bool
-    ) -> None:
-        """Order numeric IDs ascending and place the remainder last."""
-        changed = set(partition_ids)
-        if include_remainder:
-            changed.add("__NULL__")
-        ordered = order_partition_ids(changed)
-        numeric = [value for value in ordered if value != "__NULL__"]
-        assert numeric == sorted(numeric, key=int)
-        if "__NULL__" in changed:
-            assert ordered[-1] == "__NULL__"
-
     @pytest.mark.parametrize(
         ("ids", "expected"),
         [

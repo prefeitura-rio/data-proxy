@@ -128,21 +128,6 @@ SELECT {% for column in columns %}{% if column.is_json %}CAST(to_json({{ column.
 {#
 {
   "kind": "macro",
-  "name": "postgres.sql_array",
-  "description": "Render a PostgreSQL text array from SQL literals.",
-  "inputs": {
-    "literals": "SQL literals, such as the key of a column."
-  },
-  "returns": "An ARRAY[...]::text[] expression. An empty list gives an empty array."
-}
-#}
-{% macro sql_array(literals) -%}
-ARRAY[{{ literals | join(', ') }}]::text[]
-{%- endmacro %}
-
-{#
-{
-  "kind": "macro",
   "name": "postgres.name_array",
   "description": "Render a PostgreSQL text array from plain names, and put each name in quotes.",
   "inputs": {

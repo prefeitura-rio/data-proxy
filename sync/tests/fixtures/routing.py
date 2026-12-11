@@ -13,7 +13,7 @@ from tests.constants import FULL, POSTGRES_URL, ROUTED_TABLE
 from tests.fixtures.types import Postgres
 from tests.helpers.core import execute_sql
 from tests.helpers.rbac import install_rbac
-from tests.helpers.routing import grant_everything, install_aggregate_function
+from tests.helpers.routing import install_executor_stub
 from tests.helpers.state import put_state
 
 
@@ -40,7 +40,7 @@ async def table_function(routing: Postgres) -> Postgres:
 
 
 @pytest.fixture
-async def aggregate_function(routing: Postgres) -> Postgres:
+async def executor_stub(routing: Postgres) -> Postgres:
     """Install a DuckLake helper with six rows, for the aggregate function."""
     await execute_sql(
         routing,
@@ -69,31 +69,8 @@ def rbac_connection(database: str) -> Iterator[psycopg.Connection[TupleRow]]:
 
 
 @pytest.fixture
-async def installed(aggregate_function: Postgres) -> Postgres:
-    """Install the aggregate function for a table without row rules, and mark DuckLake as complete.
-
-    The subject holds the grant (*, *), because a table without row rules returns no row to anyone else.
-    """
-    await install_aggregate_function(aggregate_function, has_rls=False, fallbacks=[])
-    await put_state(aggregate_function, ROUTED_TABLE, FULL)
-    await grant_everything(aggregate_function)
-    return aggregate_function
-
-
-@pytest.fixture
-async def capped(aggregate_function: Postgres) -> Postgres:
-    """Install the aggregate function with a cap of two rows, over a table that has five labels."""
-    await install_aggregate_function(
-        aggregate_function, has_rls=False, fallbacks=[], max_rows=2
-    )
-    await put_state(aggregate_function, ROUTED_TABLE, FULL)
-    await grant_everything(aggregate_function)
-    return aggregate_function
-
-
-@pytest.fixture
-async def ruled_aggregate(aggregate_function: Postgres) -> Postgres:
+async def ruled_aggregate(executor_stub: Postgres) -> Postgres:
     """Install the aggregate function for a table with row rules."""
-    await install_aggregate_function(aggregate_function, has_rls=True, fallbacks=[])
-    await put_state(aggregate_function, ROUTED_TABLE, FULL)
-    return aggregate_function
+    await install_executor_stub(executor_stub, has_rls=True, fallbacks=[])
+    await put_state(executor_stub, ROUTED_TABLE, FULL)
+    return executor_stub

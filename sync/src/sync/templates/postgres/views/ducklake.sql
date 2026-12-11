@@ -1,7 +1,10 @@
 {# Render the private helper that prepares a DuckLake view at a snapshot. #}
-{% from "postgres/macros.sql" import ducklake_attach, sql_array %}
+{% from "postgres/macros.sql" import ducklake_attach %}
+DROP FUNCTION IF EXISTS {{ schema }}.{{ function_name }}(
+  text, text, boolean, text[], text
+);
 CREATE OR REPLACE FUNCTION {{ schema }}.{{ function_name }}(
-  p_where text, p_arg text, p_validate_snapshot boolean, p_columns text[], p_tail text
+  p_where text, p_arg text, p_validate_snapshot boolean
 )
 RETURNS void AS $$
 DECLARE
@@ -17,18 +20,13 @@ BEGIN
 
   PERFORM duckdb.raw_query(
     'CREATE OR REPLACE VIEW {{ duckdb_view }} AS ' ||
-    'SELECT ' || {{ app_schema }}.project_columns(
-      {{ sql_array(columns | map(attribute='key')) }},
-      p_columns
-    ) || ' ' ||
-    'FROM {{ source_expression }} AT (VERSION => ' || v_snapshot || ') ' ||
-    coalesce(p_where, '') || ' ' ||
-    coalesce(p_tail, '')
+    'SELECT * FROM {{ source_expression }} AT (VERSION => ' || v_snapshot || ') ' ||
+    coalesce(p_where, '')
   );
 END;
 $$ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, {{ schema }}, pg_temp;
 
 REVOKE ALL ON FUNCTION {{ schema }}.{{ function_name }}(
-  text, text, boolean, text[], text
+  text, text, boolean
 ) FROM public

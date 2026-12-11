@@ -66,7 +66,7 @@ Python prepares sync context mappings. Deployment scripts render a template with
 
 Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live in `chart/templates/_*.tpl`. Keep their inputs and result semantics understandable to callers.
 
-The existing `sql_array` helper renders SQL literal lists, and `name_array` renders plain names. Use the representation that the receiving SQL operation expects.
+The existing `name_array` helper renders plain names as a text array. Use the representation that the receiving SQL operation expects.
 
 SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The configured checks and [development commands](dev/index.md#run-the-checks) define current verification.
 

@@ -187,9 +187,7 @@ def clone_database(
 
 def render_macro(expression: str, **values: object) -> str:
     """Render one macro call of the macros file."""
-    source = (
-        '{% from "postgres/macros.sql" import sql_array, name_array %}' + expression
-    )
+    source = '{% from "postgres/macros.sql" import name_array %}' + expression
     return jinja_environment(SQL_DIR).from_string(source).render(values)
 
 

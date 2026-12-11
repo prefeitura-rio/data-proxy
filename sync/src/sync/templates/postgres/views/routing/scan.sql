@@ -191,10 +191,6 @@ CREATE OR REPLACE FUNCTION {{ schema }}.scan_predicates(
 ) RETURNS text
 LANGUAGE plpgsql STABLE
 SET search_path = pg_catalog, {{ schema }}, pg_temp AS $$
-DECLARE
-  v_node jsonb;
-  v_condition text;
-  v_parts text[] := ARRAY[]::text[];
 BEGIN
   IF jsonb_typeof(p_request) IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION 'Internal scan request must be an object' USING ERRCODE = 'invalid_parameter_value';
@@ -211,13 +207,12 @@ BEGIN
     RAISE EXCEPTION 'Scan predicates must be an array' USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
-  FOR v_node IN SELECT jsonb_array_elements(p_request -> 'predicates') LOOP
-    v_condition := {{ schema }}.scan_condition(v_node, p_columns, 1);
-    IF v_condition IS NOT NULL THEN
-      v_parts := array_append(v_parts, v_condition);
-    END IF;
-  END LOOP;
-  RETURN nullif(array_to_string(v_parts, ' AND '), '');
+  RETURN (
+    SELECT string_agg(condition, ' AND ' ORDER BY node.position)
+    FROM jsonb_array_elements(p_request -> 'predicates') WITH ORDINALITY AS node(value, position)
+    CROSS JOIN LATERAL (SELECT {{ schema }}.scan_condition(node.value, p_columns, 1) AS condition) AS rendered
+    WHERE condition IS NOT NULL
+  );
 END;
 $$;
 REVOKE ALL ON FUNCTION {{ schema }}.scan_predicates(jsonb, jsonb) FROM public;

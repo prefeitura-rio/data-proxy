@@ -36,8 +36,8 @@ class TestMaintenanceTemplates:
         try:
             psql.run(
                 psql_script(
-                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, data_path, view, max_rows, columns, rls_mappings, fallbacks) "
-                    f"SELECT '{schema}', t, t, t, 'c', 'p', 'v', 1, '[]', '[]', '[]' FROM unnest(ARRAY['stale', 'kept']) AS t",
+                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, data_path, view, max_rows, column_names, rls_mappings, fallbacks) "
+                    f"SELECT '{schema}', t, t, t, 'c', 'p', 'v', 1, '{{}}', '[]', '[]' FROM unnest(ARRAY['stale', 'kept']) AS t",
                     render_template(
                         "postgres/create_view",
                         {"schema": target, "view_name": Identifier("kept")},
@@ -119,7 +119,7 @@ class TestMaintenanceTemplates:
                 .as_string()
             )
             statements.append(
-                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,data_path,view,max_rows,columns,rls_mappings,fallbacks) SELECT '{schema}',t,t,t,'c','p','v',1,'[]','[]','[]' FROM unnest(ARRAY['stale','kept']) t"
+                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,data_path,view,max_rows,column_names,rls_mappings,fallbacks) SELECT '{schema}',t,t,t,'c','p','v',1,'{{}}','[]','[]' FROM unnest(ARRAY['stale','kept']) t"
             )
         command = helm_sql(
             "call_cleanup_stale_objects",

@@ -151,24 +151,6 @@ def pg_scalar_type(duckdb_type: str) -> str:
 EXACT_NUMERIC_TYPES: Final = frozenset(
     {"TINYINT", "SMALLINT", "INTEGER", "INT", "BIGINT", "DECIMAL"}
 )
-ORDERED_TYPES: Final = frozenset(
-    {
-        *EXACT_NUMERIC_TYPES,
-        "HUGEINT",
-        "UTINYINT",
-        "USMALLINT",
-        "UINTEGER",
-        "UBIGINT",
-        "UHUGEINT",
-        "FLOAT",
-        "REAL",
-        "DOUBLE",
-        "DATE",
-        "TIMESTAMP",
-        "TIMESTAMP_MS",
-        "TIMESTAMP_S",
-    }
-)
 
 
 def is_exact_numeric(duckdb_type: str) -> bool:
@@ -187,39 +169,6 @@ def is_exact_numeric(duckdb_type: str) -> bool:
 
 
 MAX_EXACT_DIGITS: Final = 18
-
-
-def is_ordered(duckdb_type: str) -> bool:
-    """Return true when min and max of the type give the value that PostgreSQL gives.
-
-    A number, a date and a timestamp compare the same way in both engines. Text compares by bytes in DuckDB and by the
-    collation in PostgreSQL, and a nanosecond timestamp reaches PostgreSQL as text. A timestamp with a time zone is out,
-    because DuckDB and PostgreSQL write the offset in different forms.
-    """
-    base = duckdb_type.upper().split("(")[0].strip()
-    return base in ORDERED_TYPES
-
-
-GROUPABLE_TYPES: Final = frozenset(
-    {"VARCHAR", "TEXT", "STRING", "BIGINT", "INTEGER", "INT", "DATE", "BOOLEAN"}
-)
-
-
-def is_groupable(duckdb_type: str) -> bool:
-    """Return true when a group by on the column gives the same value as the table function.
-
-    The column reaches PostgreSQL as text, a whole number, a date, or a flag. Another type reaches it as text,
-    so DuckDB would give a number or a timestamp where the table gives a text. Those columns use the table.
-    """
-    return duckdb_type.upper() in GROUPABLE_TYPES
-
-
-def is_sortable(duckdb_type: str) -> bool:
-    """Return true when DuckDB and PostgreSQL sort the type the same way.
-
-    Every other scalar type reaches PostgreSQL as text, which sorts by the collation.
-    """
-    return duckdb_type.upper() in {"BIGINT", "INTEGER", "INT", "DATE", "BOOLEAN"}
 
 
 LTREE_LABEL = re.compile(r"[A-Za-z0-9_-]+")
@@ -263,12 +212,6 @@ def function_columns(
             "raw_json": raw_json,
             "pg_type": pg_scalar_type(duckdb_type),
             "return_type": return_type_for(duckdb_type),
-            "sortable": is_sortable(duckdb_type),
-            "exact_numeric": is_exact_numeric(duckdb_type),
-            "ordered": is_ordered(duckdb_type),
-            "groupable": is_groupable(duckdb_type),
-            "countable": not is_nested_or_json(duckdb_type),
-            "timestamp": pg_scalar_type(duckdb_type) == "timestamp",
         }
         for column, duckdb_type in columns
     ]
@@ -493,33 +436,6 @@ def foreign_table_mapping(
     }
 
 
-def boundary_view_mapping(
-    schema: str,
-    view_name: str,
-    function_name: str,
-    columns: list[tuple[str, str]],
-) -> dict[str, TemplateValue]:
-    """Build mappings for a PostgreSQL boundary view.
-
-    The table function returns JSON and nested columns as text, because pg_duckdb pushes a cast to jsonb into
-    DuckDB, which has no such type. The view converts that text, so a client and a JSON path see jsonb.
-    """
-    columns_sql = [
-        (
-            f"{quoted_identifier(column)}::jsonb AS {quoted_identifier(column)}"
-            if is_nested_or_json(duckdb_type)
-            else quoted_identifier(column)
-        )
-        for column, duckdb_type in columns
-    ]
-    return {
-        "schema": Identifier(schema),
-        "view_name": Identifier(view_name),
-        "function_name": Identifier(function_name),
-        "columns": columns_sql,
-    }
-
-
 def table_function_mapping(
     schema: str,
     table: TableConfig,
@@ -564,22 +480,6 @@ def table_function_mapping(
     }
 
 
-def meta_columns(columns: list[tuple[str, str]]) -> list[dict[str, str | bool]]:
-    """Return the columns for `meta`: the name as PostgreSQL stores it, the type, and what each column allows."""
-    return [
-        {
-            "name": column,
-            "pg_type": pg_scalar_type(duckdb_type),
-            "groupable": is_groupable(duckdb_type),
-            "countable": not is_nested_or_json(duckdb_type),
-            "exact_numeric": is_exact_numeric(duckdb_type),
-            "ordered": is_ordered(duckdb_type),
-            "timestamp": pg_scalar_type(duckdb_type) == "timestamp",
-        }
-        for column, duckdb_type in columns
-    ]
-
-
 def meta_mapping(
     schema: str,
     table: TableConfig,
@@ -607,7 +507,7 @@ def meta_mapping(
         "data_path": Literal(data_path(schema)),
         "duckdb_view": Literal(f"dl_{schema}_{table_name}"),
         "max_rows": str(settings.AGGREGATE_MAX_ROWS),
-        "columns": Literal(json.dumps(meta_columns(columns))),
+        "column_names": Literal([name for name, _ in columns]),
         "rls_mappings": Literal(json.dumps(mappings)),
         "fallback_sources": Literal(json.dumps(fallbacks)),
     }

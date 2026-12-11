@@ -1,8 +1,6 @@
-import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier, Literal
 
-from sync.constants import SQL_DIR
 from sync.models import (
     FullTable,
     SchemaConfig,
@@ -11,9 +9,7 @@ from sync.models import (
 )
 from sync.postgres import Postgres as PgBackend
 from sync.settings import settings
-from sync.templates import jinja_environment, render_template
 from sync.views import stages
-from sync.views.mappings import boundary_view_mapping, function_columns
 from sync.views.reconcile import reconcile_views
 from tests.fixtures.types import Postgres
 from tests.helpers.core import (
@@ -29,103 +25,6 @@ from tests.helpers.state import (
     initialize_schemas,
     reconcile_one_table,
 )
-
-
-@pytest.mark.postgres
-class TestVariantProjection:
-    """The API exposes VARIANT through JSON text and a PostgreSQL JSONB boundary."""
-
-    @pytest.mark.parametrize(
-        ("expression", "expected", "rejected"),
-        [
-            pytest.param(
-                '\'{"age":30,"name":"Alice"}\'::JSON::VARIANT',
-                {"age": 30, "name": "Alice"},
-                False,
-                id="object",
-            ),
-            pytest.param(
-                "'[1,\"two\",null]'::JSON::VARIANT",
-                [1, "two", None],
-                False,
-                id="array",
-            ),
-            pytest.param(
-                "'São Paulo'::VARIANT", "São Paulo", False, id="unicode-string"
-            ),
-            pytest.param("42::VARIANT", 42, False, id="number"),
-            pytest.param("false::VARIANT", False, False, id="boolean"),
-            pytest.param("NULL::VARIANT", None, False, id="sql-null"),
-            pytest.param(
-                "9007199254740993::BIGINT::VARIANT",
-                9007199254740993,
-                False,
-                id="exact-large-integer",
-            ),
-            pytest.param("'NaN'::DOUBLE::VARIANT", None, True, id="reject-nan"),
-            pytest.param(
-                "'Infinity'::DOUBLE::VARIANT", None, True, id="reject-infinity"
-            ),
-        ],
-    )
-    async def test_variant_api_projection(
-        self, postgres: Postgres, expression: str, expected: object, rejected: bool
-    ) -> None:
-        columns = function_columns([("payload", "VARIANT")], raw_json=True)
-        function = (
-            jinja_environment(SQL_DIR)
-            .from_string(
-                "{% from 'postgres/macros.sql' import duckdb_query_select %}"
-                "CREATE FUNCTION {{ schema }}.variant_rows() RETURNS TABLE(payload text) "
-                "LANGUAGE plpgsql STABLE AS $body$ BEGIN "
-                "RETURN QUERY SELECT r['payload']::text "
-                "{{ duckdb_query_select(columns, 'variant_values') }}; END; $body$"
-            )
-            .render(
-                schema=postgres.namespace.identifier.as_string(None), columns=columns
-            )
-        )
-        await postgres.connection.execute(function.encode())
-        await postgres.connection.execute(
-            render_template(
-                "postgres/views/create_view",
-                boundary_view_mapping(
-                    postgres.namespace.schema,
-                    "variant_api",
-                    "variant_rows",
-                    [("payload", "VARIANT")],
-                ),
-            ).encode()
-        )
-        await postgres.connection.commit()
-        await postgres.connection.execute(
-            SQL("SELECT duckdb.raw_query({})").format(
-                Literal(f"CREATE VIEW variant_values AS SELECT {expression} AS payload")
-            )
-        )
-        query = SQL(
-            "SELECT payload, pg_typeof(payload)::text FROM {}.variant_api"
-        ).format(postgres.namespace.identifier)
-        if rejected:
-            with pytest.raises(psycopg.errors.InvalidTextRepresentation):
-                cursor = await postgres.connection.execute(query)
-                await cursor.fetchall()
-            return
-
-        cursor = await postgres.connection.execute(query)
-        rows = await cursor.fetchall()
-        assert rows == [(expected, "jsonb")]
-        assert type(rows[0][0]) is type(expected)
-        cursor = await postgres.connection.execute(
-            SQL(
-                "SELECT payload->>'name', (payload->>'age')::integer FROM {}.variant_api"
-            ).format(postgres.namespace.identifier)
-        )
-        assert await cursor.fetchall() == [
-            (expected.get("name"), expected.get("age"))
-            if isinstance(expected, dict)
-            else (None, None)
-        ]
 
 
 @pytest.mark.postgres
@@ -176,11 +75,9 @@ class TestInstalledObjects:
             await relation_exists(postgres, schema, "people"),
             await function_exists(postgres, schema, "people_fn()"),
             await function_exists(
-                postgres, schema, "people_dl_fn(text, text, boolean, text[], text)"
+                postgres, schema, "people_dl_fn(text, text, boolean)"
             ),
             await function_exists(postgres, schema, "changes(text, bigint, bigint)"),
-            await function_exists(postgres, schema, "agg(text)"),
-            await function_exists(postgres, schema, "hll(text, text, text, integer)"),
             await function_exists(postgres, schema, "snapshot()"),
             await function_exists(
                 postgres,
@@ -188,7 +85,7 @@ class TestInstalledObjects:
                 "plan_sources(text, text[], boolean)",
             ),
             await function_exists(postgres, schema, "people_bq_fn(text, text)"),
-        ] == [True, False, True, True, False, False, True, True, False]
+        ] == [True, False, True, True, True, True, False]
         assert (
             await scalar(
                 postgres,
@@ -400,7 +297,7 @@ class TestInstalledObjects:
             await relation_exists(postgres, schema, "people"),
             await function_exists(postgres, schema, "people_fn()"),
             await function_exists(
-                postgres, schema, "people_dl_fn(text, text, boolean, text[], text)"
+                postgres, schema, "people_dl_fn(text, text, boolean)"
             ),
             await function_exists(postgres, schema, "changes(text, bigint, bigint)"),
             await scalar(
