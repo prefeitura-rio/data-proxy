@@ -690,233 +690,173 @@ static ProxyAtom wire_value(const ExprState *expression, Datum datum, bool isnul
     return value;
 }
 
-/** Backend-free arrays that one request encodes. */
-typedef struct WireRequest {
-    ProxyPredicate *predicates;
-    size_t count;
-    ProxyOrder *order;
-    size_t keys;
-    ProxyGroup *groups;
-    size_t group_count;
-    ProxyAggregate *items;
-    size_t item_count;
-    bool aggregated;
-    bool limited;
-    int64_t fetch;
-} WireRequest;
+/** The planned predicates of a scan and the expressions that give their values. */
+typedef struct PlannedPredicates {
+    const List *predicates;
+    const List *values;
+} PlannedPredicates;
 
-/** Evaluate a bound array and copy its elements into the predicate. */
-static void bind_array(const ExprState *expression, Datum datum, bool isnull, ProxyPredicate *predicate)
+/** Push the elements of a bound array. A NULL array is a null value, and the elements keep their NULL members. */
+static void push_array(JsonbParseState **state, const ExprState *expression, Datum datum, bool isnull, ProxyType type)
 {
-    ArrayType *array;
     ArrayIterator iterator;
-    ProxyAtom *elements;
     Datum element;
     bool element_null;
-    size_t position = 0;
 
-    predicate->array_is_null = isnull;
     if (isnull) {
+        pg_data_proxy_null_array_value(state);
         return;
     }
 
-    array = DatumGetArrayTypePCopy(datum);
-    iterator = array_create_iterator(array, 0, NULL);
-    predicate->count = (size_t)ArrayGetNItems(ARR_NDIM(array), ARR_DIMS(array));
-    elements = palloc0_array(ProxyAtom, predicate->count);
+    iterator = array_create_iterator(DatumGetArrayTypeP(datum), 0, NULL);
+    pg_data_proxy_begin_array_value(state);
 
     while (array_iterate(iterator, &element, &element_null)) {
+        const ProxyAtom atom = wire_value(expression, element, element_null);
+
         CHECK_FOR_INTERRUPTS();
-        elements[position++] = wire_value(expression, element, element_null);
+        pg_data_proxy_push_element(state, type, &atom);
     }
 
-    Assert(position == predicate->count);
-    predicate->elements = elements;
+    pg_data_proxy_end_array_value(state);
     array_free_iterator(iterator);
-    pfree(array);
 }
 
-/** Bind the current value of one planned predicate. */
-static void bind_predicate(ForeignScanState *node, const List *metadata, ExprState *expression,
-                           ProxyPredicate *predicate)
+/** Evaluate the value of one planned comparison and push it. The NULL tests have none. */
+static void push_value(JsonbParseState **state, ForeignScanState *node, ExprState *expression, const ProxyColumn column,
+                       ProxyOperator operation)
 {
     bool isnull;
     Datum datum;
 
-    predicate->column = strVal(linitial(metadata));
-    predicate->operation = (ProxyOperator)intVal(lsecond(metadata));
-    predicate->type = (ProxyType)intVal(lthird(metadata));
-
-    if (predicate->operation == PROXY_IS_NULL || predicate->operation == PROXY_IS_NOT_NULL) {
+    if (operation == PROXY_IS_NULL || operation == PROXY_IS_NOT_NULL) {
         return;
     }
 
     datum = ExecEvalExprSwitchContext(expression, node->ss.ps.ps_ExprContext, &isnull);
 
-    if (predicate->operation == PROXY_EQ_ANY || predicate->operation == PROXY_NEQ_ALL) {
-        bind_array(expression, datum, isnull, predicate);
+    if (operation == PROXY_EQ_ANY || operation == PROXY_NEQ_ALL) {
+        push_array(state, expression, datum, isnull, column.type);
     } else {
-        predicate->value = wire_value(expression, datum, isnull);
+        const ProxyAtom atom = wire_value(expression, datum, isnull);
+
+        pg_data_proxy_push_value(state, column.type, &atom);
     }
 }
 
-/** Bind one planned node and its children. A leaf takes the next value of the walk. */
-static void bind_node(ForeignScanState *node, const List *metadata, const List *values, int *cursor,
-                      ProxyPredicate *predicate)
+/** Push one planned node and its children. A leaf takes the next value of the walk. */
+static void push_node(JsonbParseState **state, ForeignScanState *node, const List *metadata, const List *values,
+                      int *cursor)
 {
     if (IsA(linitial(metadata), Integer)) {
-        const int count = list_length(metadata) - 1;
+        pg_data_proxy_begin_tree(state, (ProxyCombine)intVal(linitial(metadata)));
 
-        Assert(count > 0);
-        predicate->combine = (ProxyCombine)intVal(linitial(metadata));
-        predicate->child_count = (size_t)count;
-        predicate->children = palloc0_array(ProxyPredicate, (size_t)count);
-
-        for (int index = 0; index < count; index++) {
-            bind_node(node, list_nth(metadata, index + 1), values, cursor, &predicate->children[index]);
+        for (int index = 1; index < list_length(metadata); index++) {
+            push_node(state, node, list_nth(metadata, index), values, cursor);
         }
 
+        pg_data_proxy_end_tree(state);
         return;
     }
 
-    bind_predicate(node, metadata, list_nth(values, (*cursor)++), predicate);
+    {
+        const ProxyColumn column = {.name = strVal(linitial(metadata)), .type = (ProxyType)intVal(lthird(metadata))};
+        const ProxyOperator operation = (ProxyOperator)intVal(lsecond(metadata));
+
+        pg_data_proxy_begin_comparison(state, column, operation);
+        push_value(state, node, list_nth(values, (*cursor)++), column, operation);
+        pg_data_proxy_end_comparison(state);
+    }
 }
 
-/** Copy planned ordering keys into wire keys. */
-static void bind_order(const List *ordering, ProxyOrder *order)
+/** Push the predicates of a request, when there are any. The values are those of the caller. */
+static void push_predicates(JsonbParseState **state, ForeignScanState *node, const PlannedPredicates *planned)
 {
+    int cursor = 0;
+
+    if (planned->predicates == NIL) {
+        return;
+    }
+
+    pg_data_proxy_begin_list(state, "predicates");
+
+    foreach_ptr(const List, predicate, planned->predicates)
+    {
+        push_node(state, node, predicate, planned->values, &cursor);
+    }
+
+    pg_data_proxy_end_list(state);
+    Assert(cursor == list_length(planned->values));
+}
+
+/** Push the ordering keys of a scan request, when there are any. */
+static void push_ordering(JsonbParseState **state, const List *ordering)
+{
+    if (ordering == NIL) {
+        return;
+    }
+
+    pg_data_proxy_begin_list(state, "order_by");
 
     foreach_ptr(const List, metadata, ordering)
     {
-        ProxyOrder *key = &order[foreach_current_index(metadata)];
-
-        key->column = strVal(linitial(metadata));
-        key->type = (ProxyType)intVal(lsecond(metadata));
-        key->descending = intVal(lthird(metadata)) != 0;
-        key->nulls_first = intVal(lfourth(metadata)) != 0;
+        pg_data_proxy_push_order(state, (ProxyColumn){strVal(linitial(metadata)), (ProxyType)intVal(lsecond(metadata))},
+                                 intVal(lthird(metadata)) != 0, intVal(lfourth(metadata)) != 0);
     }
+
+    pg_data_proxy_end_list(state);
 }
 
-/** Copy planned grouping keys into wire groups. */
-static void bind_groups(const List *group_metadata, ProxyGroup *groups)
+/** Push the grouping keys and the aggregates of an aggregate request. The group list is present and may be empty. */
+static void push_aggregates(JsonbParseState **state, const List *aggregate)
 {
+    const List *group_metadata = list_nth(aggregate, PROXY_AGG_GROUPS);
+    const List *item_metadata = list_nth(aggregate, PROXY_AGG_ITEMS);
+
+    pg_data_proxy_begin_list(state, "group_by");
 
     foreach_ptr(const List, metadata, group_metadata)
     {
-        ProxyGroup *group = &groups[foreach_current_index(metadata)];
-
-        group->column = strVal(linitial(metadata));
-        group->type = (ProxyType)intVal(lsecond(metadata));
+        pg_data_proxy_push_group(state,
+                                 (ProxyColumn){strVal(linitial(metadata)), (ProxyType)intVal(lsecond(metadata))});
     }
-}
 
-/** Copy planned aggregate items into wire aggregates. */
-static void bind_items(const List *item_metadata, ProxyAggregate *items)
-{
+    pg_data_proxy_end_list(state);
+    pg_data_proxy_begin_list(state, "aggregates");
 
     foreach_ptr(const List, metadata, item_metadata)
     {
-        ProxyAggregate *item = &items[foreach_current_index(metadata)];
         const char *column = strVal(lsecond(metadata));
 
-        item->function = (ProxyAggregateKind)intVal(linitial(metadata));
-        item->column = *column == '\0' ? NULL : column;
-        item->type = (ProxyType)intVal(lthird(metadata));
+        pg_data_proxy_push_aggregate(
+            state, (ProxyAggregateKind)intVal(linitial(metadata)),
+            (ProxyColumn){*column == '\0' ? NULL : column, (ProxyType)intVal(lthird(metadata))});
     }
+
+    pg_data_proxy_end_list(state);
 }
 
-/** Build the request as jsonb: an aggregate request, or a scan request with an optional limit. */
-static Jsonb *build_request(const WireRequest *wire)
-{
-    if (wire->aggregated) {
-        return pg_data_proxy_aggregate_jsonb(wire->predicates, wire->count, wire->groups, wire->group_count,
-                                             wire->items, wire->item_count);
-    }
-
-    return pg_data_proxy_request_jsonb(wire->predicates, wire->count, wire->order, wire->keys,
-                                       wire->limited ? &wire->fetch : NULL);
-}
-
-/** Release the children and the element array of one predicate node. */
-static void free_predicate(const ProxyPredicate *predicate)
-{
-    for (size_t index = 0; index < predicate->child_count; index++) {
-        free_predicate(&predicate->children[index]);
-    }
-
-    if (predicate->children != NULL) {
-        pfree(predicate->children);
-    }
-
-    if (predicate->elements != NULL) {
-        pfree(predicate->elements);
-    }
-}
-
-/** Release the arrays of a request and the arrays of its predicates. */
-static void free_request(const WireRequest *wire)
-{
-    for (size_t index = 0; index < wire->count; index++) {
-        free_predicate(&wire->predicates[index]);
-    }
-
-    pfree(wire->groups);
-    pfree(wire->items);
-    pfree(wire->predicates);
-    pfree(wire->order);
-}
-
-/** Allocate the arrays of a request from the planned metadata. */
-static WireRequest allocate_request(const List *predicates, const List *ordering, const List *groups, const List *items,
-                                    bool aggregated)
-{
-    WireRequest wire = {.count = (size_t)list_length(predicates),
-                        .keys = (size_t)list_length(ordering),
-                        .group_count = (size_t)list_length(groups),
-                        .item_count = (size_t)list_length(items),
-                        .aggregated = aggregated};
-
-    wire.predicates = palloc0_array(ProxyPredicate, wire.count);
-    wire.order = palloc0_array(ProxyOrder, wire.keys);
-    wire.groups = palloc0_array(ProxyGroup, wire.group_count);
-    wire.items = palloc0_array(ProxyAggregate, wire.item_count);
-
-    return wire;
-}
-
-/** Bind current values and build the request through the backend-free request builder. */
+/** Build the request of one scan from the plan and the current values of its caller, in one pass over the plan. */
 Jsonb *pg_data_proxy_scan_request(ForeignScanState *node, const List *values)
 {
     const List *private = ((ForeignScan *)node->ss.ps.plan)->fdw_private;
-    List *predicates = list_nth(private, PROXY_PLAN_PREDICATES);
-    const List *ordering = list_nth(private, PROXY_PLAN_ORDERING);
     const List *aggregate = list_nth(private, PROXY_PLAN_AGGREGATE);
     const List *fetch = list_nth(private, PROXY_PLAN_LIMIT);
-    const List *group_metadata = aggregate == NIL ? NIL : list_nth(aggregate, PROXY_AGG_GROUPS);
-    const List *item_metadata = aggregate == NIL ? NIL : list_nth(aggregate, PROXY_AGG_ITEMS);
-    WireRequest wire = allocate_request(predicates, ordering, group_metadata, item_metadata, aggregate != NIL);
-    int cursor = 0;
-    Jsonb *request;
-
-    if (fetch != NIL) {
-        wire.limited = true;
-        wire.fetch = pg_strtoint64(strVal(linitial(fetch)));
-    }
-
-    foreach_ptr(const List, planned, predicates)
-    {
-        bind_node(node, planned, values, &cursor, &wire.predicates[foreach_current_index(planned)]);
-    }
-
-    Assert(cursor == list_length(values));
-
-    bind_order(ordering, wire.order);
-    bind_groups(group_metadata, wire.groups);
-    bind_items(item_metadata, wire.items);
+    JsonbParseState *state = NULL;
 
     CHECK_FOR_INTERRUPTS();
-    request = build_request(&wire);
-    free_request(&wire);
+    pg_data_proxy_open(&state, aggregate != NIL ? "aggregate" : "scan");
+    push_predicates(&state, node, &(PlannedPredicates){list_nth(private, PROXY_PLAN_PREDICATES), values});
 
-    return request;
+    if (aggregate != NIL) {
+        push_aggregates(&state, aggregate);
+    } else {
+        push_ordering(&state, list_nth(private, PROXY_PLAN_ORDERING));
+    }
+
+    if (fetch != NIL) {
+        pg_data_proxy_push_limit(&state, pg_strtoint64(strVal(linitial(fetch))));
+    }
+
+    return pg_data_proxy_close(&state);
 }

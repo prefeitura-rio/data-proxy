@@ -41,6 +41,8 @@ typedef enum ProxyOperator {
     PROXY_INVALID_OPERATOR
 } ProxyOperator;
 
+/** One value of a request. A text, numeric, uuid, date or timestamp value holds its canonical text. A bigint holds the
+ * integer, which travels as a decimal string, and a boolean holds the flag. */
 typedef struct ProxyAtom {
     bool is_null;
     int64_t integer;
@@ -48,28 +50,8 @@ typedef struct ProxyAtom {
     char text[PROXY_TEXT_CAPACITY];
 } ProxyAtom;
 
-/** A predicate node is a leaf (a comparison) or a combination of child nodes. A leaf is the zero value. */
+/** A predicate tree node is a combinator over child nodes. */
 typedef enum ProxyCombine { PROXY_LEAF, PROXY_AND, PROXY_OR, PROXY_NOT } ProxyCombine;
-
-typedef struct ProxyPredicate {
-    ProxyCombine combine;
-    struct ProxyPredicate *children;
-    size_t child_count;
-    const char *column;
-    ProxyType type;
-    ProxyOperator operation;
-    ProxyAtom value;
-    bool array_is_null;
-    ProxyAtom *elements;
-    size_t count;
-} ProxyPredicate;
-
-typedef struct ProxyOrder {
-    const char *column;
-    ProxyType type;
-    bool descending;
-    bool nulls_first;
-} ProxyOrder;
 
 typedef enum ProxyAggregateKind {
     PROXY_COUNT,
@@ -80,26 +62,35 @@ typedef enum ProxyAggregateKind {
     PROXY_INVALID_AGGREGATE
 } ProxyAggregateKind;
 
-typedef struct ProxyGroup {
-    const char *column;
+/** The name of a column and its wire type, for a comparison, an ordering key or a grouping key. */
+typedef struct ProxyColumn {
+    const char *name;
     ProxyType type;
-} ProxyGroup;
-
-typedef struct ProxyAggregate {
-    ProxyAggregateKind function;
-    const char *column;
-    ProxyType type;
-} ProxyAggregate;
+} ProxyColumn;
 
 bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType type, bool star);
-/** Build an aggregate request as jsonb. An invalid shape raises an error. */
-Jsonb *pg_data_proxy_aggregate_jsonb(const ProxyPredicate *predicates, size_t count, const ProxyGroup *groups,
-                                     size_t keys, const ProxyAggregate *aggregates, size_t items);
-
 bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operation, ProxyType value);
-/** Build a scan request as jsonb. A non-NULL fetch adds a limit of that many rows, and needs at least one ordering key.
- * An invalid shape raises an error. */
-Jsonb *pg_data_proxy_request_jsonb(const ProxyPredicate *predicates, size_t count, const ProxyOrder *ordering,
-                                   size_t keys, const int64_t *fetch);
+
+/** The builder of a request. The caller opens a request, pushes the members in this order, and closes it: the
+ * predicates, then the ordering or the grouping and the aggregates, then the limit. A builder never sees a backend
+ * value. The caller gives a ProxyAtom, which holds the text that PostgreSQL built. An invalid call raises an error,
+ * because the planner builds every request from catalog data. */
+void pg_data_proxy_open(JsonbParseState **state, const char *operation);
+Jsonb *pg_data_proxy_close(JsonbParseState **state);
+void pg_data_proxy_begin_list(JsonbParseState **state, const char *name);
+void pg_data_proxy_end_list(JsonbParseState **state);
+void pg_data_proxy_begin_tree(JsonbParseState **state, ProxyCombine combine);
+void pg_data_proxy_end_tree(JsonbParseState **state);
+void pg_data_proxy_begin_comparison(JsonbParseState **state, ProxyColumn column, ProxyOperator operation);
+void pg_data_proxy_end_comparison(JsonbParseState **state);
+void pg_data_proxy_push_value(JsonbParseState **state, ProxyType type, const ProxyAtom *value);
+void pg_data_proxy_begin_array_value(JsonbParseState **state);
+void pg_data_proxy_null_array_value(JsonbParseState **state);
+void pg_data_proxy_push_element(JsonbParseState **state, ProxyType type, const ProxyAtom *value);
+void pg_data_proxy_end_array_value(JsonbParseState **state);
+void pg_data_proxy_push_order(JsonbParseState **state, ProxyColumn column, bool descending, bool nulls_first);
+void pg_data_proxy_push_group(JsonbParseState **state, ProxyColumn column);
+void pg_data_proxy_push_aggregate(JsonbParseState **state, ProxyAggregateKind function, ProxyColumn column);
+void pg_data_proxy_push_limit(JsonbParseState **state, int64_t fetch);
 
 #endif

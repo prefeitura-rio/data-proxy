@@ -28,10 +28,10 @@ This section is for the reviewer of the C code and the SQL readers. It describes
 | --- | --- | --- | --- |
 | `plugin/src/extension.c` | 210 | Registers the callbacks. Offers the scan, ordered and aggregate paths. Builds the plan. | `pg_data_proxy_handler`, `scan_plan` |
 | `plugin/src/options.c` | 352 | Validates the table options. Checks that a reader is trusted. Holds the setting `pg_data_proxy.pushdown`. | `pg_data_proxy_validator`, `pg_data_proxy_executor_function` |
-| `plugin/src/predicates.c` | 911 | Plans predicate trees, collation and bounded values. Binds values and encodes the request. | `pg_data_proxy_plan_predicates`, `pg_data_proxy_scan_request` |
+| `plugin/src/predicates.c` | 862 | Plans predicate trees, collation and bounded values. Evaluates each value and pushes the request in one pass over the plan. | `pg_data_proxy_plan_predicates`, `pg_data_proxy_scan_request` |
 | `plugin/src/ordering.c` | 210 | Plans the order keys and the fetch limit. | `pg_data_proxy_order_keys`, `pg_data_proxy_fetch_limit` |
 | `plugin/src/aggregates.c` | 359 | Plans aggregate paths, group keys and the allowed function and type pairs. | `pg_data_proxy_add_aggregate_path` |
-| `plugin/src/wire.c` | 446 | Holds `type_rules` and builds the request as `jsonb`. It copies no backend memory. | `pg_data_proxy_request_jsonb`, `pg_data_proxy_aggregate_jsonb` |
+| `plugin/src/wire.c` | 290 | Holds `type_rules` and the helpers that push the members of the request as `jsonb`. It reads no backend memory. | `pg_data_proxy_open`, `pg_data_proxy_close` and the `pg_data_proxy_push_*` helpers |
 | `plugin/src/scan.c` | 502 | Runs the reader through SPI. Checks the reader descriptor. Converts rows. | `load_scan`, `pg_data_proxy_iterate_scan` |
 | `plugin/src/explain.c` | 78 | Prints the reasons and the fetch limit. | `pg_data_proxy_explain_scan` |
 | `plugin/src/plan.h` | 55 | States the layout of `fdw_private` and the list of reasons. | none |
@@ -45,8 +45,8 @@ The sync readers live in `sync/src/sync/templates/postgres/views/`. They run as 
 
 1. The planner calls `relation_paths`. The plugin offers a plain path and, with `ordering 'true'`, an ordered path.
 2. `scan_plan` calls `pg_data_proxy_plan_predicates` and `pg_data_proxy_fetch_limit`. The result goes into `fdw_private`, as Integer and String nodes only. The layout is in `plan.h`.
-3. The executor calls `pg_data_proxy_begin_scan`, which only prepares the expressions. The first `pg_data_proxy_iterate_scan` calls `load_scan`. It evaluates each bound value and builds a `ProxyPredicate` tree with `bind_node`.
-4. `wire.c` builds the request as `jsonb` with `pushJsonbValue` and `JsonbValueToJsonb`. It never writes JSON text, so no escaping or buffer code exists. Integers travel as decimal strings, and only `version` and `limit` are JSON numbers.
+3. The executor calls `pg_data_proxy_begin_scan`, which only prepares the expressions. The first `pg_data_proxy_iterate_scan` calls `load_scan`. It walks the plan lists once. It evaluates each bound value with `ExecEvalExprSwitchContext` and pushes it into the request at once.
+4. `predicates.c` calls the helpers of `wire.c`, which build the request as `jsonb` with `pushJsonbValue` and `JsonbValueToJsonb`. It never writes JSON text, so no escaping or buffer code exists. Integers travel as decimal strings, and only `version` and `limit` are JSON numbers.
 5. `scan.c` calls the reader through SPI with that `jsonb`, and reads every row through a cursor into a tuplestore. The whole result loads before the first row returns, and `work_mem` bounds the memory before it spills.
 6. The reader renders SQL from the validated fields, runs DuckDB, and returns rows. The plugin checks the descriptor of the reader, converts each row and hands it to PostgreSQL. PostgreSQL rechecks every qualification.
 
@@ -77,16 +77,16 @@ The sync readers live in `sync/src/sync/templates/postgres/views/`. They run as 
 
 These are the places where a mistake loses rows or leaks them. Read them in this order.
 
-1. `plan_node`, `plan_tree` and `bind_node` in `predicates.c`. They keep the values and the nodes in step.
+1. `plan_node`, `plan_tree` and `push_node` in `predicates.c`. They keep the values and the nodes in step.
 2. `collation_ok` and `pg_data_proxy_collation_exact` in `predicates.c`. They decide when DuckDB agrees with PostgreSQL.
 3. `pg_data_proxy_fetch_limit` and `plain_limit` in `ordering.c`. They decide when the reader may cut rows.
 4. `scan_condition` and `scan_limit` in `scan.sql`. They decide which leaf drops and what a drop does to the limit.
 5. `scan_aggregate` in `scan_aggregate.sql`. The table of allowed type and function pairs mirrors `type_rules`.
 6. `reader_trusted` and the validator in `options.c`.
 7. `run_in_spi`, `read_cursor` and `check_reader_columns` in `scan.c`. They own memory, the SPI frame and the descriptor check.
-8. `type_rules` and `predicate` in `wire.c`. They build the tree and cap its depth.
+8. `type_rules` and the push helpers in `wire.c`. The planner caps the depth of the tree in `plan_node`.
 9. `unique_key_option` in `sync/src/sync/views/mappings.py`. It decides when sync writes the key.
-10. `wire_value` and `value_text` in `predicates.c`. They copy bounded values out of backend memory.
+10. `wire_value` and `value_text` in `predicates.c`. They copy bounded values out of backend memory into the text that the helpers push.
 
 ### What the tests do not cover
 
