@@ -35,8 +35,6 @@ BEGIN
         END IF;
     END LOOP;
 
-    FOREACH role_name IN ARRAY ARRAY[{{ roles }}, {{ anonymous_role }}] LOOP
-        EXECUTE format('GRANT %I TO %I', role_name, {{ serving_role }});
-    END LOOP;
+    EXECUTE format('GRANT %s TO %I', (SELECT string_agg(format('%I', r), ', ') FROM unnest(ARRAY[{{ roles }}, {{ anonymous_role }}]) AS r), {{ serving_role }});
 END
 $create_roles$

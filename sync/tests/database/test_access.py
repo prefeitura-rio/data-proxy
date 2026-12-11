@@ -419,6 +419,43 @@ class TestAppendOnlyTables:
 
         assert await scalar(console_api, "SELECT count(*) FROM config.audit") == 0
 
+    @pytest.mark.parametrize("table", ["config.audit", "access.log"])
+    @pytest.mark.parametrize("privilege", ["UPDATE", "DELETE", "TRUNCATE"])
+    @pytest.mark.parametrize(
+        "role", ["dp_api", "dp_policy", "dp_console", "dp_admin", "dp_operator"]
+    )
+    async def test_no_request_role_holds_a_write_privilege_on_the_history(
+        self, console_api: Postgres, role: str, privilege: str, table: str
+    ) -> None:
+        """The triggers stop the owner, who is a superuser and ignores privileges. The request roles stop at the privilege."""
+        assert (
+            await scalar(
+                console_api,
+                "SELECT has_table_privilege(%s, %s, %s)",
+                role,
+                table,
+                privilege,
+            )
+            is False
+        )
+
+    async def test_the_retention_job_of_the_owner_still_prunes_the_access_log(
+        self, console_api: Postgres
+    ) -> None:
+        """The owner path is the procedure access.prune_log, which lifts the trigger for one transaction."""
+        await console_api.connection.execute(
+            b"INSERT INTO access.log VALUES ('old', 'sales', 'unit', 'u1', 'insert', now() - interval '100 days')"
+        )
+
+        await console_api.connection.execute(b"CALL access.prune_log('90 days')")
+
+        assert (
+            await scalar(
+                console_api, "SELECT count(*) FROM access.log WHERE subject = 'old'"
+            )
+            == 0
+        )
+
     async def test_the_access_log_refuses_a_truncate(
         self, console_api: Postgres
     ) -> None:

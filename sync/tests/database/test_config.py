@@ -154,6 +154,64 @@ class TestProjectNames:
 
         assert await refusal(console_api, ADD_SCHEMA, project, short_name) == state
 
+    @pytest.mark.parametrize(
+        ("domain", "value", "valid"),
+        [
+            pytest.param("project_name", "sales", True, id="project"),
+            pytest.param("project_name", "a_b", False, id="project-underscore"),
+            pytest.param("project_name", "a" * 31, False, id="project-too-long"),
+            pytest.param("schema_name", "orders_2", True, id="schema"),
+            pytest.param("schema_name", "A!", False, id="schema-bad-characters"),
+            pytest.param(
+                "schema_name", "_x", False, id="schema-starts-with-underscore"
+            ),
+            pytest.param("claim_name", "preferred_username", True, id="claim"),
+            pytest.param("claim_name", "1x", False, id="claim-starts-with-a-digit"),
+            pytest.param("claim_name", "a-b", False, id="claim-hyphen"),
+        ],
+    )
+    async def test_each_name_rule_has_one_domain(
+        self, console_api: Postgres, domain: str, value: str, valid: bool
+    ) -> None:
+        """The domain holds the rule that the CHECK constraints of the config tables test."""
+        assert (
+            await scalar(
+                console_api,
+                "SELECT pg_input_is_valid(%s, %s)",
+                value,
+                f"config.{domain}",
+            )
+            is valid
+        )
+
+    @pytest.mark.parametrize(
+        ("statement", "params"),
+        [
+            pytest.param(
+                "INSERT INTO config.projects (name) VALUES (%s)",
+                ("Bad!",),
+                id="project",
+            ),
+            pytest.param(
+                "INSERT INTO config.schemas (project, short_name) VALUES ('default', %s)",
+                ("A!",),
+                id="schema",
+            ),
+            pytest.param(
+                "INSERT INTO config.schemas (project, short_name, claim) VALUES ('default', 'ok', %s)",
+                ("1x",),
+                id="claim",
+            ),
+        ],
+    )
+    async def test_a_bad_name_raises_a_check_violation(
+        self, console_api: Postgres, statement: str, params: tuple[str, ...]
+    ) -> None:
+        """A name that the domain refuses stops at the table, with the state of a check violation."""
+        with pytest.raises(psycopg.errors.CheckViolation):
+            async with console_api.connection.transaction():
+                await console_api.connection.execute(statement.encode(), params)
+
     async def test_two_schemas_never_share_a_name(self, console_api: Postgres) -> None:
         """Refuse `a_b` of default and `b` of project a, because both would keep their files in the S3 folder `a_b`."""
         await add_projects(console_api, "a")
@@ -197,16 +255,16 @@ class TestProjectClaims:
         ("schemas", "project", "expected"),
         [
             pytest.param(
-                "orders,crm", "sales", ",sales__crm,sales__orders,", id="short-names"
+                "orders,crm", "sales", "{sales__crm,sales__orders}", id="short-names"
             ),
             pytest.param(
-                "orders:*", "sales", ",sales__orders:*,", id="schema-row-wildcard"
+                "orders:*", "sales", "{sales__orders:*}", id="schema-row-wildcard"
             ),
-            pytest.param("*", "hr", ",*,", id="project-bound-wildcard"),
+            pytest.param("*", "hr", "{*}", id="project-bound-wildcard"),
             pytest.param(
-                "legacy", "default", ",default__legacy,", id="default-project"
+                "legacy", "default", "{default__legacy}", id="default-project"
             ),
-            pytest.param("future", "missing", ",missing__future,", id="future-schema"),
+            pytest.param("future", "missing", "{missing__future}", id="future-schema"),
             pytest.param("", "sales", "", id="project-alone-grants-no-schema"),
         ],
     )

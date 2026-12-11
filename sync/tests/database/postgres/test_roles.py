@@ -17,7 +17,7 @@ from tests.constants import (
     SIGNER,
 )
 from tests.fixtures.types import Postgres
-from tests.helpers.core import query_plan, scalar, set_setting
+from tests.helpers.core import names, query_plan, scalar, set_setting
 from tests.helpers.dbos import answers_for
 from tests.helpers.rbac import (
     RBAC,
@@ -665,6 +665,36 @@ class TestRbacTemplate:
 
         assert await scalar(rbac, "SELECT rbac.can('read_api')") is False
 
+    async def test_known_permissions_are_the_rows_of_the_rules(
+        self, rbac: Postgres
+    ) -> None:
+        """The load writes each permission of the file to rbac.known, and drops a row that the file does not list."""
+        assert sorted(
+            map(str, await names(rbac, "SELECT permission FROM rbac.known"))
+        ) == sorted(RBAC.features)
+
+        await rbac.connection.execute(b"INSERT INTO rbac.known VALUES ('stale_perm')")
+        await install_rbac(rbac)
+
+        assert sorted(
+            map(str, await names(rbac, "SELECT permission FROM rbac.known"))
+        ) == sorted(RBAC.features)
+
+    async def test_subject_sets_are_arrays(self, rbac: Postgres) -> None:
+        """The permissions and the schemas of a token are array settings that = ANY() reads."""
+        await set_setting(rbac, "app.claim_role", "dp_console")
+        await set_setting(rbac, "app.claim_schemas", "s1,s2")
+        await rbac.connection.execute(b"SELECT rbac.load()")
+
+        assert await scalar(rbac, "SELECT current_setting('rbac.schemas')") == (
+            "{default__s1,default__s2}"
+        )
+        assert await scalar(rbac, "SELECT rbac.can('read_api')") is True
+        assert (
+            await scalar(rbac, "SELECT 'read_api' = ANY (console.permissions())")
+            is True
+        )
+
     async def test_can_and_mine_are_inlined_into_the_query(
         self, rbac: Postgres
     ) -> None:
@@ -677,8 +707,8 @@ class TestRbacTemplate:
             "SELECT 1 FROM generate_series(1, 3) AS g WHERE rbac.mine('default__s' || g)",
         )
 
-        assert ("rbac.can(" in can, "strpos(" in can) == (False, True)
-        assert ("rbac.mine(" in mine, "strpos(" in mine) == (False, True)
+        assert ("rbac.can(" in can, "= ANY" in can) == (False, True)
+        assert ("rbac.mine(" in mine, "= ANY" in mine) == (False, True)
 
 
 @pytest.mark.postgres

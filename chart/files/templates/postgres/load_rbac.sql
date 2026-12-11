@@ -1,6 +1,6 @@
 {# Load the rules of rbac.toml into the rbac schema and grant the request roles. #}
 {#
-The load validates the file, computes the permissions that each role inherits with a recursive union, replaces the stored roles, and writes the known permissions into rbac.can(), so that a name that no rule defines raises an error.
+The load validates the file, computes the permissions that each role inherits with a recursive union, and replaces the stored roles and the known permissions, so that rbac.can() raises an error for a name that no rule defines.
 Every load moves the counter in rbac.revision, which the access policy triggers move too, so that the proxy learns that what grants access changed.
 Run it in one transaction, after the migrations made the rbac schema and the request roles exist.
 The load turns JIT off for its transaction, because the compile time of JIT costs far more than the queries, which read a handful of rows.
@@ -9,7 +9,6 @@ DO $rbac_load$
 DECLARE
     rules jsonb := '{{ rules | tojson | replace("$", "\\u0024") | replace("'", "\\u0027") }}'::jsonb;
     source_hash text := '{{ source_hash | replace("'", "''") }}';
-    known text;
     problem text;
     role_name text;
 BEGIN
@@ -79,37 +78,22 @@ BEGIN
         GROUP BY closure.role
     )
 
-    INSERT INTO rbac.roles (name, permissions, wrapped)
-    SELECT
-        r.name,
-        coalesce(e.permissions, '{}'),
-        CASE WHEN e.permissions IS NULL THEN '' ELSE ',' || array_to_string(e.permissions, ',') || ',' END
+    INSERT INTO rbac.roles (name, permissions)
+    SELECT r.name, coalesce(e.permissions, '{}')
     FROM rbac_in_roles AS r
     LEFT JOIN effective AS e ON r.name = e.name
     ON CONFLICT (name) DO UPDATE
-    SET permissions = excluded.permissions, wrapped = excluded.wrapped;
+    SET permissions = excluded.permissions;
 
     DELETE FROM rbac.roles WHERE name NOT IN (SELECT name FROM rbac_in_roles);
 
-    SELECT ',' || string_agg(permission, ',' ORDER BY permission COLLATE "C") || ',' INTO known FROM rbac_in_known;
-
-    EXECUTE format($rbac_can$
-        CREATE OR REPLACE FUNCTION rbac.can(feature text) RETURNS boolean
-        LANGUAGE sql STABLE PARALLEL SAFE AS $rbac_body$
-            SELECT CASE
-                WHEN feature IS NULL OR feature = '' OR strpos(feature, ',') > 0 THEN rbac.unknown(feature)
-                WHEN strpos(coalesce(current_setting('rbac.permissions', TRUE), ''), ',' || feature || ',') > 0 THEN TRUE
-                WHEN strpos(%L, ',' || feature || ',') > 0 THEN FALSE
-                ELSE rbac.unknown(feature)
-            END
-        $rbac_body$
-    $rbac_can$, known);
-    REVOKE ALL ON FUNCTION rbac.can(text) FROM PUBLIC;
+    DELETE FROM rbac.known WHERE permission NOT IN (SELECT permission FROM rbac_in_known);
+    INSERT INTO rbac.known (permission) SELECT permission FROM rbac_in_known ON CONFLICT DO NOTHING;
 
     FOR role_name IN SELECT name FROM rbac_in_roles LOOP
         EXECUTE format('GRANT USAGE ON SCHEMA rbac TO %I', role_name);
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.mine(text), rbac.mine(text, text), rbac.whole(text), rbac.unknown(text) TO %I',
+            'GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.mine(text), rbac.mine(text, text), rbac.whole(text), rbac.unknown(text), rbac.known_permissions() TO %I',
             role_name
         );
     END LOOP;
@@ -123,4 +107,4 @@ $rbac_load$;
 UPDATE rbac.revision SET value = value + 1;
 
 GRANT USAGE ON SCHEMA rbac TO {{ anonymous_role }};
-GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.mine(text), rbac.mine(text, text), rbac.whole(text), rbac.unknown(text) TO {{ anonymous_role }};
+GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.mine(text), rbac.mine(text, text), rbac.whole(text), rbac.unknown(text), rbac.known_permissions() TO {{ anonymous_role }};
