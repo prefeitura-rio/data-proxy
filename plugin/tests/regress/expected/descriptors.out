@@ -6,4 +6,6 @@ ok - 4 rows of edge values equal the reader output, also under TimeZone Asia/Kol
 ok - values of 224000 and 288000 bytes keep their length, and jsonb keeps its content
 ok - varchar(3) overflow raises 22001, timestamp(0) rounds, and a NOT NULL domain works
 ok - a prepared scan fails with 42804 after its reader changes type
+ok - a numeric or varchar conversion error names the column and the foreign table, also on a later row, and the context does not leak
+ok - ALTER FOREIGN TABLE after a cached plan raises 42804 for a changed column type and 42703 for a dropped column, and the plan recovers
 pg_data_proxy descriptors passed

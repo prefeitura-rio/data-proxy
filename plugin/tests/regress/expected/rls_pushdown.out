@@ -1,0 +1,10 @@
+\set ECHO none
+ok - a policy qual with a stable function and no column is pushed, so no reason keeps it local
+ok - the rows of each subject equal the rows of the native table with the same policy
+ok - the first subject on a generic plan reads its own rows
+1,2
+3,5
+1,2,3,5
+
+4
+pg_data_proxy rls pushdown passed

@@ -91,29 +91,6 @@ static ProxyAggregateKind aggregate_kind(Oid function)
     }
 }
 
-/** Name the wire type of an aggregate input column. */
-static ProxyType aggregate_type(Oid type)
-{
-    switch (type) {
-    case INT8OID:
-        return PROXY_INT8;
-    case UUIDOID:
-        return PROXY_UUID;
-    case DATEOID:
-        return PROXY_DATE;
-    case TIMESTAMPOID:
-        return PROXY_TIMESTAMP;
-    case TIMESTAMPTZOID:
-        return PROXY_TIMESTAMPTZ;
-    case TEXTOID:
-        return PROXY_TEXT;
-    case NUMERICOID:
-        return PROXY_NUMERIC;
-    default:
-        return PROXY_BOOL;
-    }
-}
-
 /** Classify the single argument as a whole row (star) or a supported column type. */
 static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid table, bool *star, ProxyType *type)
 {
@@ -137,7 +114,7 @@ static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid t
         return false;
     }
 
-    *type = aggregate_type(castNode(Var, argument->expr)->vartype);
+    *type = pg_data_proxy_wire_type(castNode(Var, argument->expr)->vartype);
 
     return true;
 }
@@ -235,11 +212,10 @@ static bool group_key_valid(Expr *expression, RelOptInfo *input, Index reference
 static bool collect_groups(PlannerInfo *root, RelOptInfo *input, Oid table, const RelOptInfo *output,
                            AggregatePlan *plan)
 {
-    ListCell *cell;
     int position = 0;
 
-    foreach (cell, output->reltarget->exprs) {
-        Expr *expression = lfirst(cell);
+    foreach_ptr(Expr, expression, output->reltarget->exprs)
+    {
         Index reference = get_pathtarget_sortgroupref(output->reltarget, position++);
         const Var *column;
         TargetEntry *entry;
@@ -276,10 +252,8 @@ static List *aggregate_metadata(ProxyAggregateKind function, const Aggref *aggre
 /** Collect aggregate items and complete the target list, or report an unsupported expression. */
 static bool collect_aggregates(RelOptInfo *input, Oid table, const RelOptInfo *output, AggregatePlan *plan)
 {
-    ListCell *cell;
-
-    foreach (cell, output->reltarget->exprs) {
-        Expr *expression = lfirst(cell);
+    foreach_ptr(Expr, expression, output->reltarget->exprs)
+    {
         const Aggref *aggregate;
         ProxyAggregateKind function;
         bool star;
@@ -316,11 +290,9 @@ static bool collect_aggregates(RelOptInfo *input, Oid table, const RelOptInfo *o
 static double estimate_groups(const List *groups)
 {
     double rows = 1;
-    const ListCell *cell;
 
-    foreach (cell, groups) {
-        const List *group = lfirst(cell);
-
+    foreach_ptr(const List, group, groups)
+    {
         if (intVal(lsecond(group)) != PROXY_BOOL) {
             return PG_DATA_PROXY_DEFAULT_ROWS;
         }

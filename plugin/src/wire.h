@@ -1,6 +1,7 @@
 #ifndef PG_DATA_PROXY_WIRE_H
 #define PG_DATA_PROXY_WIRE_H
 
+#include "utils/jsonb.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,12 +20,11 @@ typedef enum ProxyType {
     PROXY_NUMERIC
 } ProxyType;
 
-/** A text value, a numeric value and a date or timestamp travel as text of at most this many bytes, with the NUL. */
-enum { PROXY_UUID_BYTES = 16, PROXY_TEXT_CAPACITY = 256, PROXY_TREE_DEPTH = 32 };
-
-/** Version of the request that the plugin sends to a reader. A change to the shape of a request raises it, and the
- * readers in sync/src/sync/templates/postgres/views/routing/scan.sql reject any other value. */
-#define PROXY_PROTOCOL_VERSION_TEXT "3"
+/** A text value, a numeric value, a uuid and a date or timestamp travel as text of at most this many bytes, with the
+ * NUL. A predicate tree has at most PROXY_TREE_DEPTH levels. PROXY_PROTOCOL_VERSION is the version of the request that
+ * the plugin sends to a reader. A change to the shape of a request raises it, and the readers in
+ * sync/src/sync/templates/postgres/views/routing/scan.sql reject any other value. */
+enum { PROXY_TEXT_CAPACITY = 256, PROXY_TREE_DEPTH = 32, PROXY_PROTOCOL_VERSION = 3 };
 
 typedef enum ProxyOperator {
     PROXY_EQ,
@@ -45,7 +45,6 @@ typedef struct ProxyAtom {
     bool is_null;
     int64_t integer;
     bool boolean;
-    unsigned char uuid[PROXY_UUID_BYTES];
     char text[PROXY_TEXT_CAPACITY];
 } ProxyAtom;
 
@@ -93,13 +92,14 @@ typedef struct ProxyAggregate {
 } ProxyAggregate;
 
 bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType type, bool star);
-size_t pg_data_proxy_aggregate_json(const ProxyPredicate *predicates, size_t count, const ProxyGroup *groups,
-                                    size_t keys, const ProxyAggregate *aggregates, size_t items, char *output,
-                                    size_t capacity);
+/** Build an aggregate request as jsonb. An invalid shape raises an error. */
+Jsonb *pg_data_proxy_aggregate_jsonb(const ProxyPredicate *predicates, size_t count, const ProxyGroup *groups,
+                                     size_t keys, const ProxyAggregate *aggregates, size_t items);
 
 bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operation, ProxyType value);
-/** Encode a scan request. A non-NULL fetch adds a limit of that many rows, and needs at least one ordering key. */
-size_t pg_data_proxy_request_json(const ProxyPredicate *predicates, size_t count, const ProxyOrder *ordering,
-                                  size_t keys, const int64_t *fetch, char *output, size_t capacity);
+/** Build a scan request as jsonb. A non-NULL fetch adds a limit of that many rows, and needs at least one ordering key.
+ * An invalid shape raises an error. */
+Jsonb *pg_data_proxy_request_jsonb(const ProxyPredicate *predicates, size_t count, const ProxyOrder *ordering,
+                                   size_t keys, const int64_t *fetch);
 
 #endif

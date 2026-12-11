@@ -1,7 +1,7 @@
+#include "postgres.h"
 #include "wire.h"
-#include <inttypes.h>
-#include <stdio.h>
-#include <string.h>
+#include "miscadmin.h"
+#include "utils/numeric.h"
 
 static const char *const operators[] = {"eq",      "neq",         "lt",     "lte",     "gt",      "gte",
                                         "is_null", "is_not_null", "eq_any", "neq_all", "distinct"};
@@ -30,7 +30,7 @@ static const TypeRule type_rules[] = {
                     .ordering = true,
                     .aggregates = AGGREGATE_BIT(PROXY_SUM) | AGGREGATE_BIT(PROXY_AVG) | MIN_MAX},
     [PROXY_BOOL] = {.name = "boolean", .ordering = true, .equality_only = true},
-    [PROXY_UUID] = {.name = "uuid", .ordering = true, .equality_only = true},
+    [PROXY_UUID] = {.name = "uuid", .ordering = true, .equality_only = true, .textual = true},
     [PROXY_DATE] = {.name = "date", .ordering = true, .textual = true, .aggregates = MIN_MAX},
     [PROXY_TIMESTAMP] = {.name = "timestamp", .ordering = true, .textual = true, .aggregates = MIN_MAX},
     [PROXY_TIMESTAMPTZ] = {.name = "timestamptz", .ordering = true, .textual = true, .aggregates = MIN_MAX},
@@ -87,128 +87,69 @@ bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operatio
     return value >= PROXY_INT2 && value <= PROXY_INT8;
 }
 
-typedef struct JsonOutput {
-    char *data;
-    size_t length;
-    size_t capacity;
-} JsonOutput;
-
-/** Append bytes after the public entry point verifies capacity. */
-static bool append(JsonOutput *output, const char *text, size_t length)
+/** Raise the error for a request that the builder cannot encode. The planner builds every request from catalog data, so
+ * this guards a defect and never a user error. */
+static pg_noreturn void invalid_request(void)
 {
-    if (length > SIZE_MAX - output->length - 1) {
-        return false;
-    }
-
-    if (output->data != NULL) {
-        if (output->length >= output->capacity || length >= output->capacity - output->length) {
-            return false;
-        }
-
-        memcpy(output->data + output->length, text, length);
-    }
-
-    output->length += length;
-    return true;
+    elog(ERROR, "invalid pg_data_proxy request state");
 }
 
-/** Append fixed protocol punctuation and keywords. */
-static bool literal(JsonOutput *output, const char *text)
+/** The JSON string of a text. The builder keeps a pointer to the bytes until the request is complete, so it gets its
+ * own copy in the memory context of the request. */
+static JsonbValue string_value(const char *text)
 {
-    return append(output, text, strlen(text));
+    return (JsonbValue){.type = jbvString, .val.string.len = (int)strlen(text), .val.string.val = pstrdup(text)};
 }
 
-enum { FIRST_PRINTABLE_BYTE = 0x20, HEX_DIGIT_BASE = 16, INT64_DECIMAL_CAPACITY = 32 };
-
-/** Escape one byte of a JSON string. */
-static bool escaped_byte(JsonOutput *output, unsigned char byte)
+/** The JSON number of an integer. Only the version and the limit travel as numbers. */
+static JsonbValue number_value(int64_t value)
 {
-    static const char hex[] = "0123456789abcdef";
-
-    if (byte == '"' || byte == '\\') {
-        const char escaped[] = {'\\', (char)byte};
-
-        return append(output, escaped, sizeof(escaped));
-    }
-
-    if (byte == '\n') {
-        return literal(output, "\\n");
-    }
-
-    if (byte < FIRST_PRINTABLE_BYTE) {
-        const char escaped[] = {'\\', 'u', '0', '0', hex[byte / HEX_DIGIT_BASE], hex[byte % HEX_DIGIT_BASE]};
-
-        return append(output, escaped, sizeof(escaped));
-    }
-
-    return append(output, (const char *)&byte, 1);
+    return (JsonbValue){.type = jbvNumeric, .val.numeric = int64_to_numeric(value)};
 }
 
-/** Escape JSON control bytes while preserving UTF-8 catalog names. */
-static bool string(JsonOutput *output, const char *text)
+/** Push the key of an object member. */
+static void key(JsonbParseState **state, const char *name)
 {
-    if (text == NULL || !literal(output, "\"")) {
-        return false;
-    }
+    JsonbValue name_value = string_value(name);
 
-    for (const unsigned char *cursor = (const unsigned char *)text; *cursor != 0; cursor++) {
-        if (!escaped_byte(output, *cursor)) {
-            return false;
-        }
-    }
-
-    return literal(output, "\"");
+    pushJsonbValue(state, WJB_KEY, &name_value);
 }
 
-/** The UUID text has 32 hex digits and 4 hyphens. A hyphen precedes the bytes at these positions. */
-enum { UUID_TEXT_CAPACITY = (2 * PROXY_UUID_BYTES) + 4 + 1, NIBBLE_BITS = 4, NIBBLE_MASK = 0x0F };
-
-static const bool uuid_hyphen_before[PROXY_UUID_BYTES] = {[4] = true, [6] = true, [8] = true, [10] = true};
-
-/** Emit a UUID as its canonical lowercase text, in the 8-4-4-4-12 form. */
-static bool uuid_text(JsonOutput *output, const unsigned char *bytes)
+/** Push the value of the member whose key was pushed last. */
+static void member(JsonbParseState **state, JsonbValue value)
 {
-    static const char hex[] = "0123456789abcdef";
-    char text[UUID_TEXT_CAPACITY];
-    size_t position = 0;
-
-    for (size_t i = 0; i < PROXY_UUID_BYTES; i++) {
-        if (uuid_hyphen_before[i]) {
-            text[position++] = '-';
-        }
-        text[position++] = hex[bytes[i] >> NIBBLE_BITS];
-        text[position++] = hex[bytes[i] & NIBBLE_MASK];
-    }
-
-    text[position] = '\0';
-
-    return string(output, text);
+    pushJsonbValue(state, WJB_VALUE, &value);
 }
 
-/** Preserve integer precision by emitting decimal JSON strings. */
-static bool atom(JsonOutput *output, ProxyType type, const ProxyAtom *value)
+/** Push one element of the array that is open. */
+static void element(JsonbParseState **state, JsonbValue value)
 {
-    char number[INT64_DECIMAL_CAPACITY];
-    int length;
+    pushJsonbValue(state, WJB_ELEM, &value);
+}
 
+/** Push a member with its key and a scalar value. */
+static void field(JsonbParseState **state, const char *name, JsonbValue value)
+{
+    key(state, name);
+    member(state, value);
+}
+
+/** Preserve integer precision: integers travel as decimal strings, never as JSON numbers. */
+static JsonbValue atom(ProxyType type, const ProxyAtom *value)
+{
     if (value->is_null) {
-        return literal(output, "null");
+        return (JsonbValue){.type = jbvNull};
     }
 
     if (type == PROXY_BOOL) {
-        return literal(output, value->boolean ? "true" : "false");
-    }
-
-    if (type == PROXY_UUID) {
-        return uuid_text(output, value->uuid);
+        return (JsonbValue){.type = jbvBool, .val.boolean = value->boolean};
     }
 
     if (type_is_textual(type)) {
-        return string(output, value->text);
+        return string_value(value->text);
     }
 
-    length = snprintf(number, sizeof(number), "%" PRId64, value->integer);
-    return length > 0 && (size_t)length < sizeof(number) && string(output, number);
+    return string_value(psprintf(INT64_FORMAT, value->integer));
 }
 
 /** Name the wire type of a supported column type. */
@@ -244,191 +185,170 @@ static bool predicate_valid(const ProxyPredicate *value)
     return value->count == 0 || value->elements != NULL;
 }
 
-/** Encode the array value of a predicate, or null for a NULL array. */
-static bool predicate_array(JsonOutput *output, const ProxyPredicate *value)
+/** Push the value of an array predicate: an array of atoms, or null for a NULL array. */
+static void predicate_array(JsonbParseState **state, const ProxyPredicate *value)
 {
+    key(state, "value");
+
     if (value->array_is_null) {
-        return literal(output, "null}");
+        member(state, (JsonbValue){.type = jbvNull});
+        return;
     }
 
-    if (!literal(output, "[")) {
-        return false;
-    }
+    pushJsonbValue(state, WJB_BEGIN_ARRAY, NULL);
 
     for (size_t i = 0; i < value->count; i++) {
-        if ((i != 0 && !literal(output, ",")) || !atom(output, value->type, &value->elements[i])) {
-            return false;
-        }
+        element(state, atom(value->type, &value->elements[i]));
     }
 
-    return literal(output, "]}");
+    pushJsonbValue(state, WJB_END_ARRAY, NULL);
 }
 
-static bool predicate(JsonOutput *output, const ProxyPredicate *value, size_t depth);
+static void predicate(JsonbParseState **state, const ProxyPredicate *value, size_t depth);
 
 static const char *const combinators[] = {NULL, "and", "or", "not"};
 
-/** Encode AND, OR or NOT over child nodes. NOT takes exactly one child, and the others at least one. */
-static bool predicate_tree(JsonOutput *output, const ProxyPredicate *value, size_t depth)
+/** Push AND, OR or NOT over child nodes. NOT takes exactly one child, and the others at least one. */
+static void predicate_tree(JsonbParseState **state, const ProxyPredicate *value, size_t depth)
 {
     if (value->combine > PROXY_NOT || value->child_count == 0 || value->children == NULL ||
-        (value->combine == PROXY_NOT && value->child_count != 1) || !literal(output, "{\"op\":") ||
-        !string(output, combinators[value->combine]) || !literal(output, ",\"args\":[")) {
-        return false;
+        (value->combine == PROXY_NOT && value->child_count != 1)) {
+        invalid_request();
     }
+
+    pushJsonbValue(state, WJB_BEGIN_OBJECT, NULL);
+    field(state, "op", string_value(combinators[value->combine]));
+    key(state, "args");
+    pushJsonbValue(state, WJB_BEGIN_ARRAY, NULL);
 
     for (size_t i = 0; i < value->child_count; i++) {
-        if ((i != 0 && !literal(output, ",")) || !predicate(output, &value->children[i], depth + 1)) {
-            return false;
-        }
+        predicate(state, &value->children[i], depth + 1);
     }
 
-    return literal(output, "]}");
+    pushJsonbValue(state, WJB_END_ARRAY, NULL);
+    pushJsonbValue(state, WJB_END_OBJECT, NULL);
 }
 
-/** Validate and encode one typed predicate node, including NULL and empty arrays. A node deeper than the limit fails.
- */
-static bool predicate(JsonOutput *output, const ProxyPredicate *value, size_t depth)
+/** Push one typed comparison, including NULL and empty arrays. */
+static void predicate_leaf(JsonbParseState **state, const ProxyPredicate *value)
 {
+    if (!predicate_valid(value)) {
+        invalid_request();
+    }
+
+    pushJsonbValue(state, WJB_BEGIN_OBJECT, NULL);
+    field(state, "column", string_value(value->column));
+    field(state, "operator", string_value(operator_name(value->operation)));
+    field(state, "type", string_value(type_name(value->type)));
+
+    if (is_array_operation(value->operation)) {
+        predicate_array(state, value);
+    } else if (value->operation != PROXY_IS_NULL && value->operation != PROXY_IS_NOT_NULL) {
+        field(state, "value", atom(value->type, &value->value));
+    }
+
+    pushJsonbValue(state, WJB_END_OBJECT, NULL);
+}
+
+/** Push one predicate node. A node deeper than the limit is a defect, and the recursion checks the stack. */
+static void predicate(JsonbParseState **state, const ProxyPredicate *value, size_t depth)
+{
+    check_stack_depth();
+
     if (depth > PROXY_TREE_DEPTH) {
-        return false;
+        invalid_request();
     }
 
     if (value->combine != PROXY_LEAF) {
-        return predicate_tree(output, value, depth);
+        predicate_tree(state, value, depth);
+    } else {
+        predicate_leaf(state, value);
     }
-
-    if (!predicate_valid(value)) {
-        return false;
-    }
-
-    if (!literal(output, "{\"column\":") || !string(output, value->column) || !literal(output, ",\"operator\":") ||
-        !string(output, operator_name(value->operation)) || !literal(output, ",\"type\":") ||
-        !string(output, type_name(value->type))) {
-        return false;
-    }
-
-    if (value->operation == PROXY_IS_NULL || value->operation == PROXY_IS_NOT_NULL) {
-        return literal(output, "}");
-    }
-
-    if (!literal(output, ",\"value\":")) {
-        return false;
-    }
-
-    if (!is_array_operation(value->operation)) {
-        return atom(output, value->type, &value->value) && literal(output, "}");
-    }
-
-    return predicate_array(output, value);
 }
 
-/** Encode complete ordering keys, never partially validated orderings. */
-static bool order(JsonOutput *output, const ProxyOrder *key)
+/** Push complete ordering keys, never partially validated orderings. */
+static void order(JsonbParseState **state, const ProxyOrder *value)
 {
-    if (key->column == NULL || *key->column == '\0' || !type_is_key(key->type)) {
-        return false;
+    if (value->column == NULL || *value->column == '\0' || !type_is_key(value->type)) {
+        invalid_request();
     }
 
-    return literal(output, "{\"column\":") && string(output, key->column) && literal(output, ",\"type\":") &&
-           string(output, type_name(key->type)) && literal(output, ",\"direction\":") &&
-           string(output, key->descending ? "desc" : "asc") && literal(output, ",\"nulls\":") &&
-           string(output, key->nulls_first ? "first" : "last") && literal(output, "}");
+    pushJsonbValue(state, WJB_BEGIN_OBJECT, NULL);
+    field(state, "column", string_value(value->column));
+    field(state, "type", string_value(type_name(value->type)));
+    field(state, "direction", string_value(value->descending ? "desc" : "asc"));
+    field(state, "nulls", string_value(value->nulls_first ? "first" : "last"));
+    pushJsonbValue(state, WJB_END_OBJECT, NULL);
 }
 
-/** Encode the predicate array of a request. */
-static bool predicate_list(JsonOutput *output, const ProxyPredicate *predicates, size_t count)
+/** Push the predicate array of a request. */
+static void predicate_list(JsonbParseState **state, const ProxyPredicate *predicates, size_t count)
 {
-    if (!literal(output, ",\"predicates\":[")) {
-        return false;
-    }
+    key(state, "predicates");
+    pushJsonbValue(state, WJB_BEGIN_ARRAY, NULL);
 
     for (size_t i = 0; i < count; i++) {
-        if ((i != 0 && !literal(output, ",")) || !predicate(output, &predicates[i], 1)) {
-            return false;
-        }
+        predicate(state, &predicates[i], 1);
     }
 
-    return literal(output, "]");
+    pushJsonbValue(state, WJB_END_ARRAY, NULL);
 }
 
-/** Encode the ordering array of a request. */
-static bool order_list(JsonOutput *output, const ProxyOrder *ordering, size_t keys)
+/** Push the ordering array of a request. */
+static void order_list(JsonbParseState **state, const ProxyOrder *ordering, size_t keys)
 {
-    if (!literal(output, ",\"order_by\":[")) {
-        return false;
-    }
+    key(state, "order_by");
+    pushJsonbValue(state, WJB_BEGIN_ARRAY, NULL);
 
     for (size_t i = 0; i < keys; i++) {
-        if ((i != 0 && !literal(output, ",")) || !order(output, &ordering[i])) {
-            return false;
-        }
+        order(state, &ordering[i]);
     }
 
-    return literal(output, "]");
+    pushJsonbValue(state, WJB_END_ARRAY, NULL);
 }
 
-/** Build one request during both the measuring pass and the writing pass. */
-/** Encode the fetch limit of a request. */
-static bool limit_field(JsonOutput *output, int64_t fetch)
+/** Open a request object and push what every request has: the operation, the version and the predicates. */
+static void request_open(JsonbParseState **state, const char *operation, const ProxyPredicate *predicates, size_t count)
 {
-    char number[INT64_DECIMAL_CAPACITY];
-    int length = snprintf(number, sizeof(number), "%" PRId64, fetch);
+    if (count != 0 && predicates == NULL) {
+        invalid_request();
+    }
 
-    return fetch >= 0 && length > 0 && (size_t)length < sizeof(number) && literal(output, ",\"limit\":") &&
-           literal(output, number);
+    pushJsonbValue(state, WJB_BEGIN_OBJECT, NULL);
+    field(state, "operation", string_value(operation));
+    field(state, "version", number_value(PROXY_PROTOCOL_VERSION));
+
+    if (count != 0) {
+        predicate_list(state, predicates, count);
+    }
 }
 
-static bool request(JsonOutput *output, const char *operation, const ProxyPredicate *predicates, size_t count,
-                    const ProxyOrder *ordering, size_t keys, const int64_t *fetch)
+/** Close the request object and return it as jsonb. */
+static Jsonb *request_close(JsonbParseState **state)
 {
-    if ((count != 0 && predicates == NULL) || (keys != 0 && ordering == NULL) || (fetch != NULL && keys == 0) ||
-        !literal(output, "{\"operation\":") || !string(output, operation) ||
-        !literal(output, ",\"version\":" PROXY_PROTOCOL_VERSION_TEXT)) {
-        return false;
-    }
-
-    if (count != 0 && !predicate_list(output, predicates, count)) {
-        return false;
-    }
-
-    if (keys != 0 && !order_list(output, ordering, keys)) {
-        return false;
-    }
-
-    if (fetch != NULL && !limit_field(output, *fetch)) {
-        return false;
-    }
-
-    return literal(output, "}");
+    return JsonbValueToJsonb(pushJsonbValue(state, WJB_END_OBJECT, NULL));
 }
 
-/** Return required capacity including NUL, or zero without touching output on
- * failure. */
-size_t pg_data_proxy_request_json(const ProxyPredicate *predicates, size_t count, const ProxyOrder *ordering,
-                                  size_t keys, const int64_t *fetch, char *output, size_t capacity)
+Jsonb *pg_data_proxy_request_jsonb(const ProxyPredicate *predicates, size_t count, const ProxyOrder *ordering,
+                                   size_t keys, const int64_t *fetch)
 {
-    JsonOutput measured = {0};
-    JsonOutput written = {.data = output, .capacity = capacity};
+    JsonbParseState *state = NULL;
 
-    if (!request(&measured, "scan", predicates, count, ordering, keys, fetch)) {
-        return 0;
+    if ((keys != 0 && ordering == NULL) || (fetch != NULL && keys == 0) || (fetch != NULL && *fetch < 0)) {
+        invalid_request();
     }
 
-    if (output == NULL) {
-        return measured.length + 1;
+    request_open(&state, "scan", predicates, count);
+
+    if (keys != 0) {
+        order_list(&state, ordering, keys);
     }
 
-    if (capacity <= measured.length) {
-        return 0;
+    if (fetch != NULL) {
+        field(&state, "limit", number_value(*fetch));
     }
 
-    if (!request(&written, "scan", predicates, count, ordering, keys, fetch)) {
-        return 0;
-    }
-
-    output[written.length] = '\0';
-    return written.length + 1;
+    return request_close(&state);
 }
 
 static const char *const aggregate_functions[] = {"count", "sum", "avg", "min", "max"};
@@ -450,104 +370,77 @@ bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType ty
     return rule != NULL && (function == PROXY_COUNT || (rule->aggregates & AGGREGATE_BIT(function)) != 0);
 }
 
-/** Encode one grouping key. */
-static bool group(JsonOutput *output, const ProxyGroup *key)
+/** Push one grouping key. */
+static void group(JsonbParseState **state, const ProxyGroup *value)
 {
-    if (key->column == NULL || *key->column == '\0' || !type_is_key(key->type)) {
-        return false;
+    if (value->column == NULL || *value->column == '\0' || !type_is_key(value->type)) {
+        invalid_request();
     }
 
-    return literal(output, "{\"column\":") && string(output, key->column) && literal(output, ",\"type\":") &&
-           string(output, type_name(key->type)) && literal(output, "}");
+    pushJsonbValue(state, WJB_BEGIN_OBJECT, NULL);
+    field(state, "column", string_value(value->column));
+    field(state, "type", string_value(type_name(value->type)));
+    pushJsonbValue(state, WJB_END_OBJECT, NULL);
 }
 
-/** Encode the grouping array of an aggregate request. */
-static bool group_list(JsonOutput *output, const ProxyGroup *groups, size_t keys)
+/** Push the grouping array of an aggregate request. It is present, and may be empty. */
+static void group_list(JsonbParseState **state, const ProxyGroup *groups, size_t keys)
 {
-    if (!literal(output, ",\"group_by\":[")) {
-        return false;
-    }
+    key(state, "group_by");
+    pushJsonbValue(state, WJB_BEGIN_ARRAY, NULL);
 
     for (size_t i = 0; i < keys; i++) {
-        if ((i != 0 && !literal(output, ",")) || !group(output, &groups[i])) {
-            return false;
-        }
+        group(state, &groups[i]);
     }
 
-    return literal(output, "]");
+    pushJsonbValue(state, WJB_END_ARRAY, NULL);
 }
 
-/** Encode one aggregate function over a column or over all rows. */
-static bool aggregate_item(JsonOutput *output, const ProxyAggregate *value)
+/** Push one aggregate function over a column or over all rows. */
+static void aggregate_item(JsonbParseState **state, const ProxyAggregate *value)
 {
-    bool star = value->column == NULL;
+    const bool star = value->column == NULL;
 
-    if (!pg_data_proxy_aggregate_supported(value->function, value->type, star) || (!star && *value->column == '\0') ||
-        !literal(output, "{\"function\":") || !string(output, aggregate_functions[value->function])) {
-        return false;
+    if (!pg_data_proxy_aggregate_supported(value->function, value->type, star) || (!star && *value->column == '\0')) {
+        invalid_request();
     }
 
-    if (!star && (!literal(output, ",\"column\":") || !string(output, value->column) ||
-                  !literal(output, ",\"type\":") || !string(output, type_name(value->type)))) {
-        return false;
+    pushJsonbValue(state, WJB_BEGIN_OBJECT, NULL);
+    field(state, "function", string_value(aggregate_functions[value->function]));
+
+    if (!star) {
+        field(state, "column", string_value(value->column));
+        field(state, "type", string_value(type_name(value->type)));
     }
 
-    return literal(output, "}");
+    pushJsonbValue(state, WJB_END_OBJECT, NULL);
 }
 
-/** Encode the aggregate array of an aggregate request. */
-static bool aggregate_list(JsonOutput *output, const ProxyAggregate *aggregates, size_t items)
+/** Push the aggregate array of an aggregate request. */
+static void aggregate_list(JsonbParseState **state, const ProxyAggregate *aggregates, size_t items)
 {
-    if (!literal(output, ",\"aggregates\":[")) {
-        return false;
-    }
+    key(state, "aggregates");
+    pushJsonbValue(state, WJB_BEGIN_ARRAY, NULL);
 
     for (size_t i = 0; i < items; i++) {
-        if ((i != 0 && !literal(output, ",")) || !aggregate_item(output, &aggregates[i])) {
-            return false;
-        }
+        aggregate_item(state, &aggregates[i]);
     }
 
-    return literal(output, "]");
+    pushJsonbValue(state, WJB_END_ARRAY, NULL);
 }
 
-/** Encode a complete grouping and aggregate specification without caller SQL.
- */
-static bool aggregate_request(JsonOutput *output, const ProxyPredicate *predicates, size_t count,
-                              const ProxyGroup *groups, size_t keys, const ProxyAggregate *aggregates, size_t items)
+Jsonb *pg_data_proxy_aggregate_jsonb(const ProxyPredicate *predicates, size_t count, const ProxyGroup *groups,
+                                     size_t keys, const ProxyAggregate *aggregates, size_t items)
 {
-    if (items == 0 || aggregates == NULL || (keys != 0 && groups == NULL) ||
-        !request(output, "aggregate", predicates, count, NULL, 0, NULL)) {
-        return false;
+    JsonbParseState *state = NULL;
+
+    if (items == 0 || aggregates == NULL || (keys != 0 && groups == NULL)) {
+        invalid_request();
     }
 
-    output->length--;
+    request_open(&state, "aggregate", predicates, count);
+    group_list(&state, groups, keys);
+    aggregate_list(&state, aggregates, items);
 
-    return group_list(output, groups, keys) && aggregate_list(output, aggregates, items) && literal(output, "}");
-}
-
-/** Measure first so malformed aggregates and short buffers never alter output.
- */
-size_t pg_data_proxy_aggregate_json(const ProxyPredicate *predicates, size_t count, const ProxyGroup *groups,
-                                    size_t keys, const ProxyAggregate *aggregates, size_t items, char *output,
-                                    size_t capacity)
-{
-    JsonOutput measured = {0};
-    JsonOutput written = {.data = output, .capacity = capacity};
-
-    if (!aggregate_request(&measured, predicates, count, groups, keys, aggregates, items)) {
-        return 0;
-    }
-
-    if (output == NULL) {
-        return measured.length + 1;
-    }
-
-    if (capacity <= measured.length ||
-        !aggregate_request(&written, predicates, count, groups, keys, aggregates, items)) {
-        return 0;
-    }
-
-    output[written.length] = '\0';
-    return written.length + 1;
+    return request_close(&state);
 }

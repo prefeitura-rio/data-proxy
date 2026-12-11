@@ -13,10 +13,12 @@
 --     value: YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS.ffffff, and the same with a Z for timestamptz.
 --   * A date and a timestamp request is the same text under the three zones. A timestamptz request
 --     is the same instant in Z form under each zone, also at the New York skipped and repeated hour.
---   * The epoch, 9999-12-31, a leap day and microseconds are exact.
+--   * The epoch, 9999-12-31, a leap day and microseconds are exact. A BC date, a year above 9999 and
+--     a timestamp above year 9999 stay local as constants and raise 22008 as parameters.
 --   * A generic plan binds the current parameter on each execution.
---   * These stay local: time, interval, timetz, infinities, now() and the mixed signatures date
---     against timestamp and timestamp against timestamptz.
+--   * These stay local: time, interval, timetz, infinities, a subquery and the mixed signatures date
+--     against timestamp and timestamp against timestamptz. A stable call with no column, such as
+--     now(), is evaluated once when the scan starts and travels as a value.
 --
 -- Needs:  only the extension. No application, no DuckDB.
 -- Output: each `ok - ...` line in expected/temporal.out is one passed group of checks.
@@ -36,7 +38,10 @@ INSERT INTO public.temporal_reference VALUES
   (4, '2026-11-01', '2026-11-01 01:30:00', '2026-11-01 05:30:00+00', NULL, NULL),
   (5, '9999-12-31', '9999-12-31 23:59:59.999999', '2026-11-01 06:30:00+00', '00:00:01', '1 year'),
   (6, NULL, NULL, NULL, NULL, NULL),
-  (7, 'infinity', 'infinity', 'infinity', NULL, NULL);
+  (7, 'infinity', 'infinity', 'infinity', NULL, NULL),
+  (8, '0044-03-15 BC', '0044-03-15 00:00:00 BC', '0044-03-15 00:00:00+00 BC', NULL, NULL),
+  (9, '10000-01-01', '10000-01-01 00:00:00', '10000-01-01 00:00:00+00', NULL, NULL),
+  (10, '5874897-12-31', '294276-12-31 23:59:59.999999', '294276-12-31 23:59:59.999999+00', NULL, NULL);
 
 -- Reader: records the request and returns every row, in the order of the request. PostgreSQL rechecks every qualification.
 CREATE FUNCTION data_proxy.temporal_rows(request jsonb)
@@ -111,11 +116,18 @@ INSERT INTO public.temporal_cases(label, filter, expected) VALUES
   ('timestamptz IS NOT NULL', 'at IS NOT NULL', '{"operation":"scan","version":3,"predicates":[{"column":"at","operator":"is_not_null","type":"timestamptz"}]}'),
   ('time stays local', 'clock = ''12:34:56.123456''', '{"operation":"scan","version":3}'),
   ('interval stays local', 'gap = ''1 day''', '{"operation":"scan","version":3}'),
-  ('now() stays local', 'at > now()', '{"operation":"scan","version":3}'),
+  ('a subquery stays local', 'at > (SELECT max(at) FROM public.temporal_reference)', '{"operation":"scan","version":3}'),
   ('date against timestamp stays local', 'day = stamp', '{"operation":"scan","version":3}'),
   ('timestamp against timestamptz stays local', 'stamp < at', '{"operation":"scan","version":3}'),
   ('an infinite date is not pushed as a constant', 'day = ''infinity''', '{"operation":"scan","version":3}'),
-  ('an infinite timestamptz is not pushed as a constant', 'at = ''infinity''', '{"operation":"scan","version":3}');
+  ('an infinite timestamptz is not pushed as a constant', 'at = ''infinity''', '{"operation":"scan","version":3}'),
+  ('a BC date is not pushed as a constant', 'day = ''0044-03-15 BC''', '{"operation":"scan","version":3}'),
+  ('a date of year 10000 is not pushed as a constant', 'day = ''10000-01-01''', '{"operation":"scan","version":3}'),
+  ('a BC timestamp is not pushed as a constant', 'stamp = ''0044-03-15 00:00:00 BC''', '{"operation":"scan","version":3}'),
+  ('a timestamp of year 294276 is not pushed as a constant', 'stamp = ''294276-12-31 23:59:59.999999''', '{"operation":"scan","version":3}'),
+  ('a timestamptz of year 10000 is not pushed as a constant', 'at = ''10000-01-01 00:00:00+00''', '{"operation":"scan","version":3}'),
+  ('a BC timestamptz is not pushed as a constant', 'at = ''0044-03-15 00:00:00+00 BC''', '{"operation":"scan","version":3}'),
+  ('the first day of year 1 is still pushed', 'day = ''0001-01-01''', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"eq","type":"date","value":"0001-01-01"}]}');
 
 -- ==== Check: each case under each zone ========================================
 -- The request must equal the expected text under all three zones, and the rows must equal the native table.
@@ -227,6 +239,42 @@ RESET TimeZone;
   \echo not ok - the New York parameter text changed
   \quit 1
 \endif
+
+-- ==== Check: a parameter outside the years 1 to 9999 AD ======================
+-- A parameter is bound after the plan exists, so the predicate cannot go local. The scan must raise
+-- 22008 (datetime_field_overflow) and never send text that the reader regex refuses. Year 1 and
+-- year 9999 still work.
+SET plan_cache_mode = force_generic_plan;
+PREPARE temporal_year_plan(date) AS SELECT id FROM public.temporal_rows WHERE day = $1;
+PREPARE temporal_stamp_plan(timestamp) AS SELECT id FROM public.temporal_rows WHERE stamp = $1;
+DO $$
+DECLARE
+  value text;
+  refused integer := 0;
+BEGIN
+  FOREACH value IN ARRAY ARRAY['0044-03-15 BC', '10000-01-01'] LOOP
+    BEGIN
+      EXECUTE format('EXECUTE temporal_year_plan(%L)', value);
+    EXCEPTION WHEN datetime_field_overflow THEN
+      refused := refused + 1;
+    END;
+  END LOOP;
+  FOREACH value IN ARRAY ARRAY['0044-03-15 00:00:00 BC', '294276-12-31 23:59:59.999999'] LOOP
+    BEGIN
+      EXECUTE format('EXECUTE temporal_stamp_plan(%L)', value);
+    EXCEPTION WHEN datetime_field_overflow THEN
+      refused := refused + 1;
+    END;
+  END LOOP;
+  IF refused <> 4 THEN RAISE EXCEPTION 'only % of 4 out-of-range parameters were refused', refused; END IF;
+  EXECUTE 'EXECUTE temporal_year_plan(''0001-01-01'')';
+  EXECUTE 'EXECUTE temporal_year_plan(''9999-12-31'')';
+END
+$$;
+DEALLOCATE temporal_year_plan;
+DEALLOCATE temporal_stamp_plan;
+RESET plan_cache_mode;
+\echo ok - a parameter outside the years 1 to 9999 AD raises 22008, and years 1 and 9999 still work
 
 -- ==== Cleanup =================================================================
 DROP TABLE public.temporal_cases;

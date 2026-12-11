@@ -173,6 +173,41 @@ RESET enable_material;
 RESET enable_hashjoin;
 RESET enable_mergejoin;
 
+-- ==== Check: system columns, parallel mode and row marks =====================
+-- The plugin sets no row identity, so a foreign row has ctid (4294967295,0), xmin 0 and the table OID that
+-- PostgreSQL fills in. A parallel-unsafe scan runs in the leader with no Gather node, and FOR UPDATE reads the rows
+-- again as a copy (ROW_MARK_COPY), because the plugin has no row locks.
+SET request.jwt.claims = '{"sub":"all"}';
+SELECT data_proxy.test_ok('system columns of a foreign row: ctid is the invalid block, xmin is 0, tableoid is the table',
+  count(*) = 3 AND bool_and(ctid = '(4294967295,0)'::tid) AND bool_and(xmin::text = '0') AND bool_and(tableoid = 'public.fdw_rows'::regclass))
+FROM public.fdw_rows;
+
+CREATE FUNCTION data_proxy.test_plan_has(query text, node text) RETURNS boolean
+LANGUAGE plpgsql AS $$
+DECLARE plan jsonb;
+BEGIN
+  EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
+  RETURN jsonb_path_exists(plan, '$.** ? (@."Node Type" == $node)', jsonb_build_object('node', node));
+END
+$$;
+SET debug_parallel_query = on;
+SELECT data_proxy.test_ok('debug_parallel_query gives the same rows',
+  (SELECT count(*) FROM public.fdw_rows) = 3);
+SELECT data_proxy.test_ok('debug_parallel_query keeps the foreign scan out of a Gather node',
+  NOT data_proxy.test_plan_has('SELECT count(*) FROM public.fdw_rows', 'Gather'));
+RESET debug_parallel_query;
+
+CREATE TABLE public.scan_local(id bigint PRIMARY KEY);
+INSERT INTO public.scan_local VALUES (1), (2);
+SELECT data_proxy.test_ok('FOR UPDATE on a foreign table returns its rows',
+  (SELECT count(*) FROM (SELECT id FROM public.fdw_rows ORDER BY id FOR UPDATE) r) = 3);
+SELECT data_proxy.test_ok('FOR UPDATE OF the local table of a join locks only the local rows',
+  (SELECT jsonb_agg(l.id ORDER BY l.id) FROM (SELECT l.id FROM public.scan_local l JOIN public.fdw_rows f USING (id) ORDER BY l.id FOR UPDATE OF l) l) = '[1,2]'::jsonb);
+SELECT data_proxy.test_ok('FOR UPDATE OF the foreign table of a join returns the joined rows',
+  (SELECT jsonb_agg(f.id ORDER BY f.id) FROM (SELECT f.id FROM public.scan_local l JOIN public.fdw_rows f USING (id) ORDER BY f.id FOR UPDATE OF f) f) = '[1,2]'::jsonb);
+DROP TABLE public.scan_local;
+DROP FUNCTION data_proxy.test_plan_has(text, text);
+
 -- ==== Cleanup ================================================================
 
 DROP FOREIGN TABLE public.fdw_rows;

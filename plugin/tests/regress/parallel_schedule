@@ -18,3 +18,4 @@ test: temporal
 test: text
 test: trees
 test: pagination
+test: rls_pushdown

@@ -10,9 +10,11 @@ ok - an aggregate rescan keeps every row
 ok - a row with only NULL fields counts, an unmatched outer-join row does not, and both stay local
 ok - planning does not run the aggregate reader
 ok - a NULL, a short, a 2-D and a non-integer result raise 42804, 42804, 42804 and 22P02
+ok - a failed aggregate conversion names the column position and the foreign table
 expect SQLSTATE 57014 (query_canceled) from the slow aggregate reader:
 ERROR:  57014
 ok - the backend aggregates again after an error and a cancel
 ok - with aggregation false, PostgreSQL aggregates locally
 ok - an empty table counts 0 rows through the aggregate reader
+ok - an aggregate over a foreign partition and a local partition runs in PostgreSQL and equals the native result
 pg_data_proxy aggregate paths passed

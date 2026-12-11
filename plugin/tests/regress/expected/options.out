@@ -10,4 +10,7 @@ ok - 9 accepted rows values reach the planner, rounded and clamped to one row
 ok - a rejected rows value keeps the previous estimate
 ok - adding rows twice is rejected (42710 = duplicate object)
 ok - INSERT, UPDATE and DELETE are rejected
+ok - TRUNCATE is rejected
+ok - a repeated option in one statement is rejected by PostgreSQL (42710) for rows, read_function, unique_key and ordering
+ok - an unknown option name suggests the closest option, an unrelated name has no hint, and a server says that only a table has options
 pg_data_proxy options passed

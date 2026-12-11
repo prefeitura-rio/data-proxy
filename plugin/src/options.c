@@ -18,6 +18,7 @@
 #include "utils/lsyscache.h"
 #include "utils/regproc.h"
 #include "utils/syscache.h"
+#include "utils/varlena.h"
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
@@ -49,10 +50,8 @@ bool pg_data_proxy_parse_rows(const char *input, double *output)
 /** Return the named foreign-table option, or NULL when absent. */
 const char *pg_data_proxy_table_option(Oid relation, const char *name)
 {
-    ListCell *cell;
-
-    foreach (cell, GetForeignTable(relation)->options) {
-        DefElem *option = lfirst_node(DefElem, cell);
+    foreach_node(DefElem, option, GetForeignTable(relation)->options)
+    {
         if (strcmp(option->defname, name) == 0) {
             return defGetString(option);
         }
@@ -194,26 +193,26 @@ bool pg_data_proxy_pushdown_off(RelOptInfo *relation, Oid oid)
     return false;
 }
 
-/** Option names that the validator has already accepted for one foreign table. */
+/** What the options of one statement say, for the checks that need the whole set. PostgreSQL rejects a repeated option
+ * before the validator runs, so the validator never sees a name twice. */
 typedef struct SeenOptions {
     bool read;
-    bool rows;
-    bool ordering;
-    bool pushdown;
-    bool unique_key;
     bool aggregate;
-    bool aggregation;
     bool aggregation_enabled;
 } SeenOptions;
+
+/** The options of a foreign table. */
+static const char *const option_names[] = {"read_function", "rows",     "ordering",  "aggregate_function",
+                                           "aggregation",   "pushdown", "unique_key"};
+
+/** The largest edit distance at which a name is suggested, as in postgres_fdw. */
+enum { OPTION_SUGGESTION_DISTANCE = 4 };
 
 /** Report whether the name is a supported option. */
 static bool option_known(const char *name)
 {
-    static const char *const names[] = {"read_function", "rows",     "ordering",  "aggregate_function",
-                                        "aggregation",   "pushdown", "unique_key"};
-
-    for (size_t i = 0; i < lengthof(names); i++) {
-        if (strcmp(name, names[i]) == 0) {
+    for (size_t i = 0; i < lengthof(option_names); i++) {
+        if (strcmp(name, option_names[i]) == 0) {
             return true;
         }
     }
@@ -221,73 +220,82 @@ static bool option_known(const char *name)
     return false;
 }
 
-/** Accept the read function once. */
-static void validate_read(DefElem *option, SeenOptions *seen)
+/** Return the supported option name that is closest to the given name, or NULL when none is near. */
+static const char *closest_option(const char *name)
 {
-    if (seen->read) {
-        invalid_parameter("duplicate read_function option");
+    ClosestMatchState match;
+
+    initClosestMatch(&match, name, OPTION_SUGGESTION_DISTANCE);
+    for (size_t i = 0; i < lengthof(option_names); i++) {
+        updateClosestMatch(&match, option_names[i]);
     }
 
+    return getClosestMatch(&match);
+}
+
+/** Raise the error for an option that the context does not accept. A foreign table gets the closest option name as a
+ * hint, as postgres_fdw does. A server has no options, so the hint says that. */
+static pg_noreturn void invalid_option(const char *name, Oid context)
+{
+    const char *closest = context == ForeignTableRelationId ? closest_option(name) : NULL;
+
+    ereport(ERROR, (errcode(ERRCODE_FDW_INVALID_OPTION_NAME), errmsg("invalid pg_data_proxy option: %s", name),
+                    context != ForeignTableRelationId ? errhint("Only a foreign table has options.")
+                    : closest != NULL                 ? errhint("Perhaps you meant the option \"%s\".", closest)
+                                                      : 0));
+}
+
+/** Accept a trusted read function. */
+static void validate_read(DefElem *option, SeenOptions *seen)
+{
     seen->read = true;
     pg_data_proxy_executor_function(defGetString(option));
 }
 
-/** Accept the aggregate function once. */
+/** Accept a trusted aggregate function. */
 static void validate_aggregate(DefElem *option, SeenOptions *seen)
 {
-    if (seen->aggregate) {
-        invalid_parameter("duplicate aggregate_function option");
-    }
-
     pg_data_proxy_aggregate_function(defGetString(option));
     seen->aggregate = true;
 }
 
-/** Accept the aggregation switch once. */
+/** Accept a boolean aggregation switch. */
 static void validate_aggregation(DefElem *option, SeenOptions *seen)
 {
-    if (seen->aggregation || !parse_bool(defGetString(option), &seen->aggregation_enabled)) {
-        invalid_parameter("invalid or duplicate aggregation option");
+    if (!parse_bool(defGetString(option), &seen->aggregation_enabled)) {
+        invalid_parameter("invalid aggregation option");
     }
-
-    seen->aggregation = true;
 }
 
-/** Accept one boolean switch once. */
-static void validate_switch(DefElem *option, bool *seen)
+/** Accept a boolean switch. */
+static void validate_switch(DefElem *option)
 {
     bool enabled;
 
-    if (*seen || !parse_bool(defGetString(option), &enabled)) {
-        invalid_parameter("invalid or duplicate switch option");
+    if (!parse_bool(defGetString(option), &enabled)) {
+        invalid_parameter("invalid switch option");
     }
-
-    *seen = true;
 }
 
-/** Accept the unique key once, as a non-empty column name. */
-static void validate_unique_key(DefElem *option, SeenOptions *seen)
+/** Accept the unique key as a non-empty column name. */
+static void validate_unique_key(DefElem *option)
 {
-    if (seen->unique_key || *defGetString(option) == '\0') {
-        invalid_parameter("invalid or duplicate unique_key option");
+    if (*defGetString(option) == '\0') {
+        invalid_parameter("invalid unique_key option");
     }
-
-    seen->unique_key = true;
 }
 
-/** Accept the public row estimate once. */
-static void validate_rows(DefElem *option, SeenOptions *seen)
+/** Accept the public row estimate. */
+static void validate_rows(DefElem *option)
 {
     double rows;
 
-    if (seen->rows || !pg_data_proxy_parse_rows(defGetString(option), &rows)) {
-        invalid_parameter("invalid or duplicate public row estimate");
+    if (!pg_data_proxy_parse_rows(defGetString(option), &rows)) {
+        invalid_parameter("invalid public row estimate");
     }
-
-    seen->rows = true;
 }
 
-/** Validate one option and record that it was seen. */
+/** Validate one option and record what the whole set needs. */
 static void validate_option(DefElem *option, SeenOptions *seen)
 {
     if (strcmp(option->defname, "read_function") == 0) {
@@ -296,14 +304,12 @@ static void validate_option(DefElem *option, SeenOptions *seen)
         validate_aggregate(option, seen);
     } else if (strcmp(option->defname, "aggregation") == 0) {
         validate_aggregation(option, seen);
-    } else if (strcmp(option->defname, "ordering") == 0) {
-        validate_switch(option, &seen->ordering);
-    } else if (strcmp(option->defname, "pushdown") == 0) {
-        validate_switch(option, &seen->pushdown);
+    } else if (strcmp(option->defname, "ordering") == 0 || strcmp(option->defname, "pushdown") == 0) {
+        validate_switch(option);
     } else if (strcmp(option->defname, "unique_key") == 0) {
-        validate_unique_key(option, seen);
+        validate_unique_key(option);
     } else {
-        validate_rows(option, seen);
+        validate_rows(option);
     }
 }
 
@@ -327,14 +333,11 @@ Datum pg_data_proxy_validator(PG_FUNCTION_ARGS)
     List *options = untransformRelOptions(PG_GETARG_DATUM(0));
     Oid context = PG_GETARG_OID(1);
     SeenOptions seen = {0};
-    const ListCell *cell;
 
-    foreach (cell, options) {
-        DefElem *option = lfirst_node(DefElem, cell);
-
+    foreach_node(DefElem, option, options)
+    {
         if (context != ForeignTableRelationId || !option_known(option->defname)) {
-            ereport(ERROR, (errcode(ERRCODE_FDW_INVALID_OPTION_NAME),
-                            errmsg("invalid pg_data_proxy option: %s", option->defname)));
+            invalid_option(option->defname, context);
         }
 
         validate_option(option, &seen);

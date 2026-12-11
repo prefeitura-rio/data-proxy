@@ -109,6 +109,21 @@ DROP OPERATOR public.= (bigint,bigint);
 
 \echo ok - user operators named > and = are never pushed, also with int8eq as the function
 
+-- A built-in operator is pushed also when it is written with its schema, and a user operator is not pushed under any
+-- name, in any schema, also when its function is a built-in comparison. The rule is the operator OID: every operator
+-- that initdb creates is below FirstGenbkiObjectId, and every operator that a user creates is above it.
+SELECT id FROM public.predicate_rows WHERE id OPERATOR(pg_catalog.=) 2::bigint;
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3,"predicates":[{"column":"id","operator":"eq","type":"bigint","value":"2"}]}');
+CREATE SCHEMA predicate_shadow;
+CREATE OPERATOR predicate_shadow.=== (LEFTARG=bigint, RIGHTARG=bigint, FUNCTION=pg_catalog.int8eq);
+SELECT id FROM public.predicate_rows WHERE id OPERATOR(predicate_shadow.===) 2::bigint;
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3}');
+SELECT id FROM public.predicate_rows WHERE id OPERATOR(predicate_shadow.===) ANY(ARRAY[1,2]::bigint[]);
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3}');
+DROP OPERATOR predicate_shadow.=== (bigint, bigint);
+DROP SCHEMA predicate_shadow;
+\echo ok - a built-in operator with its schema is pushed, and a user operator in another schema with another name is not
+
 -- ==== Check: generic plans rebind parameters ==================================
 SET plan_cache_mode = force_generic_plan;
 PREPARE predicate_parameter(bigint) AS SELECT id FROM public.predicate_rows WHERE id > $1;
@@ -178,10 +193,35 @@ SELECT id FROM public.predicate_rows WHERE payload = ANY(ARRAY['one','three']);
 SELECT data_proxy.assert_predicates('{"operation":"scan","version":3,"predicates":[{"column":"payload","operator":"eq_any","type":"text","value":["one","three"]}]}');
 PREPARE array_expression(bigint) AS SELECT id FROM public.predicate_rows WHERE id = ANY(ARRAY[$1]);
 EXECUTE array_expression(1);
-SELECT data_proxy.assert_predicates('{"operation":"scan","version":3}');
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3,"predicates":[{"column":"id","operator":"eq_any","type":"bigint","value":["1"]}]}');
 DEALLOCATE array_expression;
-\echo ok - ANY with another operator and a computed array stay local, and a text array is pushed
+\echo ok - ANY with another operator stays local, and a text array and an array built from a parameter are pushed
 RESET plan_cache_mode;
+
+-- ==== Check: volatile functions and subscripts stay local =====================
+-- random() has no fixed value, so a qual that uses it must run in PostgreSQL at the time of the row. An OR with a
+-- volatile branch cannot be split, so the reader gets no predicate. An AND is split into conjuncts: the volatile
+-- conjunct stays local and the exact one is still pushed. A subscript on a computed array is not a plain column,
+-- so it stays local too.
+SELECT count(*) FROM public.predicate_rows WHERE id = 1 OR random() < 0;
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3}');
+SELECT count(*) FROM public.predicate_rows WHERE (id = 1 OR flag) AND random() < 2;
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3}');
+SELECT count(*) FROM public.predicate_rows WHERE random() >= 0 AND id = 1;
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3,"predicates":[{"column":"id","operator":"eq","type":"bigint","value":"1"}]}');
+SELECT id FROM public.predicate_rows WHERE id = (ARRAY[id, 1])[1];
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3}');
+SELECT id FROM public.predicate_rows WHERE (ARRAY[id, 1])[2] = 1;
+SELECT data_proxy.assert_predicates('{"operation":"scan","version":3}');
+DO $$
+DECLARE actual bigint[]; expected bigint[];
+BEGIN
+  SELECT array_agg(id ORDER BY id) INTO actual FROM public.predicate_rows WHERE (ARRAY[id, 1])[1] = 3 OR random() < 0;
+  SELECT array_agg(id ORDER BY id) INTO expected FROM (VALUES (1::bigint), (2), (3), (NULL)) AS r(id) WHERE (ARRAY[id, 1])[1] = 3;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'local qualification changed rows: % versus %', actual, expected; END IF;
+END
+$$;
+\echo ok - random() and an array subscript stay local, and an exact conjunct beside random() is still pushed
 
 -- ==== Check: the wire name of every operator ==================================
 -- Check the encoded request for every operator name, so each protocol name reaches a reader exactly once.

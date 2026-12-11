@@ -1,4 +1,5 @@
 \set ECHO none
+ok - a leakproof qual under row-level security is pushed, a qual that is not leakproof stays local with the reason unsafe qualification, and the rows equal the native table
 ok - a pushed predicate -> none
 ok - a pushed aggregate -> none
 ok - a pushed ordering -> none
@@ -67,7 +68,9 @@ ok - a pushed timestamp ordering -> none
 ok - a pushed timestamptz predicate -> none
 ok - a time predicate -> type
 ok - a date against a timestamp -> expression
-ok - a timestamptz against now() -> function or operator
+ok - a timestamptz against now() -> none
+ok - a timestamptz against a subquery -> expression
+ok - a volatile call with no column -> function or operator
 ok - an infinite date constant -> expression
 ok - a bytea predicate -> type
 ok - ordering by text -> collation

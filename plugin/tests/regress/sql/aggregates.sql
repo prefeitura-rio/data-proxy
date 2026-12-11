@@ -337,6 +337,22 @@ SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggre
 SET test.aggregate_failure='invalid';
 SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','22P02');
 \echo ok - a NULL, a short, a 2-D and a non-integer result raise 42804, 42804, 42804 and 22P02
+-- An aggregate result has no column names, so the context gives the position of the column that failed.
+DO $$
+DECLARE context text;
+BEGIN
+  BEGIN
+    PERFORM count(*), sum(id) FROM public.fdw_aggregates;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLSTATE <> '22P02' THEN RAISE; END IF;
+    GET STACKED DIAGNOSTICS context = PG_EXCEPTION_CONTEXT;
+  END;
+  IF context IS NULL OR context NOT LIKE '%column 1 of the aggregate result of foreign table "fdw_aggregates"%' THEN
+    RAISE EXCEPTION 'an aggregate conversion error named no column: %', context;
+  END IF;
+END
+$$;
+\echo ok - a failed aggregate conversion names the column position and the foreign table
 SET test.aggregate_failure='slow';
 SET statement_timeout='100ms';
 \set VERBOSITY sqlstate
@@ -363,6 +379,36 @@ DO $$ BEGIN
   IF (SELECT count(t.*) FROM public.fdw_aggregates t)<>0 THEN RAISE EXCEPTION 'empty whole-row count is not zero'; END IF;
 END $$;
 \echo ok - an empty table counts 0 rows through the aggregate reader
+
+-- ==== Check: a foreign table as a partition ===================================
+-- The aggregate path accepts only a base relation, so an aggregate over a partitioned table that holds a foreign
+-- partition and a local partition must run in PostgreSQL, over the rows of both, and equal the native result.
+TRUNCATE public.aggregate_reference;
+INSERT INTO public.aggregate_reference VALUES (1,true,'a',1.25,1.25),(2,true,'b',2.50,2.50),(3,false,'c',3.75,3.75);
+CREATE TABLE public.partition_parent(id bigint, flag boolean, label text, amount numeric, ratio double precision) PARTITION BY RANGE (id);
+CREATE FOREIGN TABLE public.partition_foreign PARTITION OF public.partition_parent FOR VALUES FROM (0) TO (100)
+SERVER proxy_aggregates OPTIONS (read_function 'data_proxy.aggregate_rows', aggregate_function 'data_proxy.aggregate_results', aggregation 'true');
+CREATE TABLE public.partition_local PARTITION OF public.partition_parent FOR VALUES FROM (100) TO (200);
+INSERT INTO public.partition_local VALUES (100, true, 'z', 9, 9);
+DO $$
+DECLARE actual jsonb; expected jsonb; plan jsonb;
+BEGIN
+  SELECT to_jsonb(r) INTO actual FROM (SELECT count(*) AS n, sum(id) AS total, max(label) AS last FROM public.partition_parent) r;
+  SELECT to_jsonb(r) INTO expected FROM (SELECT count(*) AS n, sum(id) AS total, max(label) AS last
+    FROM (SELECT id, label FROM public.aggregate_reference UNION ALL SELECT id, label FROM public.partition_local) u) r;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'partition aggregate differs: % versus %', actual, expected; END IF;
+  SELECT jsonb_agg(to_jsonb(r) ORDER BY flag) INTO actual FROM (SELECT flag, count(*) AS n FROM public.partition_parent GROUP BY flag) r;
+  SELECT jsonb_agg(to_jsonb(r) ORDER BY flag) INTO expected FROM (SELECT flag, count(*) AS n
+    FROM (SELECT flag FROM public.aggregate_reference UNION ALL SELECT flag FROM public.partition_local) u GROUP BY flag) r;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'partition group differs: % versus %', actual, expected; END IF;
+  EXECUTE 'EXPLAIN (FORMAT JSON) SELECT count(*), sum(id) FROM public.partition_parent' INTO plan;
+  IF NOT jsonb_path_exists(plan, '$.** ? (@."Node Type" == "Aggregate")') THEN
+    RAISE EXCEPTION 'the aggregate over a partitioned table did not stay in PostgreSQL: %', plan;
+  END IF;
+END
+$$;
+DROP TABLE public.partition_parent;
+\echo ok - an aggregate over a foreign partition and a local partition runs in PostgreSQL and equals the native result
 
 -- ==== Cleanup =================================================================
 DROP FUNCTION data_proxy.assert_aggregate(text,text,boolean);

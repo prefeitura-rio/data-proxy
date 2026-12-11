@@ -204,7 +204,8 @@ CREATE TABLE public.gen_tree_reference(id bigint, flag boolean, label text, day 
 INSERT INTO public.gen_tree_reference SELECT * FROM (VALUES
   (1, true, 'a', '2024-01-01'::date), (2, false, 'b', '2024-02-29'), (3, NULL, 'c', NULL), (NULL, true, 'a', '2024-01-01'),
   (NULL, NULL, NULL, NULL), (1, NULL, 'b', '2025-03-04'), (2, true, NULL, '2024-01-01'), (3, false, 'a', NULL),
-  (0, false, '', '1970-01-01'), (-1, NULL, 'it''s', '2024-02-29')) AS v;
+  (0, false, '', '1970-01-01'), (-1, NULL, 'it''s', '2024-02-29'),
+  (4, true, 'd', '0044-03-15 BC'), (5, false, 'e', '10000-01-01')) AS v;
 CREATE FUNCTION data_proxy.gen_tree_rows(request jsonb) RETURNS SETOF public.gen_tree_reference
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$ SELECT * FROM public.gen_tree_reference $$;
 CREATE FOREIGN TABLE public.fdw_gen_tree(id bigint, flag boolean, label text, day date)
@@ -220,7 +221,8 @@ DECLARE
     'flag = true', 'flag IS NULL', 'flag IS NOT NULL', 'flag IS DISTINCT FROM false',
     'label = ''a''', 'label <> ''b''', 'label IS NULL', 'label IS DISTINCT FROM ''a''', 'label = ANY(ARRAY[''a'', NULL])',
     'label COLLATE "C" > ''a''', 'day = ''2024-01-01''::date', 'day > ''2024-02-01''::date', 'day IS NULL',
-    'day IS DISTINCT FROM ''2024-01-01''::date', 'length(label) = 1', 'flag'];
+    'day IS DISTINCT FROM ''2024-01-01''::date', 'length(label) = 1', 'flag',
+    'day = ''0044-03-15 BC''::date', 'day < ''0001-01-01''::date', 'day >= ''10000-01-01''::date'];
   kind int := abs(hashtext(format('%s:%s:%s:k', seed, n, path))) % 5;
 BEGIN
   IF depth = 0 OR kind = 0 THEN

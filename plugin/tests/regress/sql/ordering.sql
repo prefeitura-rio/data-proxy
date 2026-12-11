@@ -211,6 +211,50 @@ END
 $$;
 \echo ok - the request carries column, type, direction and NULL placement for 6 orderings and 2 keys, and nothing for unsupported keys
 
+-- ==== Check: a volatile key stays local, and a constant key over UNION ALL children ===
+-- ORDER BY id, random() has a volatile second key. PostgreSQL cannot give it to the reader, so the whole order stays
+-- local and the reader gets no ordering key at all. The rows still come back sorted by id.
+DO $$
+DECLARE
+  rows_actual jsonb;
+BEGIN
+  SELECT jsonb_agg(id) INTO rows_actual FROM (SELECT id FROM public.fdw_order ORDER BY id NULLS LAST, random()) r;
+  IF rows_actual IS DISTINCT FROM (SELECT jsonb_agg(id ORDER BY id NULLS LAST) FROM public.order_reference) THEN
+    RAISE EXCEPTION 'a volatile second key changed the rows: %', rows_actual;
+  END IF;
+  IF current_setting('test.order_request')::jsonb IS DISTINCT FROM '{"operation":"scan","version":3}'::jsonb THEN
+    RAISE EXCEPTION 'a volatile key reached the reader: %', current_setting('test.order_request');
+  END IF;
+END
+$$;
+\echo ok - ORDER BY id, random() stays local and sends no ordering key
+
+-- A constant key in the children of a UNION ALL gives each child an ordering key that has no column. The result must
+-- equal the native result, and no child may send a key that names a constant.
+DO $$
+DECLARE
+  actual jsonb;
+  expected jsonb;
+BEGIN
+  SELECT jsonb_agg(v ORDER BY v) INTO actual FROM (
+    SELECT id AS v FROM public.fdw_order UNION ALL SELECT id FROM public.fdw_order) r;
+  SELECT jsonb_agg(v ORDER BY v) INTO expected FROM (
+    SELECT id AS v FROM public.order_reference UNION ALL SELECT id FROM public.order_reference) r;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'union all rows differ: % versus %', actual, expected; END IF;
+
+  SELECT jsonb_agg(k || ':' || coalesce(v::text, 'null') ORDER BY k, v) INTO actual FROM (
+    SELECT 1 AS k, id AS v FROM public.fdw_order UNION ALL SELECT 2, id FROM public.fdw_order ORDER BY 1, 2) r;
+  SELECT jsonb_agg(k || ':' || coalesce(v::text, 'null') ORDER BY k, v) INTO expected FROM (
+    SELECT 1 AS k, id AS v FROM public.order_reference UNION ALL SELECT 2, id FROM public.order_reference ORDER BY 1, 2) r;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'constant-key union rows differ: % versus %', actual, expected; END IF;
+
+  IF jsonb_path_exists(current_setting('test.order_request')::jsonb, '$.order_by[*] ? (@.column == "k")') THEN
+    RAISE EXCEPTION 'a constant key reached the reader: %', current_setting('test.order_request');
+  END IF;
+END
+$$;
+\echo ok - ORDER BY a constant over UNION ALL children matches the native result and sends no constant key
+
 -- ==== Cleanup =================================================================
 DROP FUNCTION data_proxy.assert_order(text,text,boolean,text);
 DROP FOREIGN TABLE public.fdw_order;

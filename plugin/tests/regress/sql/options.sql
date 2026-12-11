@@ -179,6 +179,62 @@ SELECT data_proxy.test_error('INSERT INTO valid_options VALUES (2)', '0A000');
 SELECT data_proxy.test_error('UPDATE valid_options SET id=2', '0A000');
 SELECT data_proxy.test_error('DELETE FROM valid_options', '0A000');
 \echo ok - INSERT, UPDATE and DELETE are rejected
+SELECT data_proxy.test_error('TRUNCATE valid_options', '0A000');
+\echo ok - TRUNCATE is rejected
+
+-- ==== Check: a repeated option and an unknown option name ======================
+-- PostgreSQL rejects a repeat in one statement before the validator runs (42710), so the validator needs
+-- no tracking of repeats. A bad value still raises 22023.
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE repeated_rows(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', rows ''1'', rows ''2'')', '42710');
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE repeated_read(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', read_function ''data_proxy.test_rows'')', '42710');
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE repeated_key(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', unique_key ''id'', unique_key ''id'')', '42710');
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE repeated_ordering(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', ordering ''true'', ordering ''false'')', '42710');
+\echo ok - a repeated option in one statement is rejected by PostgreSQL (42710) for rows, read_function, unique_key and ordering
+
+DO $$
+DECLARE
+  hint text;
+  state text;
+  case_item record;
+BEGIN
+  FOR case_item IN SELECT * FROM (VALUES ('rowz', 'rows'), ('read_functon', 'read_function'), ('unique_kay', 'unique_key'), ('orderin', 'ordering'),
+      ('aggregate_fuction', 'aggregate_function'), ('pushdwn', 'pushdown')) AS v(typo, expected) LOOP
+    BEGIN
+      EXECUTE format('CREATE FOREIGN TABLE typo_table(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', %I ''1'')', case_item.typo);
+      RAISE EXCEPTION 'option % was accepted', case_item.typo;
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS hint = PG_EXCEPTION_HINT;
+      state := SQLSTATE;
+    END;
+    IF state <> 'HV00D' OR hint IS DISTINCT FROM format('Perhaps you meant the option "%s".', case_item.expected) THEN
+      RAISE EXCEPTION 'typo % gave state % and hint %', case_item.typo, state, hint;
+    END IF;
+  END LOOP;
+  BEGIN
+    CREATE FOREIGN TABLE far_typo(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.test_rows', zzzzzzzz '1');
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS hint = PG_EXCEPTION_HINT;
+    state := SQLSTATE;
+  END;
+  IF state <> 'HV00D' OR hint IS DISTINCT FROM '' THEN
+    RAISE EXCEPTION 'an unrelated name gave state % and hint %', state, hint;
+  END IF;
+  BEGIN
+    CREATE SERVER typo_server FOREIGN DATA WRAPPER pg_data_proxy OPTIONS (rows '1');
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS hint = PG_EXCEPTION_HINT;
+    state := SQLSTATE;
+  END;
+  IF state <> 'HV00D' OR hint IS DISTINCT FROM 'Only a foreign table has options.' THEN
+    RAISE EXCEPTION 'a server option gave state % and hint %', state, hint;
+  END IF;
+END
+$$;
+\echo ok - an unknown option name suggests the closest option, an unrelated name has no hint, and a server says that only a table has options
 
 -- ==== Cleanup =================================================================
 

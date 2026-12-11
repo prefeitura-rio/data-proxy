@@ -3,12 +3,14 @@
 #include "plan.h"
 #include "wire.h"
 #include "aggregates.h"
-#include "catalog/namespace.h"
+#include "access/transam.h"
 #include "catalog/pg_type_d.h"
 #include "executor/executor.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
+#include "optimizer/clauses.h"
+#include "optimizer/optimizer.h"
 #include "optimizer/restrictinfo.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
@@ -29,7 +31,7 @@
 enum { PROXY_NUMERIC_DIGITS = 18, NUMERIC_PRECISION_SHIFT = 16 };
 
 /** Translate PostgreSQL scalar identifiers at the backend boundary. */
-static ProxyType wire_type(Oid type)
+ProxyType pg_data_proxy_wire_type(Oid type)
 {
     switch (type) {
     case INT2OID:
@@ -61,7 +63,7 @@ static ProxyType wire_type(Oid type)
  * reads the bytes as UTF-8. A numeric column needs a declared precision of 18 digits or less. */
 bool pg_data_proxy_column_type(const Var *column)
 {
-    const ProxyType wire = wire_type(column->vartype);
+    const ProxyType wire = pg_data_proxy_wire_type(column->vartype);
 
     if (wire == PROXY_TEXT) {
         return GetDatabaseEncoding() == PG_UTF8;
@@ -94,7 +96,7 @@ bool pg_data_proxy_collation_exact(Oid collation, bool ordered)
 /** Store a column type in planner metadata as the integer of its wire type. */
 Integer *pg_data_proxy_type_node(Oid type)
 {
-    const ProxyType wire = wire_type(type);
+    const ProxyType wire = pg_data_proxy_wire_type(type);
 
     return makeInteger((int)wire);
 }
@@ -187,19 +189,16 @@ static ProxyOperator comparison(Oid function)
     }
 }
 
-/** Require the exact catalog operator and compatible scalar operand types. */
+/** Require a built-in operator and compatible scalar operand types. PostgreSQL gives every operator that initdb creates
+ * an OID below FirstGenbkiObjectId, and every operator that a user creates a higher one, in any schema. So a user
+ * operator never passes, also when its function is a built-in one. postgres_fdw uses the same rule. */
 static ProxyOperator scan_comparison(Oid oid, const Var *column, Oid value_type)
 {
-    ProxyOperator operation = comparison(get_opcode(oid));
-    char *name;
+    const ProxyOperator operation = comparison(get_opcode(oid));
 
-    if (!pg_data_proxy_comparison_supported(wire_type(column->vartype), operation, wire_type(value_type))) {
-        return PROXY_INVALID_OPERATOR;
-    }
-
-    name = get_opname(oid);
-    if (name == NULL || oid != OpernameGetOprid(list_make2(makeString(pstrdup("pg_catalog")), makeString(name)),
-                                                column->vartype, value_type)) {
+    if (oid >= FirstGenbkiObjectId ||
+        !pg_data_proxy_comparison_supported(pg_data_proxy_wire_type(column->vartype), operation,
+                                            pg_data_proxy_wire_type(value_type))) {
         return PROXY_INVALID_OPERATOR;
     }
 
@@ -234,22 +233,54 @@ typedef struct Candidate {
     Expr *value;
 } Candidate;
 
-/** Report whether a constant is an infinite date, timestamp or timestamptz, which has no ISO text in the protocol. */
-static bool temporal_infinite(const Const *constant)
+/** The years that the reader accepts: four digits, so 1 to 9999 AD. PostgreSQL also stores BC years, which decode to a
+ * year of zero or less, and years above 9999. */
+enum { PROXY_FIRST_YEAR = 1, PROXY_LAST_YEAR = 9999 };
+
+/** A date or timestamp value and its wire type. */
+typedef struct TemporalValue {
+    ProxyType type;
+    Datum datum;
+} TemporalValue;
+
+/** Decode a date or a timestamp into calendar fields. Return false for an infinity, for a year that the reader cannot
+ * read, and for a value that PostgreSQL cannot decode. The session zone and DateStyle play no role: a timestamptz
+ * decodes in UTC. */
+static bool temporal_fields(const TemporalValue *value, struct pg_tm *tm, fsec_t *fsec)
 {
+    const Datum datum = value->datum;
+
+    if (value->type == PROXY_DATE) {
+        if (DATE_NOT_FINITE(DatumGetDateADT(datum))) {
+            return false;
+        }
+
+        j2date(DatumGetDateADT(datum) + POSTGRES_EPOCH_JDATE, &tm->tm_year, &tm->tm_mon, &tm->tm_mday);
+        *fsec = 0;
+    } else if (TIMESTAMP_NOT_FINITE(DatumGetTimestamp(datum)) ||
+               timestamp2tm(DatumGetTimestamp(datum), NULL, tm, fsec, NULL, NULL) != 0) {
+        return false;
+    }
+
+    return tm->tm_year >= PROXY_FIRST_YEAR && tm->tm_year <= PROXY_LAST_YEAR;
+}
+
+/** Report whether a constant is a date, timestamp or timestamptz that has no text in the protocol: an infinity, or a
+ * year outside 1 to 9999 AD. */
+static bool temporal_unpushable(const Const *constant)
+{
+    struct pg_tm tm;
+    fsec_t fsec;
+    TemporalValue value;
+
     if (constant->constisnull) {
         return false;
     }
 
-    switch (constant->consttype) {
-    case DATEOID:
-        return DATE_NOT_FINITE(DatumGetDateADT(constant->constvalue));
-    case TIMESTAMPOID:
-    case TIMESTAMPTZOID:
-        return TIMESTAMP_NOT_FINITE(DatumGetTimestamp(constant->constvalue));
-    default:
-        return false;
-    }
+    value = (TemporalValue){.type = pg_data_proxy_wire_type(constant->consttype), .datum = constant->constvalue};
+
+    return (value.type == PROXY_DATE || value.type == PROXY_TIMESTAMP || value.type == PROXY_TIMESTAMPTZ) &&
+           !temporal_fields(&value, &tm, &fsec);
 }
 
 /** Write a numeric value as plain decimal text. Return false for NaN, an infinity or more than 18 digits. */
@@ -298,7 +329,7 @@ static bool value_text(ProxyType type, char *output, Datum datum)
 static bool const_fits(const Const *constant)
 {
     const Oid element = get_element_type(constant->consttype);
-    const ProxyType wire = wire_type(OidIsValid(element) ? element : constant->consttype);
+    const ProxyType wire = pg_data_proxy_wire_type(OidIsValid(element) ? element : constant->consttype);
     char scratch[PROXY_TEXT_CAPACITY];
     ArrayIterator iterator;
     Datum item;
@@ -322,18 +353,30 @@ static bool const_fits(const Const *constant)
     return fits;
 }
 
-/** Accept a constant or an external parameter as the compared value. A constant that the protocol cannot carry keeps
- * the predicate local. A parameter that it cannot carry raises an error when the scan starts. */
+/** Report whether an expression is fixed for the whole scan: it holds no column, no subplan and no volatile call, so
+ * the scan evaluates it once, when it starts. A stable function of a policy is such an expression. */
+static bool scan_constant(Node *node)
+{
+    return !contain_var_clause(node) && !contain_subplans(node) && !contain_volatile_functions(node);
+}
+
+/** Accept a constant, an external parameter or an expression that is fixed for the scan as the compared value.
+ * A constant that the protocol cannot carry keeps the predicate local. A parameter or an expression that it cannot
+ * carry raises an error when the scan starts. */
 static bool bound_value(Node *node, RelOptInfo *relation)
 {
     if (IsA(node, Const)) {
         const Const *constant = castNode(Const, node);
 
-        return (!temporal_infinite(constant) && const_fits(constant)) ||
+        return (!temporal_unpushable(constant) && const_fits(constant)) ||
                pg_data_proxy_reject(relation, PROXY_REASON_EXPRESSION);
     }
 
     if (IsA(node, Param) && ((Param *)node)->paramkind == PARAM_EXTERN) {
+        return true;
+    }
+
+    if (scan_constant(node) && !IsA(node, Param)) {
         return true;
     }
 
@@ -478,12 +521,12 @@ static bool plan_tree(const BoolExpr *expression, TreePlan *plan, size_t depth, 
 {
     static const ProxyCombine combines[] = {[AND_EXPR] = PROXY_AND, [OR_EXPR] = PROXY_OR, [NOT_EXPR] = PROXY_NOT};
     List *children = list_make1(makeInteger((int)combines[expression->boolop]));
-    const ListCell *cell;
 
-    foreach (cell, expression->args) {
+    foreach_ptr(Node, argument, expression->args)
+    {
         List *child;
 
-        if (!plan_node(lfirst(cell), plan, depth + 1, &child)) {
+        if (!plan_node(argument, plan, depth + 1, &child)) {
             return false;
         }
 
@@ -532,10 +575,9 @@ List *pg_data_proxy_plan_predicates(RelOptInfo *relation, Oid oid, List *clauses
 {
     List *predicates = NIL;
     TreePlan plan = {.relation = relation, .table = oid};
-    ListCell *cell;
 
-    foreach (cell, clauses) {
-        RestrictInfo *restriction = lfirst_node(RestrictInfo, cell);
+    foreach_node(RestrictInfo, restriction, clauses)
+    {
         List *node;
 
         if (restriction->pseudoconstant) {
@@ -560,31 +602,24 @@ List *pg_data_proxy_plan_predicates(RelOptInfo *relation, Oid oid, List *clauses
 
 /** Write a date, a timestamp or a timestamptz as the canonical ISO text of the protocol. PostgreSQL decodes the value,
  * in UTC for a timestamptz, so the session zone and DateStyle do not change the text. */
-static void temporal_text(ProxyType type, Datum datum, char *text)
+static void temporal_text(const TemporalValue *value, char *buffer)
 {
     struct pg_tm tm;
-    fsec_t fsec = 0;
-    int failed = 0;
+    fsec_t fsec;
 
-    if (type == PROXY_DATE && !DATE_NOT_FINITE(DatumGetDateADT(datum))) {
-        j2date(DatumGetDateADT(datum) + POSTGRES_EPOCH_JDATE, &tm.tm_year, &tm.tm_mon, &tm.tm_mday);
-        snprintf(text, PROXY_TEXT_CAPACITY, "%04d-%02d-%02d", tm.tm_year, tm.tm_mon, tm.tm_mday);
+    if (!temporal_fields(value, &tm, &fsec)) {
+        ereport(ERROR, (errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+                        errmsg("an infinite date or timestamp, or a year outside 1 to 9999, cannot be pushed to the "
+                               "reader")));
+    }
+
+    if (value->type == PROXY_DATE) {
+        snprintf(buffer, PROXY_TEXT_CAPACITY, "%04d-%02d-%02d", tm.tm_year, tm.tm_mon, tm.tm_mday);
         return;
     }
 
-    if (type != PROXY_DATE && !TIMESTAMP_NOT_FINITE(DatumGetTimestamp(datum))) {
-        failed = timestamp2tm(DatumGetTimestamp(datum), NULL, &tm, &fsec, NULL, NULL);
-    } else {
-        failed = 1;
-    }
-
-    if (failed != 0) {
-        ereport(ERROR, (errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-                        errmsg("an infinite or out-of-range date or timestamp cannot be pushed to the reader")));
-    }
-
-    snprintf(text, PROXY_TEXT_CAPACITY, "%04d-%02d-%02dT%02d:%02d:%02d.%06d%s", tm.tm_year, tm.tm_mon, tm.tm_mday,
-             tm.tm_hour, tm.tm_min, tm.tm_sec, (int)fsec, type == PROXY_TIMESTAMPTZ ? "Z" : "");
+    snprintf(buffer, PROXY_TEXT_CAPACITY, "%04d-%02d-%02dT%02d:%02d:%02d.%06d%s", tm.tm_year, tm.tm_mon, tm.tm_mday,
+             tm.tm_hour, tm.tm_min, tm.tm_sec, (int)fsec, value->type == PROXY_TIMESTAMPTZ ? "Z" : "");
 }
 
 /** Write a text or numeric parameter, or raise an error when the protocol cannot carry it. */
@@ -597,6 +632,15 @@ static void pushed_text(ProxyType type, char *output, Datum datum)
                                   "and no NaN or infinity.",
                                   PROXY_TEXT_CAPACITY - 1, PROXY_NUMERIC_DIGITS)));
     }
+}
+
+/** Write a uuid as its canonical lowercase text, in the 8-4-4-4-12 form, with the output function of PostgreSQL. */
+static void uuid_text(Datum datum, char *buffer)
+{
+    const char *plain = DatumGetCString(DirectFunctionCall1(uuid_out, datum));
+
+    Assert(strlen(plain) < PROXY_TEXT_CAPACITY);
+    memcpy(buffer, plain, strlen(plain) + 1);
 }
 
 /** Copy one backend scalar or array element into a backend-free wire value. */
@@ -614,7 +658,7 @@ static ProxyAtom wire_value(const ExprState *expression, Datum datum, bool isnul
         type = element;
     }
 
-    switch (wire_type(type)) {
+    switch (pg_data_proxy_wire_type(type)) {
     case PROXY_INT2:
         value.integer = DatumGetInt16(datum);
         break;
@@ -628,16 +672,16 @@ static ProxyAtom wire_value(const ExprState *expression, Datum datum, bool isnul
         value.boolean = DatumGetBool(datum);
         break;
     case PROXY_UUID:
-        memcpy(value.uuid, DatumGetUUIDP(datum)->data, PROXY_UUID_BYTES);
+        uuid_text(datum, value.text);
         break;
     case PROXY_DATE:
     case PROXY_TIMESTAMP:
     case PROXY_TIMESTAMPTZ:
-        temporal_text(wire_type(type), datum, value.text);
+        temporal_text(&(TemporalValue){.type = pg_data_proxy_wire_type(type), .datum = datum}, value.text);
         break;
     case PROXY_TEXT:
     case PROXY_NUMERIC:
-        pushed_text(wire_type(type), value.text, datum);
+        pushed_text(pg_data_proxy_wire_type(type), value.text, datum);
         break;
     case PROXY_UNSUPPORTED:
         elog(ERROR, "unsupported pg_data_proxy value type");
@@ -723,6 +767,7 @@ static void bind_node(ForeignScanState *node, const List *metadata, const List *
     if (IsA(linitial(metadata), Integer)) {
         const int count = list_length(metadata) - 1;
 
+        Assert(count > 0);
         predicate->combine = (ProxyCombine)intVal(linitial(metadata));
         predicate->child_count = (size_t)count;
         predicate->children = palloc0_array(ProxyPredicate, (size_t)count);
@@ -740,11 +785,10 @@ static void bind_node(ForeignScanState *node, const List *metadata, const List *
 /** Copy planned ordering keys into wire keys. */
 static void bind_order(const List *ordering, ProxyOrder *order)
 {
-    const ListCell *cell;
 
-    foreach (cell, ordering) {
-        const List *metadata = lfirst(cell);
-        ProxyOrder *key = &order[foreach_current_index(cell)];
+    foreach_ptr(const List, metadata, ordering)
+    {
+        ProxyOrder *key = &order[foreach_current_index(metadata)];
 
         key->column = strVal(linitial(metadata));
         key->type = (ProxyType)intVal(lsecond(metadata));
@@ -756,11 +800,10 @@ static void bind_order(const List *ordering, ProxyOrder *order)
 /** Copy planned grouping keys into wire groups. */
 static void bind_groups(const List *group_metadata, ProxyGroup *groups)
 {
-    const ListCell *cell;
 
-    foreach (cell, group_metadata) {
-        const List *metadata = lfirst(cell);
-        ProxyGroup *group = &groups[foreach_current_index(cell)];
+    foreach_ptr(const List, metadata, group_metadata)
+    {
+        ProxyGroup *group = &groups[foreach_current_index(metadata)];
 
         group->column = strVal(linitial(metadata));
         group->type = (ProxyType)intVal(lsecond(metadata));
@@ -770,11 +813,10 @@ static void bind_groups(const List *group_metadata, ProxyGroup *groups)
 /** Copy planned aggregate items into wire aggregates. */
 static void bind_items(const List *item_metadata, ProxyAggregate *items)
 {
-    const ListCell *cell;
 
-    foreach (cell, item_metadata) {
-        const List *metadata = lfirst(cell);
-        ProxyAggregate *item = &items[foreach_current_index(cell)];
+    foreach_ptr(const List, metadata, item_metadata)
+    {
+        ProxyAggregate *item = &items[foreach_current_index(metadata)];
         const char *column = strVal(lsecond(metadata));
 
         item->function = (ProxyAggregateKind)intVal(linitial(metadata));
@@ -783,16 +825,16 @@ static void bind_items(const List *item_metadata, ProxyAggregate *items)
     }
 }
 
-/** Encode the request into the buffer, or measure it when the buffer is NULL. */
-static size_t encode_request(const WireRequest *wire, char *json, size_t capacity)
+/** Build the request as jsonb: an aggregate request, or a scan request with an optional limit. */
+static Jsonb *build_request(const WireRequest *wire)
 {
     if (wire->aggregated) {
-        return pg_data_proxy_aggregate_json(wire->predicates, wire->count, wire->groups, wire->group_count, wire->items,
-                                            wire->item_count, json, capacity);
+        return pg_data_proxy_aggregate_jsonb(wire->predicates, wire->count, wire->groups, wire->group_count,
+                                             wire->items, wire->item_count);
     }
 
-    return pg_data_proxy_request_json(wire->predicates, wire->count, wire->order, wire->keys,
-                                      wire->limited ? &wire->fetch : NULL, json, capacity);
+    return pg_data_proxy_request_jsonb(wire->predicates, wire->count, wire->order, wire->keys,
+                                       wire->limited ? &wire->fetch : NULL);
 }
 
 /** Release the children and the element array of one predicate node. */
@@ -842,39 +884,7 @@ static WireRequest allocate_request(const List *predicates, const List *ordering
     return wire;
 }
 
-/** Raise an internal error for a request that cannot be encoded. */
-static pg_noreturn void request_failure(const char *message)
-{
-    elog(ERROR, "%s", message);
-}
-
-/** Let a cancelled query stop between encoding steps. */
-static void allow_cancel(void)
-{
-    CHECK_FOR_INTERRUPTS();
-}
-
-/** Encode the request into palloc memory as a NUL-terminated string. */
-static char *encode_json(const WireRequest *wire)
-{
-    size_t capacity = encode_request(wire, NULL, 0);
-    char *json;
-
-    if (capacity == 0) {
-        request_failure("invalid pg_data_proxy request state");
-    }
-
-    allow_cancel();
-    json = palloc(capacity);
-    if (encode_request(wire, json, capacity) != capacity) {
-        request_failure("pg_data_proxy request encoding failed");
-    }
-
-    return json;
-}
-
-/** Bind current values and encode them through the backend-free request
- * builder. */
+/** Bind current values and build the request through the backend-free request builder. */
 Jsonb *pg_data_proxy_scan_request(ForeignScanState *node, const List *values)
 {
     const List *private = ((ForeignScan *)node->ss.ps.plan)->fdw_private;
@@ -885,9 +895,7 @@ Jsonb *pg_data_proxy_scan_request(ForeignScanState *node, const List *values)
     const List *group_metadata = aggregate == NIL ? NIL : list_nth(aggregate, PROXY_AGG_GROUPS);
     const List *item_metadata = aggregate == NIL ? NIL : list_nth(aggregate, PROXY_AGG_ITEMS);
     WireRequest wire = allocate_request(predicates, ordering, group_metadata, item_metadata, aggregate != NIL);
-    const ListCell *cell;
     int cursor = 0;
-    char *json;
     Jsonb *request;
 
     if (fetch != NIL) {
@@ -895,8 +903,9 @@ Jsonb *pg_data_proxy_scan_request(ForeignScanState *node, const List *values)
         wire.fetch = pg_strtoint64(strVal(linitial(fetch)));
     }
 
-    foreach (cell, predicates) {
-        bind_node(node, lfirst(cell), values, &cursor, &wire.predicates[foreach_current_index(cell)]);
+    foreach_ptr(const List, planned, predicates)
+    {
+        bind_node(node, planned, values, &cursor, &wire.predicates[foreach_current_index(planned)]);
     }
 
     Assert(cursor == list_length(values));
@@ -905,11 +914,8 @@ Jsonb *pg_data_proxy_scan_request(ForeignScanState *node, const List *values)
     bind_groups(group_metadata, wire.groups);
     bind_items(item_metadata, wire.items);
 
-    allow_cancel();
-    json = encode_json(&wire);
-    allow_cancel();
-    request = DatumGetJsonbP(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
-    pfree(json);
+    CHECK_FOR_INTERRUPTS();
+    request = build_request(&wire);
     free_request(&wire);
 
     return request;

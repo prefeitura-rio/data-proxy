@@ -13,7 +13,7 @@ ERROR:  22023
 expect SQLSTATE 42710 (duplicate_object) for a repeated table option, which PostgreSQL rejects before the validator:
 ERROR:  42710
 ok - only a superuser sets the GUC, and invalid values are rejected
-ok - a generic plan keeps the setting it was planned with when the GUC changes
+ok - a generic plan keeps the setting it was planned with when the GUC changes, unless the server rebuilds every plan
 ok - ALTER FOREIGN TABLE invalidates a cached plan, and the next execution plans again
 denied subject counts 0 rows
 0

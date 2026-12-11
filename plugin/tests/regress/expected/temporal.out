@@ -15,12 +15,20 @@ ok - timestamptz given in another offset
 ok - timestamptz IS NOT NULL
 ok - time stays local
 ok - interval stays local
-ok - now() stays local
+ok - a subquery stays local
 ok - date against timestamp stays local
 ok - timestamp against timestamptz stays local
 ok - an infinite date is not pushed as a constant
 ok - an infinite timestamptz is not pushed as a constant
+ok - a BC date is not pushed as a constant
+ok - a date of year 10000 is not pushed as a constant
+ok - a BC timestamp is not pushed as a constant
+ok - a timestamp of year 294276 is not pushed as a constant
+ok - a timestamptz of year 10000 is not pushed as a constant
+ok - a BC timestamptz is not pushed as a constant
+ok - the first day of year 1 is still pushed
 ok - a New York local time that is skipped or repeated becomes the instant that PostgreSQL chooses (07:30Z and 06:30Z), in Z form
 ok - ordering by timestamp and timestamptz and a date count go to the reader under all three zones
 ok - a timestamptz parameter is the same instant in Z form under two zones, and NULL stays NULL
+ok - a parameter outside the years 1 to 9999 AD raises 22008, and years 1 and 9999 still work
 pg_data_proxy temporal passed

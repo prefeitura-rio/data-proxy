@@ -8,4 +8,6 @@ ok - a reader column of another type keeps a local Sort
 ok - a renamed reader column keeps a local Sort, and a dropped foreign column still matches
 ok - an ordered nested-loop rescan keeps every row
 ok - the request carries column, type, direction and NULL placement for 6 orderings and 2 keys, and nothing for unsupported keys
+ok - ORDER BY id, random() stays local and sends no ordering key
+ok - ORDER BY a constant over UNION ALL children matches the native result and sends no constant key
 pg_data_proxy ordering passed

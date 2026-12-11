@@ -58,10 +58,9 @@ static bool order_family(const Var *column, const PathKey *key)
 /** Find the one scan column that represents the sort key, or NULL. */
 static Var *order_member(const PathKey *key, const RelOptInfo *relation, Oid oid, TupleDesc output)
 {
-    ListCell *member_cell;
 
-    foreach (member_cell, key->pk_eclass->ec_members) {
-        EquivalenceMember *member = lfirst_node(EquivalenceMember, member_cell);
+    foreach_node(EquivalenceMember, member, key->pk_eclass->ec_members)
+    {
         Var *candidate;
 
         if (member->em_is_const || member->em_is_child || !IsA(member->em_expr, Var)) {
@@ -82,14 +81,13 @@ static Var *order_member(const PathKey *key, const RelOptInfo *relation, Oid oid
 List *pg_data_proxy_order_keys(const PlannerInfo *root, RelOptInfo *relation, Oid oid, TupleDesc output)
 {
     List *keys = NIL;
-    ListCell *cell;
 
     if (relation->reloptkind != RELOPT_BASEREL) {
         return NIL;
     }
 
-    foreach (cell, root->query_pathkeys) {
-        const PathKey *key = lfirst_node(PathKey, cell);
+    foreach_ptr(const PathKey, key, root->query_pathkeys)
+    {
         const EquivalenceClass *equivalence = key->pk_eclass;
         const Var *column;
 
@@ -160,10 +158,9 @@ static bool plain_limit(const PlannerInfo *root, RelOptInfo *relation)
 /** Report whether the pushed order keys contain the column. The key list is the one that ordered_path stored. */
 static bool order_has_column(const List *order_keys, const char *column)
 {
-    const ListCell *cell;
-
-    foreach (cell, order_keys) {
-        if (strcmp(strVal(linitial(lfirst_node(List, cell))), column) == 0) {
+    foreach_ptr(const List, key, order_keys)
+    {
+        if (strcmp(strVal(linitial(key)), column) == 0) {
             return true;
         }
     }

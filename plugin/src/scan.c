@@ -118,12 +118,42 @@ typedef enum ProxyColumnMode { PROXY_COLUMN_SKIP, PROXY_COLUMN_COPY, PROXY_COLUM
 typedef struct ProxyConversion {
     TupleDesc reader;
     TupleDesc table;
+    const char *relation;
     AttInMetadata *input;
     ProxyColumnMode *modes;
     FmgrInfo *outputs;
     Datum *datums;
     bool *nulls;
 } ProxyConversion;
+
+/** Where a row conversion stands, for the error context line. The attribute is -1 outside a conversion. */
+typedef struct ConversionPosition {
+    const ProxyConversion *conversion;
+    int attribute;
+    bool aggregated;
+} ConversionPosition;
+
+/** Name the column and the foreign table of a failed conversion, as postgres_fdw does. An aggregate result has no
+ * column names, so it gives the position. */
+static void conversion_error_callback(void *argument)
+{
+    const ConversionPosition *position = argument;
+    const ProxyConversion *conversion = position->conversion;
+
+    (void)argument;
+
+    if (position->attribute < 0) {
+        return;
+    }
+
+    if (position->aggregated) {
+        errcontext("column %d of the aggregate result of foreign table \"%s\"", position->attribute + 1,
+                   conversion->relation);
+    } else {
+        errcontext("column \"%s\" of foreign table \"%s\"",
+                   NameStr(TupleDescAttr(conversion->table, position->attribute)->attname), conversion->relation);
+    }
+}
 
 /**
  * Choose a conversion for each live foreign column once per scan. The reader
@@ -182,10 +212,17 @@ static HeapTuple scan_row(HeapTuple row, const ProxyConversion *conversion)
     bool *nulls = conversion->nulls;
     int position = 1;
     int attribute;
+    ConversionPosition where = {.conversion = conversion, .attribute = -1};
+    ErrorContextCallback callback = {
+        .previous = error_context_stack, .callback = conversion_error_callback, .arg = &where};
+
+    error_context_stack = &callback;
 
     for (attribute = 0; attribute < table->natts; attribute++) {
         Datum value;
         bool isnull;
+
+        where.attribute = attribute;
 
         if (modes[attribute] == PROXY_COLUMN_SKIP) {
             datums[attribute] = (Datum)0;
@@ -206,12 +243,14 @@ static HeapTuple scan_row(HeapTuple row, const ProxyConversion *conversion)
         } else {
             /* InputFunctionCall takes a mutable string, and cppcheck cannot see that use. */
             // cppcheck-suppress [constVariablePointer, unreadVariable]
-            char *text = OutputFunctionCall(&outputs[attribute], value);
+            char *rendered = OutputFunctionCall(&outputs[attribute], value);
 
-            datums[attribute] = InputFunctionCall(&input->attinfuncs[attribute], text, input->attioparams[attribute],
-                                                  input->atttypmods[attribute]);
+            datums[attribute] = InputFunctionCall(&input->attinfuncs[attribute], rendered,
+                                                  input->attioparams[attribute], input->atttypmods[attribute]);
         }
     }
+
+    error_context_stack = callback.previous;
 
     return heap_form_tuple(table, datums, nulls);
 }
@@ -241,14 +280,19 @@ static int live_columns(TupleDesc descriptor)
     return columns;
 }
 
-/** Choose the reader function and the table for this scan. */
-static Oid scan_function(ForeignScanState *node, bool aggregated)
+/** Return the foreign table that this scan reads. An aggregate scan has no base relation, so the plan names it. */
+static Oid scan_table(ForeignScanState *node, bool aggregated)
 {
     const List *private = ((ForeignScan *)node->ss.ps.plan)->fdw_private;
     const List *metadata = aggregated ? list_nth(private, PROXY_PLAN_AGGREGATE) : NIL;
-    Oid table = aggregated ? DatumGetObjectId(((Const *)list_nth(metadata, PROXY_AGG_TABLE))->constvalue)
-                           : RelationGetRelid(node->ss.ss_currentRelation);
 
+    return aggregated ? DatumGetObjectId(((Const *)list_nth(metadata, PROXY_AGG_TABLE))->constvalue)
+                      : RelationGetRelid(node->ss.ss_currentRelation);
+}
+
+/** Choose the reader function of a foreign table for this scan. */
+static Oid scan_function(Oid table, bool aggregated)
+{
     return aggregated ? pg_data_proxy_aggregate_function(pg_data_proxy_table_option(table, "aggregate_function"))
                       : pg_data_proxy_executor_function(pg_data_proxy_table_option(table, "read_function"));
 }
@@ -298,6 +342,39 @@ static ArrayType *aggregate_array(HeapTuple row)
     return DatumGetArrayTypeP(value);
 }
 
+/** Build a tuple from the text of each aggregate column. A NULL string is a NULL value. Each input function runs with
+ * the position of its column in the error context. */
+static HeapTuple aggregate_tuple(const ScanLoad *load, char *const *values)
+{
+    const AttInMetadata *input = load->input;
+    const int natts = load->descriptor->natts;
+    Datum *datums = palloc0_array(Datum, (Size)natts);
+    bool *nulls = palloc0_array(bool, (Size)natts);
+    ConversionPosition where = {.conversion = &load->conversion, .attribute = -1, .aggregated = true};
+    ErrorContextCallback callback = {
+        .previous = error_context_stack, .callback = conversion_error_callback, .arg = &where};
+    HeapTuple tuple;
+
+    error_context_stack = &callback;
+
+    for (int attribute = 0; attribute < natts; attribute++) {
+        where.attribute = attribute;
+        nulls[attribute] = values[attribute] == NULL;
+
+        if (!nulls[attribute]) {
+            datums[attribute] = InputFunctionCall(&input->attinfuncs[attribute], values[attribute],
+                                                  input->attioparams[attribute], input->atttypmods[attribute]);
+        }
+    }
+
+    error_context_stack = callback.previous;
+    tuple = heap_form_tuple(load->descriptor, datums, nulls);
+    pfree(datums);
+    pfree(nulls);
+
+    return tuple;
+}
+
 /** Convert one aggregate array into a table tuple and store it. */
 static void store_aggregate_row(const ScanLoad *load, HeapTuple row)
 {
@@ -322,7 +399,7 @@ static void store_aggregate_row(const ScanLoad *load, HeapTuple row)
     pfree(elements);
     pfree(element_nulls);
 
-    tuple = BuildTupleFromCStrings(load->input, values);
+    tuple = aggregate_tuple(load, values);
     tuplestore_puttuple(load->state->rows, tuple);
     heap_freetuple(tuple);
 
@@ -416,11 +493,12 @@ static void run_in_spi(ScanLoad *load, const char *sql, Datum argument, MemoryCo
 }
 
 /** Allocate the per-scan conversion plan and its reusable arrays. */
-static ProxyConversion new_conversion(TupleDesc descriptor, AttInMetadata *input)
+static ProxyConversion new_conversion(TupleDesc descriptor, AttInMetadata *input, const char *relation)
 {
     Size natts = (Size)descriptor->natts;
 
     return (ProxyConversion){.table = descriptor,
+                             .relation = relation,
                              .input = input,
                              .modes = palloc0_array(ProxyColumnMode, natts),
                              .outputs = palloc0_array(FmgrInfo, natts),
@@ -440,10 +518,11 @@ static void load_scan(ForeignScanState *node)
                      .input = TupleDescGetAttInMetadata(descriptor),
                      .columns = live_columns(descriptor),
                      .aggregated = list_nth(private, PROXY_PLAN_AGGREGATE) != NIL};
-    const char *sql = scan_statement(scan_function(node, load.aggregated));
+    const Oid table = scan_table(node, load.aggregated);
+    const char *sql = scan_statement(scan_function(table, load.aggregated));
     Datum argument = JsonbPGetDatum(pg_data_proxy_scan_request(node, state->values));
 
-    load.conversion = new_conversion(descriptor, load.input);
+    load.conversion = new_conversion(descriptor, load.input, get_rel_name(table));
     load.row_context = AllocSetContextCreate(CurrentMemoryContext, "pg_data_proxy row", 0,
                                              PG_DATA_PROXY_ROW_CONTEXT_BYTES, PG_DATA_PROXY_ROW_CONTEXT_BYTES);
     state->rows = tuplestore_begin_heap(true, false, work_mem);

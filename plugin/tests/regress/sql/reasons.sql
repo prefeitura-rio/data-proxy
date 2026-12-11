@@ -16,8 +16,10 @@
 --   * Two subjects see the same reasons for the same query.
 --
 -- Reach: fallback-source restrictions live in the reader views, not in C. They have no
--- reason here. The reason `unsafe qualification` has no case: PostgreSQL keeps a leaky
--- qualification above a security barrier before the scan sees it.
+-- reason here. The reason `unsafe qualification` is reached through row-level security: a
+-- policy qual has a lower security level than a user qual, and a user qual that is not
+-- leakproof, such as numeric_gt, may not run before the policy. A security_barrier view does
+-- not reach it, because PostgreSQL keeps a leaky qualification above the barrier.
 --
 -- Add a case: add a row to `reason_cases`. `expected` lists the reasons in the order of
 -- the table in docs/dev/plugin.md, separated by a comma and a space.
@@ -68,6 +70,20 @@ SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_rows', aggregate_
 CREATE FOREIGN TABLE public.reason_off(id bigint, flag boolean, payload text, code text COLLATE "C", amount numeric(18,4), wide numeric(30,2))
 SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_rows');
 
+-- A partitioned table with a row-level security policy and a foreign partition. Its scan sees the policy qual at a
+-- lower security level than the qual of the query.
+CREATE ROLE reason_policy_reader;
+CREATE TABLE public.reason_secured(id bigint, flag boolean, payload text, code text COLLATE "C", amount numeric(18,4), wide numeric(30,2))
+PARTITION BY RANGE (id);
+CREATE FOREIGN TABLE public.reason_secured_part PARTITION OF public.reason_secured FOR VALUES FROM (0) TO (1000)
+SERVER proxy_reasons OPTIONS (read_function 'data_proxy.reason_rows', aggregate_function 'data_proxy.reason_results',
+  aggregation 'true', ordering 'true');
+ALTER TABLE public.reason_secured ENABLE ROW LEVEL SECURITY;
+CREATE POLICY reason_secured_policy ON public.reason_secured USING (id > 1);
+GRANT SELECT ON public.reason_secured, public.reason_secured_part TO reason_policy_reader;
+GRANT USAGE ON SCHEMA data_proxy TO reason_policy_reader;
+GRANT EXECUTE ON FUNCTION data_proxy.reason_rows(jsonb), data_proxy.reason_results(jsonb) TO reason_policy_reader;
+
 -- Helper: the distinct reasons of every foreign scan in the plan of one query.
 CREATE FUNCTION public.reasons_of(query text) RETURNS text
 LANGUAGE plpgsql AS $$
@@ -83,6 +99,7 @@ BEGIN
 END
 $$;
 
+CREATE TABLE public.reason_cases_clock(at timestamptz);
 CREATE TABLE public.reason_cases(ord serial, label text, query text, expected text);
 INSERT INTO public.reason_cases(label, query, expected) VALUES
   ('a pushed predicate', 'SELECT id FROM public.reason_rows WHERE id > 1', 'none'),
@@ -153,7 +170,9 @@ INSERT INTO public.reason_cases(label, query, expected) VALUES
   ('a pushed timestamptz predicate', 'SELECT id FROM public.reason_keys WHERE at > ''2026-03-08 06:59:59+00''', 'none'),
   ('a time predicate', 'SELECT id FROM public.reason_keys WHERE clock = ''12:00:00''', 'type'),
   ('a date against a timestamp', 'SELECT id FROM public.reason_keys WHERE day = stamp', 'expression'),
-  ('a timestamptz against now()', 'SELECT id FROM public.reason_keys WHERE at > now()', 'function or operator'),
+  ('a timestamptz against now()', 'SELECT id FROM public.reason_keys WHERE at > now()', 'none'),
+  ('a timestamptz against a subquery', 'SELECT id FROM public.reason_keys WHERE at > (SELECT max(at) FROM public.reason_cases_clock)', 'expression'),
+  ('a volatile call with no column', 'SELECT id FROM public.reason_rows WHERE id > (random() * 0)::bigint', 'function or operator'),
   ('an infinite date constant', 'SELECT id FROM public.reason_keys WHERE day = ''infinity''', 'expression'),
   ('a bytea predicate', 'SELECT id FROM public.reason_keys WHERE raw = ''\x41''', 'type'),
   ('ordering by text', 'SELECT id FROM public.reason_rows ORDER BY payload', 'collation'),
@@ -169,6 +188,55 @@ SELECT format('a tree of %s levels', depth),
   'SELECT id FROM public.reason_rows WHERE ' || (SELECT string_agg(format('id = %s %s (', n, CASE WHEN n % 2 = 0 THEN 'AND' ELSE 'OR' END), '' ORDER BY n)
     FROM generate_series(1, depth) n) || 'flag IS NULL' || repeat(')', depth), expected
 FROM (VALUES (30, 'none'), (33, 'expression')) AS t(depth, expected);
+
+-- ==== Check: unsafe qualification =============================================
+-- Under row-level security, a qual that is leakproof (int8 comparison) is pushed. A qual that is not leakproof
+-- (numeric_gt, numeric_eq) must not run before the policy, so it stays local with the reason unsafe qualification.
+-- The policy qual itself is pushed. The rows must equal the rows of a native table with the same policy.
+CREATE TABLE public.reason_secured_native(id bigint, flag boolean, payload text, code text, amount numeric(18,4), wide numeric(30,2));
+INSERT INTO public.reason_secured_native VALUES (1, true, 'one', 'a', 1.5, 1.5), (2, false, 'two', 'b', 2.5, 2.5), (3, NULL, 'three', 'c', 3.5, 3.5);
+ALTER TABLE public.reason_secured_native ENABLE ROW LEVEL SECURITY;
+CREATE POLICY reason_secured_native_policy ON public.reason_secured_native USING (id > 1);
+GRANT SELECT ON public.reason_secured_native TO reason_policy_reader;
+
+CREATE FUNCTION data_proxy.reason_secured_rows(request jsonb)
+RETURNS TABLE(id bigint, flag boolean, payload text, code text, amount numeric(18,4), wide numeric(30,2))
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS 'SELECT * FROM public.reason_secured_native';
+ALTER FOREIGN TABLE public.reason_secured_part OPTIONS (SET read_function 'data_proxy.reason_secured_rows', DROP aggregate_function, SET aggregation 'false');
+GRANT EXECUTE ON FUNCTION data_proxy.reason_secured_rows(jsonb) TO reason_policy_reader;
+
+SET ROLE reason_policy_reader;
+DO $$
+DECLARE
+  item record;
+  found text;
+  actual jsonb;
+  expected jsonb;
+  failures text := '';
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('a leakproof int8 qual under a policy', 'id = 2', 'none'),
+    ('a leakproof boolean qual under a policy', 'flag IS NOT NULL', 'none'),
+    ('a non-leakproof numeric qual under a policy', 'amount > 2', 'unsafe qualification'),
+    ('a non-leakproof numeric equality under a policy', 'amount = 2.5', 'unsafe qualification'),
+    ('a leakproof and a non-leakproof qual under a policy', 'id = 2 AND amount > 2', 'unsafe qualification')
+  ) AS v(label, filter, expected_reason) LOOP
+    found := public.reasons_of('SELECT id FROM public.reason_secured WHERE ' || item.filter);
+    IF found IS DISTINCT FROM item.expected_reason THEN
+      failures := failures || format(E'\n  %s: expected %s, observed %s', item.label, item.expected_reason, found);
+    END IF;
+    EXECUTE format('SELECT jsonb_agg(id ORDER BY id) FROM public.reason_secured WHERE %s', item.filter) INTO actual;
+    EXECUTE format('SELECT jsonb_agg(id ORDER BY id) FROM public.reason_secured_native WHERE %s', item.filter) INTO expected;
+    IF actual IS DISTINCT FROM expected THEN
+      failures := failures || format(E'\n  %s: rows %s differ from native %s', item.label, actual, expected);
+    END IF;
+  END LOOP;
+  IF failures <> '' THEN RAISE EXCEPTION 'unsafe qualification mismatches:%', failures; END IF;
+END
+$$;
+RESET ROLE;
+\echo ok - a leakproof qual under row-level security is pushed, a qual that is not leakproof stays local with the reason unsafe qualification, and the rows equal the native table
 
 -- ==== Check: reasons ==========================================================
 -- Each case runs under two subjects. The reasons must equal the expected text and each other.
@@ -199,7 +267,14 @@ SELECT 'ok - ' || label || ' -> ' || expected FROM public.reason_cases ORDER BY 
 
 -- ==== Cleanup =================================================================
 DROP TABLE public.reason_cases;
+DROP TABLE public.reason_cases_clock;
 DROP FUNCTION public.reasons_of(text);
+DROP TABLE public.reason_secured;
+DROP TABLE public.reason_secured_native;
+DROP FUNCTION data_proxy.reason_secured_rows(jsonb);
+REVOKE USAGE ON SCHEMA data_proxy FROM reason_policy_reader;
+DROP OWNED BY reason_policy_reader;
+DROP ROLE reason_policy_reader;
 DROP FOREIGN TABLE public.reason_keys;
 DROP FUNCTION data_proxy.reason_key_rows(jsonb);
 DROP FOREIGN TABLE public.reason_off;

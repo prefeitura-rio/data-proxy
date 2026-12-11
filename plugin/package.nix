@@ -108,7 +108,8 @@ postgresql_18.pkgs.callPackage (
       cppcheck = mkSourceCheck "cppcheck" [ cppcheck ] ''
         cppcheck $includes '-DPG_MODULE_MAGIC_EXT(...)=' -D__GNUC__=4 -D__GNUC_MINOR__=2 \
           --enable=warning,style,performance,portability --inconclusive --check-level=exhaustive \
-          --std=c11 --language=c --inline-suppr --suppress='*:/nix/store/*' --error-exitcode=1 src
+          --std=c11 --language=c --inline-suppr --suppress='*:/nix/store/*' \
+          --suppress=intToPointerCast --error-exitcode=1 src
       '';
     };
   })

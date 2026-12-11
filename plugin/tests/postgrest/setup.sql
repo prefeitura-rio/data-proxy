@@ -1172,3 +1172,163 @@ GRANT EXECUTE ON FUNCTION data_proxy.http_page_read(jsonb) TO plugin_http;
 REVOKE ALL ON FUNCTION data_proxy.http_page_condition(jsonb) FROM public;
 GRANT SELECT ON api.pages TO plugin_http;
 GRANT SELECT ON api.page_reference TO plugin_http;
+
+
+-- 14. ops (operators.hurl)
+
+CREATE TABLE api.ops_reference (
+    id   bigint,
+    flag boolean,
+    name text,
+    tags text[],
+    doc  jsonb,
+    ts   tsvector,
+    span int4range
+);
+
+INSERT INTO api.ops_reference (id, flag, name, tags, doc, ts, span)
+VALUES
+    (1, true, 'alpha', ARRAY['a', 'b'], '{"k":1,"j":2}', 'alpha beta'::tsvector, '[1,5)'),
+    (2, false, 'Beta', ARRAY['b'], '{"k":2}', 'beta gamma'::tsvector, '[3,9)'),
+    (3, NULL, 'gamma', ARRAY['c', 'd'], '{"j":2}', 'delta'::tsvector, '[10,20)'),
+
+    -- Every column is NULL but the flag: tests NULL under isdistinct, not.in and the array operators.
+    (NULL, true, NULL, NULL, NULL, NULL, NULL);
+
+CREATE FUNCTION data_proxy.http_ops_read(jsonb)
+RETURNS TABLE (
+    id   bigint,
+    flag boolean,
+    name text,
+    tags text[],
+    doc  jsonb,
+    ts   tsvector,
+    span int4range
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT id, flag, name, tags, doc, ts, span
+    FROM api.ops_reference
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_ops_read(jsonb) IS
+$$Reader of api.ops
+Returns every row and ignores the request, because PostgreSQL rechecks every filter.$$;
+
+CREATE FOREIGN TABLE api.ops (
+    id   bigint,
+    flag boolean,
+    name text,
+    tags text[],
+    doc  jsonb,
+    ts   tsvector,
+    span int4range
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_ops_read');
+
+COMMENT ON FOREIGN TABLE api.ops IS
+$$Foreign table under test
+Must answer every operator that PostgREST sends as api.ops_reference does. Most of them stay local, and the check is that the rows still match.$$;
+
+COMMENT ON TABLE api.ops_reference IS
+$$Plain twin of api.ops
+Four rows with a text array, jsonb, a text search vector and a range, and one row of NULLs.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_ops_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_ops_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.ops TO plugin_http;
+GRANT SELECT ON api.ops_reference TO plugin_http;
+
+
+-- 15. who (identity.hurl)
+
+CREATE FUNCTION data_proxy.http_who_read(jsonb)
+RETURNS TABLE (
+    id    bigint,
+    owner text
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT n::bigint, nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+    FROM generate_series(1, 2) AS series (n)
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_who_read(jsonb) IS
+$$Reader of api.who
+Tags each row with the sub claim of the current request. PostgREST sets request.jwt.claims for each request, so a row of another caller shows at once.$$;
+
+CREATE FOREIGN TABLE api.who (
+    id    bigint,
+    owner text
+)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_who_read');
+
+COMMENT ON FOREIGN TABLE api.who IS
+$$Foreign table under test
+Returns two rows that carry the subject of the request. The Hurl file sends several subjects over the one pooled connection.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_who_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_who_read(jsonb) TO plugin_http;
+GRANT SELECT ON api.who TO plugin_http;
+
+
+-- 16. policy (policy.hurl)
+
+CREATE FUNCTION api.units()
+RETURNS text[]
+LANGUAGE sql STABLE
+AS $$
+    SELECT coalesce(
+        string_to_array(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'units', ','),
+        '{}'
+    )
+$$;
+
+COMMENT ON FUNCTION api.units() IS
+$$Units of the current request
+Reads the units claim of the token, as a row-level security policy reads the claims. The policy of api.policy_rows calls it, and the plugin evaluates it again at the start of each scan.$$;
+
+CREATE FUNCTION data_proxy.http_policy_read(jsonb)
+RETURNS TABLE (
+    id   bigint,
+    unit text
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT n::bigint, (ARRAY['a', 'a', 'b', 'c', 'b'])[n]
+    FROM generate_series(1, 5) AS series (n)
+$$;
+
+COMMENT ON FUNCTION data_proxy.http_policy_read(jsonb) IS
+$$Reader of api.policy_rows
+Returns five rows in three units. The reader applies no policy, so the policy of the table is what the test shows.$$;
+
+CREATE TABLE api.policy_rows (
+    id   bigint,
+    unit text
+)
+PARTITION BY RANGE (id);
+
+CREATE FOREIGN TABLE api.policy_rows_part
+PARTITION OF api.policy_rows FOR VALUES FROM (0) TO (1000)
+SERVER plugin_http
+OPTIONS (read_function 'data_proxy.http_policy_read');
+
+ALTER TABLE api.policy_rows ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY units_of_the_token ON api.policy_rows
+USING (unit = ANY (api.units()));
+
+COMMENT ON TABLE api.policy_rows IS
+$$Table with a row-level security policy
+The policy keeps the rows whose unit is in the units claim of the token. The foreign partition returns every row, and the policy does the filtering.$$;
+
+REVOKE ALL ON FUNCTION data_proxy.http_policy_read(jsonb) FROM public;
+GRANT EXECUTE ON FUNCTION data_proxy.http_policy_read(jsonb) TO plugin_http;
+GRANT EXECUTE ON FUNCTION api.units() TO plugin_http;
+GRANT SELECT ON api.policy_rows, api.policy_rows_part TO plugin_http;

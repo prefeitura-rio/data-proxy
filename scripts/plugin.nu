@@ -134,10 +134,8 @@ def prepare []: nothing -> string {
         coverage
         plan
         response
-        filter
         scan
         scan_aggregate
-        aggregate
         ranges
         generic
     ] {
@@ -670,6 +668,7 @@ def "main http" []: nothing -> nothing {
                 PGRST_DB_MAX_ROWS: '1000'
                 PGRST_DB_AGGREGATES_ENABLED: 'true'
                 PGRST_DB_PLAN_ENABLED: 'true'
+                PGRST_JWT_SECRET: plugin-http-test-secret-32-bytes!!
             } {
                 postgrest out+err> ($output | path join postgrest.log)
             }

@@ -11,4 +11,10 @@ same prepared statement as subject "denied" counts 0 rows
 0
 ok - a caller without EXECUTE on the reader gets insufficient_privilege
 ok - a nested loop rescan returns 3 rows on each of 2 passes
+ok - system columns of a foreign row: ctid is the invalid block, xmin is 0, tableoid is the table
+ok - debug_parallel_query gives the same rows
+ok - debug_parallel_query keeps the foreign scan out of a Gather node
+ok - FOR UPDATE on a foreign table returns its rows
+ok - FOR UPDATE OF the local table of a join locks only the local rows
+ok - FOR UPDATE OF the foreign table of a join returns the joined rows
 pg_data_proxy scans passed

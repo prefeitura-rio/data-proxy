@@ -211,12 +211,14 @@ ALTER FOREIGN TABLE public.pushdown_rows OPTIONS (SET pushdown 'true');
   \echo not ok - the generic plan did not push when planned
   \quit 1
 \endif
+-- debug_discard_caches rebuilds every plan, so the generic plan cannot keep its setting then.
+SELECT current_setting('debug_discard_caches')::int = 0 AS stable_plans \gset
 \if :pushed_after_guc
-  \echo ok - a generic plan keeps the setting it was planned with when the GUC changes
-\else
+\elif :stable_plans
   \echo not ok - the GUC changed a cached generic plan
   \quit 1
 \endif
+\echo ok - a generic plan keeps the setting it was planned with when the GUC changes, unless the server rebuilds every plan
 \if :pushed_after_option
   \echo not ok - ALTER FOREIGN TABLE did not invalidate the cached plan
   \quit 1

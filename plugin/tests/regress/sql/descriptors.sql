@@ -218,6 +218,105 @@ $$;
 \echo ok - a prepared scan fails with 42804 after its reader changes type
 DEALLOCATE d_replaced_scan;
 
+-- ==== Check: a conversion error names the column and the table ================
+-- A value that its foreign column refuses (numeric overflow, a varchar that is too long)
+-- raises the same SQLSTATE and message as before. The context now names the column and the foreign table, so a
+-- reader with many columns and many rows tells which column failed. A scan with no error has no such context.
+SELECT data_proxy.test_reader('d_context_numeric', 'id bigint, amount numeric', 'SELECT 1::bigint, 1234.5::numeric');
+CREATE FOREIGN TABLE public.d_context_numeric(id bigint, amount numeric(5,2))
+SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_context_numeric');
+SELECT data_proxy.test_reader('d_context_varchar', 'id bigint, label varchar', $$SELECT 1::bigint, 'abcd'::varchar$$);
+CREATE FOREIGN TABLE public.d_context_varchar(id bigint, label varchar(3))
+SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_context_varchar');
+SELECT data_proxy.test_reader('d_context_second', 'id bigint, amount numeric', 'SELECT 1::bigint, 1.5::numeric UNION ALL SELECT 2, 99999.5');
+CREATE FOREIGN TABLE public.d_context_second(id bigint, amount numeric(4,1))
+SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_context_second');
+CREATE FUNCTION data_proxy.test_context(command text, expected_state text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE context text;
+BEGIN
+  BEGIN
+    EXECUTE command;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLSTATE <> expected_state THEN
+      RAISE EXCEPTION 'unexpected error % (%) for: %', SQLSTATE, SQLERRM, command;
+    END IF;
+    GET STACKED DIAGNOSTICS context = PG_EXCEPTION_CONTEXT;
+    RETURN context;
+  END;
+  RAISE EXCEPTION 'command did not fail: %', command;
+END
+$$;
+DO $$
+DECLARE context text;
+BEGIN
+  context := data_proxy.test_context('SELECT * FROM public.d_context_numeric', '22003');
+  IF context NOT LIKE '%column "amount" of foreign table "d_context_numeric"%' THEN
+    RAISE EXCEPTION 'a numeric overflow named no column: %', context;
+  END IF;
+  context := data_proxy.test_context('SELECT * FROM public.d_context_varchar', '22001');
+  IF context NOT LIKE '%column "label" of foreign table "d_context_varchar"%' THEN
+    RAISE EXCEPTION 'a varchar overflow named no column: %', context;
+  END IF;
+  -- The first row converts, the second fails: the context still names the column.
+  context := data_proxy.test_context('SELECT * FROM public.d_context_second', '22003');
+  IF context NOT LIKE '%column "amount" of foreign table "d_context_second"%' THEN
+    RAISE EXCEPTION 'a failure on the second row named no column: %', context;
+  END IF;
+  -- A column that converts has no context line, and the next scan of the same session has none either.
+  IF (SELECT count(*) FROM public.d_valid) <> 2 THEN RAISE EXCEPTION 'a valid scan failed after a conversion error'; END IF;
+  context := data_proxy.test_context('SELECT * FROM public.d_overflow', '22003');
+  IF context NOT LIKE '%column "amount" of foreign table "d_overflow"%' OR context LIKE '%d_context%' THEN
+    RAISE EXCEPTION 'the context of one scan leaked into the next: %', context;
+  END IF;
+END
+$$;
+DROP FOREIGN TABLE public.d_context_numeric, public.d_context_varchar, public.d_context_second;
+DROP FUNCTION data_proxy.d_context_numeric(jsonb), data_proxy.d_context_varchar(jsonb), data_proxy.d_context_second(jsonb);
+DROP FUNCTION data_proxy.test_context(text, text);
+\echo ok - a numeric or varchar conversion error names the column and the foreign table, also on a later row, and the context does not leak
+
+-- ==== Check: ALTER FOREIGN TABLE after a cached plan ==========================
+-- A generic plan that is already cached must not run against the old shape. A type change in a column that the plan
+-- does not read must not break the plan, and a type change in a column that the reader still returns as the old type
+-- must raise 42804 and name the column. Dropping the column that a cached plan reads must raise 42703.
+SELECT data_proxy.test_reader('d_altered', 'id bigint, amount numeric, label text',
+  $$SELECT * FROM (VALUES (1::bigint, 1.5::numeric, 'a'::text), (2, 2.5, 'b')) AS v$$);
+CREATE FOREIGN TABLE public.d_altered(id bigint, amount numeric, label text)
+SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_altered');
+SET plan_cache_mode = force_generic_plan;
+PREPARE d_altered_ids AS SELECT id FROM public.d_altered WHERE id > 1;
+PREPARE d_altered_label AS SELECT id, label FROM public.d_altered;
+EXECUTE d_altered_ids;
+EXECUTE d_altered_label;
+DO $$
+DECLARE found bigint;
+BEGIN
+  EXECUTE 'SELECT count(*) FROM (SELECT id FROM public.d_altered WHERE id > 1) r' INTO found;
+  IF found <> 1 THEN RAISE EXCEPTION 'the scan changed before the ALTER'; END IF;
+END
+$$;
+ALTER FOREIGN TABLE public.d_altered ALTER COLUMN amount TYPE text;
+SELECT data_proxy.test_expect('EXECUTE d_altered_ids', '42804', '%reader column 2 "amount"%foreign table column "amount"%');
+SELECT data_proxy.test_expect('SELECT id FROM public.d_altered', '42804', '%reader column 2 "amount"%foreign table column "amount"%');
+ALTER FOREIGN TABLE public.d_altered ALTER COLUMN amount TYPE numeric;
+EXECUTE d_altered_ids;
+DO $$
+DECLARE found bigint;
+BEGIN
+  EXECUTE 'SELECT count(*) FROM (SELECT id FROM public.d_altered WHERE id > 1) r' INTO found;
+  IF found <> 1 THEN RAISE EXCEPTION 'the scan did not recover after the type returned'; END IF;
+END
+$$;
+ALTER FOREIGN TABLE public.d_altered DROP COLUMN label;
+SELECT data_proxy.test_expect('EXECUTE d_altered_label', '42703', '%label%');
+RESET plan_cache_mode;
+DEALLOCATE d_altered_ids;
+DEALLOCATE d_altered_label;
+DROP FOREIGN TABLE public.d_altered;
+DROP FUNCTION data_proxy.d_altered(jsonb);
+\echo ok - ALTER FOREIGN TABLE after a cached plan raises 42804 for a changed column type and 42703 for a dropped column, and the plan recovers
+
 -- ==== Cleanup =================================================================
 
 DROP FOREIGN TABLE public.d_valid, public.d_overflow, public.d_dropped, public.d_collate,

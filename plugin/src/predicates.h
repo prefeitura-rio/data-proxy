@@ -5,7 +5,9 @@
 #include "nodes/execnodes.h"
 #include "nodes/pathnodes.h"
 #include "utils/jsonb.h"
+#include "wire.h"
 
+ProxyType pg_data_proxy_wire_type(Oid type);
 Integer *pg_data_proxy_type_node(Oid type);
 bool pg_data_proxy_column_type(const Var *column);
 bool pg_data_proxy_collation_exact(Oid collation, bool ordered);
