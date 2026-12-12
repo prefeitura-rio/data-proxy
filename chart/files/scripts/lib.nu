@@ -363,8 +363,8 @@ export def backup-plan [bucket: string, prefix: string, date: string]: nothing -
     }
 }
 
-# Return the PostgREST schema list with data schemas before console and access.
-@example "Order served schemas" { served-schemas sales__orders default__people } --result 'default__people,sales__orders,config,console,access'
+# Return the PostgREST schema list with data schemas before config, console, syncs and access.
+@example "Order served schemas" { served-schemas sales__orders default__people } --result 'default__people,sales__orders,config,console,syncs,access'
 export def served-schemas [...names: string]: nothing -> string {
-    ($names | sort) ++ ['config' 'console' 'access'] | str join ','
+    ($names | sort) ++ ['config' 'console' 'syncs' 'access'] | str join ','
 }

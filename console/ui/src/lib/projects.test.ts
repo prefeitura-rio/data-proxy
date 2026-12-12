@@ -24,7 +24,14 @@ describe('physicalName', () => {
 
 describe('schemaPayload', () => {
 	it('sends the project and the short name, and not the physical name', () => {
-		const body = schemaPayload(form({ project: 'sales', short_name: ' orders ', claim: 'cpf', encrypted: 'on' }));
+		const body = schemaPayload(
+			form({
+				project: 'sales',
+				short_name: ' orders ',
+				claim: 'cpf',
+				encrypted: 'on'
+			})
+		);
 
 		expect(body).toEqual({
 			project: 'sales',

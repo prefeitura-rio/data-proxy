@@ -60,7 +60,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: PGRST_DB_SCHEMAS
-            value: config,console
+            value: config,console,syncs
 
   - it: configures a bounded and persistent PostgREST database pool
     asserts:

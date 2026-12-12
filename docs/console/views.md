@@ -4,7 +4,7 @@ The console reads the database through views and a few functions. This page list
 
 ## Views
 
-The `console` schema contains the views that the console reads through PostgREST. The `console` scenario of the end-to-end suite (`k6/scenarios/console.js`) tests them.
+The `syncs` schema contains the sync views that the console reads through PostgREST, and the `console` schema keeps `health` and `synced`. The `console` scenario of the end-to-end suite (`k6/scenarios/console.js`) tests them.
 
 | View | Content |
 | --- | --- |
@@ -17,26 +17,26 @@ The `console` schema contains the views that the console reads through PostgREST
 | `errors` | The errors that the sync recorded, newest first. |
 | `overview` | One row for each schema, with its tables, its last sync run and the counts of the last 24 hours. The dashboard reads it in one request. |
 
-`config.catalog` belongs to the `config` profile, not `console`. It lists readable schemas and tables with their projects, physical names and `ltree` paths. An unsupported `ltree` name has an empty path. See [Configuration](configuration.md).
+`config.catalog` belongs to the `config` profile, not `syncs`. It lists readable schemas and tables with their projects, physical names and `ltree` paths. An unsupported `ltree` name has an empty path. See [Configuration](configuration.md).
 
 The maintenance job deletes a sync run with its tasks and logs after it finishes and `jobs.maintenance.workflowRetentionDays` days pass (90 by default). The views then no longer show it. A sync run that isn't finished stays. The job also deletes an error after the same number of days.
 
 ## Reading logs and runs
 
-The run page streams the log. The route `/sync/runs/<id>/logs` sends server-sent events. Each second it reads `GET /rpc/sync?id=<id>` for the status and `GET /logs?run_id=eq.<id>&logged_at=gte.<last>&order=logged_at.asc` for the lines. It sends each line once, using the pair of `workflow_id` and `position`.
+The run page streams the log. The route `/sync/runs/<id>/logs` sends server-sent events. Each second it reads `GET /rpc/run?id=<id>` for the status and `GET /logs?run_id=eq.<id>&logged_at=gte.<last>&order=logged_at.asc` for the lines. It sends each line once, using the pair of `workflow_id` and `position`.
 
 The page has a Live logs switch, which is on while the sync run is active. Turn it off to stop the stream and the scrolling, and turn it on again to continue from the last line. The stream ends when the sync run finishes.
 
-It reads `GET /rpc/sync?id=<id>` and `GET /tasks?run_id=eq.<id>` for the status. `GET /overview` returns the dashboard in one request.
+It reads `GET /rpc/run?id=<id>` and `GET /tasks?run_id=eq.<id>` for the status. `GET /overview` returns the dashboard in one request.
 
 ## HTTP interface
 
 The console talks to PostgREST only. The `console` scenario in `k6/scenarios/console.js` tests this contract against the cluster.
 
 - Send `Authorization: Bearer <JWT>` with a role from `rbac.toml` and scope claims for the requested objects.
-- Select the profile with `Accept-Profile` on reads and `Content-Profile` on writes. Use `console` for sync operations, `config` for configuration and `access` for access policies.
+- Select the profile with `Accept-Profile` on reads and `Content-Profile` on writes. Use `syncs` for sync operations, `config` for configuration, `access` for access policies and `console` for `health`, `synced`, `permissions` and `files`.
 - Send `Prefer: return=representation` to get the written row back.
-- In `console`, read sync runs through `GET /rpc/sync` and schedules through `GET /rpc/schedule`. The `runs` and `schedules` views remain available. Control them through the action overloads of the same RPC resources. Queues remain read-only.
+- In `syncs`, read sync runs through `GET /rpc/run` and schedules through `GET /rpc/schedule`. The `runs` and `schedules` views remain available. Control them through the action overloads of the same RPC resources. Queues remain read-only.
 - In `config`, create, update and delete rows through `/projects`, `/schemas` and `/tables`. Read or replace table rules through `/rpc/rules`, not `/rls`.
 - `GET /rpc/current` reads the configuration document. `POST /rpc/current` previews or applies a document. Both use the `config` profile.
 - `GET /rpc/permissions` in `console` tells the app which controls to show. See the [RPC reference](../rpc.md) for arguments and permissions.

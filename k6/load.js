@@ -769,7 +769,7 @@ const CONSOLE_ROUTES = [
         nonEmpty: true,
         checkRows: (rows) => rows.some((row) => row.name === SCHEMA),
     },
-    { name: "runs", path: "/rpc/sync?order=created_at.desc&limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+    { name: "runs", path: "/rpc/run?order=created_at.desc&limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     { name: "tasks", path: "/tasks?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     { name: "logs", path: "/logs?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },
     { name: "errors", path: "/errors?limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },

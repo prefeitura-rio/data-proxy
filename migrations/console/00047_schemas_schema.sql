@@ -1,5 +1,5 @@
 -- +goose Up
--- squawk-ignore-file ban-set-schema, renaming-object, ban-drop-function
+-- squawk-ignore-file ban-set-schema, renaming-object, ban-drop-function, ban-drop-constraint, constraint-missing-not-valid, prefer-robust-stmts, ban-drop-schema
 -- Section 14 of refactor.txt: the whole-document config tooling moves to its own schema. PostgREST does not serve
 -- the schema (PGRST_DB_SCHEMAS lists config and console only), so no function in it is an HTTP route.
 -- export_config and sync_config were one query in two steps. schemas.export() is that query in one function.

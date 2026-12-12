@@ -95,10 +95,10 @@ const PROBES = {
             .status === 200,
     read_files: (client) =>
         consoleCall("GET", `/rpc/files?schema=${SCHEMA}&table=${FULL_SOURCE}`, client).status === 200,
-    read_sync: (client) => consoleRows("/rpc/sync?limit=1", client) > 0,
-    start_sync: (client) => consoleCall("POST", "/rpc/sync", client, { action: "start", schemas: ["default__console_bad"] }).status !== 403,
+    read_sync: (client) => consoleRows("/rpc/run?limit=1", client) > 0,
+    start_sync: (client) => consoleCall("POST", "/rpc/run", client, { action: "start", schemas: ["default__console_bad"] }).status !== 403,
     control_sync: (client) =>
-        consoleCall("POST", "/rpc/sync", client, { action: "cancel", id: "e2e-no-such-run" }).status !== 403,
+        consoleCall("POST", "/rpc/run", client, { action: "cancel", id: "e2e-no-such-run" }).status !== 403,
     read_config: (client) => consoleRows(`/schemas?name=eq.${SCHEMA}`, client) > 0,
     create_config: (client) =>
         withRow(
@@ -237,7 +237,17 @@ function accessCatalog(k8s) {
         [
             "access-relations",
             "SELECT string_agg(c.relname, ',' ORDER BY c.relname) FROM pg_class AS c INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid WHERE n.nspname = 'console' AND c.relkind IN ('r', 'v')",
-            "errors,health,logs,overview,queues,runs,schedules,steps,synced,tasks",
+            "health,synced",
+        ],
+        [
+            "access-syncs-relations",
+            "SELECT string_agg(c.relname, ',' ORDER BY c.relname) FROM pg_class AS c INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid WHERE n.nspname = 'syncs' AND c.relkind IN ('r', 'v')",
+            "errors,logs,overview,queues,runs,schedules,steps,tasks",
+        ],
+        [
+            "access-syncs-functions",
+            "SELECT string_agg(DISTINCT p.proname, ',' ORDER BY p.proname) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'syncs' AND p.prorettype <> 'trigger'::regtype",
+            "run,schedule",
         ],
         [
             "access-config-relations",
@@ -247,7 +257,7 @@ function accessCatalog(k8s) {
         [
             "access-functions",
             "SELECT string_agg(DISTINCT p.proname, ',' ORDER BY p.proname) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'console' AND p.prorettype <> 'trigger'::regtype",
-            "files,permissions,schedule,sync",
+            "files,permissions",
         ],
         [
             "access-config-functions",

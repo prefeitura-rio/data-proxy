@@ -4,6 +4,9 @@ import { parseTotal } from '../list';
 /** The schemas that PostgREST serves for the console: the configuration, and the runs with their controls. */
 export const CONFIG = 'config';
 
+/** The schema that PostgREST serves for the sync: the runs, the schedules, the logs, the queues and the errors. */
+export const SYNCS = 'syncs';
+
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
 
 const MESSAGES: Record<number, (detail: string) => string> = {
@@ -42,7 +45,12 @@ export async function toResult<T>(response: Response, schema: v.GenericSchema<un
 
 export function requestHeaders(
 	token: string,
-	options: { profile: string; write: boolean; count?: boolean; skipDuplicates?: boolean }
+	options: {
+		profile: string;
+		write: boolean;
+		count?: boolean;
+		skipDuplicates?: boolean;
+	}
 ): Headers {
 	const headers = new Headers({
 		Authorization: `Bearer ${token}`,
@@ -82,7 +90,11 @@ export function postgrest(baseUrl: string, token: string, fetchFn: typeof fetch 
 			: path;
 		const response = await fetchFn(`${baseUrl}${target}`, {
 			method,
-			headers: requestHeaders(token, { profile, write, skipDuplicates: skipDuplicates !== undefined }),
+			headers: requestHeaders(token, {
+				profile,
+				write,
+				skipDuplicates: skipDuplicates !== undefined
+			}),
 			body: body === undefined ? undefined : JSON.stringify(body)
 		});
 

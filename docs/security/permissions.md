@@ -12,8 +12,8 @@ The `configure-db` job loads the file into the `rbac` schema. The pre-request fu
 | `edit_config` | Update project, schema and table rows. |
 | `delete_config` | Delete configuration rows. Rule replacement also needs `create_config`. |
 | `import_config` | `POST /rpc/current`. The import also inserts, updates, and deletes rows, so the role needs the other configuration permissions too. |
-| `start_sync` | POST `/rpc/sync` with `action: "start"`. |
-| `control_sync` | POST `/rpc/sync` with cancel, resume or retry, and POST `/rpc/schedule` with set, pause or resume. Running a run again also needs `start_sync`. |
+| `start_sync` | POST `/rpc/run` with `action: "start"`. |
+| `control_sync` | POST `/rpc/run` with cancel, resume or retry, and POST `/rpc/schedule` with set, pause or resume. Running a run again also needs `start_sync`. |
 | `read_files` | `console.files()`, the Parquet files for the query tab. |
 | `read_api` | The synced views of the data API. |
 | `read_ducklake` | The table change-feed RPC, `changes`. |
@@ -47,7 +47,7 @@ The database enforces these boundaries, not the console:
 
 `GET /rpc/permissions` returns the permissions of the role of the token, so the console can show only the controls that work. The pre-request function sets a statement timeout of 30 seconds, and the data API has 15 seconds. [Database](../database.md#schemas) lists the schemas.
 
-A token with `start_sync` calls `POST /rpc/sync` with `action: "start"` and with the optional arrays `schemas` and `tables`. Empty arrays mean every schema of the token. The function enqueues `run_sync` in the `sync` queue, and a worker takes it from there.
+A token with `start_sync` calls `POST /rpc/run` with `action: "start"` and with the optional arrays `schemas` and `tables`. Empty arrays mean every schema of the token. The function enqueues `run_sync` in the `sync` queue, and a worker takes it from there.
 
 ## Request outcomes
 

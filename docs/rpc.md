@@ -14,15 +14,15 @@ See the [breaking-change table](proxy/pushdown.md#breaking-changes) and [operato
 | `config`         | POST   | `/rpc/current`     | `document`, optional `preview`                  | `{preview, changes}`. Omitted or false applies the import. True previews it.        |
 | `config`         | GET    | `/rpc/rules`       | None                                            | Rows with `table` and `groups`, within the caller's scope.                          |
 | `config`         | POST   | `/rpc/rules`       | `table`, `groups`                               | Atomically replace the table's rules. Empty groups removes every rule. Returns 204. |
-| `console`        | GET    | `/rpc/sync`        | Optional `id`, native result filters            | Scoped sync execution rows. An exact ID still returns a list.                       |
-| `console`        | POST   | `/rpc/sync`        | `action: "start"`, optional `schemas`, `tables` | `{action, id}` with the new sync ID.                                                |
-| `console`        | POST   | `/rpc/sync`        | `action: "cancel"`, `id`                        | `{action, id}` acknowledging cancellation.                                          |
-| `console`        | POST   | `/rpc/sync`        | `action: "resume"`, `id`                        | `{action, id}` acknowledging continuation of the existing execution.                |
-| `console`        | POST   | `/rpc/sync`        | `action: "retry"`, `id`                         | `{action, id}` with a new sync ID and the old execution's scope.                    |
-| `console`        | GET    | `/rpc/schedule`    | Optional `name`, native result filters          | Scoped schedule rows. An exact name still returns a list.                           |
-| `console`        | POST   | `/rpc/schedule`    | `action: "set"`, `name`, `cron`                 | `{action, name}` acknowledging the queued cron change.                                     |
-| `console`        | POST   | `/rpc/schedule`    | `action: "pause"`, `name`                       | `{action, name}` acknowledging the pause.                                           |
-| `console`        | POST   | `/rpc/schedule`    | `action: "resume"`, `name`                      | `{action, name}` acknowledging continuation.                                        |
+| `syncs`          | GET    | `/rpc/run`        | Optional `id`, native result filters            | Scoped sync execution rows. An exact ID still returns a list.                       |
+| `syncs`          | POST   | `/rpc/run`        | `action: "start"`, optional `schemas`, `tables` | `{action, id}` with the new sync ID.                                                |
+| `syncs`          | POST   | `/rpc/run`        | `action: "cancel"`, `id`                        | `{action, id}` acknowledging cancellation.                                          |
+| `syncs`          | POST   | `/rpc/run`        | `action: "resume"`, `id`                        | `{action, id}` acknowledging continuation of the existing execution.                |
+| `syncs`          | POST   | `/rpc/run`        | `action: "retry"`, `id`                         | `{action, id}` with a new sync ID and the old execution's scope.                    |
+| `syncs`          | GET    | `/rpc/schedule`    | Optional `name`, native result filters          | Scoped schedule rows. An exact name still returns a list.                           |
+| `syncs`          | POST   | `/rpc/schedule`    | `action: "set"`, `name`, `cron`                 | `{action, name}` acknowledging the queued cron change.                                     |
+| `syncs`          | POST   | `/rpc/schedule`    | `action: "pause"`, `name`                       | `{action, name}` acknowledging the pause.                                           |
+| `syncs`          | POST   | `/rpc/schedule`    | `action: "resume"`, `name`                      | `{action, name}` acknowledging continuation.                                        |
 | `console`        | GET    | `/rpc/permissions` | None                                            | The caller's permission names.                                                      |
 | `console`        | GET    | `/rpc/files`       | `schema`, `table`                               | Paths, sizes and delete-file paths after authorization and encryption checks.       |
 | Data schema      | GET    | `/rpc/snapshot`    | None                                            | Current DuckLake snapshot ID.                                                       |
@@ -69,9 +69,9 @@ The reply has this shape:
 
 Start needs `start_sync`. Cancel, resume and retry need `control_sync`. Retry also needs `start_sync`. Schedule commands need `control_sync`. Every command keeps its scope and workflow-state checks.
 
-DBOS processes control commands asynchronously. Acknowledgement does not mean completion. Reads can use a standby, so a new execution can briefly return no row before the standby replays its commit. Poll GET `/rpc/sync?id=<id>` or GET `/rpc/schedule?name=<name>` for the resulting state.
+DBOS processes control commands asynchronously. Acknowledgement does not mean completion. Reads can use a standby, so a new execution can briefly return no row before the standby replays its commit. Poll GET `/rpc/run?id=<id>` or GET `/rpc/schedule?name=<name>` for the resulting state.
 
-Use native PostgREST result filters, ordering, selection and pagination on these reads. For example, GET `/rpc/sync?status=eq.SUCCESS&order=created_at.desc&limit=20`. Use `Prefer: count=exact` for totals. The `id` and `name` arguments accept exact values, not `eq.` filter expressions.
+Use native PostgREST result filters, ordering, selection and pagination on these reads. For example, GET `/rpc/run?status=eq.SUCCESS&order=created_at.desc&limit=20`. Use `Prefer: count=exact` for totals. The `id` and `name` arguments accept exact values, not `eq.` filter expressions.
 
 Existing `/runs` and `/schedules` views remain read-only. Their internal row shapes, browser routes and DBOS workflow names do not change.
 

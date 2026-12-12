@@ -3,6 +3,7 @@ import http from "k6/http";
 import {
     CONFIG_VIEWS,
     CONSOLE_VIEWS,
+    SYNCS_VIEWS,
     consoleCall,
     consoleRows,
     documentBecomes,
@@ -40,11 +41,11 @@ export function console() {
     expect("a viewer reads one overview row", overview.length === 1);
     expect("the overview row is the one of its schema", overview[0]?.name === SCHEMA);
     expect("the overview counts every fixture table", Number(overview[0]?.tables) >= TABLES.length);
-    expect("a viewer sees the runs that covered its schema", consoleRows("/rpc/sync", "console") > 0);
+    expect("a viewer sees the runs that covered its schema", consoleRows("/rpc/run", "console") > 0);
     expect("a viewer sees the tasks that covered its schema", consoleRows("/tasks", "console") > 0);
 
     expectEach(
-        ["/schemas", "/tables", "/overview", "/rpc/sync", "/tasks", "/logs?limit=5"],
+        ["/schemas", "/tables", "/overview", "/rpc/run", "/tasks", "/logs?limit=5"],
         (path) => `a token for another schema reads nothing from ${path.split("?")[0]}`,
         (path) => consoleRows(path, "admin_other") === 0,
     );
@@ -75,10 +76,10 @@ export function console() {
 
     expect(
         "a console client can't start a run for a schema outside its token",
-        consoleCall("POST", "/rpc/sync", "console", { action: "start", schemas: ["default__other"] }).status === 403,
+        consoleCall("POST", "/rpc/run", "console", { action: "start", schemas: ["default__other"] }).status === 403,
     );
 
-    expect("a role without start_sync can't start a run", consoleCall("POST", "/rpc/sync", "api", { action: "start" }).status === 403);
+    expect("a role without start_sync can't start a run", consoleCall("POST", "/rpc/run", "api", { action: "start" }).status === 403);
     const table = `/tables?name=eq.${FULL_SOURCE}`;
 
     expect(
@@ -118,7 +119,7 @@ export function console() {
     );
 }
 
-const CONSOLE_FUNCTIONS = ["current", "rules", "sync", "schedule"];
+const CONSOLE_FUNCTIONS = ["current", "rules", "run", "schedule"];
 const CONSOLE_LEVELS = ["console", "admin"];
 
 /**
@@ -155,7 +156,7 @@ function surface() {
     expect("anonymous requests can explicitly read the proxy projection", proxyDocument.status === 200);
 
     expectEach(
-        ["/projects", "/schemas", "/tables", "/rls", "/catalog", "/config_history", "/rpc/current", "/rpc/rules"],
+        ["/projects", "/schemas", "/tables", "/rls", "/catalog", "/config_history", "/rpc/current", "/rpc/rules", "/runs", "/queues", "/overview", "/rpc/run", "/rpc/schedule"],
         (path) => `the old console path ${path} answers 404`,
         (path) => postgrestCall("console", "GET", path, "admin").status === 404,
     );
@@ -171,7 +172,7 @@ function surface() {
     ).status === 400);
 
     CONSOLE_LEVELS.forEach((client) => {
-        [...CONFIG_VIEWS, ...CONSOLE_VIEWS].forEach((view) =>
+        [...CONFIG_VIEWS, ...CONSOLE_VIEWS, ...SYNCS_VIEWS].forEach((view) =>
             expect(`${client} reads ${view}`, consoleCall("GET", `/${view}?limit=1`, client).status === 200),
         );
 
@@ -380,12 +381,12 @@ function behaviour() {
 
     expect(
         "a run for an unknown schema is refused",
-        consoleCall("POST", "/rpc/sync", "admin", { action: "start", schemas: ["default__console_bad"] }).status === 400,
+        consoleCall("POST", "/rpc/run", "admin", { action: "start", schemas: ["default__console_bad"] }).status === 400,
     );
 
     expect(
         "a run for a table of another schema is refused",
-        consoleCall("POST", "/rpc/sync", "admin_other", { action: "start", tables: ["p.d.beta"] }).status === 403,
+        consoleCall("POST", "/rpc/run", "admin_other", { action: "start", tables: ["p.d.beta"] }).status === 403,
     );
 
     expect(

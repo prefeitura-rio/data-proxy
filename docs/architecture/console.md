@@ -9,9 +9,10 @@ The console shows the system to people and changes its configuration. It's a web
 | Console server | Signs people in, keeps the session, and calls PostgREST. It also signs the file links of the query tab. |
 | Notebook site | A static site on its own origin. It runs the notebook of the query tab in the browser. |
 | Identity provider | Signs people in and issues the tokens. |
-| PostgREST | Serves the `config` and `console` schemas as an API. |
-| `config` schema | Configuration tables, audit history and the `config` and `rules` RPCs. |
-| `console` schema | Sync views and the `sync`, `schedule`, `permissions` and `files` RPCs. The database checks every permission. |
+| PostgREST | Serves the `config`, `console` and `syncs` schemas as an API. |
+| `config` schema | Configuration tables, audit history and the `current` and `rules` RPCs. |
+| `syncs` schema | The sync views and the `run` and `schedule` RPCs. The database checks every permission. |
+| `console` schema | The views `health` and `synced`, and the `permissions` and `files` RPCs. |
 | Sync worker | Takes the workflows that the console queues. A worker that listens to the `control` queue runs the control actions. |
 | `ducklake` database | The console reads the file lists, and it stores the sealed storage secrets in `signer.keys`. The catalog reader `duckdb` can also read that table. |
 | SeaweedFS | Stores the Parquet files. The console creates one storage identity for each schema. |

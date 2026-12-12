@@ -536,9 +536,7 @@ class TestResourceRPCs:
         )
         audit_before = await scalar(console_api, "SELECT count(*) FROM config.audit")
         assert isinstance(audit_before, int)
-        workflows_before = await scalar(
-            console_api, "SELECT count(*) FROM console.runs"
-        )
+        workflows_before = await scalar(console_api, "SELECT count(*) FROM syncs.runs")
         result = await scalar(
             console_api,
             "SELECT config.current(document => %s::jsonb, preview => %s)",
@@ -563,7 +561,7 @@ class TestResourceRPCs:
             console_api, "SELECT count(*) FROM config.audit"
         ) == audit_before + int(not preview)
         assert (
-            await scalar(console_api, "SELECT count(*) FROM console.runs")
+            await scalar(console_api, "SELECT count(*) FROM syncs.runs")
             == workflows_before
         )
 
@@ -2542,7 +2540,7 @@ class TestGrantProxyConfig:
         assert isinstance(config, dict)
         assert list(config["schemas"]) == ["default__sales"]
         assert await refusal(console_api, "SELECT config.current()") == INSUFFICIENT
-        assert await refusal(console_api, "SELECT * FROM console.runs") == INSUFFICIENT
+        assert await refusal(console_api, "SELECT * FROM syncs.runs") == INSUFFICIENT
         assert (
             await refusal(console_api, "SELECT * FROM config.schemas") == INSUFFICIENT
         )

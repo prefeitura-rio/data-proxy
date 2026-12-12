@@ -41,9 +41,7 @@ class TestResourceRPCs:
     ) -> None:
         """Reject invalid action combinations before dispatch."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
-        assert (
-            await refusal(console_api, f"SELECT console.sync({arguments})") == "PT400"
-        )
+        assert await refusal(console_api, f"SELECT syncs.run({arguments})") == "PT400"
 
     @pytest.mark.parametrize(
         "arguments",
@@ -61,15 +59,14 @@ class TestResourceRPCs:
         """Only set accepts cron and every action requires a name."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         assert (
-            await refusal(console_api, f"SELECT console.schedule({arguments})")
-            == "PT400"
+            await refusal(console_api, f"SELECT syncs.schedule({arguments})") == "PT400"
         )
 
     async def test_resource_reads_keep_scope(self, console_api: Postgres) -> None:
         """A token without read_sync sees no executions or schedules."""
         await as_token(console_api, "dp_api", ["*"], database_role=True)
-        assert await scalar(console_api, "SELECT count(*) FROM console.sync()") == 0
-        assert await scalar(console_api, "SELECT count(*) FROM console.schedule()") == 0
+        assert await scalar(console_api, "SELECT count(*) FROM syncs.run()") == 0
+        assert await scalar(console_api, "SELECT count(*) FROM syncs.schedule()") == 0
 
     async def test_only_supported_management_functions_remain_served(
         self, console_api: Postgres
@@ -79,13 +76,14 @@ class TestResourceRPCs:
             await console_api.connection.execute(
                 "SELECT n.nspname, array_agg(DISTINCT p.proname ORDER BY p.proname) "
                 "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                "WHERE n.nspname IN ('config', 'console', 'access') AND p.prokind = 'f' "
+                "WHERE n.nspname IN ('config', 'console', 'syncs', 'access') AND p.prokind = 'f' "
                 "AND p.prorettype <> 'trigger'::regtype GROUP BY n.nspname ORDER BY 1"
             )
         ).fetchall()
         assert rows == [
             ("config", ["current", "rules"]),
-            ("console", ["files", "permissions", "schedule", "sync"]),
+            ("console", ["files", "permissions"]),
+            ("syncs", ["run", "schedule"]),
         ]
 
 
@@ -179,7 +177,7 @@ class TestViewsAreScopedBySchema:
             console_api, "dp_console", ["default__sales"], database_role=True
         )
 
-        rows = await values(console_api, "SELECT schemas FROM console.runs")
+        rows = await values(console_api, "SELECT schemas FROM syncs.runs")
 
         assert rows == [["default__sales"]]
 
@@ -191,7 +189,7 @@ class TestViewsAreScopedBySchema:
         await start(console_api, ["default__sales", "default__hr"])
         await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
 
-        assert await values(console_api, "SELECT schemas FROM console.runs") == [
+        assert await values(console_api, "SELECT schemas FROM syncs.runs") == [
             ["default__hr"]
         ]
 
@@ -203,7 +201,7 @@ class TestViewsAreScopedBySchema:
         await start(console_api, ["default__sales"])
         await as_token(console_api, "dp_api", ["default__sales"], database_role=True)
 
-        assert await values(console_api, "SELECT id FROM console.runs") == []
+        assert await values(console_api, "SELECT id FROM syncs.runs") == []
 
     async def test_errors_belong_to_the_schema_of_their_fields_or_of_their_table(
         self, console_api: Postgres
@@ -224,7 +222,7 @@ class TestViewsAreScopedBySchema:
         )
 
         reasons = await values(
-            console_api, "SELECT reason FROM console.errors ORDER BY reason"
+            console_api, "SELECT reason FROM syncs.errors ORDER BY reason"
         )
 
         assert reasons == ["in sales by schema", "in sales by table"]
@@ -310,7 +308,7 @@ class TestViewsAreScopedBySchema:
         )
 
         cursor = await console_api.connection.execute(
-            b"SELECT name, schema FROM console.schedules ORDER BY name"
+            b"SELECT name, schema FROM syncs.schedules ORDER BY name"
         )
 
         assert await cursor.fetchall() == [("sync-default__sales", "default__sales")]
@@ -510,7 +508,7 @@ class TestRunControl:
         await set_status(console_api, run, status)
 
         await console_api.connection.execute(
-            f"SELECT console.sync(action => '{function.removesuffix('_run')}', id => %s)".encode(),
+            f"SELECT syncs.run(action => '{function.removesuffix('_run')}', id => %s)".encode(),
             (run,),
         )
 
@@ -540,7 +538,7 @@ class TestRunControl:
         assert (
             await refusal(
                 console_api,
-                f"SELECT console.sync(action => '{function.removesuffix('_run')}', id => %s)",
+                f"SELECT syncs.run(action => '{function.removesuffix('_run')}', id => %s)",
                 run,
             )
             == CONFLICT
@@ -574,7 +572,7 @@ class TestRunControl:
 
         assert (
             await refusal(
-                console_api, "SELECT console.sync(action => 'cancel', id => %s)", run
+                console_api, "SELECT syncs.run(action => 'cancel', id => %s)", run
             )
             == expected
         )
@@ -588,7 +586,7 @@ class TestRunControl:
 
         assert (
             await refusal(
-                console_api, "SELECT console.sync(action => 'cancel', id => 'ghost')"
+                console_api, "SELECT syncs.run(action => 'cancel', id => 'ghost')"
             )
             == NOT_FOUND
         )
@@ -660,7 +658,7 @@ class TestScheduleControl:
         await add_schedule(console_api, "sync-default__sales")
         await as_token(console_api, "dp_admin", ["default__sales"])
         await console_api.connection.execute(
-            "SELECT console.schedule(action => %s, name => %s, cron => %s)",
+            "SELECT syncs.schedule(action => %s, name => %s, cron => %s)",
             (operation, "sync-default__sales", cron),
         )
         assert await values(
@@ -688,7 +686,7 @@ class TestScheduleControl:
     @pytest.mark.parametrize(
         "statement",
         [
-            "SELECT console.schedule(action => 'pause', name => 'sync-default__sales')",
+            "SELECT syncs.schedule(action => 'pause', name => 'sync-default__sales')",
             "SELECT data_proxy.set_schedule('sync-default__sales', '30 3 * * 1')",
         ],
     )
@@ -727,7 +725,7 @@ class TestScheduleControl:
         assert (
             await refusal(
                 console_api,
-                "SELECT console.schedule(action => 'pause', name => %s)",
+                "SELECT syncs.schedule(action => 'pause', name => %s)",
                 name,
             )
             == NOT_FOUND
@@ -747,7 +745,7 @@ class TestScheduleControl:
         assert (
             await refusal(
                 console_api,
-                "SELECT console.schedule(action=>'set',name=>'sync-default__sales',cron=>%s)",
+                "SELECT syncs.schedule(action=>'set',name=>'sync-default__sales',cron=>%s)",
                 cron,
             )
             is None
@@ -766,7 +764,7 @@ class TestScheduleControl:
         assert (
             await refusal(
                 console_api,
-                "SELECT console.schedule(action=>'set',name=>'sync-default__sales',cron=>'')",
+                "SELECT syncs.schedule(action=>'set',name=>'sync-default__sales',cron=>'')",
             )
             == BAD_REQUEST
         )
@@ -887,7 +885,7 @@ class TestBoundProjectConsole:
                 '{"time":"2026-01-01T00:00:00Z","level":"INFO","message":"private","schema":"default__sales"}',
             ),
         )
-        assert await scalar(console_api, "SELECT count(*) FROM console.logs") == 1
+        assert await scalar(console_api, "SELECT count(*) FROM syncs.logs") == 1
         await as_token(
             console_api, role, ["*"], project="other", user="ana", database_role=True
         )
@@ -899,12 +897,12 @@ class TestBoundProjectConsole:
                 )
                 == 0
             )
-        for relation in ["console.runs", "console.logs", "console.schedules"]:
+        for relation in ["syncs.runs", "syncs.logs", "syncs.schedules"]:
             assert await scalar(console_api, f"SELECT count(*) FROM {relation}") == 0
         assert (
             await refusal(
                 console_api,
-                "SELECT console.sync(action => 'start', schemas => ARRAY['default__sales'])",
+                "SELECT syncs.run(action => 'start', schemas => ARRAY['default__sales'])",
             )
             == INSUFFICIENT
         )

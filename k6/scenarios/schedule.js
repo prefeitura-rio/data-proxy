@@ -26,7 +26,7 @@ const EVERY_MINUTE = "* * * * *";
  * @returns {Record<string, unknown>[]}
  */
 function scheduledRuns(name) {
-    return readRows(consoleCall("GET", `/rpc/sync?schedule_name=eq.${name}&order=created_at.desc&limit=5`, "admin"));
+    return readRows(consoleCall("GET", `/rpc/run?schedule_name=eq.${name}&order=created_at.desc&limit=5`, "admin"));
 }
 
 /**

@@ -17,7 +17,7 @@ sequenceDiagram
   rect rgba(128, 128, 128, 0.15)
     Note over u,w: Start a run
     u->>app: press Start run
-    app->>api: POST /rpc/sync (action: start)
+    app->>api: POST /rpc/run (action: start)
     api->>db: enqueue run_sync
     w->>db: take the run
   end

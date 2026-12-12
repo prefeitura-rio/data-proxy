@@ -110,15 +110,10 @@ export const CONFIG_OBJECTS = [
 
 export const CONFIG_VIEWS = ["projects", "schemas", "tables", "catalog", "audit"];
 
-export const CONSOLE_VIEWS = [
-    "queues",
-    "schedules",
-    "runs",
-    "tasks",
-    "steps",
-    "logs",
-    "errors",
-    "health",
-    "synced",
-    "overview",
-];
+/** The objects of the schema syncs: the runs, the schedules, the logs, the queues and the errors, with the two readers run and schedule. */
+export const SYNCS_VIEWS = ["queues", "schedules", "runs", "tasks", "steps", "logs", "errors", "overview"];
+
+export const SYNCS_OBJECTS = [...SYNCS_VIEWS, "run", "schedule"];
+
+/** The views that stay in console until the schema api takes them. */
+export const CONSOLE_VIEWS = ["health", "synced"];

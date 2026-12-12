@@ -77,6 +77,8 @@ check("request.asks_for_internal_profile", function(case) return request.asks_fo
 	{ name = "refuses the config profile on a write", headers = { ["Content-Profile"] = "config" }, expected = true },
 	{ name = "refuses the access profile on a read", headers = { ["Accept-Profile"] = "access" }, expected = true },
 	{ name = "refuses the access profile on a write", headers = { ["Content-Profile"] = "access" }, expected = true },
+	{ name = "refuses the syncs profile on a read", headers = { ["Accept-Profile"] = "syncs" }, expected = true },
+	{ name = "refuses the syncs profile on a write", headers = { ["Content-Profile"] = "syncs" }, expected = true },
 })
 
 check("request.jwt_identity", function(case) return request.jwt_identity(case.header) end, {

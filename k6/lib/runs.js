@@ -11,7 +11,7 @@ const FINAL_STATUSES = ["SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_
  * @returns {Record<string, unknown> | undefined}
  */
 export function readRun(runId, client = "admin") {
-    return readRows(consoleCall("GET", `/rpc/sync?id=${encodeURIComponent(runId)}`, client))[0];
+    return readRows(consoleCall("GET", `/rpc/run?id=${encodeURIComponent(runId)}`, client))[0];
 }
 
 /**
@@ -22,7 +22,7 @@ export function readRun(runId, client = "admin") {
  * @returns {string | null}
  */
 export function startRun(schemas, tables = [], client = "admin") {
-    const response = consoleCall("POST", "/rpc/sync", client, { action: "start", schemas, tables });
+    const response = consoleCall("POST", "/rpc/run", client, { action: "start", schemas, tables });
     const document = safeJson(response);
     const runId = isRecord(document) ? document.id : null;
 
