@@ -500,6 +500,12 @@ check("request.route", function(case) return request.route(case.uri, case.known 
 		expected = helpers.NULL,
 	},
 	{
+		name = "gives nil for the project schemas",
+		uri = "/schemas/orders/people",
+		known = { schemas__orders = true },
+		expected = helpers.NULL,
+	},
+	{
 		name = "gives nil for a schema name that is cut by a character that is not part of it",
 		uri = "/sales/orders-x/people",
 		expected = helpers.NULL,

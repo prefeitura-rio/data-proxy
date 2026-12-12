@@ -669,8 +669,9 @@ class TestResourceRPCs:
                 importing.cancel()
                 await asyncio.gather(importing, return_exceptions=True)
 
+    @pytest.mark.parametrize("name", ["config", "schemas"])
     async def test_import_cannot_create_a_reserved_project(
-        self, console_api: Postgres
+        self, console_api: Postgres, name: str
     ) -> None:
         """A valid project token cannot create a reserved project outside its scope."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
@@ -678,9 +679,21 @@ class TestResourceRPCs:
             await refusal(
                 console_api,
                 "SELECT config.current(document => %s)",
-                Jsonb({"projects": {"config": {"schemas": {}}}}),
+                Jsonb({"projects": {name: {"schemas": {}}}}),
             )
             == "42501"
+        )
+
+    async def test_the_schema_of_the_tooling_is_not_a_project_name_even_for_the_owner(
+        self, console_api: Postgres
+    ) -> None:
+        """The CHECK of the table refuses the name, so a direct insert fails too."""
+        assert (
+            await refusal(
+                console_api,
+                "INSERT INTO config.projects (name) VALUES ('schemas')",
+            )
+            == "23514"
         )
 
 
@@ -2052,6 +2065,11 @@ class TestConfigEndpoint:
             "config.sync_config()",
             "config.export_config()",
             "config.import_config(jsonb)",
+            "data_proxy.sync_config()",
+            "data_proxy.export_config()",
+            "data_proxy.import_config(jsonb)",
+            "data_proxy.import_schemas(jsonb)",
+            "data_proxy.rename_schemas(boolean)",
         ]:
             assert (
                 await scalar(console_api, "SELECT to_regprocedure(%s)", signature)

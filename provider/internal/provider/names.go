@@ -23,7 +23,7 @@ const maxNameBytes = 56
 // reservedProjects are the project names that a URL or a PostgreSQL schema of the system uses. The pattern of a
 // project name has no underscore, so `data_proxy`, `information_schema` and `pg_*` can't match it.
 func reservedProjects() []string {
-	return []string{"access", "config", "console", "rbac", "dbos", "public", "duckdb", "rpc", "docs", "v1"}
+	return []string{"access", "config", "console", "rbac", "dbos", "schemas", "public", "duckdb", "rpc", "docs", "v1"}
 }
 
 // schemaProblem returns the reason that a new schema can't have this name, or an empty text. The console gives the

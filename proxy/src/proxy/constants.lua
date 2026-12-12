@@ -69,6 +69,7 @@ return {
 		console = true,
 		rbac = true,
 		dbos = true,
+		schemas = true,
 		public = true,
 		duckdb = true,
 		rpc = true,

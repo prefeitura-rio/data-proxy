@@ -12,6 +12,7 @@ export const RESERVED_PROJECTS = [
 	'console',
 	'rbac',
 	'dbos',
+	'schemas',
 	'public',
 	'duckdb',
 	'rpc',
