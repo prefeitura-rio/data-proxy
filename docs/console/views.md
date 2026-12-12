@@ -38,7 +38,7 @@ The console talks to PostgREST only. The `console` scenario in `k6/scenarios/con
 - Send `Prefer: return=representation` to get the written row back.
 - In `console`, read sync runs through `GET /rpc/sync` and schedules through `GET /rpc/schedule`. The `runs` and `schedules` views remain available. Control them through the action overloads of the same RPC resources. Queues remain read-only.
 - In `config`, create, update and delete rows through `/projects`, `/schemas` and `/tables`. Read or replace table rules through `/rpc/rules`, not `/rls`.
-- `GET /rpc/config` reads the configuration document. `POST /rpc/config` previews or applies a document. Both use the `config` profile.
+- `GET /rpc/current` reads the configuration document. `POST /rpc/current` previews or applies a document. Both use the `config` profile.
 - `GET /rpc/permissions` in `console` tells the app which controls to show. See the [RPC reference](../rpc.md) for arguments and permissions.
 
 | Status | Meaning |

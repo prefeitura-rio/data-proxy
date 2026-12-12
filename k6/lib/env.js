@@ -104,7 +104,7 @@ export const CONFIG_OBJECTS = [
     "rls",
     "catalog",
     "audit",
-    "config",
+    "current",
     "rules",
 ];
 

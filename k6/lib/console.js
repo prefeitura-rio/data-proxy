@@ -119,7 +119,7 @@ function canonical(value) {
  */
 export function readSchemaConfig(name) {
     const [project, schema] = name.split("__");
-    const projects = readRecord(safeJson(consoleCall("GET", "/rpc/config", "admin")), "projects");
+    const projects = readRecord(safeJson(consoleCall("GET", "/rpc/current", "admin")), "projects");
     return readRecord(projects[project], "schemas")[schema];
 }
 

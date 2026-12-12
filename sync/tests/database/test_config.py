@@ -541,7 +541,7 @@ class TestResourceRPCs:
         )
         result = await scalar(
             console_api,
-            "SELECT config.config(document => %s::jsonb, preview => %s)",
+            "SELECT config.current(document => %s::jsonb, preview => %s)",
             json.dumps({"projects": {"fresh": {"schemas": {}}}}),
             preview,
         )
@@ -619,7 +619,7 @@ class TestResourceRPCs:
             await editor.execute("SELECT pg_advisory_xact_lock(841295)")
             importing = asyncio.create_task(
                 preview.execute(
-                    'SELECT config.config(document => \'{"projects":{"target":{"schemas":{}}}}\'::jsonb, preview => true)'
+                    'SELECT config.current(document => \'{"projects":{"target":{"schemas":{}}}}\'::jsonb, preview => true)'
                 )
             )
             try:
@@ -677,7 +677,7 @@ class TestResourceRPCs:
         assert (
             await refusal(
                 console_api,
-                "SELECT config.config(document => %s)",
+                "SELECT config.current(document => %s)",
                 Jsonb({"projects": {"config": {"schemas": {}}}}),
             )
             == "42501"
@@ -714,7 +714,7 @@ UNDEFINED_FUNCTION = "42883"
 
 @pytest.mark.postgres
 class TestSyncConfig:
-    """config.config() writes the configuration as the sync.json that the worker reads."""
+    """config.current() writes the configuration as the sync.json that the worker reads."""
 
     async def test_writes_each_schema_with_its_claim_its_source_and_its_tables(
         self, console_api: Postgres
@@ -856,7 +856,7 @@ class TestImportPreview:
 
         state = await refusal(
             console_api,
-            "SELECT config.config(document => %s, preview => %s)",
+            "SELECT config.current(document => %s, preview => %s)",
             Jsonb({"schemas": {}}),
             preview_mode,
         )
@@ -878,7 +878,7 @@ class TestImportConfig:
         planned = await preview(console_api, document)
 
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)", (Jsonb(document),)
+            b"SELECT config.current(document => %s)", (Jsonb(document),)
         )
 
         assert (
@@ -908,7 +908,7 @@ class TestImportConfig:
         before = await export(console_api)
 
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)", (Jsonb(before),)
+            b"SELECT config.current(document => %s)", (Jsonb(before),)
         )
 
         assert await export(console_api) == before
@@ -921,7 +921,7 @@ class TestImportConfig:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)",
+            b"SELECT config.current(document => %s)",
             (Jsonb({"schemas": {"default__sales": {"claim": "cpf", "tables": []}}}),),
         )
 
@@ -946,7 +946,7 @@ class TestImportConfig:
 
         state = await refusal(
             console_api,
-            "SELECT config.config(document => %s)",
+            "SELECT config.current(document => %s)",
             Jsonb({"schemas": {"default__hr": {"claim": "cpf", "tables": []}}}),
         )
 
@@ -971,7 +971,7 @@ class TestImportConfig:
         }
 
         state = await refusal(
-            console_api, "SELECT config.config(document => %s)", Jsonb(document)
+            console_api, "SELECT config.current(document => %s)", Jsonb(document)
         )
 
         assert state == CHECK_VIOLATION
@@ -1045,7 +1045,7 @@ class TestRuleGroups:
         before = await export(console_api)
 
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)", (Jsonb(before),)
+            b"SELECT config.current(document => %s)", (Jsonb(before),)
         )
 
         assert await export(console_api) == before
@@ -1256,9 +1256,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
     @pytest.mark.parametrize(
         "call",
         [
-            pytest.param(
-                "SELECT rls.write('p.d.orders', '[]'::jsonb)", id="write"
-            ),
+            pytest.param("SELECT rls.write('p.d.orders', '[]'::jsonb)", id="write"),
             pytest.param("SELECT * FROM rls.groups()", id="groups"),
         ],
     )
@@ -1470,7 +1468,7 @@ class TestProjectDocument:
         )
 
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)",
+            b"SELECT config.current(document => %s)",
             (Jsonb(projects_document(("sales", "orders"))),),
         )
 
@@ -1498,7 +1496,7 @@ class TestProjectDocument:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)",
+            b"SELECT config.current(document => %s)",
             (Jsonb({"schemas": {"hr": {"claim": "cpf", "tables": []}}}),),
         )
 
@@ -1515,7 +1513,7 @@ class TestProjectDocument:
             console_api, "dp_admin", ["*"], project="sales", database_role=True
         )
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)",
+            b"SELECT config.current(document => %s)",
             (Jsonb(projects_document(("sales", "orders"), ("sales", "crm"))),),
         )
 
@@ -1541,7 +1539,7 @@ class TestProjectDocument:
             console_api, "dp_admin", ["*"], project="sales", database_role=True
         )
         await console_api.connection.execute(
-            b"SELECT config.config(document => %s)",
+            b"SELECT config.current(document => %s)",
             (Jsonb(projects_document(("sales", "orders"))),),
         )
 
@@ -1570,7 +1568,7 @@ class TestProjectDocument:
         assert (
             await refusal(
                 console_api,
-                "SELECT config.config(document => %s)",
+                "SELECT config.current(document => %s)",
                 Jsonb(
                     {
                         "projects": {
@@ -1661,7 +1659,7 @@ class TestConfigHistory:
 
 @pytest.mark.postgres
 class TestProxyConfig:
-    """config.config(query => '{\"view\":\"proxy\"}'::jsonb) is the one document that the proxy reads."""
+    """config.current(query => '{\"view\":\"proxy\"}'::jsonb) is the one document that the proxy reads."""
 
     async def test_lists_each_table_with_its_ttl_and_the_revision_of_the_rules(
         self, console_api: Postgres
@@ -1671,7 +1669,7 @@ class TestProxyConfig:
         revision = await scalar(console_api, "SELECT value FROM rbac.revision")
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert config == {
@@ -1695,7 +1693,7 @@ class TestProxyConfig:
         await console_api.connection.execute("UPDATE rbac.revision SET value = 7")
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert config == json.loads(PROXY_CONSOLE_CONFIG.read_text())
@@ -1706,7 +1704,7 @@ class TestProxyConfig:
         await as_token(console_api, "dp_api", ["default__hr"], database_role=True)
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert isinstance(config, dict)
@@ -1719,7 +1717,7 @@ class TestProxyConfig:
         await add_schema(console_api, "default__sales", claim="cpf")
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert isinstance(config, dict)
@@ -1751,7 +1749,7 @@ class TestProxyScopes:
         )
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert isinstance(config, dict)
@@ -1777,7 +1775,7 @@ class TestProxyScopes:
         )
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert isinstance(config, dict)
@@ -1818,7 +1816,7 @@ class TestProxyScopes:
         )
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert isinstance(config, dict)
@@ -1833,7 +1831,7 @@ class TestProxyScopes:
         )
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert isinstance(config, dict)
@@ -1944,7 +1942,7 @@ class TestConfigEndpoint:
         await as_token(
             console_api, "dp_admin", ["*"], project="empty", database_role=True
         )
-        document = await scalar(console_api, "SELECT config.config()")
+        document = await scalar(console_api, "SELECT config.current()")
         assert document == {"projects": {"empty": {"schemas": {}}}}
 
     async def test_full_export_and_filters_keep_the_token_scope(
@@ -1955,13 +1953,13 @@ class TestConfigEndpoint:
         await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
         document = await scalar(
             console_api,
-            "SELECT config.config(query => %s)",
+            "SELECT config.current(query => %s)",
             json.dumps({"project": "default", "schema": "hr"}),
         )
         assert document == {"projects": {"default": {"schemas": {"hr": hr_schema()}}}}
         assert await scalar(
             console_api,
-            "SELECT config.config(query => %s)",
+            "SELECT config.current(query => %s)",
             json.dumps({"schema": "sales"}),
         ) == {"projects": {}}
 
@@ -1971,18 +1969,18 @@ class TestConfigEndpoint:
         """Anonymous access returns no source settings, rules or full export."""
         await add_schema(console_api, "default__sales", claim="cpf")
         await console_api.connection.execute("SET LOCAL ROLE anon")
-        assert await refusal(console_api, "SELECT config.config()") == "42501"
+        assert await refusal(console_api, "SELECT config.current()") == "42501"
         assert (
             await refusal(
                 console_api,
-                "SELECT config.config(query => %s)",
+                "SELECT config.current(query => %s)",
                 Jsonb({"view": "full"}),
             )
             == "42501"
         )
         document = await scalar(
             console_api,
-            "SELECT config.config(query => %s)",
+            "SELECT config.current(query => %s)",
             json.dumps({"view": "proxy"}),
         )
         assert isinstance(document, dict)
@@ -2008,7 +2006,7 @@ class TestConfigEndpoint:
         """Malformed and unknown filters cannot silently alter the selected projection."""
         assert (
             await refusal(
-                console_api, "SELECT config.config(query => %s)", Jsonb(query)
+                console_api, "SELECT config.current(query => %s)", Jsonb(query)
             )
             == "22023"
         )
@@ -2020,9 +2018,9 @@ class TestConfigEndpoint:
         )
         document: Document = {"projects": {"empty": {"schemas": {}}}}
         await console_api.connection.execute(
-            "SELECT config.config(document => %s)", (Jsonb(document),)
+            "SELECT config.current(document => %s)", (Jsonb(document),)
         )
-        result = await scalar(console_api, "SELECT config.config()")
+        result = await scalar(console_api, "SELECT config.current()")
         assert result == {"projects": {"empty": {"schemas": {}}}}
 
     async def test_import_refuses_queries_and_proxy_metadata(
@@ -2033,7 +2031,7 @@ class TestConfigEndpoint:
         assert (
             await refusal(
                 console_api,
-                "SELECT config.config(document => %s, query => %s)",
+                "SELECT config.current(document => %s, query => %s)",
                 json.dumps({"projects": {}}),
                 json.dumps({"view": "proxy"}),
             )
@@ -2042,7 +2040,7 @@ class TestConfigEndpoint:
         assert (
             await refusal(
                 console_api,
-                "SELECT config.config(document => %s)",
+                "SELECT config.current(document => %s)",
                 Jsonb({"revision": 99, "schemas": {}}),
             )
             == "22023"
@@ -2384,12 +2382,12 @@ class TestGrantProxyConfig:
         await console_api.connection.execute(b"SET LOCAL ROLE anon")
 
         config = await scalar(
-            console_api, 'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)'
+            console_api, 'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)'
         )
 
         assert isinstance(config, dict)
         assert list(config["schemas"]) == ["default__sales"]
-        assert await refusal(console_api, "SELECT config.config()") == INSUFFICIENT
+        assert await refusal(console_api, "SELECT config.current()") == INSUFFICIENT
         assert await refusal(console_api, "SELECT * FROM console.runs") == INSUFFICIENT
         assert (
             await refusal(console_api, "SELECT * FROM config.schemas") == INSUFFICIENT
@@ -2400,7 +2398,7 @@ class TestGrantProxyConfig:
     ) -> None:
         """Show that the grant is what opens the document."""
         await console_api.connection.execute(
-            b"REVOKE ALL ON FUNCTION config.config(jsonb) FROM anon; "
+            b"REVOKE ALL ON FUNCTION config.current(jsonb) FROM anon; "
             b"REVOKE USAGE ON SCHEMA console FROM anon; "
             b"SET LOCAL ROLE anon"
         )
@@ -2408,7 +2406,7 @@ class TestGrantProxyConfig:
         assert (
             await refusal(
                 console_api,
-                'SELECT config.config(query => \'{"view":"proxy"}\'::jsonb)',
+                'SELECT config.current(query => \'{"view":"proxy"}\'::jsonb)',
             )
             == INSUFFICIENT
         )
@@ -2737,12 +2735,12 @@ class TestProjectBoundTokens:
         await console_api.connection.execute("SELECT data_proxy.pre_request()")
         projection = await scalar(
             console_api,
-            "SELECT config.config(query => %s)",
+            "SELECT config.current(query => %s)",
             json.dumps({"view": "proxy"}),
         )
         assert isinstance(projection, dict)
         assert "default__public_fixture" in projection["schemas"]
-        assert await refusal(console_api, "SELECT config.config()") == INSUFFICIENT
+        assert await refusal(console_api, "SELECT config.current()") == INSUFFICIENT
 
 
 @pytest.mark.postgres
@@ -2836,7 +2834,7 @@ class TestSqlSimplificationRegressions:
         await set_setting(console_api, "config.capture", "[41]")
         assert await scalar(
             console_api,
-            "SELECT config.config(document => %s, preview => %s)",
+            "SELECT config.current(document => %s, preview => %s)",
             json.dumps({"projects": {}}),
             preview_mode,
         ) == {"preview": preview_mode, "changes": []}

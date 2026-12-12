@@ -74,7 +74,7 @@
               );
               "__MAX_INFLIGHT__" = toString instance.maxInflight;
               "__ADMIN_PORT__" = toString (data.port name "admin");
-              "__CONFIG_URL__" = lib.optionalString instance.console "http://${host name "postgrest"}/rpc/config";
+              "__CONFIG_URL__" = lib.optionalString instance.console "http://${host name "postgrest"}/rpc/current";
             };
           in
           lib.replaceStrings (lib.attrNames replacements) (lib.attrValues replacements) (

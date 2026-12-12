@@ -84,7 +84,7 @@ class TestResourceRPCs:
             )
         ).fetchall()
         assert rows == [
-            ("config", ["config", "rules"]),
+            ("config", ["current", "rules"]),
             ("console", ["files", "permissions", "schedule", "sync"]),
         ]
 

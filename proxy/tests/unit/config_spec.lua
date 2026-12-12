@@ -51,8 +51,8 @@ check("config.load setting", function(case) return config.load(make_getenv(case)
 	{
 		name = "reads the config address",
 		field = "config_url",
-		env = { PROXY_CONFIG_URL = "http://postgrest/rpc/config" },
-		expected = "http://postgrest/rpc/config",
+		env = { PROXY_CONFIG_URL = "http://postgrest/rpc/current" },
+		expected = "http://postgrest/rpc/current",
 	},
 	{
 		name = "treats an empty variable as a missing one",

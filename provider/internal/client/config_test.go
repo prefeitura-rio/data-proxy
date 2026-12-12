@@ -296,7 +296,7 @@ func TestConfigOperations(t *testing.T) {
 		},
 		{
 			name:  "export the configuration",
-			steps: []step{{method: "GET", uri: "/rpc/config", acceptProfile: "config", response: `{"projects":{}}`}},
+			steps: []step{{method: "GET", uri: "/rpc/current", acceptProfile: "config", response: `{"projects":{}}`}},
 			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.Config(ctx) },
 			want:  json.RawMessage(`{"projects":{}}`),
 		},

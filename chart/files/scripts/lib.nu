@@ -80,7 +80,7 @@ export def query-sql [query: string]: nothing -> string {
 # Read the synchronization configuration from the console tables or fail with contextual logging.
 @example "Read configured schema names" { sync-config | get schemas | columns }
 export def sync-config []: nothing -> record {
-    let document = query-sql 'SELECT config.config()' | from json
+    let document = query-sql 'SELECT config.current()' | from json
     let schemas = $document.projects | transpose project body | each {|project|
         $project.body.schemas | transpose name body | each {|schema|
             {name: $'($project.project)__($schema.name)', body: $schema.body}

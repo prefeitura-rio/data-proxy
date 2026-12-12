@@ -10,8 +10,8 @@ See the [breaking-change table](proxy/pushdown.md#breaking-changes) and [operato
 
 | Profile or scope | Method | Endpoint           | Arguments                                       | Result                                                                              |
 | ---------------- | ------ | ------------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `config`         | GET    | `/rpc/config`      | Optional JSON `query`                           | Scoped project-grouped configuration, or the explicit proxy projection.             |
-| `config`         | POST   | `/rpc/config`      | `document`, optional `preview`                  | `{preview, changes}`. Omitted or false applies the import. True previews it.        |
+| `config`         | GET    | `/rpc/current`     | Optional JSON `query`                           | Scoped project-grouped configuration, or the explicit proxy projection.             |
+| `config`         | POST   | `/rpc/current`     | `document`, optional `preview`                  | `{preview, changes}`. Omitted or false applies the import. True previews it.        |
 | `config`         | GET    | `/rpc/rules`       | None                                            | Rows with `table` and `groups`, within the caller's scope.                          |
 | `config`         | POST   | `/rpc/rules`       | `table`, `groups`                               | Atomically replace the table's rules. Empty groups removes every rule. Returns 204. |
 | `console`        | GET    | `/rpc/sync`        | Optional `id`, native result filters            | Scoped sync execution rows. An exact ID still returns a list.                       |
@@ -63,7 +63,7 @@ The reply has this shape:
 }
 ```
 
-`GET /console/config/export` remains the authenticated browser download. It requests GET `/rpc/config` with the user's token and downloads `sync.json`.
+`GET /console/config/export` remains the authenticated browser download. It requests GET `/rpc/current` with the user's token and downloads `sync.json`.
 
 ## Execution and schedule commands
 

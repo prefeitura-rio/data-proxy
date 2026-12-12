@@ -12,7 +12,7 @@ The history doesn't record a rule that the database deletes together with its ta
 
 ## Import preview
 
-POST `/rpc/config` with `preview: true` runs the configuration import in a sub-transaction. It reads only the audit rows of that call and rolls the import back. Concurrent edits do not enter its change list.
+POST `/rpc/current` with `preview: true` runs the configuration import in a sub-transaction. It reads only the audit rows of that call and rolls the import back. Concurrent edits do not enter its change list.
 
 The `changes` array contains one entry for each project, schema, table and rule with the action `insert`, `update`, `delete` or `unchanged`. A token needs `import_config`.
 

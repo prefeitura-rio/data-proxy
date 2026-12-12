@@ -1,6 +1,6 @@
 # The console, the config and the access profiles belong to the cluster. The proxy refuses them, so that the config
 # endpoint that the proxy itself calls is not reachable from outside.
-GET http://{{host}}/rpc/config?query=%7B%22view%22%3A%22proxy%22%7D
+GET http://{{host}}/rpc/current?query=%7B%22view%22%3A%22proxy%22%7D
 Accept-Profile: config
 
 HTTP 403

@@ -2,7 +2,7 @@
 
 This page is the reference for the sync configuration. The sync configuration is a JSON document that declares PostgreSQL schemas, their ingestion sources and source tables. The field `source.type` names the source adapter, and `bigquery` is the only adapter today. Each sync run loads the document once, at its start, so a change never reaches a sync run that already started.
 
-The tables of the `config` schema contain the configuration ([Console](console/configuration.md#configuration-tables)), and the engine reads it with `config.config()`. An empty configuration means there is nothing to sync.
+The tables of the `config` schema contain the configuration ([Console](console/configuration.md#configuration-tables)), and the engine reads it with `config.current()`. An empty configuration means there is nothing to sync.
 
 ```json
 {
@@ -39,7 +39,7 @@ The tables of the `config` schema contain the configuration ([Console](console/c
 
 The schema key is its short name inside a project. The engine resolves `sales.orders` to the physical schema `sales__orders`. Do not add a schema field to a table entry.
 
-The console export, Terraform and the engine read this same project-grouped document through `config.config()`. Empty projects remain in exports. Imports also accept a top-level `schemas` object, where keys identify physical schemas. A key without a project prefix belongs to `default`.
+The console export, Terraform and the engine read this same project-grouped document through `config.current()`. Empty projects remain in exports. Imports also accept a top-level `schemas` object, where keys identify physical schemas. A key without a project prefix belongs to `default`.
 
 ## Table fields
 

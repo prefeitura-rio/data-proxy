@@ -7,11 +7,11 @@ The `configure-db` job loads the file into the `rbac` schema. The pre-request fu
 | Permission | What it opens |
 | --- | --- |
 | `read_sync` | The views `runs`, `tasks`, `steps`, `logs`, `errors`, `queues`, `schedules`, `health`, `synced`, and `overview`. |
-| `read_config` | The `config.projects`, `config.schemas` and `config.tables` tables, `config.catalog`, `config.audit`, `config.rules()` and `config.config()`. A role with it also gets the Config tab of the console. |
+| `read_config` | The `config.projects`, `config.schemas` and `config.tables` tables, `config.catalog`, `config.audit`, `config.rules()` and `config.current()`. A role with it also gets the Config tab of the console. |
 | `create_config` | Create projects, schemas and tables. Rule replacement also needs `delete_config`. |
 | `edit_config` | Update project, schema and table rows. |
 | `delete_config` | Delete configuration rows. Rule replacement also needs `create_config`. |
-| `import_config` | `POST /rpc/config`. The import also inserts, updates, and deletes rows, so the role needs the other configuration permissions too. |
+| `import_config` | `POST /rpc/current`. The import also inserts, updates, and deletes rows, so the role needs the other configuration permissions too. |
 | `start_sync` | POST `/rpc/sync` with `action: "start"`. |
 | `control_sync` | POST `/rpc/sync` with cancel, resume or retry, and POST `/rpc/schedule` with set, pause or resume. Running a run again also needs `start_sync`. |
 | `read_files` | `console.files()`, the Parquet files for the query tab. |
@@ -42,7 +42,7 @@ The database enforces these boundaries, not the console:
 - Row-level security filters configuration rows by project and schema scope. Rule RPCs enforce the same scope and permission checks. Direct HTTP access to `config.rls` is unavailable. A claim can name a schema before it exists.
 - The views `tasks`, `logs`, `errors`, `health`, `synced` and `overview` show the rows of the schemas in the claim. A log line without a schema is hidden.
 - When a sync run starts, the engine records the schemas that it covers, and the schema of each dump task, in `data_proxy.scope`. `data_proxy.sees()` tells the views which workflows a token sees. The views `runs`, `tasks` and `steps` then show only the sync runs and tasks that cover a schema of the user.
-- `GET /rpc/config` in the `config` profile returns the projects and schemas that the token can read.
+- `GET /rpc/current` in the `config` profile returns the projects and schemas that the token can read.
 - Queues serve every schema. Any role with `read_sync` reads them, and no token changes a queue. A schedule belongs to one schema, and a token controls the schedules of the schemas in its claim.
 
 `GET /rpc/permissions` returns the permissions of the role of the token, so the console can show only the controls that work. The pre-request function sets a statement timeout of 30 seconds, and the data API has 15 seconds. [Database](../database.md#schemas) lists the schemas.

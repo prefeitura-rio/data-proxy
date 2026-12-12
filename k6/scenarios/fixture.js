@@ -21,7 +21,7 @@ const { requirePrecondition } = scenario("fixture");
  * Verifies that the configuration of the console matches the k6 fixture contract.
  */
 export function contract() {
-    const response = consoleCall("GET", "/rpc/config", "admin");
+    const response = consoleCall("GET", "/rpc/current", "admin");
 
     requirePrecondition("the console serves the sync configuration", response.status === 200, {
         status: response.status,

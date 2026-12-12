@@ -263,7 +263,7 @@ export const actions: Actions = {
 		}
 
 		const result = await api(locals.session).rpc(
-			'config',
+			'current',
 			v.object({ preview: v.boolean(), changes: v.array(ImportChange) }),
 			{ document, preview: true },
 			CONFIG
@@ -286,6 +286,6 @@ export const actions: Actions = {
 			return fail(400, { message: 'The file is not valid JSON.' });
 		}
 
-		return done(await api(locals.session).rpc('config', v.unknown(), { document }, CONFIG));
+		return done(await api(locals.session).rpc('current', v.unknown(), { document }, CONFIG));
 	}
 };

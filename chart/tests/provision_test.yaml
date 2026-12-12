@@ -31,7 +31,7 @@ tests:
           path: spec.template.spec.initContainers[0].env
           content:
             name: PROBE
-            value: "SELECT has_function_privilege('anon', 'config.config(jsonb)', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)"
+            value: "SELECT has_function_privilege('anon', 'config.current(jsonb)', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)"
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision

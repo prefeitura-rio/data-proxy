@@ -325,7 +325,7 @@ func (c *Client) ListHistory(ctx context.Context, schema string, limit int) ([]H
 // Config returns the caller-scoped configuration grouped by project, including empty projects.
 func (c *Client) Config(ctx context.Context) (json.RawMessage, error) {
 	var document json.RawMessage
-	err := c.GetRPC(ctx, ConfigProfile, "config", &document)
+	err := c.GetRPC(ctx, ConfigProfile, "current", &document)
 	if err != nil {
 		return nil, fmt.Errorf("read the configuration: %w", err)
 	}

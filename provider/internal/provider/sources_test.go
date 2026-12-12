@@ -172,7 +172,7 @@ func TestDocumentDataSources(t *testing.T) {
 		{
 			name:     "config",
 			source:   provider.NewConfigDataSource,
-			uri:      "/rpc/config",
+			uri:      "/rpc/current",
 			response: `{"projects":{}}`,
 		},
 	}

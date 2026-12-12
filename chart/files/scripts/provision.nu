@@ -26,7 +26,7 @@ def bootstrap-config []: nothing -> nothing {
         return
     }
 
-    "BEGIN; SELECT set_config('app.claim_role', 'dp_admin', true); SELECT rbac.load(); SELECT config.config(document => :'document'::jsonb); COMMIT;"
+    "BEGIN; SELECT set_config('app.claim_role', 'dp_admin', true); SELECT rbac.load(); SELECT config.current(document => :'document'::jsonb); COMMIT;"
     | psql $env.PG_DATABASE_URL --no-psqlrc --quiet -v ON_ERROR_STOP=1 --set $"document=($bootstrap | to json --raw)"
     | complete
     | check-result 'Import of the values file'

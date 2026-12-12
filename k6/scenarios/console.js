@@ -118,7 +118,7 @@ export function console() {
     );
 }
 
-const CONSOLE_FUNCTIONS = ["config", "rules", "sync", "schedule"];
+const CONSOLE_FUNCTIONS = ["current", "rules", "sync", "schedule"];
 const CONSOLE_LEVELS = ["console", "admin"];
 
 /**
@@ -145,29 +145,29 @@ function surface() {
     const proxyQuery = encodeURIComponent(JSON.stringify({ view: "proxy" }));
     const anonymousHeaders = { "Accept-Profile": "config" };
     expect("anonymous requests cannot export the full configuration", http.get(
-        `${POSTGREST_URL}/rpc/config`,
+        `${POSTGREST_URL}/rpc/current`,
         { headers: anonymousHeaders },
     ).status === 401);
     const proxyDocument = http.get(
-        `${POSTGREST_URL}/rpc/config?query=${proxyQuery}`,
+        `${POSTGREST_URL}/rpc/current?query=${proxyQuery}`,
         { headers: anonymousHeaders },
     );
     expect("anonymous requests can explicitly read the proxy projection", proxyDocument.status === 200);
 
     expectEach(
-        ["/projects", "/schemas", "/tables", "/rls", "/catalog", "/config_history", "/rpc/config", "/rpc/rules"],
+        ["/projects", "/schemas", "/tables", "/rls", "/catalog", "/config_history", "/rpc/current", "/rpc/rules"],
         (path) => `the old console path ${path} answers 404`,
         (path) => postgrestCall("console", "GET", path, "admin").status === 404,
     );
 
     const { project, short_name: shortName } = schemaIdentity(SCHEMA);
     const filteredQuery = encodeURIComponent(JSON.stringify({ project, schema: shortName }));
-    const filtered = consoleCall("GET", "/rpc/config?query=" + filteredQuery, "console");
+    const filtered = consoleCall("GET", "/rpc/current?query=" + filteredQuery, "console");
     const projects = readRecord(safeJson(filtered), "projects");
     expect("the JSON query selects one visible project", filtered.status === 200 && Object.keys(projects).join() === project);
     expect("the JSON query selects one visible schema", Object.keys(readRecord(projects[project], "schemas")).join() === shortName);
     expect("an unknown JSON query field is refused", consoleCall(
-        "GET", "/rpc/config?query=" + encodeURIComponent(JSON.stringify({ sql: "SELECT 1" })), "admin",
+        "GET", "/rpc/current?query=" + encodeURIComponent(JSON.stringify({ sql: "SELECT 1" })), "admin",
     ).status === 400);
 
     CONSOLE_LEVELS.forEach((client) => {
@@ -269,7 +269,7 @@ function surface() {
 
     expect(
         "a role without import_config can't import a configuration",
-        consoleCall("POST", "/rpc/config", "api", { document: { schemas: {} } }).status === 403,
+        consoleCall("POST", "/rpc/current", "api", { document: { schemas: {} } }).status === 403,
     );
 
     expectEach(
@@ -430,7 +430,7 @@ function behaviour() {
     });
 
     const load = /** @param {Record<string, unknown>} schemas */ (schemas) =>
-        consoleCall("POST", "/rpc/config", "admin", { document: { schemas } }).status;
+        consoleCall("POST", "/rpc/current", "admin", { document: { schemas } }).status;
 
     expect("an admin imports a document", load({ [importKey]: entry([full, partitioned]) }) === 200);
 

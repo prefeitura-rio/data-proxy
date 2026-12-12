@@ -187,7 +187,7 @@ resource "data_proxy_table" "orders" {
 }
 ```
 
-Start from an existing environment. The export has the same shape that the console exports and `POST /rpc/config` imports:
+Start from an existing environment. The export has the same shape that the console exports and `POST /rpc/current` imports:
 
 ```hcl
 data "data_proxy_config" "this" {

@@ -2,7 +2,7 @@
 
 The proxy needs two parts of `sync.json`: the cache lifetime of each table (`cache_ttl`) and the paths that it never caches (`noCachePaths`).
 
-With `PROXY_CONFIG_URL` set, it takes both from PostgREST: `GET /rpc/config` with the JSON query `{"view":"proxy"}` and the header `Accept-Profile: config`. The function `config.config(query)` builds the document from the configuration tables. It contains table cache settings, policy revision and cache-sharing scopes. All nginx workers of a pod share one copy, and a worker parses it again only when the copy changes.
+With `PROXY_CONFIG_URL` set, it takes both from PostgREST: `GET /rpc/current` with the JSON query `{"view":"proxy"}` and the header `Accept-Profile: config`. The function `config.current(query)` builds the document from the configuration tables. It contains table cache settings, policy revision and cache-sharing scopes. All nginx workers of a pod share one copy, and a worker parses it again only when the copy changes.
 
 The proxy needs no credentials for this call. The chart grants the anonymous role the `EXECUTE` right on that one function, and nothing else in the `config` schema. To keep the endpoint inside the cluster, the proxy refuses every request that has the profile `console`, `config` or `access` in `Accept-Profile` or `Content-Profile`. It answers 403. The proxy calls PostgREST for the configuration on its own, so this block doesn't touch the call.
 

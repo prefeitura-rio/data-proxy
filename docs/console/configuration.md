@@ -45,16 +45,16 @@ Deleting a row in `tables` or `schemas` destroys the data of that table or schem
 
 ## The configuration endpoint
 
-`GET /rpc/config` returns the whole configuration in the shape of `sync.json`. A token with `read_config` gets the schemas of its claim. The engine reads this document. Send `Accept-Profile: config` for configuration reads and `Content-Profile: config` for writes.
+`GET /rpc/current` returns the whole configuration in the shape of `sync.json`. A token with `read_config` gets the schemas of its claim. The engine reads this document. Send `Accept-Profile: config` for configuration reads and `Content-Profile: config` for writes.
 
-`config.config()` builds it from the tables. Queries can restrict its projects and schemas without widening the caller's scope. It omits optional null values. There is no `claim` without a claim, no `rls` without rules and no `fallback` unless it's true. The tables are sorted by name, and the rules keep their order.
+`config.current()` builds it from the tables. Queries can restrict its projects and schemas without widening the caller's scope. It omits optional null values. There is no `claim` without a claim, no `rls` without rules and no `fallback` unless it's true. The tables are sorted by name, and the rules keep their order.
 
-A new setup can load an existing file. A token with `import_config`, `edit_config` and `delete_config` calls `POST /rpc/config` with `{"document": <sync.json>}`. The function inserts or updates the schemas and tables of the document, and it replaces the rules of each table in the document. It never deletes a schema or a table, and it never moves a table to another schema. The call is one transaction, so a row the constraints refuse leaves nothing behind. The scenario "The exported document imports again" in `console/ui/tests/features/config.feature` exports the document, previews it with no change and applies it.
+A new setup can load an existing file. A token with `import_config`, `edit_config` and `delete_config` calls `POST /rpc/current` with `{"document": <sync.json>}`. The function inserts or updates the schemas and tables of the document, and it replaces the rules of each table in the document. It never deletes a schema or a table, and it never moves a table to another schema. The call is one transaction, so a row the constraints refuse leaves nothing behind. The scenario "The exported document imports again" in `console/ui/tests/features/config.feature` exports the document, previews it with no change and applies it.
 
-The console export and the engine use the same `GET /rpc/config` document. It groups schemas by project and includes empty projects. The engine resolves physical schema names when it reads the document.
+The console export and the engine use the same `GET /rpc/current` document. It groups schemas by project and includes empty projects. The engine resolves physical schema names when it reads the document.
 
 One limit: the export drops a `null` value inside the `settings` of a source, because the export removes every `null` of the document.
 
-The proxy requests `GET /rpc/config` with `query={"view":"proxy"}`. This restricted document contains table cache settings, policy revision and cache-sharing scopes. Only this explicit proxy query permits anonymous reads, and the proxy refuses the `config`, `console` and `access` profiles from outside, so only the cluster can call it.
+The proxy requests `GET /rpc/current` with `query={"view":"proxy"}`. This restricted document contains table cache settings, policy revision and cache-sharing scopes. Only this explicit proxy query permits anonymous reads, and the proxy refuses the `config`, `console` and `access` profiles from outside, so only the cluster can call it.
 
 A trigger on `schemas`, `tables` and `rls` queues a `reload_proxy` workflow after every statement. A change queues a reload only when none waits. A burst of edits therefore shares one reload. A change during a sync run queues the next one, and an editor never sees an error from it. The sync worker then sends a reload request to every proxy pod ([Table settings](../proxy/reload.md)).

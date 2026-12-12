@@ -28,7 +28,7 @@ Document = dict[str, JsonValue]
 
 async def export(pg: Postgres) -> Document:
     """Return the configuration that the console exports."""
-    document = await scalar(pg, "SELECT config.config()")
+    document = await scalar(pg, "SELECT config.current()")
     assert isinstance(document, dict)
     projects = document["projects"]
     assert isinstance(projects, dict)
@@ -44,7 +44,7 @@ async def export(pg: Postgres) -> Document:
 
 async def export_config(pg: Postgres) -> Document:
     """Return the configuration that the console exports by project."""
-    document = await scalar(pg, "SELECT config.config()")
+    document = await scalar(pg, "SELECT config.current()")
     assert isinstance(document, dict)
 
     return document
@@ -54,7 +54,7 @@ async def preview(pg: Postgres, document: Document) -> list[tuple[str, str, str,
     """Return what an import of the document would do, as (object, schema, key, action)."""
     result = await scalar(
         pg,
-        "SELECT config.config(document => %s, preview => true)",
+        "SELECT config.current(document => %s, preview => true)",
         json.dumps(document),
     )
     assert isinstance(result, dict)

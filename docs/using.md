@@ -96,7 +96,7 @@ The configuration lives in the schema `config`. The console and the Terraform pr
 | tables `projects`, `schemas`, `tables`, `rls` | `config` |
 | view `catalog` | `config` |
 | audit table | `config.audit` |
-| configuration RPC | `GET /rpc/config` and `POST /rpc/config` |
+| configuration RPC | `GET /rpc/current` and `POST /rpc/current` |
 | row-rule RPC | GET and POST `/rpc/rules` |
 | data source of the Terraform provider | `data_proxy_audit` |
 
@@ -104,7 +104,7 @@ The audit records the projects too, with an empty schema name. The project name 
 
 ### One configuration resource
 
-Internal PostgREST serves `GET /rpc/config` and `POST /rpc/config` with the `config` profile. The public data proxy refuses this profile.
+Internal PostgREST serves `GET /rpc/current` and `POST /rpc/current` with the `config` profile. The public data proxy refuses this profile.
 
 | Request | Result |
 | --- | --- |
@@ -116,7 +116,7 @@ Internal PostgREST serves `GET /rpc/config` and `POST /rpc/config` with the `con
 URL-encode the JSON query:
 
 ```bash
-curl --get "${POSTGREST_URL}/rpc/config" \
+curl --get "${POSTGREST_URL}/rpc/current" \
   --header 'Accept-Profile: config' \
   --data-urlencode 'query={"view":"proxy"}'
 ```
@@ -125,7 +125,7 @@ Queries accept only `view`, `project` and `schema`, with string values. The prox
 
 Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level `schemas` form. Imports never delete omitted schemas or tables.
 
-`/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/config` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
+`/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/current` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
 
 See the [RPC reference](rpc.md) for resource names, commands and arguments.
 

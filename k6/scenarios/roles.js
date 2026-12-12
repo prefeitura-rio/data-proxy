@@ -128,7 +128,7 @@ const PROBES = {
             removeSchema,
             () => readRows(consoleCall("DELETE", `/schemas?name=eq.${PROBE_SCHEMA}`, client)).length === 1,
         ),
-    import_config: (client) => consoleCall("POST", "/rpc/config", client, CATALOG_DOCUMENT).status !== 403,
+    import_config: (client) => consoleCall("POST", "/rpc/current", client, CATALOG_DOCUMENT).status !== 403,
     grant_all: (client) =>
         withRow(
             nothing,
@@ -293,7 +293,7 @@ function accessCatalog(k8s) {
         [
             "access-anon-functions",
             "SELECT coalesce(string_agg(n.nspname || '.' || p.proname, ','), '') FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname IN ('console', 'config') AND has_function_privilege('anon', p.oid, 'EXECUTE') AND p.prorettype <> 'trigger'::regtype",
-            "config.config",
+            "config.current",
         ],
     ];
 
