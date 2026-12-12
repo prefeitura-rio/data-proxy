@@ -27,6 +27,7 @@ ok - a timestamp of year 294276 is not pushed as a constant
 ok - a timestamptz of year 10000 is not pushed as a constant
 ok - a BC timestamptz is not pushed as a constant
 ok - the first day of year 1 is still pushed
+ok - German, SQL and Postgres DateStyle give the same request text
 ok - a New York local time that is skipped or repeated becomes the instant that PostgreSQL chooses (07:30Z and 06:30Z), in Z form
 ok - ordering by timestamp and timestamptz and a date count go to the reader under all three zones
 ok - a timestamptz parameter is the same instant in Z form under two zones, and NULL stays NULL

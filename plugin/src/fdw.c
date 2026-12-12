@@ -1,11 +1,5 @@
 #include "postgres.h"
-#include "options.h"
-#include "aggregates.h"
-#include "explain.h"
-#include "ordering.h"
-#include "plan.h"
-#include "predicates.h"
-#include "scan.h"
+#include "pg_data_proxy.h"
 #include "foreign/fdwapi.h"
 #include "foreign/foreign.h"
 #include "commands/defrem.h"
@@ -20,6 +14,11 @@
 #include "utils/guc.h"
 #include "utils/lsyscache.h"
 #include "funcapi.h"
+#include "commands/explain_format.h"
+#include "common/hashfn.h"
+#include "lib/stringinfo.h"
+#include "nodes/bitmapset.h"
+#include "nodes/pg_list.h"
 
 PG_MODULE_MAGIC_EXT(.name = "pg_data_proxy", .version = "1.0.0");
 PG_FUNCTION_INFO_V1(pg_data_proxy_handler);
@@ -35,8 +34,6 @@ void _PG_init(void)
 static void upper_paths(PlannerInfo *root, UpperRelationKind stage, RelOptInfo *input, RelOptInfo *output, void *extra)
 {
     const RangeTblEntry *entry;
-    const char *configured;
-    bool enabled = false;
     (void)extra;
 
     if (stage != UPPERREL_GROUP_AGG || input->reloptkind != RELOPT_BASEREL) {
@@ -48,8 +45,7 @@ static void upper_paths(PlannerInfo *root, UpperRelationKind stage, RelOptInfo *
         return;
     }
 
-    configured = pg_data_proxy_table_option(entry->relid, "aggregation");
-    if (configured == NULL || !parse_bool(configured, &enabled) || !enabled) {
+    if (!pg_data_proxy_switch(entry->relid, "aggregation", false)) {
         if (root->parse->hasAggs) {
             pg_data_proxy_reject(input, PROXY_REASON_AGGREGATION_OFF);
         }
@@ -129,18 +125,11 @@ static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 {
     Cost startup = PG_DATA_PROXY_STARTUP_COST;
     Cost total = startup + (relation->rows * cpu_tuple_cost);
-    const char *configured = pg_data_proxy_table_option(oid, "ordering");
-    bool ordering = false;
-
     add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, relation->rows, 0, startup, total, NIL,
                                                        NULL, NULL, NIL, NIL));
 
     if (bms_membership(root->all_baserels) == BMS_MULTIPLE) {
         pg_data_proxy_reject(relation, PROXY_REASON_JOIN);
-    }
-
-    if (configured != NULL && !parse_bool(configured, &ordering)) {
-        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid ordering option")));
     }
 
     if (root->query_pathkeys == NIL) {
@@ -151,7 +140,7 @@ static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
         return;
     }
 
-    if (ordering) {
+    if (pg_data_proxy_switch(oid, "ordering", false)) {
         ordered_path(root, relation, oid);
     } else {
         pg_data_proxy_reject(relation, PROXY_REASON_ORDERING_OFF);
@@ -186,8 +175,8 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
     }
 
     return make_foreignscan(target_list, extract_actual_clauses(clauses, false), relation->relid, values,
-                            list_make5(predicates, path->fdw_private, list_copy(relation->fdw_private), NIL, fetch),
-                            NIL, NIL, outer_plan);
+                            list_make5(predicates, path->fdw_private, bms_copy(relation->fdw_private), NIL, fetch), NIL,
+                            NIL, outer_plan);
 }
 
 /** Register the supported read-only PostgreSQL FDW callbacks. */
@@ -207,4 +196,124 @@ Datum pg_data_proxy_handler(PG_FUNCTION_ARGS)
     routine->EndForeignScan = pg_data_proxy_end_scan;
     routine->ExplainForeignScan = pg_data_proxy_explain_scan;
     PG_RETURN_POINTER(routine);
+}
+
+/** One entry of the reason table. simplehash needs the status member. */
+typedef struct ReasonText {
+    ProxyReason reason;
+    char status;
+    const char *text;
+} ReasonText;
+
+#define SH_PREFIX reason_map
+#define SH_ELEMENT_TYPE ReasonText
+#define SH_KEY_TYPE ProxyReason
+#define SH_KEY reason
+#define SH_HASH_KEY(table, key) hash_bytes_uint32((uint32)(key))
+#define SH_EQUAL(table, left, right) ((left) == (right))
+#define SH_SCOPE static inline
+#define SH_DECLARE
+#define SH_DEFINE
+/* clang-format off: the template needs the defines above it, and sorting moves it into the header block. */
+#include "lib/simplehash.h"
+/* clang-format on */
+
+/** Record the public text of one reason. */
+static void add_reason(reason_map_hash *map, ProxyReason reason, const char *text)
+{
+    bool found = false;
+
+    reason_map_insert(map, reason, &found)->text = text;
+}
+
+/** Raise the error for a reason that has no text. */
+static pg_noreturn void unknown_reason(ProxyReason reason)
+{
+    elog(ERROR, "unknown pg_data_proxy reason %d", (int)reason);
+}
+
+/** The fixed public text of each reason. The table lives in the top memory context after the first call. */
+static const char *reason_text(ProxyReason reason)
+{
+    static reason_map_hash *map = NULL;
+    const ReasonText *entry = NULL;
+
+    if (map == NULL) {
+        map = reason_map_create(TopMemoryContext, PROXY_REASON_COUNT, NULL);
+        add_reason(map, PROXY_REASON_JOIN, "join");
+        add_reason(map, PROXY_REASON_HAVING, "HAVING");
+        add_reason(map, PROXY_REASON_QUERY_SHAPE, "query shape");
+        add_reason(map, PROXY_REASON_AGGREGATE_MODIFIER, "aggregate modifier");
+        add_reason(map, PROXY_REASON_FUNCTION, "function or operator");
+        add_reason(map, PROXY_REASON_TYPE, "type");
+        add_reason(map, PROXY_REASON_COLLATION, "collation");
+        add_reason(map, PROXY_REASON_EXPRESSION, "expression");
+        add_reason(map, PROXY_REASON_UNSAFE_QUALIFICATION, "unsafe qualification");
+        add_reason(map, PROXY_REASON_LOCAL_QUALIFICATION, "local qualification");
+        add_reason(map, PROXY_REASON_ORDERING_KEY, "ordering key");
+        add_reason(map, PROXY_REASON_ORDERING_OFF, "ordering option off");
+        add_reason(map, PROXY_REASON_AGGREGATION_OFF, "aggregation option off");
+        add_reason(map, PROXY_REASON_PUSHDOWN_GUC_OFF, "pg_data_proxy.pushdown off");
+        add_reason(map, PROXY_REASON_PUSHDOWN_TABLE_OFF, "table option pushdown off");
+        add_reason(map, PROXY_REASON_NO_UNIQUE_KEY, "no unique key");
+    }
+
+    entry = reason_map_lookup(map, reason);
+
+    if (entry == NULL) {
+        unknown_reason(reason);
+    }
+
+    return entry->text;
+}
+
+/** Join the recorded reasons in enum order, or return "none". */
+static const char *reason_summary(const Bitmapset *reasons)
+{
+    StringInfoData summary;
+
+    if (bms_is_empty(reasons)) {
+        return "none";
+    }
+
+    initStringInfo(&summary);
+    for (int reason = bms_next_member(reasons, -1); reason >= 0; reason = bms_next_member(reasons, reason)) {
+        appendStringInfo(&summary, "%s%s", summary.len > 0 ? ", " : "", reason_text((ProxyReason)reason));
+    }
+
+    return summary.data;
+}
+
+/** Explain execution placement without exposing caller data or running SPI. */
+void pg_data_proxy_explain_scan(ForeignScanState *node, struct ExplainState *explain)
+{
+    const List *private = ((ForeignScan *)node->ss.ps.plan)->fdw_private;
+    int candidates = list_length(list_nth(private, PROXY_PLAN_PREDICATES));
+    bool aggregated = list_nth(private, PROXY_PLAN_AGGREGATE) != NIL;
+    const char *predicates;
+
+    ExplainPropertyText("pg_data_proxy aggregation", aggregated ? "DuckDB; complete groups" : "PostgreSQL-local",
+                        explain);
+
+    ExplainPropertyInteger("pg_data_proxy ordering keys", NULL, list_length(list_nth(private, PROXY_PLAN_ORDERING)),
+                           explain);
+
+    ExplainPropertyInteger("pg_data_proxy predicate candidates", NULL, candidates, explain);
+    ExplainPropertyText("pg_data_proxy execution", "private SPI executor", explain);
+
+    if (aggregated) {
+        predicates = "complete remote aggregate input";
+    } else if (candidates == 0) {
+        predicates = "PostgreSQL-local";
+    } else {
+        predicates = "candidate pushdown; PostgreSQL recheck";
+    }
+
+    ExplainPropertyText("pg_data_proxy predicates", predicates, explain);
+    ExplainPropertyText("pg_data_proxy local reasons", reason_summary(list_nth(private, PROXY_PLAN_REASONS)), explain);
+
+    if (list_nth(private, PROXY_PLAN_LIMIT) != NIL) {
+        ExplainPropertyText("pg_data_proxy fetch limit", strVal(linitial(list_nth(private, PROXY_PLAN_LIMIT))),
+                            explain);
+    }
 }

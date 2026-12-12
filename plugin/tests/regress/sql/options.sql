@@ -67,6 +67,14 @@ CREATE FUNCTION data_proxy.test_volatile(jsonb)
 RETURNS TABLE(id bigint) LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog AS 'SELECT 1::bigint';
 
+-- Demonstrate that an immutable executor and a scalar executor are invalid too.
+CREATE FUNCTION data_proxy.test_immutable(jsonb)
+RETURNS TABLE(id bigint) LANGUAGE sql IMMUTABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT 1::bigint';
+CREATE FUNCTION data_proxy.test_scalar(jsonb)
+RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT 1::bigint';
+
 -- ==== Check: server and table options =========================================
 -- HV00D = invalid option name. 22023 = invalid parameter value. 42501 = insufficient privilege.
 SELECT data_proxy.test_error(
@@ -89,7 +97,12 @@ SELECT data_proxy.test_error(
 SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE unqualified(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''test_rows'')', '22023');
 \echo ok - a server option, a missing option, an unknown option and a bad estimate are rejected
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE bad_immutable(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_immutable'')', '42501');
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE bad_scalar(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_scalar'')', '42501');
 \echo ok - a reader outside data_proxy, with SECURITY INVOKER, with an untrusted owner, VOLATILE or unqualified is rejected
+\echo ok - an IMMUTABLE reader and a reader that does not return a set are rejected
 
 -- Demonstrate that an anonymous record lacks the required fixed row contract.
 CREATE FUNCTION data_proxy.test_record(jsonb)
@@ -101,18 +114,32 @@ SELECT data_proxy.test_error(
 
 -- ==== Check: ordering and aggregation options =================================
 SELECT data_proxy.test_error(
-  'CREATE FOREIGN TABLE bad_ordering(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', ordering ''sometimes'')', '22023');
+  'CREATE FOREIGN TABLE bad_ordering(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', ordering ''sometimes'')', '42601');
 SELECT data_proxy.test_error(
   'CREATE SERVER bad_ordering FOREIGN DATA WRAPPER pg_data_proxy OPTIONS (ordering ''true'')', 'HV00D');
 
 SELECT data_proxy.test_error(
-  'CREATE FOREIGN TABLE bad_aggregation(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', aggregation ''sometimes'')', '22023');
+  'CREATE FOREIGN TABLE bad_aggregation(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', aggregation ''sometimes'')', '42601');
 SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE missing_aggregate(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', aggregation ''true'')', '22023');
 SELECT data_proxy.test_error(
   'CREATE FOREIGN TABLE bad_carrier(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', aggregate_function ''data_proxy.test_rows'')', '22023');
 SELECT data_proxy.test_error(
   'CREATE SERVER bad_aggregation FOREIGN DATA WRAPPER pg_data_proxy OPTIONS (aggregation ''true'')', 'HV00D');
+SELECT data_proxy.test_error(
+  'CREATE FOREIGN TABLE bad_pushdown(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function ''data_proxy.test_rows'', pushdown ''sometimes'')', '42601');
+-- defGetBoolean names the option in its own message, as every PostgreSQL foreign data wrapper does.
+DO $$
+BEGIN
+  BEGIN
+    CREATE FOREIGN TABLE bad_message(id bigint) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.test_rows', ordering 'sometimes');
+  EXCEPTION WHEN syntax_error THEN
+    IF SQLERRM <> 'ordering requires a Boolean value' THEN RAISE EXCEPTION 'unexpected message: %', SQLERRM; END IF;
+    RETURN;
+  END;
+  RAISE EXCEPTION 'a bad ordering value was accepted';
+END
+$$;
 \echo ok - ordering and aggregation reject non-boolean values, a missing aggregate_function and server scope
 
 -- ==== Check: the unique_key option ============================================
@@ -245,6 +272,8 @@ DROP FUNCTION data_proxy.test_rows(jsonb);
 DROP FUNCTION data_proxy.test_invoker(jsonb);
 DROP FUNCTION data_proxy.test_owner(jsonb);
 DROP FUNCTION data_proxy.test_volatile(jsonb);
+DROP FUNCTION data_proxy.test_immutable(jsonb);
+DROP FUNCTION data_proxy.test_scalar(jsonb);
 DROP FUNCTION data_proxy.test_record(jsonb);
 DROP ROLE proxy_untrusted_owner;
 DROP FUNCTION data_proxy.test_error(text, text);

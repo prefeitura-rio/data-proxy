@@ -100,34 +100,34 @@ $$;
 -- One case: a WHERE clause and the request that must reach the reader, or none for a local predicate.
 CREATE TABLE public.temporal_cases(ord serial, label text, filter text, expected jsonb);
 INSERT INTO public.temporal_cases(label, filter, expected) VALUES
-  ('date = the leap day', 'day = ''2024-02-29''', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"eq","type":"date","value":"2024-02-29"}]}'),
-  ('date <> the epoch', 'day <> ''1970-01-01''', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"neq","type":"date","value":"1970-01-01"}]}'),
-  ('date < 9999-12-31', 'day < ''9999-12-31''', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"lt","type":"date","value":"9999-12-31"}]}'),
-  ('date >= the epoch', 'day >= ''1970-01-01''', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"gte","type":"date","value":"1970-01-01"}]}'),
-  ('date IS NULL', 'day IS NULL', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"is_null","type":"date"}]}'),
-  ('date = ANY with a NULL member', 'day = ANY(ARRAY[''2026-03-08''::date, NULL])', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"eq_any","type":"date","value":["2026-03-08",null]}]}'),
-  ('timestamp = microseconds', 'stamp = ''2026-01-01 00:00:00.123456''', '{"operation":"scan","version":3,"predicates":[{"column":"stamp","operator":"eq","type":"timestamp","value":"2026-01-01T00:00:00.123456"}]}'),
-  ('timestamp > the New York skipped hour', 'stamp > ''2026-03-08 02:30:00''', '{"operation":"scan","version":3,"predicates":[{"column":"stamp","operator":"gt","type":"timestamp","value":"2026-03-08T02:30:00.000000"}]}'),
-  ('timestamp <= the New York repeated hour', 'stamp <= ''2026-11-01 01:30:00''', '{"operation":"scan","version":3,"predicates":[{"column":"stamp","operator":"lte","type":"timestamp","value":"2026-11-01T01:30:00.000000"}]}'),
-  ('timestamp < the last microsecond', 'stamp < ''9999-12-31 23:59:59.999999''', '{"operation":"scan","version":3,"predicates":[{"column":"stamp","operator":"lt","type":"timestamp","value":"9999-12-31T23:59:59.999999"}]}'),
-  ('timestamptz > the spring-forward instant', 'at > ''2026-03-08 06:59:59.999999+00''', '{"operation":"scan","version":3,"predicates":[{"column":"at","operator":"gt","type":"timestamptz","value":"2026-03-08T06:59:59.999999Z"}]}'),
-  ('timestamptz = the repeated instant', 'at = ''2026-11-01 05:30:00+00''', '{"operation":"scan","version":3,"predicates":[{"column":"at","operator":"eq","type":"timestamptz","value":"2026-11-01T05:30:00.000000Z"}]}'),
-  ('timestamptz given in another offset', 'at = ''2026-11-01 01:30:00-04''', '{"operation":"scan","version":3,"predicates":[{"column":"at","operator":"eq","type":"timestamptz","value":"2026-11-01T05:30:00.000000Z"}]}'),
-  ('timestamptz IS NOT NULL', 'at IS NOT NULL', '{"operation":"scan","version":3,"predicates":[{"column":"at","operator":"is_not_null","type":"timestamptz"}]}'),
-  ('time stays local', 'clock = ''12:34:56.123456''', '{"operation":"scan","version":3}'),
-  ('interval stays local', 'gap = ''1 day''', '{"operation":"scan","version":3}'),
-  ('a subquery stays local', 'at > (SELECT max(at) FROM public.temporal_reference)', '{"operation":"scan","version":3}'),
-  ('date against timestamp stays local', 'day = stamp', '{"operation":"scan","version":3}'),
-  ('timestamp against timestamptz stays local', 'stamp < at', '{"operation":"scan","version":3}'),
-  ('an infinite date is not pushed as a constant', 'day = ''infinity''', '{"operation":"scan","version":3}'),
-  ('an infinite timestamptz is not pushed as a constant', 'at = ''infinity''', '{"operation":"scan","version":3}'),
-  ('a BC date is not pushed as a constant', 'day = ''0044-03-15 BC''', '{"operation":"scan","version":3}'),
-  ('a date of year 10000 is not pushed as a constant', 'day = ''10000-01-01''', '{"operation":"scan","version":3}'),
-  ('a BC timestamp is not pushed as a constant', 'stamp = ''0044-03-15 00:00:00 BC''', '{"operation":"scan","version":3}'),
-  ('a timestamp of year 294276 is not pushed as a constant', 'stamp = ''294276-12-31 23:59:59.999999''', '{"operation":"scan","version":3}'),
-  ('a timestamptz of year 10000 is not pushed as a constant', 'at = ''10000-01-01 00:00:00+00''', '{"operation":"scan","version":3}'),
-  ('a BC timestamptz is not pushed as a constant', 'at = ''0044-03-15 00:00:00+00 BC''', '{"operation":"scan","version":3}'),
-  ('the first day of year 1 is still pushed', 'day = ''0001-01-01''', '{"operation":"scan","version":3,"predicates":[{"column":"day","operator":"eq","type":"date","value":"0001-01-01"}]}');
+  ('date = the leap day', 'day = ''2024-02-29''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"eq","type":"date","value":"2024-02-29"}]}'),
+  ('date <> the epoch', 'day <> ''1970-01-01''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"neq","type":"date","value":"1970-01-01"}]}'),
+  ('date < 9999-12-31', 'day < ''9999-12-31''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"lt","type":"date","value":"9999-12-31"}]}'),
+  ('date >= the epoch', 'day >= ''1970-01-01''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"gte","type":"date","value":"1970-01-01"}]}'),
+  ('date IS NULL', 'day IS NULL', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"is_null","type":"date"}]}'),
+  ('date = ANY with a NULL member', 'day = ANY(ARRAY[''2026-03-08''::date, NULL])', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"eq_any","type":"date","value":["2026-03-08",null]}]}'),
+  ('timestamp = microseconds', 'stamp = ''2026-01-01 00:00:00.123456''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"eq","type":"timestamp","value":"2026-01-01 00:00:00.123456"}]}'),
+  ('timestamp > the New York skipped hour', 'stamp > ''2026-03-08 02:30:00''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"gt","type":"timestamp","value":"2026-03-08 02:30:00"}]}'),
+  ('timestamp <= the New York repeated hour', 'stamp <= ''2026-11-01 01:30:00''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"lte","type":"timestamp","value":"2026-11-01 01:30:00"}]}'),
+  ('timestamp < the last microsecond', 'stamp < ''9999-12-31 23:59:59.999999''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"lt","type":"timestamp","value":"9999-12-31 23:59:59.999999"}]}'),
+  ('timestamptz > the spring-forward instant', 'at > ''2026-03-08 06:59:59.999999+00''', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"gt","type":"timestamptz","value":"2026-03-08 06:59:59.999999+00"}]}'),
+  ('timestamptz = the repeated instant', 'at = ''2026-11-01 05:30:00+00''', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"eq","type":"timestamptz","value":"2026-11-01 05:30:00+00"}]}'),
+  ('timestamptz given in another offset', 'at = ''2026-11-01 01:30:00-04''', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"eq","type":"timestamptz","value":"2026-11-01 05:30:00+00"}]}'),
+  ('timestamptz IS NOT NULL', 'at IS NOT NULL', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"is_not_null","type":"timestamptz"}]}'),
+  ('time stays local', 'clock = ''12:34:56.123456''', '{"operation":"scan","version":4}'),
+  ('interval stays local', 'gap = ''1 day''', '{"operation":"scan","version":4}'),
+  ('a subquery stays local', 'at > (SELECT max(at) FROM public.temporal_reference)', '{"operation":"scan","version":4}'),
+  ('date against timestamp stays local', 'day = stamp', '{"operation":"scan","version":4}'),
+  ('timestamp against timestamptz stays local', 'stamp < at', '{"operation":"scan","version":4}'),
+  ('an infinite date is not pushed as a constant', 'day = ''infinity''', '{"operation":"scan","version":4}'),
+  ('an infinite timestamptz is not pushed as a constant', 'at = ''infinity''', '{"operation":"scan","version":4}'),
+  ('a BC date is not pushed as a constant', 'day = ''0044-03-15 BC''', '{"operation":"scan","version":4}'),
+  ('a date of year 10000 is not pushed as a constant', 'day = ''10000-01-01''', '{"operation":"scan","version":4}'),
+  ('a BC timestamp is not pushed as a constant', 'stamp = ''0044-03-15 00:00:00 BC''', '{"operation":"scan","version":4}'),
+  ('a timestamp of year 294276 is not pushed as a constant', 'stamp = ''294276-12-31 23:59:59.999999''', '{"operation":"scan","version":4}'),
+  ('a timestamptz of year 10000 is not pushed as a constant', 'at = ''10000-01-01 00:00:00+00''', '{"operation":"scan","version":4}'),
+  ('a BC timestamptz is not pushed as a constant', 'at = ''0044-03-15 00:00:00+00 BC''', '{"operation":"scan","version":4}'),
+  ('the first day of year 1 is still pushed', 'day = ''0001-01-01''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"eq","type":"date","value":"0001-01-01"}]}');
 
 -- ==== Check: each case under each zone ========================================
 -- The request must equal the expected text under all three zones, and the rows must equal the native table.
@@ -153,6 +153,30 @@ END
 $$;
 SELECT 'ok - ' || label FROM public.temporal_cases ORDER BY ord;
 
+-- ==== Check: the session DateStyle does not change the request ===============
+-- The transmission modes set DateStyle to ISO while the plugin prints a value, so every style gives the same text.
+DO $$
+DECLARE
+  current_case public.temporal_cases;
+  style text;
+  actual jsonb;
+  failures text := '';
+BEGIN
+  FOR current_case IN SELECT * FROM public.temporal_cases ORDER BY ord LOOP
+    FOREACH style IN ARRAY ARRAY['German, DMY', 'SQL, DMY', 'SQL, MDY', 'Postgres, DMY'] LOOP
+      PERFORM set_config('DateStyle', style, false);
+      actual := public.temporal_probe('id', 'WHERE ' || current_case.filter);
+      IF actual IS DISTINCT FROM current_case.expected THEN
+        failures := failures || format(E'\n  %s under %s: request %s, expected %s', current_case.label, style, actual, current_case.expected);
+      END IF;
+    END LOOP;
+  END LOOP;
+  PERFORM set_config('DateStyle', 'ISO, MDY', false);
+  IF failures <> '' THEN RAISE EXCEPTION 'DateStyle changed a request:%', failures; END IF;
+END
+$$;
+\echo ok - German, SQL and Postgres DateStyle give the same request text
+
 -- ==== Check: a local time that the zone skips or repeats =====================
 -- The same literal is a different instant in each zone, so the expected text comes from PostgreSQL.
 -- In New York, 2026-03-08 02:30 does not exist and PostgreSQL reads it as 03:30 EDT (07:30 UTC).
@@ -164,16 +188,16 @@ DECLARE
 BEGIN
   PERFORM set_config('TimeZone', 'America/New_York', false);
   actual := public.temporal_probe('id', 'WHERE at = ''2026-03-08 02:30:00''::timestamptz');
-  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-03-08T07:30:00.000000Z' THEN
+  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-03-08 07:30:00+00' THEN
     failures := failures || format(E'\n  skipped hour: %s', actual);
   END IF;
   actual := public.temporal_probe('id', 'WHERE at = ''2026-11-01 01:30:00''::timestamptz');
-  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-11-01T06:30:00.000000Z' THEN
+  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-11-01 06:30:00+00' THEN
     failures := failures || format(E'\n  repeated hour: %s', actual);
   END IF;
   PERFORM set_config('TimeZone', 'UTC', false);
   actual := public.temporal_probe('id', 'WHERE at = ''2026-03-08 02:30:00''::timestamptz');
-  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-03-08T02:30:00.000000Z' THEN
+  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-03-08 02:30:00+00' THEN
     failures := failures || format(E'\n  the same literal in UTC: %s', actual);
   END IF;
   IF failures <> '' THEN RAISE EXCEPTION 'zone gap mismatches:%', failures; END IF;
@@ -188,15 +212,15 @@ BEGIN
   FOREACH zone IN ARRAY ARRAY['UTC', 'America/Sao_Paulo', 'America/New_York'] LOOP
     PERFORM set_config('TimeZone', zone, false);
     actual := public.temporal_probe('id', 'ORDER BY at DESC NULLS LAST');
-    IF actual <> '{"operation":"scan","version":3,"order_by":[{"column":"at","type":"timestamptz","direction":"desc","nulls":"last"}]}'::jsonb THEN
+    IF actual <> '{"operation":"scan","version":4,"order_by":[{"column":"at","type":"timestamptz","direction":"desc","nulls":"last"}]}'::jsonb THEN
       failures := failures || format(E'\n  timestamptz ordering under %s: %s', zone, actual);
     END IF;
     actual := public.temporal_probe('id', 'ORDER BY stamp ASC NULLS FIRST');
-    IF actual <> '{"operation":"scan","version":3,"order_by":[{"column":"stamp","type":"timestamp","direction":"asc","nulls":"first"}]}'::jsonb THEN
+    IF actual <> '{"operation":"scan","version":4,"order_by":[{"column":"stamp","type":"timestamp","direction":"asc","nulls":"first"}]}'::jsonb THEN
       failures := failures || format(E'\n  timestamp ordering under %s: %s', zone, actual);
     END IF;
     actual := public.temporal_probe('count(*) AS n', 'WHERE day >= ''2026-03-08''');
-    IF actual <> '{"operation":"aggregate","version":3,"predicates":[{"column":"day","operator":"gte","type":"date","value":"2026-03-08"}],"group_by":[],"aggregates":[{"function":"count"}]}'::jsonb THEN
+    IF actual <> '{"operation":"aggregate","version":4,"predicates":[{"column":"day","operator":"gte","type":"date","value":"2026-03-08"}],"group_by":[],"aggregates":[{"function":"count"}]}'::jsonb THEN
       failures := failures || format(E'\n  date count under %s: %s', zone, actual);
     END IF;
   END LOOP;
@@ -213,10 +237,10 @@ PREPARE temporal_plan(timestamptz) AS SELECT id FROM public.temporal_rows WHERE 
 \o /dev/null
 SET TimeZone = 'America/New_York';
 EXECUTE temporal_plan('2026-03-08 01:59:59-05');
-SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 ->> 'value' = '2026-03-08T06:59:59.000000Z' AS new_york \gset
+SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 ->> 'value' = '2026-03-08 06:59:59+00' AS new_york \gset
 SET TimeZone = 'America/Sao_Paulo';
 EXECUTE temporal_plan('2026-03-08 01:59:59-05');
-SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 ->> 'value' = '2026-03-08T06:59:59.000000Z' AS sao_paulo \gset
+SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 ->> 'value' = '2026-03-08 06:59:59+00' AS sao_paulo \gset
 EXECUTE temporal_plan(NULL);
 SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 -> 'value' = 'null'::jsonb AS null_kept \gset
 \o

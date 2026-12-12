@@ -96,8 +96,8 @@ $$;
 
 CREATE TABLE public.pushdown_cases(ord serial, label text, query text, pushed jsonb);
 INSERT INTO public.pushdown_cases(label, query, pushed) VALUES
-  ('a predicate', 'SELECT id FROM public.pushdown_rows WHERE id > 1', '{"operation":"scan","version":3,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}'),
-  ('an ordering', 'SELECT id FROM public.pushdown_rows ORDER BY id DESC NULLS LAST', '{"operation":"scan","version":3,"order_by":[{"column":"id","type":"bigint","direction":"desc","nulls":"last"}]}'),
+  ('a predicate', 'SELECT id FROM public.pushdown_rows WHERE id > 1', '{"operation":"scan","version":4,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"1"}]}'),
+  ('an ordering', 'SELECT id FROM public.pushdown_rows ORDER BY id DESC NULLS LAST', '{"operation":"scan","version":4,"order_by":[{"column":"id","type":"bigint","direction":"desc","nulls":"last"}]}'),
   ('an aggregate', 'SELECT count(*), sum(id) FROM public.pushdown_rows WHERE id > 1', NULL);
 
 -- ==== Check: the control with pushdown on =====================================
@@ -180,7 +180,7 @@ SET pg_data_proxy.pushdown = off;
 \echo expect SQLSTATE 22023 (invalid_parameter_value) for an invalid GUC value:
 RESET ROLE;
 SET pg_data_proxy.pushdown = maybe;
-\echo expect SQLSTATE 22023 for an invalid table option value:
+\echo expect SQLSTATE 42601 (syntax_error, from defGetBoolean) for an invalid table option value:
 ALTER FOREIGN TABLE public.pushdown_rows OPTIONS (SET pushdown 'maybe');
 \echo expect SQLSTATE 42710 (duplicate_object) for a repeated table option, which PostgreSQL rejects before the validator:
 CREATE FOREIGN TABLE public.pushdown_twice(id bigint) SERVER proxy_pushdown

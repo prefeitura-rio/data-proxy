@@ -1,6 +1,7 @@
 \set ECHO none
 ok - a server option, a missing option, an unknown option and a bad estimate are rejected
 ok - a reader outside data_proxy, with SECURITY INVOKER, with an untrusted owner, VOLATILE or unqualified is rejected
+ok - an IMMUTABLE reader and a reader that does not return a set are rejected
 ok - a reader that returns an anonymous record is rejected
 ok - ordering and aggregation reject non-boolean values, a missing aggregate_function and server scope
 ok - unique_key rejects an empty value, server scope and a repeat, and a column that the table lacks raises 22023 at plan time

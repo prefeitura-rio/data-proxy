@@ -198,11 +198,9 @@ BEGIN
     ('date', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"date","operator":"eq","value":"2026-02-30"}]}'),
     ('date', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"date","operator":"eq","value":"infinity"}]}'),
     ('date', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"date","operator":"eq","value":20260308}]}'),
-    ('timestamp', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08 02:30:00"}]}'),
     ('timestamp', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T02:30:00.000000Z"}]}'),
     ('timestamp', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"timestamp","operator":"eq","value":"2026-03-08T25:30:00.000000"}]}'),
     ('timestamptz', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000"}]}'),
-    ('timestamptz', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"timestamptz","operator":"eq","value":"2026-03-08T02:30:00.000000-05:00"}]}'),
     ('timestamptz', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"timestamptz","operator":"eq_any","value":["not a time"]}]}')
   ) AS cases(kind, text) LOOP
     packet := spec.text::jsonb;
@@ -210,7 +208,7 @@ BEGIN
   END LOOP;
 END
 $$;
-\echo ok - 10 malformed temporal packets raise 22023
+\echo ok - 8 malformed temporal packets raise 22023
 
 -- ==== Check: the request version ==============================================
 -- Each reader entry point rejects a request without version 3, and names both versions. The plugin and the readers
@@ -219,6 +217,7 @@ DO $$
 DECLARE
   reader record;
   spec record;
+  accepted integer;
 BEGIN
   FOR reader IN SELECT * FROM (VALUES
     ('scan_predicates', 'scan', '{"id":"bigint"}'),
@@ -226,28 +225,30 @@ BEGIN
     ('scan_aggregate', 'aggregate', '{"id":"bigint"}')
   ) AS readers(name, operation, columns) LOOP
     FOR spec IN SELECT * FROM (VALUES
-      ('no version', ''::text, 'got none, expected 3'),
-      ('version 0', ',"version":0', 'got 0, expected 3'),
-      ('version 1, the first protocol', ',"version":1', 'got 1, expected 3'),
-      ('version 2, the tree protocol', ',"version":2', 'got 2, expected 3'),
-      ('version 4', ',"version":4', 'got 4, expected 3'),
-      ('version as a string', ',"version":"3"', 'got "3", expected 3'),
-      ('version null', ',"version":null', 'got null, expected 3'),
-      ('version 3.5 as a decimal', ',"version":3.5', 'got 3.5, expected 3')
+      ('no version', ''::text, 'got none, expected 3 or 4'),
+      ('version 0', ',"version":0', 'got 0, expected 3 or 4'),
+      ('version 1, the first protocol', ',"version":1', 'got 1, expected 3 or 4'),
+      ('version 2, the tree protocol', ',"version":2', 'got 2, expected 3 or 4'),
+      ('version 5', ',"version":5', 'got 5, expected 3 or 4'),
+      ('version as a string', ',"version":"3"', 'got "3", expected 3 or 4'),
+      ('version null', ',"version":null', 'got null, expected 3 or 4'),
+      ('version 3.5 as a decimal', ',"version":3.5', 'got 3.5, expected 3 or 4')
     ) AS specs(label, field, message) LOOP
       PERFORM plugin_test.error(format('SELECT * FROM data_proxy.%I(%L::jsonb, %L::jsonb)', reader.name,
         '{"operation":"' || reader.operation || '"' || spec.field
           || CASE reader.operation WHEN 'aggregate' THEN ',"group_by":[],"aggregates":[{"function":"count"}]' ELSE '' END || '}',
         reader.columns), '22023', spec.message);
     END LOOP;
-    EXECUTE format('SELECT * FROM data_proxy.%I(%L::jsonb, %L::jsonb)', reader.name,
-      '{"operation":"' || reader.operation || '","version":3'
-        || CASE reader.operation WHEN 'aggregate' THEN ',"group_by":[],"aggregates":[{"function":"count"}]' ELSE '' END || '}',
-      reader.columns);
+    FOREACH accepted IN ARRAY ARRAY[3, 4] LOOP
+      EXECUTE format('SELECT * FROM data_proxy.%I(%L::jsonb, %L::jsonb)', reader.name,
+        '{"operation":"' || reader.operation || '","version":' || accepted
+          || CASE reader.operation WHEN 'aggregate' THEN ',"group_by":[],"aggregates":[{"function":"count"}]' ELSE '' END || '}',
+        reader.columns);
+    END LOOP;
   END LOOP;
 END
 $$;
-\echo ok - scan_predicates, scan_order and scan_aggregate reject a missing, wrong or non-integer version with 22023 and name both versions, and accept version 3
+\echo ok - scan_predicates, scan_order and scan_aggregate reject a missing, wrong or non-integer version with 22023 and name both versions, and accept versions 3 and 4
 
 -- ==== Check: malformed predicate packets ======================================
 -- Reject malformed requests before any data execution or SQL interpolation.

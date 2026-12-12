@@ -312,11 +312,11 @@ SELECT plugin_test.authenticate('all');
 
 -- ==== Check: untrusted packets ================================================
 -- Untrusted packets cannot inject SQL, override policy or advertise partial ordering.
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":3,"sql":"SELECT 1"}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":3,"limit":1}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":3,"order_by":[{"column":"name","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":3,"order_by":[{"column":"id","type":"bigint","direction":"asc;SELECT 1","nulls":"last"}]}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin_merged('{"operation":"scan","version":3,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"sql":"SELECT 1"}')$q$,'22023');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"limit":1}')$q$,'22023');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"order_by":[{"column":"name","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"order_by":[{"column":"id","type":"bigint","direction":"asc;SELECT 1","nulls":"last"}]}')$q$,'22023');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin_merged('{"operation":"scan","version":4,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
 \echo ok - SQL, a limit, a wrong ordering column, an injected direction and ordering on a merged source raise 22023
 
 

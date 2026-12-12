@@ -204,6 +204,64 @@ $$;
 RESET TimeZone;
 
 
+-- ==== Check: rows equal the native table ======================================
+-- A reader of text for a jsonb column, a numeric typmod coercion, a domain with a CHECK, and a dropped column in the middle
+-- of the foreign table. Each scan must return the rows that an INSERT into a native twin stores.
+SELECT data_proxy.test_reader('d_twin', 'id bigint, body text, amount numeric, score public.d_positive, tail text',
+  $$VALUES (1::bigint, '{"b": [1, 2], "a": 1}'::text, 1.005::numeric, 5::public.d_positive, 'x'::text),
+           (2, NULL, 99.994, 7, NULL)$$);
+CREATE FOREIGN TABLE public.d_twin(id bigint, gone integer, body jsonb, amount numeric(5,2), score public.d_positive, tail text)
+SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_twin');
+ALTER FOREIGN TABLE public.d_twin DROP COLUMN gone;
+CREATE TABLE public.d_twin_native(id bigint, body jsonb, amount numeric(5,2), score public.d_positive, tail text);
+INSERT INTO public.d_twin_native VALUES (1, '{"b": [1, 2], "a": 1}', 1.005, 5, 'x'), (2, NULL, 99.994, 7, NULL);
+DO $$
+DECLARE actual jsonb; expected jsonb;
+BEGIN
+  SELECT jsonb_agg(to_jsonb(t) ORDER BY id) INTO actual FROM public.d_twin AS t;
+  SELECT jsonb_agg(to_jsonb(t) ORDER BY id) INTO expected FROM public.d_twin_native AS t;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'foreign rows % differ from native rows %', actual, expected; END IF;
+END
+$$;
+DROP FOREIGN TABLE public.d_twin;
+DROP TABLE public.d_twin_native;
+DROP FUNCTION data_proxy.d_twin(jsonb);
+\echo ok - text for jsonb, a numeric typmod, a domain and a middle dropped column equal the native table
+
+-- ==== Check: a long scan keeps its memory bounded ==============================
+-- The scan converts one row at a time in a context that it resets. A plain row allocates nothing in that context, and an
+-- aggregate row allocates its datum arrays and its tuple there. An aggregate scan of 400000 groups leaks about 40 MB
+-- without the reset. The peak memory of the backend must grow by less than 25 MB.
+CREATE FUNCTION data_proxy.d_groups_rows(jsonb) RETURNS TABLE(id bigint) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS 'SELECT 1::bigint';
+CREATE FUNCTION data_proxy.d_groups(jsonb) RETURNS TABLE(result text[]) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog AS $q$SELECT ARRAY[g::text, '1'] FROM generate_series(1, 400000) g$q$;
+CREATE FOREIGN TABLE public.d_groups(id bigint) SERVER pg_data_proxy_test
+OPTIONS (read_function 'data_proxy.d_groups_rows', aggregate_function 'data_proxy.d_groups', aggregation 'true');
+CREATE FUNCTION data_proxy.peak_kb() RETURNS bigint LANGUAGE sql AS
+$f$SELECT substring(pg_read_file('/proc/self/status') FROM 'VmHWM:\s+([0-9]+) kB')::bigint$f$;
+CREATE FUNCTION data_proxy.walk_groups() RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE seen bigint := 0; item record;
+BEGIN
+  FOR item IN SELECT id, count(*) AS n FROM public.d_groups GROUP BY id LOOP seen := seen + 1; END LOOP;
+  RETURN seen;
+END
+$$;
+DO $$
+DECLARE before_kb bigint := data_proxy.peak_kb(); groups bigint := data_proxy.walk_groups();
+BEGIN
+  IF groups <> 400000 THEN RAISE EXCEPTION 'a long aggregate scan returned % groups', groups; END IF;
+  IF data_proxy.peak_kb() - before_kb > 25000 THEN
+    RAISE EXCEPTION 'a long aggregate scan raised the peak memory by % kB', data_proxy.peak_kb() - before_kb;
+  END IF;
+END
+$$;
+DROP FUNCTION data_proxy.walk_groups();
+DROP FUNCTION data_proxy.peak_kb();
+DROP FOREIGN TABLE public.d_groups;
+DROP FUNCTION data_proxy.d_groups(jsonb), data_proxy.d_groups_rows(jsonb);
+\echo ok - an aggregate scan of 400000 groups keeps the peak memory of the backend within 25 MB
+
 -- ==== Check: a replaced reader ================================================
 -- A prepared statement must see a reader that is dropped and recreated with another type.
 PREPARE d_replaced_scan AS SELECT count(*) FROM public.d_replaced;
@@ -218,10 +276,11 @@ $$;
 \echo ok - a prepared scan fails with 42804 after its reader changes type
 DEALLOCATE d_replaced_scan;
 
--- ==== Check: a conversion error names the column and the table ================
--- A value that its foreign column refuses (numeric overflow, a varchar that is too long)
--- raises the same SQLSTATE and message as before. The context now names the column and the foreign table, so a
--- reader with many columns and many rows tells which column failed. A scan with no error has no such context.
+-- ==== Check: a conversion error equals the native error ======================
+-- PostgreSQL converts the rows inside a generated statement, so a value that its foreign column refuses raises the same
+-- SQLSTATE and message as an INSERT into a native table. The error has no context line for the column, because the
+-- generated statement converts the whole row at once. The test checks the state and the message against the native
+-- table, for the first row and for a later row.
 SELECT data_proxy.test_reader('d_context_numeric', 'id bigint, amount numeric', 'SELECT 1::bigint, 1234.5::numeric');
 CREATE FOREIGN TABLE public.d_context_numeric(id bigint, amount numeric(5,2))
 SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_context_numeric');
@@ -231,50 +290,42 @@ SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_context_varchar')
 SELECT data_proxy.test_reader('d_context_second', 'id bigint, amount numeric', 'SELECT 1::bigint, 1.5::numeric UNION ALL SELECT 2, 99999.5');
 CREATE FOREIGN TABLE public.d_context_second(id bigint, amount numeric(4,1))
 SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.d_context_second');
-CREATE FUNCTION data_proxy.test_context(command text, expected_state text) RETURNS text
+CREATE TABLE public.d_native_numeric(id bigint, amount numeric(5,2));
+CREATE TABLE public.d_native_varchar(id bigint, label varchar(3));
+CREATE TABLE public.d_native_second(id bigint, amount numeric(4,1));
+CREATE FUNCTION data_proxy.test_failure(command text) RETURNS text
 LANGUAGE plpgsql AS $$
-DECLARE context text;
 BEGIN
-  BEGIN
-    EXECUTE command;
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLSTATE <> expected_state THEN
-      RAISE EXCEPTION 'unexpected error % (%) for: %', SQLSTATE, SQLERRM, command;
-    END IF;
-    GET STACKED DIAGNOSTICS context = PG_EXCEPTION_CONTEXT;
-    RETURN context;
-  END;
+  EXECUTE command;
   RAISE EXCEPTION 'command did not fail: %', command;
+EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM LIKE 'command did not fail%' THEN RAISE; END IF;
+  RETURN SQLSTATE || ' ' || SQLERRM;
 END
 $$;
 DO $$
-DECLARE context text;
+DECLARE pair text[];
 BEGIN
-  context := data_proxy.test_context('SELECT * FROM public.d_context_numeric', '22003');
-  IF context NOT LIKE '%column "amount" of foreign table "d_context_numeric"%' THEN
-    RAISE EXCEPTION 'a numeric overflow named no column: %', context;
-  END IF;
-  context := data_proxy.test_context('SELECT * FROM public.d_context_varchar', '22001');
-  IF context NOT LIKE '%column "label" of foreign table "d_context_varchar"%' THEN
-    RAISE EXCEPTION 'a varchar overflow named no column: %', context;
-  END IF;
-  -- The first row converts, the second fails: the context still names the column.
-  context := data_proxy.test_context('SELECT * FROM public.d_context_second', '22003');
-  IF context NOT LIKE '%column "amount" of foreign table "d_context_second"%' THEN
-    RAISE EXCEPTION 'a failure on the second row named no column: %', context;
-  END IF;
-  -- A column that converts has no context line, and the next scan of the same session has none either.
+  FOREACH pair SLICE 1 IN ARRAY ARRAY[
+    ARRAY['d_context_numeric', 'd_native_numeric', 'VALUES (1::bigint, 1234.5::numeric)'],
+    ARRAY['d_context_varchar', 'd_native_varchar', $q$VALUES (1::bigint, 'abcd'::varchar)$q$],
+    ARRAY['d_context_second', 'd_native_second', 'VALUES (1::bigint, 1.5::numeric), (2, 99999.5)']] LOOP
+    IF data_proxy.test_failure(format('SELECT * FROM public.%I', pair[1])) IS DISTINCT FROM
+       data_proxy.test_failure(format('INSERT INTO public.%I %s', pair[2], pair[3])) THEN
+      RAISE EXCEPTION 'foreign error differs from native error for %: % versus %', pair[1],
+        data_proxy.test_failure(format('SELECT * FROM public.%I', pair[1])),
+        data_proxy.test_failure(format('INSERT INTO public.%I %s', pair[2], pair[3]));
+    END IF;
+  END LOOP;
+  -- A scan with no error still works in the same session.
   IF (SELECT count(*) FROM public.d_valid) <> 2 THEN RAISE EXCEPTION 'a valid scan failed after a conversion error'; END IF;
-  context := data_proxy.test_context('SELECT * FROM public.d_overflow', '22003');
-  IF context NOT LIKE '%column "amount" of foreign table "d_overflow"%' OR context LIKE '%d_context%' THEN
-    RAISE EXCEPTION 'the context of one scan leaked into the next: %', context;
-  END IF;
 END
 $$;
 DROP FOREIGN TABLE public.d_context_numeric, public.d_context_varchar, public.d_context_second;
+DROP TABLE public.d_native_numeric, public.d_native_varchar, public.d_native_second;
 DROP FUNCTION data_proxy.d_context_numeric(jsonb), data_proxy.d_context_varchar(jsonb), data_proxy.d_context_second(jsonb);
-DROP FUNCTION data_proxy.test_context(text, text);
-\echo ok - a numeric or varchar conversion error names the column and the foreign table, also on a later row, and the context does not leak
+DROP FUNCTION data_proxy.test_failure(text);
+\echo ok - a conversion error equals the native table error in state and message, and has no column context line
 
 -- ==== Check: ALTER FOREIGN TABLE after a cached plan ==========================
 -- A generic plan that is already cached must not run against the old shape. A type change in a column that the plan

@@ -2,6 +2,8 @@
 ok - bigint and boolean comparisons and an OR of exact comparisons are pushed. Casts, local ranges and local functions are not
 ok - user operators named > and = are never pushed, also with int8eq as the function
 ok - a built-in operator with its schema is pushed, and a user operator in another schema with another name is not
+ok - a built-in cross-type operator and a negated equality are pushed by strategy, and a user <> with a built-in function is not
+ok - a user operator inside the default btree family stays local, whatever its strategy
 ok - a bigint parameter keeps int64 bounds and NULL exact on every execution
 ok - a boolean parameter keeps true, false and NULL
 ok - a boolean inequality is pushed as neq

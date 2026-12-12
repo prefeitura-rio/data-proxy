@@ -122,7 +122,7 @@ INSERT INTO public.reason_cases(label, query, expected) VALUES
   ('a timestamptz aggregate', 'SELECT min(at), max(at) FROM public.reason_keys', 'none'),
   ('an aggregate outside the list', 'SELECT bit_and(id) FROM public.reason_rows', 'function or operator'),
   ('count over uuid', 'SELECT count(id) FROM public.reason_keys', 'none'),
-  ('min over a time column', 'SELECT min(clock) FROM public.reason_keys', 'function or operator'),
+  ('min over a time column', 'SELECT min(clock) FROM public.reason_keys', 'type'),
   ('count over a time column', 'SELECT count(clock) FROM public.reason_keys', 'type'),
   ('a numeric(30,2) aggregate', 'SELECT sum(wide) FROM public.reason_rows', 'type'),
   ('an expression grouping key', 'SELECT id + 1, count(*) FROM public.reason_rows GROUP BY id + 1', 'function or operator, ordering key'),

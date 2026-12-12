@@ -1,7 +1,5 @@
 #include "postgres.h"
-#include "options.h"
-#include "plan.h"
-#include "predicates.h"
+#include "pg_data_proxy.h"
 #include "access/htup_details.h"
 #include "access/reloptions.h"
 #include "catalog/pg_extension.h"
@@ -20,26 +18,23 @@
 #include "utils/syscache.h"
 #include "utils/varlena.h"
 #include <ctype.h>
-#include <errno.h>
 #include <math.h>
-#include <stdlib.h>
 
 /**
- * Parse a finite, nonnegative estimate; preserve output on failure.
+ * Parse a finite, nonnegative estimate; preserve output on failure. parse_real skips white space on both sides, and the
+ * public estimate allows none.
  * @pre output is non-NULL.
  */
 bool pg_data_proxy_parse_rows(const char *input, double *output)
 {
-    char *end;
     double value;
 
-    if (input == NULL || *input == '\0' || isspace((unsigned char)*input)) {
+    if (input == NULL || *input == '\0' || isspace((unsigned char)*input) ||
+        isspace((unsigned char)input[strlen(input) - 1])) {
         return false;
     }
 
-    errno = 0;
-    value = strtod(input, &end);
-    if (end == input || *end != '\0' || errno == ERANGE || !isfinite(value) || value < 0) {
+    if (!parse_real(input, &value, 0, NULL) || !isfinite(value) || value < 0) {
         return false;
     }
 
@@ -47,16 +42,34 @@ bool pg_data_proxy_parse_rows(const char *input, double *output)
     return true;
 }
 
-/** Return the named foreign-table option, or NULL when absent. */
-const char *pg_data_proxy_table_option(Oid relation, const char *name)
+/** Return the named option of a foreign table, or NULL when absent. */
+static DefElem *find_option(Oid relation, const char *name)
 {
     foreach_node(DefElem, option, GetForeignTable(relation)->options)
     {
         if (strcmp(option->defname, name) == 0) {
-            return defGetString(option);
+            return option;
         }
     }
+
     return NULL;
+}
+
+/** Return the text of a foreign-table option, or NULL when absent. */
+const char *pg_data_proxy_table_option(Oid relation, const char *name)
+{
+    DefElem *option = find_option(relation, name);
+
+    return option != NULL ? defGetString(option) : NULL;
+}
+
+/** Return a boolean foreign-table option, or the fallback when absent. defGetBoolean raises PostgreSQL's own error for
+ * a value that is not a boolean. */
+bool pg_data_proxy_switch(Oid relation, const char *name, bool fallback)
+{
+    DefElem *option = find_option(relation, name);
+
+    return option != NULL ? defGetBoolean(option) : fallback;
 }
 
 /** Raise an invalid-parameter error with a fixed message. */
@@ -104,6 +117,7 @@ static bool reader_trusted(Oid function)
     Form_pg_extension extension_row;
     Form_pg_proc function_row;
     bool trusted;
+    const Oid result = get_func_rettype(function);
 
     if (!HeapTupleIsValid(extension_tuple) || !HeapTupleIsValid(function_tuple)) {
         elog(ERROR, "pg_data_proxy catalog lookup failed");
@@ -111,10 +125,10 @@ static bool reader_trusted(Oid function)
 
     extension_row = (Form_pg_extension)GETSTRUCT(extension_tuple);
     function_row = (Form_pg_proc)GETSTRUCT(function_tuple);
-    trusted = function_row->pronamespace == extension_row->extnamespace &&
+    trusted = get_func_namespace(function) == extension_row->extnamespace &&
               function_row->proowner == extension_row->extowner && function_row->prosecdef &&
-              function_row->provolatile == PROVOLATILE_STABLE && function_row->proretset &&
-              (function_row->prorettype == RECORDOID || get_typtype(function_row->prorettype) != TYPTYPE_PSEUDO);
+              func_volatile(function) == PROVOLATILE_STABLE && get_func_retset(function) &&
+              (result == RECORDOID || get_typtype(result) != TYPTYPE_PSEUDO);
 
     ReleaseSysCache(function_tuple);
     ReleaseSysCache(extension_tuple);
@@ -177,15 +191,12 @@ void pg_data_proxy_define_settings(void)
 /** Report whether the setting or the table option turns pushdown off. The setting wins when both do. */
 bool pg_data_proxy_pushdown_off(RelOptInfo *relation, Oid oid)
 {
-    const char *configured = pg_data_proxy_table_option(oid, "pushdown");
-    bool enabled = true;
-
     if (!pushdown) {
         pg_data_proxy_reject(relation, PROXY_REASON_PUSHDOWN_GUC_OFF);
         return true;
     }
 
-    if (configured != NULL && parse_bool(configured, &enabled) && !enabled) {
+    if (!pg_data_proxy_switch(oid, "pushdown", true)) {
         pg_data_proxy_reject(relation, PROXY_REASON_PUSHDOWN_TABLE_OFF);
         return true;
     }
@@ -201,49 +212,8 @@ typedef struct SeenOptions {
     bool aggregation_enabled;
 } SeenOptions;
 
-/** The options of a foreign table. */
-static const char *const option_names[] = {"read_function", "rows",     "ordering",  "aggregate_function",
-                                           "aggregation",   "pushdown", "unique_key"};
-
 /** The largest edit distance at which a name is suggested, as in postgres_fdw. */
 enum { OPTION_SUGGESTION_DISTANCE = 4 };
-
-/** Report whether the name is a supported option. */
-static bool option_known(const char *name)
-{
-    for (size_t i = 0; i < lengthof(option_names); i++) {
-        if (strcmp(name, option_names[i]) == 0) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/** Return the supported option name that is closest to the given name, or NULL when none is near. */
-static const char *closest_option(const char *name)
-{
-    ClosestMatchState match;
-
-    initClosestMatch(&match, name, OPTION_SUGGESTION_DISTANCE);
-    for (size_t i = 0; i < lengthof(option_names); i++) {
-        updateClosestMatch(&match, option_names[i]);
-    }
-
-    return getClosestMatch(&match);
-}
-
-/** Raise the error for an option that the context does not accept. A foreign table gets the closest option name as a
- * hint, as postgres_fdw does. A server has no options, so the hint says that. */
-static pg_noreturn void invalid_option(const char *name, Oid context)
-{
-    const char *closest = context == ForeignTableRelationId ? closest_option(name) : NULL;
-
-    ereport(ERROR, (errcode(ERRCODE_FDW_INVALID_OPTION_NAME), errmsg("invalid pg_data_proxy option: %s", name),
-                    context != ForeignTableRelationId ? errhint("Only a foreign table has options.")
-                    : closest != NULL                 ? errhint("Perhaps you meant the option \"%s\".", closest)
-                                                      : 0));
-}
 
 /** Accept a trusted read function. */
 static void validate_read(DefElem *option, SeenOptions *seen)
@@ -262,55 +232,82 @@ static void validate_aggregate(DefElem *option, SeenOptions *seen)
 /** Accept a boolean aggregation switch. */
 static void validate_aggregation(DefElem *option, SeenOptions *seen)
 {
-    if (!parse_bool(defGetString(option), &seen->aggregation_enabled)) {
-        invalid_parameter("invalid aggregation option");
-    }
+    seen->aggregation_enabled = defGetBoolean(option);
 }
 
 /** Accept a boolean switch. */
-static void validate_switch(DefElem *option)
+static void validate_switch(DefElem *option, SeenOptions *seen)
 {
-    bool enabled;
-
-    if (!parse_bool(defGetString(option), &enabled)) {
-        invalid_parameter("invalid switch option");
-    }
+    (void)seen;
+    (void)defGetBoolean(option);
 }
 
 /** Accept the unique key as a non-empty column name. */
-static void validate_unique_key(DefElem *option)
+static void validate_unique_key(DefElem *option, SeenOptions *seen)
 {
+    (void)seen;
     if (*defGetString(option) == '\0') {
         invalid_parameter("invalid unique_key option");
     }
 }
 
 /** Accept the public row estimate. */
-static void validate_rows(DefElem *option)
+static void validate_rows(DefElem *option, SeenOptions *seen)
 {
     double rows;
 
+    (void)seen;
     if (!pg_data_proxy_parse_rows(defGetString(option), &rows)) {
         invalid_parameter("invalid public row estimate");
     }
 }
 
-/** Validate one option and record what the whole set needs. */
-static void validate_option(DefElem *option, SeenOptions *seen)
+/** The options of a foreign table, each with the check that accepts its value. */
+static const struct {
+    const char *name;
+    void (*validate)(DefElem *option, SeenOptions *seen);
+} options_table[] = {
+    {"read_function", validate_read},      {"rows", validate_rows},
+    {"ordering", validate_switch},         {"aggregate_function", validate_aggregate},
+    {"aggregation", validate_aggregation}, {"pushdown", validate_switch},
+    {"unique_key", validate_unique_key},
+};
+
+/** Return the check of a supported option, or NULL for another name. */
+static void (*option_check(const char *name))(DefElem *, SeenOptions *)
 {
-    if (strcmp(option->defname, "read_function") == 0) {
-        validate_read(option, seen);
-    } else if (strcmp(option->defname, "aggregate_function") == 0) {
-        validate_aggregate(option, seen);
-    } else if (strcmp(option->defname, "aggregation") == 0) {
-        validate_aggregation(option, seen);
-    } else if (strcmp(option->defname, "ordering") == 0 || strcmp(option->defname, "pushdown") == 0) {
-        validate_switch(option);
-    } else if (strcmp(option->defname, "unique_key") == 0) {
-        validate_unique_key(option);
-    } else {
-        validate_rows(option);
+    for (size_t i = 0; i < lengthof(options_table); i++) {
+        if (strcmp(name, options_table[i].name) == 0) {
+            return options_table[i].validate;
+        }
     }
+
+    return NULL;
+}
+
+/** Return the supported option name that is closest to the given name, or NULL when none is near. */
+static const char *closest_option(const char *name)
+{
+    ClosestMatchState match;
+
+    initClosestMatch(&match, name, OPTION_SUGGESTION_DISTANCE);
+    for (size_t i = 0; i < lengthof(options_table); i++) {
+        updateClosestMatch(&match, options_table[i].name);
+    }
+
+    return getClosestMatch(&match);
+}
+
+/** Raise the error for an option that the context does not accept. A foreign table gets the closest option name as a
+ * hint, as postgres_fdw does. A server has no options, so the hint says that. */
+static pg_noreturn void invalid_option(const char *name, Oid context)
+{
+    const char *closest = context == ForeignTableRelationId ? closest_option(name) : NULL;
+
+    ereport(ERROR, (errcode(ERRCODE_FDW_INVALID_OPTION_NAME), errmsg("invalid pg_data_proxy option: %s", name),
+                    context != ForeignTableRelationId ? errhint("Only a foreign table has options.")
+                    : closest != NULL                 ? errhint("Perhaps you meant the option \"%s\".", closest)
+                                                      : 0));
 }
 
 /** Reject a foreign table that lacks its reader or enables aggregation without an aggregate reader. */
@@ -336,11 +333,14 @@ Datum pg_data_proxy_validator(PG_FUNCTION_ARGS)
 
     foreach_node(DefElem, option, options)
     {
-        if (context != ForeignTableRelationId || !option_known(option->defname)) {
+        void (*check)(DefElem *, SeenOptions *) =
+            context == ForeignTableRelationId ? option_check(option->defname) : NULL;
+
+        if (check == NULL) {
             invalid_option(option->defname, context);
         }
 
-        validate_option(option, &seen);
+        check(option, &seen);
     }
 
     validate_required(context, &seen);

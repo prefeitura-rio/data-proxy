@@ -1,16 +1,36 @@
 #include "postgres.h"
-#include "aggregates.h"
-#include "options.h"
-#include "predicates.h"
-#include "wire.h"
-#include "catalog/pg_aggregate.h"
+#include "pg_data_proxy.h"
+#include "access/transam.h"
 #include "catalog/pg_type_d.h"
+#include "executor/executor.h"
+#include "miscadmin.h"
 #include "nodes/makefuncs.h"
+#include "nodes/nodeFuncs.h"
+#include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
-#include "optimizer/pathnode.h"
-#include "optimizer/tlist.h"
+#include "optimizer/restrictinfo.h"
+#include "utils/array.h"
+#include "utils/builtins.h"
 #include "utils/fmgroids.h"
 #include "utils/lsyscache.h"
+#include "mb/pg_wchar.h"
+#include "utils/fmgrprotos.h"
+#include "utils/guc.h"
+#include "utils/numeric.h"
+#include "utils/pg_locale.h"
+#include "utils/uuid.h"
+#include "utils/date.h"
+#include "utils/datetime.h"
+#include "utils/timestamp.h"
+#include "utils/typcache.h"
+#include "access/stratnum.h"
+#include "datatype/timestamp.h"
+#include "common/int.h"
+#include "catalog/pg_am_d.h"
+#include "commands/defrem.h"
+#include "catalog/pg_aggregate.h"
+#include "optimizer/pathnode.h"
+#include "optimizer/tlist.h"
 
 /** Accept only bare supported columns from the one aggregate input relation. */
 static bool aggregate_column(Node *node, RelOptInfo *input)
@@ -22,6 +42,7 @@ static bool aggregate_column(Node *node, RelOptInfo *input)
     }
 
     column = castNode(Var, node);
+
     if ((Index)column->varno != input->relid || column->varlevelsup != 0 || column->varattno <= 0 ||
         !bms_is_empty(column->varnullingrels)) {
         return pg_data_proxy_reject(input, PROXY_REASON_EXPRESSION);
@@ -58,41 +79,35 @@ static bool aggregate_plain(const Aggref *aggregate, RelOptInfo *input)
            pg_data_proxy_reject(input, PROXY_REASON_QUERY_SHAPE);
 }
 
-/** Map the built-in aggregate function identities to protocol kinds. The type table decides which kinds each type
- * allows. */
+/** Map a built-in aggregate to its protocol kind by its catalog name. A function that initdb creates has an OID below
+ * FirstGenbkiObjectId, so a user aggregate named sum never matches. The type table decides which kinds each type
+ * allows, and the argument type then rules out a variant that PostgreSQL has but the protocol does not carry. */
 static ProxyAggregateKind aggregate_kind(Oid function)
 {
-    switch (function) {
-    case F_COUNT_:
-    case F_COUNT_ANY:
-        return PROXY_COUNT;
-    case F_SUM_INT8:
-    case F_SUM_NUMERIC:
-        return PROXY_SUM;
-    case F_AVG_INT8:
-    case F_AVG_NUMERIC:
-        return PROXY_AVG;
-    case F_MIN_INT8:
-    case F_MIN_DATE:
-    case F_MIN_TIMESTAMP:
-    case F_MIN_TIMESTAMPTZ:
-    case F_MIN_TEXT:
-    case F_MIN_NUMERIC:
-        return PROXY_MIN;
-    case F_MAX_INT8:
-    case F_MAX_DATE:
-    case F_MAX_TIMESTAMP:
-    case F_MAX_TIMESTAMPTZ:
-    case F_MAX_TEXT:
-    case F_MAX_NUMERIC:
-        return PROXY_MAX;
-    default:
+    static const char *const names[] = {"count", "sum", "avg", "min", "max"};
+    const char *name = function < FirstGenbkiObjectId ? get_func_name(function) : NULL;
+
+    if (name == NULL) {
         return PROXY_INVALID_AGGREGATE;
     }
+
+    for (int kind = PROXY_COUNT; kind < PROXY_INVALID_AGGREGATE; kind++) {
+        if (strcmp(name, names[kind]) == 0) {
+            return (ProxyAggregateKind)kind;
+        }
+    }
+
+    return PROXY_INVALID_AGGREGATE;
 }
 
+/** What one aggregate reads: every row of the table (star), or one column of a supported wire type. */
+typedef struct AggregateArgument {
+    bool star;
+    ProxyType type;
+} AggregateArgument;
+
 /** Classify the single argument as a whole row (star) or a supported column type. */
-static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid table, bool *star, ProxyType *type)
+static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid table, AggregateArgument *result)
 {
     const TargetEntry *argument;
 
@@ -106,7 +121,7 @@ static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid t
     }
 
     if (aggregate->aggfnoid == F_COUNT_ANY && aggregate_whole_row((Node *)argument->expr, input, table)) {
-        *star = true;
+        result->star = true;
         return true;
     }
 
@@ -114,18 +129,18 @@ static bool aggregate_argument(const Aggref *aggregate, RelOptInfo *input, Oid t
         return false;
     }
 
-    *type = pg_data_proxy_wire_type(castNode(Var, argument->expr)->vartype);
+    result->type = pg_data_proxy_wire_type(castNode(Var, argument->expr)->vartype);
 
     return true;
 }
 
 /** Match aggregate identities and normalize safe whole-row counts to star. */
-static ProxyAggregateKind aggregate_name(const Aggref *aggregate, RelOptInfo *input, Oid table, bool *star)
+static ProxyAggregateKind aggregate_name(const Aggref *aggregate, RelOptInfo *input, Oid table,
+                                         AggregateArgument *argument)
 {
     ProxyAggregateKind function = aggregate_kind(aggregate->aggfnoid);
-    ProxyType type = PROXY_UNSUPPORTED;
 
-    *star = aggregate->aggstar;
+    *argument = (AggregateArgument){.star = aggregate->aggstar, .type = PROXY_UNSUPPORTED};
 
     if (!aggregate_plain(aggregate, input)) {
         return PROXY_INVALID_AGGREGATE;
@@ -136,22 +151,23 @@ static ProxyAggregateKind aggregate_name(const Aggref *aggregate, RelOptInfo *in
         return PROXY_INVALID_AGGREGATE;
     }
 
-    if (*star) {
+    if (argument->star) {
         if (aggregate->aggfnoid != F_COUNT_ || aggregate->args != NIL) {
             pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
             return PROXY_INVALID_AGGREGATE;
         }
-    } else if (!aggregate_argument(aggregate, input, table, star, &type)) {
+    } else if (!aggregate_argument(aggregate, input, table, argument)) {
         return PROXY_INVALID_AGGREGATE;
     }
 
-    if (!pg_data_proxy_aggregate_supported(function, type, *star)) {
+    if (!pg_data_proxy_aggregate_supported(function, argument->type, argument->star)) {
         pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
         return PROXY_INVALID_AGGREGATE;
     }
 
     /* min and max of text compare by bytes in DuckDB, so they need a byte collation. count ignores the collation. */
-    if (type == PROXY_TEXT && function != PROXY_COUNT && !pg_data_proxy_collation_exact(aggregate->inputcollid, true)) {
+    if (argument->type == PROXY_TEXT && function != PROXY_COUNT &&
+        !pg_data_proxy_collation_exact(aggregate->inputcollid, true)) {
         pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
         return PROXY_INVALID_AGGREGATE;
     }
@@ -165,29 +181,6 @@ typedef struct AggregatePlan {
     List *aggregates;
     List *tlist;
 } AggregatePlan;
-
-/** Return the equality function that a grouping key of this type must use. */
-static Oid group_equality(Oid type)
-{
-    switch (type) {
-    case INT8OID:
-        return F_INT8EQ;
-    case UUIDOID:
-        return F_UUID_EQ;
-    case DATEOID:
-        return F_DATE_EQ;
-    case TIMESTAMPOID:
-        return F_TIMESTAMP_EQ;
-    case TIMESTAMPTZOID:
-        return F_TIMESTAMPTZ_EQ;
-    case TEXTOID:
-        return F_TEXTEQ;
-    case NUMERICOID:
-        return F_NUMERIC_EQ;
-    default:
-        return F_BOOLEQ;
-    }
-}
 
 /** Accept only the supported grouping key shapes and operators. */
 static bool group_key_valid(Expr *expression, RelOptInfo *input, Index reference, const Query *parse)
@@ -204,7 +197,7 @@ static bool group_key_valid(Expr *expression, RelOptInfo *input, Index reference
         return pg_data_proxy_reject(input, PROXY_REASON_COLLATION);
     }
 
-    return get_opcode(clause->eqop) == group_equality(column->vartype) ||
+    return clause->eqop == lookup_type_cache(column->vartype, TYPECACHE_EQ_OPR)->eq_opr ||
            pg_data_proxy_reject(input, PROXY_REASON_FUNCTION);
 }
 
@@ -240,9 +233,10 @@ static bool collect_groups(PlannerInfo *root, RelOptInfo *input, Oid table, cons
 }
 
 /** Describe one aggregate for the wire protocol as function, column and type. */
-static List *aggregate_metadata(ProxyAggregateKind function, const Aggref *aggregate, bool star, Oid table)
+static List *aggregate_metadata(ProxyAggregateKind function, const Aggref *aggregate, const AggregateArgument *argument,
+                                Oid table)
 {
-    const Var *column = star ? NULL : castNode(Var, linitial_node(TargetEntry, aggregate->args)->expr);
+    const Var *column = argument->star ? NULL : castNode(Var, linitial_node(TargetEntry, aggregate->args)->expr);
 
     return list_make3(makeInteger((int)function),
                       makeString(column == NULL ? pstrdup("") : get_attname(table, column->varattno, false)),
@@ -256,7 +250,7 @@ static bool collect_aggregates(RelOptInfo *input, Oid table, const RelOptInfo *o
     {
         const Aggref *aggregate;
         ProxyAggregateKind function;
-        bool star;
+        AggregateArgument argument;
 
         if (IsA(expression, Var)) {
             if (tlist_member(expression, plan->tlist) == NULL) {
@@ -270,7 +264,7 @@ static bool collect_aggregates(RelOptInfo *input, Oid table, const RelOptInfo *o
         }
 
         aggregate = castNode(Aggref, expression);
-        function = aggregate_name(aggregate, input, table, &star);
+        function = aggregate_name(aggregate, input, table, &argument);
         if (function == PROXY_INVALID_AGGREGATE) {
             return false;
         }
@@ -279,7 +273,7 @@ static bool collect_aggregates(RelOptInfo *input, Oid table, const RelOptInfo *o
             continue;
         }
 
-        plan->aggregates = lappend(plan->aggregates, aggregate_metadata(function, aggregate, star, table));
+        plan->aggregates = lappend(plan->aggregates, aggregate_metadata(function, aggregate, &argument, table));
         plan->tlist = add_to_flat_tlist(plan->tlist, list_make1(expression));
     }
 

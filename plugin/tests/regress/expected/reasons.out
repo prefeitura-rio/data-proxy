@@ -20,7 +20,7 @@ ok - a date aggregate -> none
 ok - a timestamptz aggregate -> none
 ok - an aggregate outside the list -> function or operator
 ok - count over uuid -> none
-ok - min over a time column -> function or operator
+ok - min over a time column -> type
 ok - count over a time column -> type
 ok - a numeric(30,2) aggregate -> type
 ok - an expression grouping key -> function or operator, ordering key

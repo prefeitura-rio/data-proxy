@@ -8,8 +8,8 @@ expect SQLSTATE 42501 (insufficient_privilege) for a non-superuser SET:
 ERROR:  42501
 expect SQLSTATE 22023 (invalid_parameter_value) for an invalid GUC value:
 ERROR:  22023
-expect SQLSTATE 22023 for an invalid table option value:
-ERROR:  22023
+expect SQLSTATE 42601 (syntax_error, from defGetBoolean) for an invalid table option value:
+ERROR:  42601
 expect SQLSTATE 42710 (duplicate_object) for a repeated table option, which PostgreSQL rejects before the validator:
 ERROR:  42710
 ok - only a superuser sets the GUC, and invalid values are rejected

@@ -10,8 +10,8 @@ use lib.nu [registry-context write-outputs]
 let cases = [[name files images];
     [containerfile [Containerfile.postgres] [postgres]]
     [context-policy [.dockerignore] [postgres]]
-    [source [plugin/src/predicates.c] [postgres]]
-    [header [plugin/src/wire.h] [postgres]]
+    [source [plugin/src/plan.c] [postgres]]
+    [header [plugin/src/pg_data_proxy.h] [postgres]]
     [build [plugin/Makefile] [postgres]]
     [extension-migration [plugin/pg_data_proxy--1.0.0.sql] [postgres]]
     [extension-control [plugin/pg_data_proxy.control] [postgres]]
@@ -22,7 +22,7 @@ let cases = [[name files images];
     [documentation [docs/dev/plugin.md] []]
     [unrelated-prefix [plugin/src-backup/file.c] []]
     [console-migration [migrations/console/00038_pg_data_proxy.sql] [sync]]
-    [combined-change [plugin/src/wire.c sync/src/sync/views/stages.py] [postgres sync]]
+    [combined-change [plugin/src/request.c sync/src/sync/views/stages.py] [postgres sync]]
 ]
 
 for case in $cases {

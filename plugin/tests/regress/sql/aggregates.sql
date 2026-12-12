@@ -209,6 +209,41 @@ SELECT data_proxy.assert_aggregate('count(ROW(id,flag))','',false);
 SELECT data_proxy.assert_aggregate('flag,count(*),count(id),sum(id),avg(id),min(id),max(id)','GROUP BY flag ORDER BY flag NULLS LAST',true);
 \echo ok - DISTINCT, FILTER, a local WHERE and ROW() counts stay local
 
+-- ==== Check: the allowlist comes from the catalog =============================
+-- A user aggregate named sum is not the built-in sum, so the aggregate stays in PostgreSQL. The test calls it with its
+-- schema, because a plain sum(id) still finds the built-in one first.
+CREATE FUNCTION public.aggregate_sum_state(bigint, bigint) RETURNS bigint LANGUAGE sql IMMUTABLE AS 'SELECT coalesce($1, 0) + (coalesce($2, 0) % 1000)';
+CREATE AGGREGATE public.sum(bigint) (SFUNC = public.aggregate_sum_state, STYPE = bigint);
+SELECT data_proxy.assert_aggregate('public.sum(id)', '', false);
+SELECT data_proxy.assert_aggregate('pg_catalog.sum(id)', '', true);
+DROP AGGREGATE public.sum(bigint);
+DROP FUNCTION public.aggregate_sum_state(bigint, bigint);
+\echo ok - a user aggregate named sum stays local, and the built-in sum is pushed
+
+-- A grouping key under a user equality operator. ORDER BY ... USING a user operator of a btree class makes PostgreSQL group
+-- by the equality of that class, and DuckDB groups by bytes. So the group must stay local and equal the native result.
+CREATE FUNCTION public.group_ci_eq(text, text) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT lower($1) = lower($2)';
+CREATE FUNCTION public.group_ci_lt(text, text) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT lower($1) < lower($2)';
+CREATE FUNCTION public.group_ci_le(text, text) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT lower($1) <= lower($2)';
+CREATE FUNCTION public.group_ci_gt(text, text) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT lower($1) > lower($2)';
+CREATE FUNCTION public.group_ci_ge(text, text) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT lower($1) >= lower($2)';
+CREATE FUNCTION public.group_ci_cmp(text, text) RETURNS integer LANGUAGE sql IMMUTABLE AS
+  'SELECT CASE WHEN lower($1) < lower($2) THEN -1 WHEN lower($1) > lower($2) THEN 1 ELSE 0 END';
+CREATE OPERATOR public.=== (LEFTARG = text, RIGHTARG = text, FUNCTION = public.group_ci_eq, COMMUTATOR = OPERATOR(public.===));
+CREATE OPERATOR public.<<< (LEFTARG = text, RIGHTARG = text, FUNCTION = public.group_ci_lt);
+CREATE OPERATOR public.<<= (LEFTARG = text, RIGHTARG = text, FUNCTION = public.group_ci_le);
+CREATE OPERATOR public.>>> (LEFTARG = text, RIGHTARG = text, FUNCTION = public.group_ci_gt);
+CREATE OPERATOR public.>>= (LEFTARG = text, RIGHTARG = text, FUNCTION = public.group_ci_ge);
+CREATE OPERATOR CLASS public.group_ci_ops FOR TYPE text USING btree AS
+  OPERATOR 1 public.<<<, OPERATOR 2 public.<<=, OPERATOR 3 public.===, OPERATOR 4 public.>>=, OPERATOR 5 public.>>>,
+  FUNCTION 1 public.group_ci_cmp(text, text);
+SELECT data_proxy.assert_aggregate('label, count(*)', 'GROUP BY label ORDER BY label USING OPERATOR(public.<<<)', false);
+DROP OPERATOR CLASS public.group_ci_ops USING btree;
+DROP OPERATOR public.===(text, text), public.<<<(text, text), public.<<=(text, text), public.>>>(text, text), public.>>=(text, text);
+DROP FUNCTION public.group_ci_eq(text, text), public.group_ci_lt(text, text), public.group_ci_le(text, text),
+  public.group_ci_gt(text, text), public.group_ci_ge(text, text), public.group_ci_cmp(text, text);
+\echo ok - a group key under a user equality operator stays local and equals the native result
+
 -- ==== Check: the encoded request ==============================================
 -- A grouped request lists keys then aggregates, and an ungrouped one sends an empty group list.
 DO $$
@@ -217,12 +252,12 @@ DECLARE
 BEGIN
   EXECUTE 'SELECT flag, count(*), sum(id) FROM public.fdw_aggregates GROUP BY flag';
   request := current_setting('test.aggregate_request')::jsonb;
-  IF request IS DISTINCT FROM '{"operation":"aggregate","version":3,"group_by":[{"column":"flag","type":"boolean"}],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}'::jsonb THEN
+  IF request IS DISTINCT FROM '{"operation":"aggregate","version":4,"group_by":[{"column":"flag","type":"boolean"}],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}'::jsonb THEN
     RAISE EXCEPTION 'grouped aggregate request changed: %', request;
   END IF;
   EXECUTE 'SELECT count(*), avg(id), min(id), max(id), count(flag) FROM public.fdw_aggregates';
   request := current_setting('test.aggregate_request')::jsonb;
-  IF request IS DISTINCT FROM '{"operation":"aggregate","version":3,"group_by":[],"aggregates":[{"function":"count"},{"function":"avg","column":"id","type":"bigint"},{"function":"min","column":"id","type":"bigint"},{"function":"max","column":"id","type":"bigint"},{"function":"count","column":"flag","type":"boolean"}]}'::jsonb THEN
+  IF request IS DISTINCT FROM '{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"count"},{"function":"avg","column":"id","type":"bigint"},{"function":"min","column":"id","type":"bigint"},{"function":"max","column":"id","type":"bigint"},{"function":"count","column":"flag","type":"boolean"}]}'::jsonb THEN
     RAISE EXCEPTION 'ungrouped aggregate request changed: %', request;
   END IF;
   -- A bigint group key and a Boolean group key travel together in the order written.
@@ -306,6 +341,7 @@ BEGIN
     WHEN 'null' THEN result:=NULL;
     WHEN 'width' THEN result:=ARRAY['1'];
     WHEN 'dimensions' THEN result:=ARRAY[['1','0']];
+    WHEN 'square' THEN result:=ARRAY[['1'],['0']];
     WHEN 'invalid' THEN result:=ARRAY['not-an-integer','0'];
     WHEN 'slow' THEN PERFORM pg_sleep(10); result:=ARRAY['0','0'];
     WHEN 'planning-error' THEN RAISE EXCEPTION 'aggregate reader executed during planning';
@@ -334,25 +370,24 @@ SET test.aggregate_failure='width';
 SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','42804');
 SET test.aggregate_failure='dimensions';
 SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','42804');
+SET test.aggregate_failure='square';
+SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','42804');
 SET test.aggregate_failure='invalid';
 SELECT data_proxy.aggregate_error('SELECT count(*),sum(id) FROM public.fdw_aggregates','22P02');
 \echo ok - a NULL, a short, a 2-D and a non-integer result raise 42804, 42804, 42804 and 22P02
--- An aggregate result has no column names, so the context gives the position of the column that failed.
+-- An invalid integer in the aggregate result raises the error of a native cast. The error has no context line for the
+-- column, because the generated statement converts the whole row at once.
 DO $$
-DECLARE context text;
+DECLARE native text; actual text;
 BEGIN
-  BEGIN
-    PERFORM count(*), sum(id) FROM public.fdw_aggregates;
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLSTATE <> '22P02' THEN RAISE; END IF;
-    GET STACKED DIAGNOSTICS context = PG_EXCEPTION_CONTEXT;
-  END;
-  IF context IS NULL OR context NOT LIKE '%column 1 of the aggregate result of foreign table "fdw_aggregates"%' THEN
-    RAISE EXCEPTION 'an aggregate conversion error named no column: %', context;
+  BEGIN PERFORM 'not-an-integer'::bigint; EXCEPTION WHEN OTHERS THEN native := SQLSTATE || ' ' || SQLERRM; END;
+  BEGIN PERFORM count(*), sum(id) FROM public.fdw_aggregates; EXCEPTION WHEN OTHERS THEN actual := SQLSTATE || ' ' || SQLERRM; END;
+  IF actual IS DISTINCT FROM native THEN
+    RAISE EXCEPTION 'aggregate conversion error % differs from the native error %', actual, native;
   END IF;
 END
 $$;
-\echo ok - a failed aggregate conversion names the column position and the foreign table
+\echo ok - a failed aggregate conversion raises the error of a native cast
 SET test.aggregate_failure='slow';
 SET statement_timeout='100ms';
 \set VERBOSITY sqlstate
