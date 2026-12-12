@@ -1,4 +1,6 @@
 -- +goose Up
+-- squawk-ignore-file ban-drop-function
+-- Each dropped function served only the legacy routing views that this release removes. No served object calls it.
 -- noqa: disable=LT05
 -- Drop the routing functions that no served object calls: the filter header parser, the aggregate planner,
 -- agg, hll, and the snapshot and column helpers that only they used.

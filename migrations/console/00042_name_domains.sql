@@ -1,4 +1,6 @@
 -- +goose Up
+-- squawk-ignore-file prefer-robust-stmts, constraint-missing-not-valid, ban-drop-constraint, ban-drop-domain, ban-create-domain-with-constraint
+-- The migration replaces text columns with domains in one release, and the tables hold configuration rows only.
 -- noqa: disable=LT05,CP02
 -- Give each name rule one definition. The CHECK constraints of the config tables test their column
 -- with pg_input_is_valid() against a domain, so the regular expression exists once.

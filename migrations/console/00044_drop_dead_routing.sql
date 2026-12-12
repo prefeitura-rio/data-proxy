@@ -1,4 +1,6 @@
 -- +goose Up
+-- squawk-ignore-file prefer-robust-stmts, ban-drop-default, ban-drop-column, ban-drop-function
+-- The migration drops dead routing objects. meta.column_names replaces the jsonb column.
 -- noqa: disable=LT01,LT05,LT14,CP03,AL05
 -- Drop what no served object calls any more: covered_by_fallback, and the flags in meta.columns.
 -- Only the change feed reads the columns of a table, and it needs the names. meta.column_names keeps them.

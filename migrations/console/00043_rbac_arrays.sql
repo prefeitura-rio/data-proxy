@@ -1,4 +1,6 @@
 -- +goose Up
+-- squawk-ignore-file prefer-robust-stmts, ban-drop-function, ban-drop-default, ban-drop-column
+-- The migration replaces a comma-separated setting with an array literal in one release.
 -- noqa: disable=LT05,PRS
 -- Keep the permissions and the schemas of a token in array settings, and test them with = ANY().
 -- The comma strings needed strpos() and a name wrapper on each side. The arrays give the same answer

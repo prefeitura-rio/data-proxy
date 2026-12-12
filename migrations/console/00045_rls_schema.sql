@@ -1,4 +1,6 @@
 -- +goose Up
+-- squawk-ignore-file ban-set-schema, renaming-object, ban-drop-schema
+-- Section 14 of refactor.txt moves the row-rule helpers to a new schema in one release. The Down part drops that schema.
 -- noqa: disable=LT01,LT05,LT14,CP03,AL05,CP02
 -- Section 14 of refactor.txt, step 1: a schema for the row-rule logic. The five helpers leave data_proxy.
 -- data_proxy.rules and data_proxy.groups become rls.list and rls.groups. mine_table becomes rls.reaches.
