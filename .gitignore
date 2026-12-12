@@ -38,5 +38,3 @@ proxy/.lux/
 packaged/
 site/
 .book/
-mermaid.min.js
-mermaid-init.js

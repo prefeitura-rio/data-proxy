@@ -69,13 +69,18 @@
           "docs:build:mermaid" = {
             description = "Install the Mermaid scripts for the book.";
             before = [ (utils.processTask "docs") ];
-            exec = "mdbook-mermaid install .";
+            exec = ''
+              mkdir --parents .book/assets
+              cp book.toml .book/assets/book.toml
+              mdbook-mermaid install .book/assets
+              rm .book/assets/book.toml
+            '';
           };
           "docs:build:site" = {
             description = "Build the HTML, Markdown and llms.txt bundle in .book/html.";
             after = [ "docs:build:mermaid" ];
             exec = ''
-              rm --recursive --force .book
+              rm --recursive --force .book/html .book/markdown
               mdbook build
               cp docs/SUMMARY.md .book/markdown/SUMMARY.md
               repomix .book/markdown --config repomix.config.json --output .book/html/llms.txt --quiet
