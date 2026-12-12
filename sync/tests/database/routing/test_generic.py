@@ -183,8 +183,9 @@ async def test_only_the_request_role_can_call_a_wrapper(wrappers: Postgres) -> N
 class TestRangeGrants:
     """Typed grants compare values, not their text representations."""
 
+    @pytest.mark.parametrize("version", [3, 4])
     async def test_normal_reads_share_range_enforcement(
-        self, executor_stub: Postgres
+        self, executor_stub: Postgres, version: int
     ) -> None:
         pg = executor_stub
         rules = [
@@ -206,8 +207,9 @@ class TestRangeGrants:
         await set_setting(pg, "app.claim_sub", "u")
         await act_as_token(pg, "dp_api", pg.namespace.schema)
 
+        request = json.dumps({"version": version, "operation": "scan"})
         cursor = await pg.connection.execute(
-            b'SELECT qty FROM data_proxy.t_fn(\'{"version": 3, "operation": "scan"}\'::jsonb) ORDER BY qty'
+            "SELECT qty FROM data_proxy.t_fn(%s::jsonb) ORDER BY qty", (request,)
         )
 
         assert await cursor.fetchall() == [(2,), (4,)]

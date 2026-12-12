@@ -5,14 +5,26 @@ CREATE OR REPLACE FUNCTION {{ schema }}.require_request_version(p_request jsonb)
 LANGUAGE plpgsql IMMUTABLE
 SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  IF jsonb_typeof(p_request) IS DISTINCT FROM 'object' OR p_request -> 'version' IS DISTINCT FROM '3'::jsonb THEN
-    RAISE EXCEPTION 'Unsupported request version: got %, expected 3',
+  IF jsonb_typeof(p_request) IS DISTINCT FROM 'object' OR coalesce(p_request -> 'version' NOT IN ('3'::jsonb, '4'::jsonb), true) THEN
+    RAISE EXCEPTION 'Unsupported request version: got %, expected 3 or 4',
       CASE WHEN jsonb_typeof(p_request) = 'object' THEN coalesce((p_request -> 'version')::text, 'none') ELSE 'none' END
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
 END;
 $$;
 REVOKE ALL ON FUNCTION {{ schema }}.require_request_version(jsonb) FROM public;
+
+-- The shape of a date, timestamp or timestamptz value. PostgreSQL decides the rest: pg_input_is_valid has already run.
+CREATE OR REPLACE FUNCTION {{ schema }}.temporal_pattern(p_kind text) RETURNS text
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp AS $$
+  SELECT CASE p_kind
+    WHEN 'date' THEN '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+    WHEN 'timestamp' THEN '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'
+    ELSE '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$'
+  END
+$$;
+REVOKE ALL ON FUNCTION {{ schema }}.temporal_pattern(text) FROM public;
 
 -- Render one predicate node as DuckDB SQL: a comparison, or AND, OR and NOT over child nodes. It returns NULL when a
 -- comparison has a source column of another type. One such comparison drops its whole top-level node and never a
@@ -144,9 +156,7 @@ BEGIN
         ELSIF v_kind IN ('date', 'timestamp', 'timestamptz') THEN
           IF jsonb_typeof(v_element) <> 'string'
             OR NOT pg_input_is_valid(v_value, v_kind)
-            OR (v_kind = 'date' AND v_value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-            OR (v_kind = 'timestamp' AND v_value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}$')
-            OR (v_kind = 'timestamptz' AND v_value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z$') THEN
+            OR v_value !~ {{ schema }}.temporal_pattern(v_kind) THEN
             RAISE EXCEPTION 'Invalid scan temporal value' USING ERRCODE = 'invalid_parameter_value';
           END IF;
         ELSIF jsonb_typeof(v_element) <> 'boolean' THEN
