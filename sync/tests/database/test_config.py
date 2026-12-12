@@ -2078,6 +2078,142 @@ class TestConfigEndpoint:
 
 
 @pytest.mark.postgres
+class TestSchemasSchema:
+    """The schema schemas holds the whole-document tooling. No role reaches it without a token or a grant."""
+
+    async def test_export_gives_a_token_only_the_rows_that_it_reads(
+        self, console_api: Postgres
+    ) -> None:
+        """schemas.export reads the tables of config, so their row policies limit what a token sees."""
+        await seed(console_api)
+        await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
+
+        document = await scalar(console_api, "SELECT schemas.export()")
+
+        assert document == {"projects": {"default": {"schemas": {"hr": hr_schema()}}}}
+
+    async def test_export_keeps_each_schema_under_its_own_project(
+        self, console_api: Postgres
+    ) -> None:
+        """Two projects with schemas each get only their own. A join that ignores the project would mix them."""
+        await console_api.connection.execute(
+            "INSERT INTO config.projects (name) VALUES ('alpha'), ('beta')"
+        )
+        await add_schema(console_api, "alpha__one", claim="cpf")
+        await add_schema(console_api, "beta__two", claim="cpf")
+
+        document = await scalar(console_api, "SELECT schemas.export()")
+
+        assert isinstance(document, dict)
+        projects = document["projects"]
+        assert list(projects["alpha"]["schemas"]) == ["one"]
+        assert list(projects["beta"]["schemas"]) == ["two"]
+
+    async def test_export_gives_a_role_without_a_token_nothing(
+        self, console_api: Postgres
+    ) -> None:
+        """A request role with no claim reads no row of config, so the document has no project."""
+        await seed(console_api)
+        await console_api.connection.execute("SET LOCAL ROLE dp_api")
+
+        document = await scalar(console_api, "SELECT schemas.export()")
+
+        assert document == {"projects": {}}
+
+    @pytest.mark.parametrize(
+        ("role", "can"),
+        [
+            pytest.param(
+                "dp_api",
+                {"export": True, "import": True, "parse": True, "rename": False},
+                id="request-role",
+            ),
+            pytest.param(
+                "anon",
+                {"export": False, "import": False, "parse": False, "rename": False},
+                id="anonymous",
+            ),
+        ],
+    )
+    async def test_the_grants_of_the_functions(
+        self, console_api: Postgres, role: str, can: dict[str, bool]
+    ) -> None:
+        """The request role runs the three functions that config.current calls. Nobody else runs any. Only the owner runs rename."""
+        signatures = {
+            "export": "schemas.export()",
+            "import": "schemas.import(jsonb)",
+            "parse": "schemas.parse(jsonb)",
+            "rename": "schemas.rename(boolean)",
+        }
+        granted = {
+            name: await scalar(
+                console_api,
+                "SELECT has_function_privilege(%s, %s::regprocedure, 'EXECUTE')",
+                role,
+                signature,
+            )
+            for name, signature in signatures.items()
+        }
+
+        assert granted == can
+
+    async def test_the_public_has_no_right_on_any_function(
+        self, console_api: Postgres
+    ) -> None:
+        """A function with the default grant is open to PUBLIC. Each one must close that."""
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'schemas'::regnamespace "
+                "AND (p.proacl IS NULL OR EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = 0)) "
+                "ORDER BY 1"
+            )
+        ).fetchall()
+
+        assert rows == []
+
+    async def test_a_role_without_a_grant_cannot_call_a_function(
+        self, console_api: Postgres
+    ) -> None:
+        """A new role has USAGE on the schema here and still runs none of the four functions."""
+        await console_api.connection.execute(
+            "CREATE ROLE stranger NOLOGIN; GRANT USAGE ON SCHEMA schemas TO stranger"
+        )
+        for call in [
+            "SELECT schemas.export()",
+            "SELECT schemas.import('{}'::jsonb)",
+            "SELECT * FROM schemas.parse('{}'::jsonb)",
+            "SELECT schemas.rename(true)",
+        ]:
+            await console_api.connection.execute("SET LOCAL ROLE stranger")
+            assert await refusal(console_api, call) == INSUFFICIENT, call
+            await console_api.connection.execute("RESET ROLE")
+
+    async def test_import_refuses_a_token_without_the_permission(
+        self, console_api: Postgres
+    ) -> None:
+        """schemas.import checks import_config itself, so a direct call needs the permission too."""
+        await as_token(console_api, "dp_api", ["*"], database_role=True)
+
+        assert (
+            await refusal(console_api, "SELECT schemas.import('{}'::jsonb)")
+            == INSUFFICIENT
+        )
+
+    async def test_the_functions_of_the_schema_are_these_four(
+        self, console_api: Postgres
+    ) -> None:
+        """A new function in schemas needs a decision about its grant, so the list is closed."""
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT array_agg(p.proname ORDER BY p.proname) FROM pg_proc p "
+                "WHERE p.pronamespace = 'schemas'::regnamespace"
+            )
+        ).fetchone()
+
+        assert rows == (["export", "import", "parse", "rename"],)
+
+
+@pytest.mark.postgres
 class TestPreRequest:
     """The pre_request function that maps the claims of a token to session settings."""
 

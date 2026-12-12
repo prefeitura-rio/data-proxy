@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"reflect"
 	"regexp"
@@ -910,6 +911,43 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 
 			if testCase.wantErr != nil && !errors.Is(err, testCase.wantErr) {
 				t.Fatalf("RPC(%s) = %v, want %v", testCase.function, err, testCase.wantErr)
+			}
+		})
+	}
+}
+
+// TestAccSchemasSchemaIsNotServed checks over HTTP that the schema schemas has no route. PostgREST serves only the
+// schemas of PGRST_DB_SCHEMAS, so a call with the profile schemas is refused as an unknown schema (PGRST106, HTTP 406)
+// and never reaches a function, whatever the token grants.
+//
+//nolint:paralleltest // Acceptance tests share one OpenTofu run.
+func TestAccSchemasSchemaIsNotServed(t *testing.T) {
+	if os.Getenv(acc.EnvTfAcc) == "" {
+		t.Skipf("set %s to run the acceptance tests", acc.EnvTfAcc)
+	}
+
+	testAccPreCheck(t)
+
+	t.Setenv(provider.EnvClientID, "terraform_project")
+
+	apiClient, err := testAccClient()
+	if err != nil {
+		t.Fatalf("testAccClient: %v", err)
+	}
+
+	ctx := context.Background()
+
+	for _, function := range []string{"export", "import", "parse", "rename"} {
+		t.Run(function, func(t *testing.T) { //nolint:paralleltest // Acceptance tests share one OpenTofu run.
+			err := apiClient.RPC(ctx, "schemas", function, map[string]any{}, nil)
+
+			var apiErr *client.Error
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("RPC(schemas.%s) = %v, want a PostgREST error", function, err)
+			}
+
+			if apiErr.Status != http.StatusNotAcceptable || apiErr.Code != "PGRST106" {
+				t.Fatalf("RPC(schemas.%s) = HTTP %d %s, want HTTP 406 PGRST106", function, apiErr.Status, apiErr.Code)
 			}
 		})
 	}
