@@ -996,7 +996,7 @@ class TestRuleGroups:
     ) -> None:
         """Replace the rules of a table, as the console and Terraform do."""
         await pg.connection.execute(
-            b"SELECT data_proxy.replace_rls(%s, %s)", (table, Jsonb(groups))
+            b"SELECT rls.replace(%s, %s)", (table, Jsonb(groups))
         )
 
     async def test_writes_every_rule_as_a_list_of_conditions(
@@ -1128,7 +1128,7 @@ class TestRuleGroups:
 
         found = await refusal(
             console_api,
-            "SELECT data_proxy.replace_rls(%s, %s)",
+            "SELECT rls.replace(%s, %s)",
             "p.d.orders",
             Jsonb(groups),
         )
@@ -1151,7 +1151,7 @@ class TestRuleGroups:
 
         state = await refusal(
             console_api,
-            "SELECT data_proxy.replace_rls(%s, %s)",
+            "SELECT rls.replace(%s, %s)",
             "p.d.orders",
             Jsonb([]),
         )
@@ -1167,7 +1167,7 @@ class TestRuleGroups:
 
         state = await refusal(
             console_api,
-            "SELECT data_proxy.replace_rls(%s, %s)",
+            "SELECT rls.replace(%s, %s)",
             "p.d.orders",
             Jsonb([{"column": "a", "unit_type": "x"}]),
         )
@@ -1219,7 +1219,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
     async def test_the_token_role_cannot_write_the_table_of_rules(
         self, console_api: Postgres
     ) -> None:
-        """Only replace_rls writes the rules, so a caller never passes a number."""
+        """Only rls.replace writes the rules, so a caller never passes a number."""
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
@@ -1234,8 +1234,8 @@ class TestRulesAreReachedOnlyThroughFunctions:
         "call",
         [
             pytest.param(
-                "SELECT console.write_rls('p.d.orders', '[]'::jsonb)",
-                id="write_rls-in-the-exposed-schema",
+                "SELECT console.write('p.d.orders', '[]'::jsonb)",
+                id="write-in-the-exposed-schema",
             ),
             pytest.param(
                 "SELECT * FROM console.groups()", id="groups-in-the-exposed-schema"
@@ -1257,9 +1257,9 @@ class TestRulesAreReachedOnlyThroughFunctions:
         "call",
         [
             pytest.param(
-                "SELECT data_proxy.write_rls('p.d.orders', '[]'::jsonb)", id="write_rls"
+                "SELECT rls.write('p.d.orders', '[]'::jsonb)", id="write"
             ),
-            pytest.param("SELECT * FROM data_proxy.groups()", id="groups"),
+            pytest.param("SELECT * FROM rls.groups()", id="groups"),
         ],
     )
     async def test_the_public_has_no_right_on_the_helpers(
@@ -1268,7 +1268,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
         """Only the functions that check the token may call the helpers, so a role outside them is refused."""
         await seed(console_api)
         await console_api.connection.execute(
-            "CREATE ROLE stranger NOLOGIN; GRANT USAGE ON SCHEMA data_proxy TO stranger; SET LOCAL ROLE stranger"
+            "CREATE ROLE stranger NOLOGIN; GRANT USAGE ON SCHEMA rls TO stranger; SET LOCAL ROLE stranger"
         )
 
         state = await refusal(console_api, call)
@@ -1278,13 +1278,13 @@ class TestRulesAreReachedOnlyThroughFunctions:
     async def test_a_token_without_the_write_permissions_changes_no_rule(
         self, console_api: Postgres
     ) -> None:
-        """replace_rls is the only way to write, and it refuses a token without create and delete."""
+        """rls.replace is the only way to write, and it refuses a token without create and delete."""
         await seed(console_api)
         await as_token(console_api, "dp_api", ["*"], database_role=True)
 
         state = await refusal(
             console_api,
-            "SELECT data_proxy.replace_rls('p.d.orders', '[]'::jsonb)",
+            "SELECT rls.replace('p.d.orders', '[]'::jsonb)",
         )
 
         assert state == INSUFFICIENT
@@ -1321,7 +1321,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         await console_api.connection.execute(
-            b"SELECT data_proxy.replace_rls(%s, %s)",
+            b"SELECT rls.replace(%s, %s)",
             (
                 "p.d.orders",
                 Jsonb(
@@ -1429,7 +1429,7 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            b"SELECT data_proxy.replace_rls(%s, %s)",
+            b"SELECT rls.replace(%s, %s)",
             ("p.d.staff", Jsonb([{"column": "cpf", "unit_type": "cpf"}])),
         )
 
@@ -1449,7 +1449,7 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
 
         state = await refusal(
             console_api,
-            "SELECT data_proxy.replace_rls(%s, %s)",
+            "SELECT rls.replace(%s, %s)",
             "p.d.open",
             Jsonb([{"column": "cpf", "unit_type": "cpf"}]),
         )

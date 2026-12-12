@@ -128,7 +128,7 @@ const CONSOLE_LEVELS = ["console", "admin"];
  */
 function surface() {
     expectEach(
-        ["sync_config", "export_config", "import_config", "import_preview", "replace_rls", "import_schemas", "mine_table", "scopes"],
+        ["sync_config", "export_config", "import_config", "import_preview", "replace_rls", "import_schemas", "mine_table", "scopes", "write_rls", "groups"],
         (name) => "the removed configuration RPC " + name + " answers 404",
         (name) => postgrestCall("config", "GET", "/rpc/" + name, "admin").status === 404,
     );

@@ -834,8 +834,8 @@ func TestAccTableResource(t *testing.T) {
 	})
 }
 
-// TestAccRLSHelpersAreNotServed checks over HTTP that a token reaches the rules only through rules() and replace_rls().
-// The helpers write_rls and groups live in a schema that PostgREST does not serve, so each one is a 404.
+// TestAccRLSHelpersAreNotServed checks over HTTP that a token reaches the rules only through rules() and the helpers of the rls schema.
+// The helpers of rls live in a schema that PostgREST does not serve, so each one is a 404.
 //
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccRLSHelpersAreNotServed(t *testing.T) {
@@ -886,8 +886,8 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 		wantErr  error
 	}{
 		{
-			name:     "write_rls is not served",
-			function: "write_rls",
+			name:     "write is not served",
+			function: "write",
 			args:     map[string]any{"table": table, "groups": []any{}},
 			wantErr:  client.ErrNotFound,
 		},
