@@ -71,20 +71,191 @@ class TestResourceRPCs:
     async def test_only_supported_management_functions_remain_served(
         self, console_api: Postgres
     ) -> None:
-        """Helper functions and superseded command names are not HTTP operations."""
+        """A function that the request role cannot run is not an HTTP operation, so the helpers of syncs are closed."""
         rows = await (
             await console_api.connection.execute(
                 "SELECT n.nspname, array_agg(DISTINCT p.proname ORDER BY p.proname) "
                 "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
                 "WHERE n.nspname IN ('config', 'console', 'syncs', 'access') AND p.prokind = 'f' "
-                "AND p.prorettype <> 'trigger'::regtype GROUP BY n.nspname ORDER BY 1"
+                "AND p.prorettype <> 'trigger'::regtype AND has_function_privilege('dp_api', p.oid, 'EXECUTE') "
+                "GROUP BY n.nspname ORDER BY 1"
             )
         ).fetchall()
         assert rows == [
             ("config", ["current", "rules"]),
             ("console", ["files", "permissions"]),
-            ("syncs", ["run", "schedule"]),
+            ("syncs", ["run", "schedule", "schedule_schema", "sees", "username"]),
         ]
+
+
+@pytest.mark.postgres
+class TestSyncsHelpers:
+    """The helpers of the sync commands live in syncs, a schema that PostgREST serves. They are not routes."""
+
+    HELPERS = (
+        "syncs.start_sync(text[], text[])",
+        "syncs.start_scope(text[], text[])",
+        "syncs.retry_run(text)",
+        "syncs.control_run(text, text)",
+        "syncs.guard_run(text, text[])",
+        "syncs.guard_schedule(text)",
+        "syncs.control_schedule(text, text)",
+        "syncs.set_schedule(text, text)",
+        "syncs.schedule_schema(text)",
+        "syncs.sees(text, text)",
+        "syncs.username()",
+    )
+
+    OPEN = ("syncs.schedule_schema(text)", "syncs.sees(text, text)", "syncs.username()")
+
+    async def test_only_the_three_readers_of_the_views_run_for_the_request_role(
+        self, console_api: Postgres
+    ) -> None:
+        """The views and the stamp trigger call three helpers with the rights of the caller. Every other helper is closed.
+
+        A helper with EXECUTE would be an HTTP route, because PostgREST serves syncs.
+        """
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT p.oid::regprocedure::text FROM pg_proc p "
+                "WHERE p.pronamespace = 'syncs'::regnamespace AND p.proname NOT IN ('run', 'schedule', 'refuse_write') "
+                "AND (has_function_privilege('dp_api', p.oid, 'EXECUTE') "
+                "OR has_function_privilege('anon', p.oid, 'EXECUTE')) ORDER BY 1"
+            )
+        ).fetchall()
+
+        assert sorted(row[0].replace(" ", "") for row in rows) == sorted(
+            name.replace(" ", "") for name in self.OPEN
+        )
+
+    async def test_no_helper_runs_for_the_public(self, console_api: Postgres) -> None:
+        """PUBLIC holds no EXECUTE on any helper."""
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT p.oid::regprocedure::text FROM pg_proc p "
+                "WHERE p.pronamespace = 'syncs'::regnamespace AND p.proname NOT IN ('run', 'schedule', 'refuse_write') "
+                "AND (p.proacl IS NULL OR EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = 0)) ORDER BY 1"
+            )
+        ).fetchall()
+
+        assert rows == []
+
+    async def test_the_helpers_of_the_schema_are_the_known_ones(
+        self, console_api: Postgres
+    ) -> None:
+        """A new function in syncs needs a decision about its grant, so the list is closed."""
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT p.oid::regprocedure::text FROM pg_proc p "
+                "WHERE p.pronamespace = 'syncs'::regnamespace AND p.proname NOT IN ('run', 'schedule', 'refuse_write')"
+            )
+        ).fetchall()
+
+        assert sorted(row[0].replace(" ", "") for row in rows) == sorted(
+            name.replace(" ", "") for name in self.HELPERS
+        )
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param("SELECT syncs.start_sync('{}', '{}')", id="start_sync"),
+            pytest.param("SELECT syncs.retry_run('x')", id="retry_run"),
+            pytest.param(
+                "SELECT syncs.control_run('cancel_run', 'x')", id="control_run"
+            ),
+            pytest.param(
+                "SELECT syncs.set_schedule('sync-x', '* * * * *')", id="set_schedule"
+            ),
+            pytest.param(
+                "SELECT syncs.control_schedule('pause_schedule', 'sync-x')",
+                id="control_schedule",
+            ),
+        ],
+    )
+    async def test_a_helper_refuses_a_token_without_the_permission_even_for_its_owner(
+        self, console_api: Postgres, call: str
+    ) -> None:
+        """Each helper checks the token on its own, so a call that skips syncs.run is still refused."""
+        await two_schemas(console_api)
+        await as_token(console_api, "dp_api", ["default__sales"])
+
+        assert await refusal(console_api, call) == INSUFFICIENT
+
+    @pytest.mark.parametrize(
+        ("call", "role", "permission"),
+        [
+            pytest.param(
+                "SELECT syncs.run(action => 'start', schemas => ARRAY['default__sales'])",
+                "dp_api",
+                "start_sync",
+                id="run-start",
+            ),
+            pytest.param(
+                "SELECT syncs.run(action => 'cancel', id => 'x')",
+                "dp_api",
+                "control_sync",
+                id="run-cancel",
+            ),
+            pytest.param(
+                "SELECT syncs.schedule(action => 'pause', name => 'sync-default__sales')",
+                "dp_api",
+                "control_sync",
+                id="schedule-pause",
+            ),
+        ],
+    )
+    async def test_the_public_function_is_refused_by_the_helper_that_it_calls(
+        self, console_api: Postgres, call: str, role: str, permission: str
+    ) -> None:
+        """run and schedule run as the owner and check nothing. The helper that they call refuses the token as forbidden."""
+        await two_schemas(console_api)
+        await as_token(console_api, role, ["default__sales"], database_role=True)
+        assert await scalar(console_api, "SELECT rbac.can(%s)", permission) is False
+
+        assert await refusal(console_api, call) == INSUFFICIENT
+
+    async def test_each_helper_checks_the_permission_of_its_action(
+        self, console_api: Postgres
+    ) -> None:
+        """A token that holds control_sync and not start_sync may cancel a run and may not start one. Each helper checks its own permission."""
+        await two_schemas(console_api)
+        await console_api.connection.execute(
+            "UPDATE rbac.roles SET permissions = array_remove(permissions, 'start_sync') WHERE name = 'dp_console'"
+        )
+        await console_api.connection.execute("SELECT rbac.load()")
+        await as_token(
+            console_api, "dp_console", ["default__sales"], database_role=True
+        )
+
+        assert (
+            await refusal(
+                console_api,
+                "SELECT syncs.run(action => 'start', schemas => ARRAY['default__sales'])",
+            )
+            == INSUFFICIENT
+        )
+        assert (
+            await refusal(
+                console_api, "SELECT syncs.run(action => 'cancel', id => 'ghost')"
+            )
+            == NOT_FOUND
+        )
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param("SELECT syncs.start_sync(%s, '{}')", id="start_sync"),
+            pytest.param("SELECT syncs.start_scope(%s, '{}')", id="start_scope"),
+        ],
+    )
+    async def test_a_start_refuses_a_schema_outside_the_token(
+        self, console_api: Postgres, call: str
+    ) -> None:
+        """start_sync checks the scope itself. A run for another schema is refused."""
+        await two_schemas(console_api)
+        await as_token(console_api, "dp_console", ["default__hr"])
+
+        assert await refusal(console_api, call, ["default__sales"]) == INSUFFICIENT
 
 
 INSUFFICIENT = "42501"
@@ -338,7 +509,7 @@ class TestViewsAreScopedBySchema:
 
 @pytest.mark.postgres
 class TestStartSync:
-    """data_proxy.start_sync() and data_proxy.start_scope() check the token, and then queue the run."""
+    """syncs.start_sync() and syncs.start_scope() check the token, and then queue the run."""
 
     async def test_queues_one_run_with_its_scope_and_the_user_name(
         self, console_api: Postgres
@@ -350,7 +521,7 @@ class TestStartSync:
         )
 
         run = await scalar(
-            console_api, "SELECT data_proxy.start_sync(%s, %s)", ["default__hr"], []
+            console_api, "SELECT syncs.start_sync(%s, %s)", ["default__hr"], []
         )
 
         cursor = await console_api.connection.execute(
@@ -371,7 +542,7 @@ class TestStartSync:
         await two_schemas(console_api)
         await as_token(console_api, "dp_admin", ["default__sales", "default__hr"])
 
-        scope = await scalar(console_api, "SELECT data_proxy.start_scope('{}', '{}')")
+        scope = await scalar(console_api, "SELECT syncs.start_scope('{}', '{}')")
 
         assert scope == ["default__hr", "default__sales"]
 
@@ -383,7 +554,7 @@ class TestStartSync:
         await as_token(console_api, "dp_admin", ["default__sales", "default__hr"])
 
         scope = await scalar(
-            console_api, "SELECT data_proxy.start_scope('{}', %s)", ["p.d.staff"]
+            console_api, "SELECT syncs.start_scope('{}', %s)", ["p.d.staff"]
         )
 
         assert scope == ["default__hr"]
@@ -442,7 +613,7 @@ class TestStartSync:
         before = await scalar(console_api, "SELECT count(*) FROM dbos.workflow_status")
 
         state = await refusal(
-            console_api, "SELECT data_proxy.start_sync(%s, %s)", asked, tables
+            console_api, "SELECT syncs.start_sync(%s, %s)", asked, tables
         )
 
         assert state == INSUFFICIENT
@@ -458,7 +629,7 @@ class TestStartSync:
         await add_schema(console_api, "default__sales", claim="cpf", provisioned=False)
         await as_token(console_api, "dp_admin", ["default__sales"])
 
-        state = await refusal(console_api, "SELECT data_proxy.start_sync('{}', '{}')")
+        state = await refusal(console_api, "SELECT syncs.start_sync('{}', '{}')")
 
         assert state == CONFLICT
 
@@ -469,7 +640,7 @@ class TestStartSync:
         await as_token(console_api, "dp_admin", ["*"])
 
         state = await refusal(
-            console_api, "SELECT data_proxy.start_sync(%s, '{}')", ["default__ghost"]
+            console_api, "SELECT syncs.start_sync(%s, '{}')", ["default__ghost"]
         )
 
         assert state == BAD_REQUEST
@@ -599,7 +770,7 @@ class TestRunControl:
         run = await start(console_api, ["default__sales", "default__hr"])
         await set_status(console_api, run, "ERROR")
 
-        again = await scalar(console_api, "SELECT data_proxy.retry_run(%s)", run)
+        again = await scalar(console_api, "SELECT syncs.retry_run(%s)", run)
 
         assert again != run
         assert await values(
@@ -617,7 +788,7 @@ class TestRunControl:
         await set_status(console_api, run, "SUCCESS")
         await as_token(console_api, "dp_console", ["default__sales"])
 
-        again = await scalar(console_api, "SELECT data_proxy.retry_run(%s)", run)
+        again = await scalar(console_api, "SELECT syncs.retry_run(%s)", run)
 
         assert await values(
             console_api,
@@ -632,10 +803,7 @@ class TestRunControl:
         await two_schemas(console_api)
         run = await start(console_api, ["default__sales"])
 
-        assert (
-            await refusal(console_api, "SELECT data_proxy.retry_run(%s)", run)
-            == CONFLICT
-        )
+        assert await refusal(console_api, "SELECT syncs.retry_run(%s)", run) == CONFLICT
 
 
 @pytest.mark.postgres
@@ -687,7 +855,7 @@ class TestScheduleControl:
         "statement",
         [
             "SELECT syncs.schedule(action => 'pause', name => 'sync-default__sales')",
-            "SELECT data_proxy.set_schedule('sync-default__sales', '30 3 * * 1')",
+            "SELECT syncs.set_schedule('sync-default__sales', '30 3 * * 1')",
         ],
     )
     async def test_needs_the_schema_of_the_schedule_and_the_permission_to_control(

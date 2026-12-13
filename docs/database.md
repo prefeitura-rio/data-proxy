@@ -14,9 +14,9 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 | `config` | API, served | The configuration tables `projects`, `schemas`, `tables` and private `rls`, the append-only `audit`, `catalog`, and the `current` and `rules` RPCs. |
 | `rls` | Private | The row-rule helpers `list()`, `replace()`, `write()`, `groups()` and `reaches()`. The rules are in the table `config.rls`. PostgREST doesn't serve it. |
 | `schemas` | Private | The whole-document tooling of the configuration: `export()`, `import()`, `parse()` and `rename()`. `config.current` calls it. PostgREST doesn't serve it, so none of its functions is a route. |
-| `syncs` | API, served | The sync views `runs`, `tasks`, `steps`, `logs`, `queues`, `errors`, `schedules` and `overview`, and the `run` and `schedule` RPCs. |
+| `syncs` | API, served | The sync views `runs`, `tasks`, `steps`, `logs`, `queues`, `errors`, `schedules` and `overview`, and the `run` and `schedule` RPCs. It also holds the helpers of those RPCs. Each helper checks the token, and the request role runs only `sees`, `schedule_schema` and `username`, which the views call. |
 | `console` | API, served | The views `health` and `synced`, and the `permissions` and `files` RPCs. |
-| `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, `sees()` (which workflows a token sees), and the maintenance procedures. |
+| `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, and the maintenance procedures. |
 | `dbos` | Private, owned by DBOS | The workflow tables. |
 | `access` | API, served | The table `policy`, which stores the grants of every project, and the table `log`, which records each change. A scope of one `ltree` column says what a grant covers. |
 | One schema for each source schema | API, served | The foreign tables and schema-scoped RPCs of synced tables. |

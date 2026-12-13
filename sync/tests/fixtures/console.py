@@ -152,7 +152,7 @@ async def start(
     await as_token(pg, "dp_admin", ["default__sales", "default__hr"])
     run = await scalar(
         pg,
-        "SELECT data_proxy.start_sync(%s, %s)",
+        "SELECT syncs.start_sync(%s, %s)",
         schemas,
         [] if tables is None else tables,
     )

@@ -52,11 +52,11 @@ class TestGrantsOfTheMigrations:
     async def test_the_role_of_the_tokens_runs_the_function_that_filters_the_workflows(
         self, rbac: Postgres
     ) -> None:
-        """The console views call data_proxy.sees with the rights of the caller."""
+        """The console views call syncs.sees with the rights of the caller."""
         assert (
             await scalar(
                 rbac,
-                "SELECT has_function_privilege('dp_api', 'data_proxy.sees(text, text)', 'EXECUTE')",
+                "SELECT has_function_privilege('dp_api', 'syncs.sees(text, text)', 'EXECUTE')",
             )
             is True
         )

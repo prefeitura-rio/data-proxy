@@ -33,7 +33,7 @@ PROVISION_QUEUE = "provision"
 CONTROL_QUEUE = "control"
 SCHEDULES_QUEUE = "schedules"
 
-# Keep this prefix aligned with data_proxy.guard_schedule.
+# Keep this prefix aligned with syncs.guard_schedule.
 # SQL cannot read the pickled DBOS context.
 SCHEDULE_PREFIX: Final = "sync-"
 # The global schedule of the old design. Remove it after every deployment has run one reconcile.

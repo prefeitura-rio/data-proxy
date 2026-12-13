@@ -108,9 +108,7 @@ class TestTableFunction:
         assert (
             await scalar(
                 postgres,
-                SQL("SELECT {}.sees(%s, %s)")
-                .format(Identifier(settings.DBOS_APP_SCHEMA))
-                .as_string(),
+                "SELECT syncs.sees(%s, %s)",
                 workflow,
                 None if partition is None else f"default__{partition}",
             )

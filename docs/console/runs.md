@@ -2,7 +2,7 @@
 
 A user with `control_sync` can cancel a sync run, resume it and run it again, and pause or resume a schedule or change its cron.
 
-The resources `syncs.run` and `syncs.schedule` validate the action and its arguments. Their private helpers check permissions, scope and workflow state. See the [RPC reference](../rpc.md).
+The resources `syncs.run` and `syncs.schedule` validate the action and its arguments. They run as the owner and check no permission themselves. Their private helpers check permissions, scope and workflow state. See the [RPC reference](../rpc.md).
 
 Cancel, resume and the schedule actions enqueue a workflow in the queue `control`, and the sync worker runs it with the DBOS API. [Console layer](../architecture/console.md#run-control) shows the sequence. A sync run accepts an action only in the right status. The diagram shows the moves, and the table lists the rules:
 
