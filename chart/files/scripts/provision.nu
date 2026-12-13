@@ -93,9 +93,7 @@ def publish-schemas [...names: string]: nothing -> nothing {
     record-db-schemas $desired
 
     try {
-        execute-sql postgres/call_reload_postgrest.sql {
-            schema: (app-schema)
-        }
+        execute-sql postgres/call_reload_postgrest.sql
     } catch {|err|
         record-db-schemas $current
         fail $'Failed to reload PostgREST: ($err.msg)'

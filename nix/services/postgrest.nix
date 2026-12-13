@@ -40,7 +40,7 @@ in
         PGRST_DB_SCHEMAS = "config,console,syncs";
         PGRST_DB_ANON_ROLE = postgres.roles.anon;
         PGRST_JWT_ROLE_CLAIM_KEY = ".role";
-        PGRST_DB_PRE_REQUEST = "data_proxy.pre_request";
+        PGRST_DB_PRE_REQUEST = "postgrest.pre_request";
         PGRST_DB_PREPARED_STATEMENTS = "false";
         PGRST_DB_CHANNEL_ENABLED = "true";
         PGRST_JWT_SECRET = "@${jwks}";

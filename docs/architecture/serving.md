@@ -9,7 +9,7 @@ The serving layer answers API reads. It checks the token, uses the cache and rea
 | Istio gateway | Checks the JSON Web Token (JWT) signature, issuer and audience. |
 | Proxy | Checks the cache, forwards the request unchanged, and retries a failed read. See [Proxy](../proxy/index.md). |
 | Redis | Stores the cached answers. Redis is a cache and never a source of truth. |
-| PostgREST | Switches to the database role of the token, runs `pre_request`, and reads one foreign table for each source table. |
+| PostgREST | Switches to the database role of the token, runs `postgrest.pre_request`, and reads one foreign table for each source table. |
 | PgDog | Pools the connections and routes each transaction. See [What PgDog does](#what-pgdog-does). |
 | PostgreSQL primary/standby | Executes SQL, local rechecks, joins and pagination. |
 | `pg_data_proxy` | Selects compatible foreign paths, validates the trusted callback boundary and reads through SPI. |

@@ -91,6 +91,7 @@ describe('projectProblem', () => {
 		['a reserved name', 'access', 'The project name access is reserved.'],
 		['the name of a console route', 'docs', 'The project name docs is reserved.'],
 		['the schema of the configuration tooling', 'schemas', 'The project name schemas is reserved.'],
+		['the schema of the PostgREST hooks', 'postgrest', 'The project name postgrest is reserved.'],
 		['a free name', 'sales', null],
 		['a name that only starts like a reserved one', 'accessx', null]
 	])('%s', (_name, name, expected) => {

@@ -42,7 +42,7 @@ A template starts with one Jinja comment on one line. Jinja and minijinja use `{
 ### Object comments
 
 ```sql
-COMMENT ON FUNCTION data_proxy.pre_request() IS
+COMMENT ON FUNCTION postgrest.pre_request() IS
 $$Check the request claims before PostgREST runs the query
 PostgREST calls it on every request.
 Raises 42501 when the role cannot reach the project.$$;

@@ -14,6 +14,7 @@ export const RESERVED_PROJECTS = [
 	'dbos',
 	'schemas',
 	'syncs',
+	'postgrest',
 	'public',
 	'duckdb',
 	'rpc',

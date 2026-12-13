@@ -61,6 +61,27 @@ class TestGrantsOfTheMigrations:
             is True
         )
 
+    async def test_the_old_pre_request_name_wraps_the_new_one(
+        self, rbac: Postgres
+    ) -> None:
+        """A running PostgREST keeps its old setting for one release, so the old name still runs for the request roles."""
+        for role in ("anon", "dp_api"):
+            assert (
+                await scalar(
+                    rbac,
+                    "SELECT has_function_privilege(%s, 'data_proxy.pre_request()', 'EXECUTE')",
+                    role,
+                )
+                is True
+            )
+        assert (
+            await scalar(
+                rbac,
+                "SELECT prosrc FROM pg_proc WHERE oid = 'data_proxy.pre_request()'::regprocedure",
+            )
+            == " SELECT postgrest.pre_request() "
+        )
+
     @pytest.mark.parametrize("role", ["anon", "dp_api"])
     async def test_every_request_role_runs_the_pre_request_function(
         self, rbac: Postgres, role: str
@@ -69,7 +90,7 @@ class TestGrantsOfTheMigrations:
         assert (
             await scalar(
                 rbac,
-                "SELECT has_function_privilege(%s, 'data_proxy.pre_request()', 'EXECUTE')",
+                "SELECT has_function_privilege(%s, 'postgrest.pre_request()', 'EXECUTE')",
                 role,
             )
             is True
@@ -77,9 +98,13 @@ class TestGrantsOfTheMigrations:
 
     @pytest.mark.parametrize(
         "function",
-        ["reload_postgrest()", "wait_for_standbys(interval)"],
+        [
+            "postgrest.reload()",
+            "data_proxy.reload_postgrest()",
+            "data_proxy.wait_for_standbys(interval)",
+        ],
     )
-    async def test_no_request_role_runs_the_reload_functions(
+    async def test_the_reload_functions_of_both_schemas_are_closed(
         self, rbac: Postgres, function: str
     ) -> None:
         """Only the jobs and the sync reload PostgREST, so the public role and the request roles can't."""
@@ -89,7 +114,7 @@ class TestGrantsOfTheMigrations:
                     rbac,
                     "SELECT has_function_privilege(%s, %s, 'EXECUTE')",
                     role,
-                    f"data_proxy.{function}",
+                    function,
                 )
                 is False
             )

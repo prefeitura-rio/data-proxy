@@ -102,7 +102,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["postgres_call_reload_postgrest.sql"]
-          pattern: "SELECT \\{\\{ schema \\}\\}.reload_postgrest\\(\\)"
+          pattern: "SELECT postgrest.reload\\(\\)"
         documentSelector:
           path: metadata.name
           value: data-proxy-configure-db-sql

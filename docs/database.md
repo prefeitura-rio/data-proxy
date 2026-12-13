@@ -14,6 +14,7 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 | `config` | API, served | The configuration tables `projects`, `schemas`, `tables` and private `rls`, the append-only `audit`, `catalog`, and the `current` and `rules` RPCs. |
 | `rls` | Private | The row-rule helpers `list()`, `replace()`, `write()`, `groups()` and `reaches()`. The rules are in the table `config.rls`. PostgREST doesn't serve it. |
 | `schemas` | Private | The whole-document tooling of the configuration: `export()`, `import()`, `parse()` and `rename()`. `config.current` calls it. PostgREST doesn't serve it, so none of its functions is a route. |
+| `postgrest` | Private | The hooks of PostgREST: `pre_request()` and `reload()`. PostgREST does not serve it. |
 | `syncs` | API, served | The sync views `runs`, `tasks`, `steps`, `logs`, `queues`, `errors`, `schedules` and `overview`, and the `run` and `schedule` RPCs. It also holds the helpers of those RPCs. Each helper checks the token, and the request role runs only `sees`, `schedule_schema` and `username`, which the views call. |
 | `console` | API, served | The views `health` and `synced`, and the `permissions` and `files` RPCs. |
 | `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, and the maintenance procedures. |
@@ -36,7 +37,7 @@ DBOS stays in the application database. The console views join `dbos.workflow_st
 | `pg_duckdb` | Executes DuckDB scans and reads SeaweedFS Parquet. |
 | `ltree` | The paths of projects, schemas and tables in the view `config.catalog`. |
 
-The function `data_proxy.pre_request()` isn't an extension. It mirrors the JSON Web Token (JWT) claims into PostgreSQL session settings.
+The function `postgrest.pre_request()` isn't an extension. It mirrors the JSON Web Token (JWT) claims into PostgreSQL session settings. The schema `postgrest` also holds `reload()`, which tells PostgREST to read the schema again. PostgREST does not serve the schema. The old names `data_proxy.pre_request()` and `data_proxy.reload_postgrest()` stay as wrappers for one release.
 
 ## Application schema
 

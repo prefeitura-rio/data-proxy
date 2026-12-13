@@ -2257,7 +2257,7 @@ class TestPreRequest:
         if claims is not None:
             await set_setting(postgres, "request.jwt.claims", json.dumps(claims))
 
-        await postgres.connection.execute("SELECT data_proxy.pre_request()")
+        await postgres.connection.execute("SELECT postgrest.pre_request()")
 
         assert {
             name: await scalar(postgres, "SELECT current_setting(%s, true)", name)
@@ -2317,7 +2317,7 @@ class TestPreRequest:
         if claims is not None:
             await set_setting(rbac, "request.jwt.claims", json.dumps(claims))
 
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
 
         assert [
             await scalar(rbac, "SELECT rbac.can('read_sync')"),
@@ -2344,7 +2344,7 @@ class TestPreRequest:
             json.dumps({"role": role, "schemas": ["pic"], "project": "default"}),
         )
 
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
 
         assert await scalar(rbac, "SELECT rbac.can('control_sync')") is can_control_sync
 
@@ -2353,6 +2353,7 @@ class TestPreRequest:
         [
             pytest.param("console", True, id="console-profile"),
             pytest.param("access", True, id="access-profile"),
+            pytest.param("syncs", True, id="syncs-profile"),
             pytest.param("sales", False, id="data-profile"),
         ],
     )
@@ -2364,7 +2365,7 @@ class TestPreRequest:
         before = await scalar(postgres, "SELECT current_setting('statement_timeout')")
         await set_request_headers(postgres, {"accept-profile": profile})
 
-        await postgres.connection.execute("SELECT data_proxy.pre_request()")
+        await postgres.connection.execute("SELECT postgrest.pre_request()")
 
         after = await scalar(postgres, "SELECT current_setting('statement_timeout')")
         assert after == ("30s" if longer else before)
@@ -2619,7 +2620,7 @@ class TestSimpleNames:
     async def test_keeps_a_plain_claim_and_a_plain_unit_type(
         self, console_api: Postgres
     ) -> None:
-        """A claim that data_proxy.pre_request() turns into a setting still saves."""
+        """A claim that postgrest.pre_request() turns into a setting still saves."""
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
@@ -2668,7 +2669,7 @@ class TestProjectBoundTokens:
                 }
             ),
         )
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert [
             await scalar(rbac, "SELECT rbac.mine('alpha__orders')"),
             await scalar(rbac, "SELECT rbac.mine('alpha__hidden')"),
@@ -2713,7 +2714,7 @@ class TestProjectBoundTokens:
                 }
             ),
         )
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert [
             await scalar(rbac, "SELECT rbac.mine('alpha__orders')"),
             await scalar(rbac, "SELECT rbac.mine('alpha__hidden')"),
@@ -2784,6 +2785,22 @@ class TestProjectBoundTokens:
             "DELETE FROM config.schemas WHERE name = 'beta__orders' RETURNING name",
         ) == (["beta__orders"] if cross_project else [])
 
+    @pytest.mark.parametrize("project", ["config", "schemas", "syncs", "postgrest"])
+    async def test_refuses_a_token_for_a_schema_that_holds_the_engine(
+        self, rbac: Postgres, project: str
+    ) -> None:
+        """A project name that is a schema of the engine is reserved, so a token cannot carry it."""
+        await set_setting(
+            rbac,
+            "request.jwt.claims",
+            json.dumps(
+                {"sub": "ana", "role": "dp_admin", "project": project, "schemas": ["*"]}
+            ),
+        )
+        with pytest.raises(psycopg.Error) as error:
+            await rbac.connection.execute("SELECT postgrest.pre_request()")
+        assert error.value.sqlstate == "PT403"
+
     @pytest.mark.parametrize(
         "role",
         [
@@ -2802,7 +2819,7 @@ class TestProjectBoundTokens:
             json.dumps({"sub": "ana", "role": role, "project": "*", "schemas": ["*"]}),
         )
         with pytest.raises(psycopg.Error) as error:
-            await rbac.connection.execute("SELECT data_proxy.pre_request()")
+            await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert error.value.sqlstate == "PT403"
 
     @pytest.mark.parametrize(
@@ -2833,7 +2850,7 @@ class TestProjectBoundTokens:
             json.dumps({"sub": "ana", "role": "dp_admin", **scope}),
         )
         with pytest.raises(psycopg.Error) as error:
-            await rbac.connection.execute("SELECT data_proxy.pre_request()")
+            await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert error.value.sqlstate == "PT403"
 
     async def test_reused_connection_replaces_project_scope(
@@ -2847,7 +2864,7 @@ class TestProjectBoundTokens:
                 {"role": "dp_operator", "sub": "ana", "project": "*", "schemas": ["*"]}
             ),
         )
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is True
         for project in ["alpha", "beta"]:
             await set_setting(
@@ -2862,7 +2879,7 @@ class TestProjectBoundTokens:
                     }
                 ),
             )
-            await rbac.connection.execute("SELECT data_proxy.pre_request()")
+            await rbac.connection.execute("SELECT postgrest.pre_request()")
             assert (
                 await scalar(rbac, "SELECT rbac.mine(%s)", f"{project}__orders") is True
             )
@@ -2871,7 +2888,7 @@ class TestProjectBoundTokens:
                 await scalar(rbac, "SELECT rbac.mine(%s)", f"{other}__orders") is False
             )
         await set_setting(rbac, "request.jwt.claims", json.dumps({"role": "anon"}))
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is False
         assert await scalar(rbac, "SELECT current_setting('rbac.project')") == ""
 
@@ -2884,7 +2901,7 @@ class TestProjectBoundTokens:
             console_api, "request.jwt.claims", json.dumps({"role": "anon"})
         )
         await console_api.connection.execute("SET LOCAL ROLE anon")
-        await console_api.connection.execute("SELECT data_proxy.pre_request()")
+        await console_api.connection.execute("SELECT postgrest.pre_request()")
         projection = await scalar(
             console_api,
             "SELECT config.current(query => %s)",
@@ -2940,7 +2957,7 @@ class TestSqlSimplificationRegressions:
                 }
             ),
         )
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert (
             await scalar(rbac, "SELECT current_setting('app.claim_subject_key')")
             == value
@@ -2966,7 +2983,7 @@ class TestSqlSimplificationRegressions:
                 }
             ),
         )
-        await rbac.connection.execute("SELECT data_proxy.pre_request()")
+        await rbac.connection.execute("SELECT postgrest.pre_request()")
         for name, value in [
             ("counter", "42"),
             ("enabled", "true"),

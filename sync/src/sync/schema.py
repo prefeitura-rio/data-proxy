@@ -21,7 +21,7 @@ def schema() -> Identifier:
 async def notify_postgrest(pg_conn: Postgres) -> None:
     """Tell PostgREST to reload its schema, after every standby replayed the change."""
     await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/notify_postgrest", mapping={"schema": schema()}
+        "postgres/notify_postgrest"
     )
     await pg_conn.commit()
 

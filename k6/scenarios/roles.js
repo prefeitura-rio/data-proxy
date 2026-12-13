@@ -272,7 +272,7 @@ function accessCatalog(k8s) {
         ["access-no-old-schemas", "SELECT to_regnamespace('admin') IS NULL AND to_regnamespace('authz') IS NULL", "t"],
         [
             "access-closed-objects",
-            "SELECT has_function_privilege('dp_admin', 'data_proxy.reload_postgrest()', 'EXECUTE') OR has_function_privilege('anon', 'data_proxy.wait_for_standbys(interval)', 'EXECUTE') OR has_table_privilege('dp_admin', 'dbos.workflow_status', 'SELECT') OR has_table_privilege('dp_admin', 'data_proxy.state', 'SELECT')",
+            "SELECT has_function_privilege('dp_admin', 'postgrest.reload()', 'EXECUTE') OR has_function_privilege('anon', 'data_proxy.wait_for_standbys(interval)', 'EXECUTE') OR has_table_privilege('dp_admin', 'dbos.workflow_status', 'SELECT') OR has_table_privilege('dp_admin', 'data_proxy.state', 'SELECT')",
             "f",
         ],
         [

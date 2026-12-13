@@ -524,7 +524,7 @@ class TestSimpleNames:
         ],
     )
     def test_accepts_a_plain_word(self, name: str) -> None:
-        """Keep every name that data_proxy.pre_request() turns into a setting."""
+        """Keep every name that postgrest.pre_request() turns into a setting."""
         assert SchemaConfig(claim=name).claim == name
         assert UnitMapping(column="c", unit_type=name).unit_type == name
 

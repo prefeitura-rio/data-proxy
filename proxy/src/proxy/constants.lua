@@ -71,6 +71,7 @@ return {
 		dbos = true,
 		schemas = true,
 		syncs = true,
+		postgrest = true,
 		public = true,
 		duckdb = true,
 		rpc = true,

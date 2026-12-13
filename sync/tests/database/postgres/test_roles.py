@@ -960,10 +960,10 @@ class TestRbacProperties:
                     pytest.raises(psycopg.Error) as error,
                     rbac_connection.transaction(),
                 ):
-                    rbac_connection.execute(b"SELECT data_proxy.pre_request()")
+                    rbac_connection.execute(b"SELECT postgrest.pre_request()")
                 assert error.value.sqlstate == "PT403"
                 return
-            rbac_connection.execute(b"SELECT data_proxy.pre_request()")
+            rbac_connection.execute(b"SELECT postgrest.pre_request()")
             answer = rbac_connection.execute(
                 "SELECT rbac.mine(%s)", (f"default__{schema}" if schema != "" else "",)
             ).fetchone()

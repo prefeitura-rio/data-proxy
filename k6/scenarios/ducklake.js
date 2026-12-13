@@ -95,7 +95,7 @@ function instanceCatalogs(k8s, token) {
                     { name: "REQUEST_CLAIMS", value: JSON.stringify(decodeClaims(token)).replace(/\$/g, () => "$$") },
                     {
                         name: "SQL_STATEMENT",
-                        value: `BEGIN; SET LOCAL request.jwt.claims = :'claims'; DO 'BEGIN PERFORM data_proxy.pre_request(); END;'; SELECT ${SCHEMA}.snapshot(); COMMIT;`,
+                        value: `BEGIN; SET LOCAL request.jwt.claims = :'claims'; DO 'BEGIN PERFORM postgrest.pre_request(); END;'; SELECT ${SCHEMA}.snapshot(); COMMIT;`,
                     },
                 ],
             },
