@@ -5,6 +5,7 @@ import { decodeIdentity } from '#lib/identity.js';
 import { tabsFor } from '#lib/permissions.js';
 import { api } from '#lib/server/api.js';
 import { clearSession } from '#lib/server/auth.js';
+import { CONFIG } from '#lib/server/postgrest.js';
 import type { LayoutServerLoad } from './$types';
 
 /** A token without a role gets 401 from PostgREST, and signing in again gives the same token, so this page ends the loop. */
@@ -19,7 +20,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies, url }) => {
 		return { permissions: [], tabs: [], identity };
 	}
 
-	const result = await api(locals.session).get('/rpc/permissions', v.array(v.string()));
+	const result = await api(locals.session).get('/rpc/permissions', v.array(v.string()), CONFIG);
 
 	if (!result.ok && result.status === 401) {
 		clearSession(cookies);

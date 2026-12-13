@@ -240,6 +240,16 @@ function accessCatalog(k8s) {
             "health,synced",
         ],
         [
+            "access-api-relations",
+            "SELECT string_agg(c.relname, ',' ORDER BY c.relname) FROM pg_class AS c INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid WHERE n.nspname = 'api' AND c.relkind IN ('r', 'v')",
+            "health,synced",
+        ],
+        [
+            "access-api-functions",
+            "SELECT string_agg(DISTINCT p.proname, ',' ORDER BY p.proname) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'api' AND p.prorettype <> 'trigger'::regtype",
+            "files",
+        ],
+        [
             "access-syncs-relations",
             "SELECT string_agg(c.relname, ',' ORDER BY c.relname) FROM pg_class AS c INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid WHERE n.nspname = 'syncs' AND c.relkind IN ('r', 'v')",
             "errors,logs,overview,queues,runs,schedules,steps,tasks",
@@ -257,7 +267,7 @@ function accessCatalog(k8s) {
         [
             "access-functions",
             "SELECT string_agg(DISTINCT p.proname, ',' ORDER BY p.proname) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'console' AND p.prorettype <> 'trigger'::regtype",
-            "files,permissions",
+            "permissions",
         ],
         [
             "access-config-functions",
@@ -302,7 +312,7 @@ function accessCatalog(k8s) {
         ],
         [
             "access-anon-functions",
-            "SELECT coalesce(string_agg(n.nspname || '.' || p.proname, ','), '') FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname IN ('console', 'config') AND has_function_privilege('anon', p.oid, 'EXECUTE') AND p.prorettype <> 'trigger'::regtype",
+            "SELECT coalesce(string_agg(n.nspname || '.' || p.proname, ','), '') FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname IN ('console', 'config', 'api') AND has_function_privilege('anon', p.oid, 'EXECUTE') AND p.prorettype <> 'trigger'::regtype",
             "config.current",
         ],
     ];

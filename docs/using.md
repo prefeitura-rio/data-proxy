@@ -89,7 +89,7 @@ Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The s
 
 ## The configuration schema
 
-The configuration lives in the schema `config`. The console and the Terraform provider use the same endpoints. The schema `console` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
+The configuration lives in the schema `config`. The console and the Terraform provider use the same endpoints. The schema `syncs` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
 
 | Object | Place |
 | --- | --- |

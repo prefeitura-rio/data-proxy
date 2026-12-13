@@ -245,7 +245,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "read the health of a schema",
 			steps: []step{{
-				method: "GET", uri: "/health?name=eq.sales_orders", acceptProfile: "console",
+				method: "GET", uri: "/health?name=eq.sales_orders", acceptProfile: "api",
 				response: `[{"name":"sales_orders","schema_exists":true,"view_count":3}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
@@ -256,7 +256,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "read the sync state of a table",
 			steps: []step{{
-				method: "GET", uri: "/synced?name=eq.sales.orders",
+				method: "GET", uri: "/synced?name=eq.sales.orders", acceptProfile: "api",
 				response: `[{"schema":"sales_orders","name":"sales.orders","synced":true,"signature":"abc","partition_count":2}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {

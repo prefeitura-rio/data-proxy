@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// ConsoleProfile is the schema of the runs, the schedules and their controls.
-const ConsoleProfile = "console"
+// APIProfile is the schema of the views health and synced.
+const APIProfile = "api"
 
 // ConfigProfile is the schema of the configuration tables and functions.
 const ConfigProfile = "config"
@@ -242,7 +242,7 @@ func (c *Client) GetRPC(ctx context.Context, profile, function string, out any) 
 func (c *Client) Permissions(ctx context.Context) ([]string, error) {
 	var permissions []string
 
-	err := c.GetRPC(ctx, ConsoleProfile, "permissions", &permissions)
+	err := c.GetRPC(ctx, ConfigProfile, "permissions", &permissions)
 	if err != nil {
 		return nil, fmt.Errorf("read the permissions of the token: %w", err)
 	}

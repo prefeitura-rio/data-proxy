@@ -4,7 +4,7 @@ The console reads the database through views and a few functions. This page list
 
 ## Views
 
-The `syncs` schema contains the sync views that the console reads through PostgREST, and the `console` schema keeps `health` and `synced`. The `console` scenario of the end-to-end suite (`k6/scenarios/console.js`) tests them.
+The `syncs` schema contains the sync views that the console reads through PostgREST, and the `api` schema keeps `health` and `synced`. The `console` scenario of the end-to-end suite (`k6/scenarios/console.js`) tests them.
 
 | View | Content |
 | --- | --- |
@@ -34,12 +34,12 @@ It reads `GET /rpc/run?id=<id>` and `GET /tasks?run_id=eq.<id>` for the status. 
 The console talks to PostgREST only. The `console` scenario in `k6/scenarios/console.js` tests this contract against the cluster.
 
 - Send `Authorization: Bearer <JWT>` with a role from `rbac.toml` and scope claims for the requested objects.
-- Select the profile with `Accept-Profile` on reads and `Content-Profile` on writes. Use `syncs` for sync operations, `config` for configuration, `access` for access policies and `console` for `health`, `synced`, `permissions` and `files`.
+- Select the profile with `Accept-Profile` on reads and `Content-Profile` on writes. Use `syncs` for sync operations, `config` for configuration, `access` for access policies and `api` for `health`, `synced` and `files`. `permissions` is in `config`.
 - Send `Prefer: return=representation` to get the written row back.
 - In `syncs`, read sync runs through `GET /rpc/run` and schedules through `GET /rpc/schedule`. The `runs` and `schedules` views remain available. Control them through the action overloads of the same RPC resources. Queues remain read-only.
 - In `config`, create, update and delete rows through `/projects`, `/schemas` and `/tables`. Read or replace table rules through `/rpc/rules`, not `/rls`.
 - `GET /rpc/current` reads the configuration document. `POST /rpc/current` previews or applies a document. Both use the `config` profile.
-- `GET /rpc/permissions` in `console` tells the app which controls to show. See the [RPC reference](../rpc.md) for arguments and permissions.
+- `GET /rpc/permissions` in `config` tells the app which controls to show. See the [RPC reference](../rpc.md) for arguments and permissions.
 
 | Status | Meaning |
 | --- | --- |

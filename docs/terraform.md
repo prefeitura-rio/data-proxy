@@ -92,7 +92,7 @@ Import with the physical name. An imported schema has deletion protection.
 
 The console and provider validate new names before sending requests. The database also constrains project names and reserves `config`. Do not assume every client restriction has a matching database constraint.
 
-- A project name cannot be `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` or `v1`. A web address or a PostgreSQL schema of the system uses these names.
+- A project name cannot be `access`, `api`, `config`, `console`, `rbac`, `dbos`, `schemas`, `syncs`, `postgrest`, `public`, `duckdb`, `rpc`, `docs` or `v1`. A web address or a PostgreSQL schema of the system uses these names.
 - A schema short name has no two underscores in a row.
 - `<project>__<short_name>` has at most 56 bytes. The project `default` counts with its name, so a short name in `default` has at most 47 bytes.
 

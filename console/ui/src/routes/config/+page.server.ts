@@ -8,7 +8,7 @@ import { can } from '#lib/permissions.js';
 import { decodeIdentity } from '#lib/identity.js';
 import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
-import { CONFIG, type Result } from '#lib/server/postgrest.js';
+import { API, CONFIG, type Result } from '#lib/server/postgrest.js';
 import {
 	HistoryRow,
 	Health,
@@ -42,7 +42,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 		client.get('/schemas?order=name', v.array(SchemaRow), CONFIG),
 		client.get('/tables?select=name,schema&order=schema,name', v.array(TableName), CONFIG),
 		client.rpc('rules', v.array(RulesRow), undefined, CONFIG),
-		client.get('/health?order=name', v.array(Health))
+		client.get('/health?order=name', v.array(Health), API)
 	]);
 	const schemaRows = need(schemas);
 	const schemaFilter = schemaRows.some((row) => row.name === url.searchParams.get('table_schema'))
@@ -74,7 +74,8 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 			: need(
 					await client.get(
 						`/synced?name=in.(${shown.rows.map((row) => encodeURIComponent(`"${row.name}"`)).join(',')})&order=schema,name`,
-						v.array(Synced)
+						v.array(Synced),
+						API
 					)
 				);
 

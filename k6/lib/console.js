@@ -1,6 +1,6 @@
 /** @import { Response as K6Response } from 'k6/http' */
 import http from "k6/http";
-import { CONFIG_OBJECTS, POSTGREST_URL, SYNCS_OBJECTS } from "./env.js";
+import { API_OBJECTS, CONFIG_OBJECTS, POSTGREST_URL, SYNCS_OBJECTS } from "./env.js";
 import { isRecord, readRecord, readRows, safeJson } from "./http.js";
 import { clientToken } from "./auth.js";
 import { rememberRequest } from "./log.js";
@@ -58,7 +58,7 @@ export function postgrestRows(profile, path, clientId) {
 
 /**
  * Tells which schema of PostgREST holds the object of a path: the configuration in `config`, the runs, the
- * schedules, the logs, the queues and the errors in `syncs`, and the rest in `console`.
+ * schedules, the logs, the queues and the errors in `syncs`, and health, synced and files in `api`.
  * @param {string} path
  * @returns {string}
  */
@@ -67,7 +67,9 @@ export function consoleProfile(path) {
 
     if (CONFIG_OBJECTS.includes(name)) return "config";
 
-    return SYNCS_OBJECTS.includes(name) ? "syncs" : "console";
+    if (SYNCS_OBJECTS.includes(name)) return "syncs";
+
+    return API_OBJECTS.includes(name) ? "api" : "console";
 }
 
 /**

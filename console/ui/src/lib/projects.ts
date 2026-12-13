@@ -10,6 +10,7 @@ export const RESERVED_PROJECTS = [
 	'access',
 	'config',
 	'console',
+	'api',
 	'rbac',
 	'dbos',
 	'schemas',

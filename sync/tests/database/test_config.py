@@ -2354,6 +2354,7 @@ class TestPreRequest:
             pytest.param("console", True, id="console-profile"),
             pytest.param("access", True, id="access-profile"),
             pytest.param("syncs", True, id="syncs-profile"),
+            pytest.param("api", True, id="api-profile"),
             pytest.param("sales", False, id="data-profile"),
         ],
     )
@@ -2785,7 +2786,9 @@ class TestProjectBoundTokens:
             "DELETE FROM config.schemas WHERE name = 'beta__orders' RETURNING name",
         ) == (["beta__orders"] if cross_project else [])
 
-    @pytest.mark.parametrize("project", ["config", "schemas", "syncs", "postgrest"])
+    @pytest.mark.parametrize(
+        "project", ["config", "schemas", "syncs", "postgrest", "api"]
+    )
     async def test_refuses_a_token_for_a_schema_that_holds_the_engine(
         self, rbac: Postgres, project: str
     ) -> None:

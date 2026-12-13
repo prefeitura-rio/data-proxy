@@ -2,7 +2,7 @@
 import http from "k6/http";
 import {
     CONFIG_VIEWS,
-    CONSOLE_VIEWS,
+    API_VIEWS,
     SYNCS_VIEWS,
     consoleCall,
     consoleRows,
@@ -172,7 +172,7 @@ function surface() {
     ).status === 400);
 
     CONSOLE_LEVELS.forEach((client) => {
-        [...CONFIG_VIEWS, ...CONSOLE_VIEWS, ...SYNCS_VIEWS].forEach((view) =>
+        [...CONFIG_VIEWS, ...API_VIEWS, ...SYNCS_VIEWS].forEach((view) =>
             expect(`${client} reads ${view}`, consoleCall("GET", `/${view}?limit=1`, client).status === 200),
         );
 

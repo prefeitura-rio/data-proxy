@@ -16,7 +16,7 @@ The grant that the console server builds for one schema has four steps, which th
 {{#include ../diagrams/query-tab-grant.mmd}}
 ```
 
-1. **Authorize.** The server calls `GET /rpc/files?schema=<schema>&table=<source table>` with the token of the user. `console.files` needs `read_files` and checks the schemas of the token.
+1. **Authorize.** The server calls `GET /rpc/files?schema=<schema>&table=<source table>` with the token of the user. `api.files` needs `read_files` and checks the schemas of the token.
    - It answers 403 for a schema or a table outside the schemas, for a name that doesn't exist and for a token without the permission.
    - It answers 409 for a schema with encrypted files, because the browser has no key.
 2. **List.** The server connects to the catalog database with the `console_signer` login and runs `SET LOCAL ROLE schema_<name>` for the schema that step 1 authorized. That role reads the metadata of its schema only. The server reads the data files and the delete files of each table at the latest snapshot.

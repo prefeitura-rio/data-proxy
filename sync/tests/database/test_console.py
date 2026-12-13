@@ -1,3 +1,4 @@
+import psycopg
 import pytest
 
 from tests.fixtures.console import (
@@ -76,14 +77,15 @@ class TestResourceRPCs:
             await console_api.connection.execute(
                 "SELECT n.nspname, array_agg(DISTINCT p.proname ORDER BY p.proname) "
                 "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                "WHERE n.nspname IN ('config', 'console', 'syncs', 'access') AND p.prokind = 'f' "
+                "WHERE n.nspname IN ('api', 'config', 'console', 'syncs', 'access') AND p.prokind = 'f' "
                 "AND p.prorettype <> 'trigger'::regtype AND has_function_privilege('dp_api', p.oid, 'EXECUTE') "
                 "GROUP BY n.nspname ORDER BY 1"
             )
         ).fetchall()
         assert rows == [
-            ("config", ["current", "rules"]),
-            ("console", ["files", "permissions"]),
+            ("api", ["files"]),
+            ("config", ["current", "permissions", "rules"]),
+            ("console", ["permissions"]),
             ("syncs", ["run", "schedule", "schedule_schema", "sees", "username"]),
         ]
 
@@ -272,7 +274,7 @@ BAD_REQUEST = "PT400"
 
 @pytest.mark.postgres
 class TestPermissions:
-    """console.permissions() gives the permissions of the role of the token."""
+    """config.permissions() gives the permissions of the role of the token."""
 
     @pytest.mark.parametrize(
         ("role", "has", "lacks"),
@@ -320,7 +322,7 @@ class TestPermissions:
         """Show the console the actions that it may offer."""
         await as_token(console_api, role, ["default__sales"])
 
-        granted = await scalar(console_api, "SELECT console.permissions()")
+        granted = await scalar(console_api, "SELECT config.permissions()")
 
         assert isinstance(granted, list)
         assert set(has) <= set(granted)
@@ -330,7 +332,7 @@ class TestPermissions:
         self, console_api: Postgres
     ) -> None:
         """Give an anonymous request no permission."""
-        assert await scalar(console_api, "SELECT console.permissions()") == []
+        assert await scalar(console_api, "SELECT config.permissions()") == []
 
 
 @pytest.mark.postgres
@@ -498,13 +500,114 @@ class TestViewsAreScopedBySchema:
         )
 
         cursor = await console_api.connection.execute(
-            b"SELECT name, schema_exists FROM console.health ORDER BY name"
+            b"SELECT name, schema_exists FROM api.health ORDER BY name"
         )
 
         assert await cursor.fetchall() == [
             ("default__hr", False),
             ("default__sales", True),
         ]
+
+
+@pytest.mark.postgres
+class TestConsoleWrappers:
+    """The schema console keeps three one-line wrappers for one release. An older provider calls them."""
+
+    async def test_the_schema_holds_only_the_three_wrappers(
+        self, console_api: Postgres
+    ) -> None:
+        """A new object in console needs a decision, so the list is closed."""
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'console'::regnamespace AND c.relkind IN ('r', 'v') "
+                "UNION ALL SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'console'::regnamespace ORDER BY 1"
+            )
+        ).fetchall()
+
+        assert [row[0] for row in rows] == ["health", "permissions", "synced"]
+
+    async def test_a_wrapper_gives_what_the_new_name_gives(
+        self, console_api: Postgres
+    ) -> None:
+        """The old provider reads the same rows and the same permissions as the new one."""
+        await two_schemas(console_api)
+        await as_token(
+            console_api, "dp_console", ["default__sales"], database_role=True
+        )
+
+        old = await (
+            await console_api.connection.execute(
+                "SELECT * FROM console.health ORDER BY 1"
+            )
+        ).fetchall()
+        new = await (
+            await console_api.connection.execute("SELECT * FROM api.health ORDER BY 1")
+        ).fetchall()
+        old_synced = await (
+            await console_api.connection.execute(
+                "SELECT * FROM console.synced ORDER BY 1, 2"
+            )
+        ).fetchall()
+        new_synced = await (
+            await console_api.connection.execute(
+                "SELECT * FROM api.synced ORDER BY 1, 2"
+            )
+        ).fetchall()
+
+        assert old == new
+        assert old_synced == new_synced
+        assert old != []
+        assert await scalar(
+            console_api, "SELECT console.permissions()"
+        ) == await scalar(console_api, "SELECT config.permissions()")
+        assert (
+            await scalar(console_api, "SELECT 'read_sync' = ANY (config.permissions())")
+            is True
+        )
+
+    @pytest.mark.parametrize("view", ["health", "synced"])
+    async def test_a_wrapper_view_checks_the_grant_of_the_caller_on_the_new_view(
+        self, console_api: Postgres, view: str
+    ) -> None:
+        """A wrapper view is security_invoker. Without the grant on api.<view>, the request role cannot read it by the old name."""
+        await console_api.connection.execute(
+            f"REVOKE SELECT ON api.{view} FROM dp_api".encode()
+        )
+        await as_token(
+            console_api, "dp_console", ["default__sales"], database_role=True
+        )
+
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            await console_api.connection.execute(
+                f"SELECT * FROM console.{view}".encode()
+            )
+
+    async def test_a_wrapper_hides_what_the_caller_may_not_see(
+        self, console_api: Postgres
+    ) -> None:
+        """A wrapper view runs with the rights of the caller, so a token for another schema sees no row."""
+        await two_schemas(console_api)
+        await as_token(
+            console_api, "dp_console", ["default__other"], database_role=True
+        )
+
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT name FROM console.health WHERE name = 'default__sales'"
+            )
+        ).fetchall()
+
+        assert rows == []
+
+    async def test_no_wrapper_runs_for_the_public(self, console_api: Postgres) -> None:
+        """The wrapper function has the grants of the old one, so only the request role runs it."""
+        assert (
+            await scalar(
+                console_api,
+                "SELECT has_function_privilege('public', 'console.permissions()', 'EXECUTE')",
+            )
+            is False
+        )
 
 
 @pytest.mark.postgres
@@ -947,7 +1050,7 @@ class TestScheduleControl:
 
 @pytest.mark.postgres
 class TestTableFiles:
-    """console.files() lists the files of one table for a token that may read them."""
+    """api.files() lists the files of one table for a token that may read them."""
 
     async def test_lists_the_files_of_a_table_by_its_short_name(
         self, console_api: Postgres
@@ -959,7 +1062,7 @@ class TestTableFiles:
 
         paths = await values(
             console_api,
-            "SELECT path FROM console.files('default__sales', 'p.d.orders')",
+            "SELECT path FROM api.files('default__sales', 'p.d.orders')",
         )
 
         assert paths == ["orders.parquet"]
@@ -1004,7 +1107,7 @@ class TestTableFiles:
         await as_token(console_api, role, schemas)
 
         state = await refusal(
-            console_api, "SELECT * FROM console.files(%s, %s)", schema, table
+            console_api, "SELECT * FROM api.files(%s, %s)", schema, table
         )
 
         assert state == INSUFFICIENT
@@ -1022,7 +1125,7 @@ class TestTableFiles:
 
         state = await refusal(
             console_api,
-            "SELECT * FROM console.files('default__sales', 'p.d.orders')",
+            "SELECT * FROM api.files('default__sales', 'p.d.orders')",
         )
 
         assert state == CONFLICT
@@ -1057,7 +1160,7 @@ class TestBoundProjectConsole:
         await as_token(
             console_api, role, ["*"], project="other", user="ana", database_role=True
         )
-        for relation in ["config.schemas", "console.health"]:
+        for relation in ["config.schemas", "api.health"]:
             assert (
                 await scalar(
                     console_api,
@@ -1077,7 +1180,7 @@ class TestBoundProjectConsole:
         assert (
             await refusal(
                 console_api,
-                "SELECT * FROM console.files('default__sales','p.d.orders')",
+                "SELECT * FROM api.files('default__sales','p.d.orders')",
             )
             == INSUFFICIENT
         )

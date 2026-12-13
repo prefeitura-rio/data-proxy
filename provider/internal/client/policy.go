@@ -145,7 +145,7 @@ func (c *Client) served(ctx context.Context, schema string) (bool, error) {
 	}
 }
 
-// WaitProvisioned waits until the sync has created the schema: the view console.health shows it, and PostgREST
+// WaitProvisioned waits until the sync has created the schema: the view api.health shows it, and PostgREST
 // serves it. The context limits the wait.
 func (c *Client) WaitProvisioned(ctx context.Context, schema string) error {
 	return c.waitProvisioned(ctx, schema, waitFor)

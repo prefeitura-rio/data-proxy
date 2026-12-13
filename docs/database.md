@@ -16,7 +16,8 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 | `schemas` | Private | The whole-document tooling of the configuration: `export()`, `import()`, `parse()` and `rename()`. `config.current` calls it. PostgREST doesn't serve it, so none of its functions is a route. |
 | `postgrest` | Private | The hooks of PostgREST: `pre_request()` and `reload()`. PostgREST does not serve it. |
 | `syncs` | API, served | The sync views `runs`, `tasks`, `steps`, `logs`, `queues`, `errors`, `schedules` and `overview`, and the `run` and `schedule` RPCs. It also holds the helpers of those RPCs. Each helper checks the token, and the request role runs only `sees`, `schedule_schema` and `username`, which the views call. |
-| `console` | API, served | The views `health` and `synced`, and the `permissions` and `files` RPCs. |
+| `api` | API, served | The views `health` and `synced`, and the `files` RPC. |
+| `console` | API, served | Three wrappers for one release: the views `health` and `synced`, and the `permissions` function. An older provider calls them. A later migration drops the wrappers and the schema. |
 | `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, and the maintenance procedures. |
 | `dbos` | Private, owned by DBOS | The workflow tables. |
 | `access` | API, served | The table `policy`, which stores the grants of every project, and the table `log`, which records each change. A scope of one `ltree` column says what a grant covers. |

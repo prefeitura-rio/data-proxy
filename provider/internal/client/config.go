@@ -99,14 +99,14 @@ type rulesRow struct {
 	Groups    []RLSRule `json:"groups"`
 }
 
-// Health is a row of the view console.health.
+// Health is a row of the view api.health.
 type Health struct {
 	Name         string `json:"name"`
 	SchemaExists bool   `json:"schema_exists"`
 	ViewCount    int    `json:"view_count"`
 }
 
-// TableSyncState is a row of the view console.synced.
+// TableSyncState is a row of the view api.synced.
 type TableSyncState struct {
 	Schema         string  `json:"schema"`
 	Name           string  `json:"name"`
@@ -286,20 +286,20 @@ func (c *Client) ReplaceRLS(ctx context.Context, table string, rules []RLSRule) 
 	return nil
 }
 
-// GetHealth reads the view console.health for the schema. It wraps ErrNoRow when the schema doesn't exist.
+// GetHealth reads the view api.health for the schema. It wraps ErrNoRow when the schema doesn't exist.
 func (c *Client) GetHealth(ctx context.Context, schema string) (Health, error) {
 	var health Health
 
-	err := c.GetOne(ctx, ConsoleProfile, "health", []Filter{Eq("name", schema)}, &health)
+	err := c.GetOne(ctx, APIProfile, "health", []Filter{Eq("name", schema)}, &health)
 
 	return health, err
 }
 
-// GetSyncState reads the view console.synced for the table. It wraps ErrNoRow when the table doesn't exist.
+// GetSyncState reads the view api.synced for the table. It wraps ErrNoRow when the table doesn't exist.
 func (c *Client) GetSyncState(ctx context.Context, table string) (TableSyncState, error) {
 	var state TableSyncState
 
-	err := c.GetOne(ctx, ConsoleProfile, "synced", []Filter{Eq("name", table)}, &state)
+	err := c.GetOne(ctx, APIProfile, "synced", []Filter{Eq("name", table)}, &state)
 
 	return state, err
 }

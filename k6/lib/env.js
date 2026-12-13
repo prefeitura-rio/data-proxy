@@ -96,7 +96,7 @@ export const SETUP_ATTEMPTS = 6;
 export const SETUP_RETRY_SECONDS = 5;
 export const VALKEY_POD = "data-proxy-valkey-0";
 
-/** The tables, the view and the functions of the schema config. Every other object of the console is in the schema console. */
+/** The tables, the view and the functions of the schema config. */
 export const CONFIG_OBJECTS = [
     "projects",
     "schemas",
@@ -106,6 +106,7 @@ export const CONFIG_OBJECTS = [
     "audit",
     "current",
     "rules",
+    "permissions",
 ];
 
 export const CONFIG_VIEWS = ["projects", "schemas", "tables", "catalog", "audit"];
@@ -115,5 +116,7 @@ export const SYNCS_VIEWS = ["queues", "schedules", "runs", "tasks", "steps", "lo
 
 export const SYNCS_OBJECTS = [...SYNCS_VIEWS, "run", "schedule"];
 
-/** The views that stay in console until the schema api takes them. */
-export const CONSOLE_VIEWS = ["health", "synced"];
+/** The objects of the schema api: the views health and synced, and the files of a table. */
+export const API_VIEWS = ["health", "synced"];
+
+export const API_OBJECTS = [...API_VIEWS, "files"];

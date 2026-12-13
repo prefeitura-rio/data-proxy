@@ -691,8 +691,7 @@ class TestRbacTemplate:
         )
         assert await scalar(rbac, "SELECT rbac.can('read_api')") is True
         assert (
-            await scalar(rbac, "SELECT 'read_api' = ANY (console.permissions())")
-            is True
+            await scalar(rbac, "SELECT 'read_api' = ANY (config.permissions())") is True
         )
 
     async def test_can_and_mine_are_inlined_into_the_query(

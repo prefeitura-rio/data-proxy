@@ -119,25 +119,30 @@ class TestGrantsOfTheMigrations:
                 is False
             )
 
+    @pytest.mark.parametrize("schema", ["config", "console", "syncs", "api"])
     async def test_a_table_and_a_function_of_a_later_migration_reach_the_role_of_the_tokens(
-        self, rbac: Postgres
+        self, rbac: Postgres, schema: str
     ) -> None:
-        """A migration that adds a console object needs no grant of its own, because of the default privileges."""
+        """A migration that adds an object to a served schema needs no grant of its own, because of the default privileges."""
         await rbac.connection.execute(
-            b"CREATE TABLE console.later (id integer); "
-            b"CREATE FUNCTION console.later_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1'"
+            f"CREATE TABLE {schema}.later (id integer); "
+            f"CREATE FUNCTION {schema}.later_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1'".encode()
         )
 
         assert (
             await scalar(
-                rbac, "SELECT has_table_privilege('dp_api', 'console.later', 'SELECT')"
+                rbac,
+                "SELECT has_table_privilege('dp_api', %s, 'SELECT')",
+                f"{schema}.later",
             )
             is True
         )
         assert (
             await scalar(
                 rbac,
-                "SELECT has_function_privilege('dp_api', 'console.later_fn()', 'EXECUTE')",
+                "SELECT EXISTS (SELECT FROM pg_proc p, aclexplode(p.proacl) a "
+                "WHERE p.oid = %s::regprocedure AND a.grantee = 'dp_api'::regrole)",
+                f"{schema}.later_fn()",
             )
             is True
         )

@@ -20,7 +20,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	}
 
 	const client = api(locals.session);
-	const permissions = need(await client.get('/rpc/permissions', v.array(v.string())));
+	const permissions = need(await client.get('/rpc/permissions', v.array(v.string()), CONFIG));
 
 	if (!can(permissions, 'read_policy')) {
 		error(403, "You aren't allowed to do this.");

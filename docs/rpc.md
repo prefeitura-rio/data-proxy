@@ -1,6 +1,6 @@
 # RPC reference
 
-Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Content-Profile` for writes. The profiles are `config` and `console`. The public data proxy refuses both profiles.
+Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Content-Profile` for writes. The profiles are `config`, `syncs` and `api`. The profile `console` stays for one release as a wrapper of `health`, `synced` and `permissions`. The public data proxy refuses both profiles.
 
 Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy. The foreign-table cutover removes `agg`, `hll` and per-table backing RPCs.
 The removed approximate distinct-count operation has no replacement RPC.
@@ -23,8 +23,8 @@ See the [breaking-change table](proxy/pushdown.md#breaking-changes) and [operato
 | `syncs`          | POST   | `/rpc/schedule`    | `action: "set"`, `name`, `cron`                 | `{action, name}` acknowledging the queued cron change.                                     |
 | `syncs`          | POST   | `/rpc/schedule`    | `action: "pause"`, `name`                       | `{action, name}` acknowledging the pause.                                           |
 | `syncs`          | POST   | `/rpc/schedule`    | `action: "resume"`, `name`                      | `{action, name}` acknowledging continuation.                                        |
-| `console`        | GET    | `/rpc/permissions` | None                                            | The caller's permission names.                                                      |
-| `console`        | GET    | `/rpc/files`       | `schema`, `table`                               | Paths, sizes and delete-file paths after authorization and encryption checks.       |
+| `config`         | GET    | `/rpc/permissions` | None                                            | The caller's permission names.                                                      |
+| `api`            | GET    | `/rpc/files`       | `schema`, `table`                               | Paths, sizes and delete-file paths after authorization and encryption checks.       |
 | Data schema      | GET    | `/rpc/snapshot`    | None                                            | Current DuckLake snapshot ID.                                                       |
 | Data schema      | GET    | `/rpc/changes`     | `table`, `start`, optional `end`                | Changes between inclusive snapshot bounds. Existing response fields stay unchanged. |
 

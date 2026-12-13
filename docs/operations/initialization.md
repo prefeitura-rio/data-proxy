@@ -26,7 +26,7 @@ Goose creates what changes only with the code:
 
 - the extensions `postgis`, `pg_duckdb` and `ltree`
 - the `data_proxy` schema: the state tables, the reload functions, the pre-request function and the maintenance procedures
-- the `rbac` schema with its functions, and the `config` schema with the configuration tables and the `console` schema with the views and functions of the runs
+- the `rbac` schema with its functions, and the `config` schema with the configuration tables and the `syncs` schema with the views and functions of the runs, and the `api` schema with `health`, `synced` and `files`
 - the grants to the request roles
 - in the catalog database, the table of the sealed keys and the privileges of the catalog reader
 
@@ -40,7 +40,7 @@ The database Job waits for request roles before DBOS and Goose run. Workers and 
 
 - It fills an empty configuration once from `sync.config`. Afterward the console controls the configuration.
 - For each configured schema, it creates the catalog reader role before the application schema. The application schema marks completed creation, so another run can detect unfinished work.
-- It sets `pgrst.db_schemas` on the `serving` login to the data schemas, then `config`, `console` and `access`. The first schema is the default PostgREST profile.
+- It sets `pgrst.db_schemas` on the `serving` login to the data schemas, then `config`, `console`, `syncs`, `api` and `access`. The first schema is the default PostgREST profile.
 - It reloads PostgREST only when the list changes and restores the previous list if the reload fails.
 
 The database waits until every standby replays the change, then sends a `NOTIFY` on the `pgrst` channel.

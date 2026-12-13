@@ -1,5 +1,5 @@
 -- +goose Up
--- squawk-ignore-file ban-set-schema, renaming-object, ban-drop-function
+-- squawk-ignore-file ban-set-schema, renaming-object, ban-drop-function, ban-drop-schema
 -- Section 14 of refactor.txt: the two PostgREST hooks leave data_proxy for a schema of their own. PostgREST does not
 -- serve it, so neither function is an HTTP route. PostgREST calls postgrest.pre_request before each request.
 -- The old names stay as thin wrappers for one release, so a running PostgREST and a running sync keep working while

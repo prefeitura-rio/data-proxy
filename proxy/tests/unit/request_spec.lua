@@ -78,6 +78,7 @@ check("request.asks_for_internal_profile", function(case) return request.asks_fo
 	{ name = "refuses the access profile on a read", headers = { ["Accept-Profile"] = "access" }, expected = true },
 	{ name = "refuses the access profile on a write", headers = { ["Content-Profile"] = "access" }, expected = true },
 	{ name = "refuses the syncs profile on a read", headers = { ["Accept-Profile"] = "syncs" }, expected = true },
+	{ name = "refuses the api profile on a read", headers = { ["Accept-Profile"] = "api" }, expected = true },
 	{ name = "refuses the syncs profile on a write", headers = { ["Content-Profile"] = "syncs" }, expected = true },
 })
 

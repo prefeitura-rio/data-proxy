@@ -14,7 +14,7 @@ The `configure-db` job loads the file into the `rbac` schema. The pre-request fu
 | `import_config` | `POST /rpc/current`. The import also inserts, updates, and deletes rows, so the role needs the other configuration permissions too. |
 | `start_sync` | POST `/rpc/run` with `action: "start"`. |
 | `control_sync` | POST `/rpc/run` with cancel, resume or retry, and POST `/rpc/schedule` with set, pause or resume. Running a run again also needs `start_sync`. |
-| `read_files` | `console.files()`, the Parquet files for the query tab. |
+| `read_files` | `api.files()`, the Parquet files for the query tab. |
 | `read_api` | The synced views of the data API. |
 | `read_ducklake` | The table change-feed RPC, `changes`. |
 | `grant_all` | Every schema inside the token project. It never grants another project or bypasses row authorization. |

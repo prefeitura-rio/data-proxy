@@ -80,7 +80,7 @@ describe('postgrest client', () => {
 			return Promise.resolve(json([{ name: 'a' }], 200));
 		});
 
-		const result = await client.get('/schemas?order=name', v.array(v.object({ name: v.string() })));
+		const result = await client.get('/schemas?order=name', v.array(v.object({ name: v.string() })), 'config');
 
 		expect(result).toEqual({ ok: true, data: [{ name: 'a' }] });
 		expect(seen[0]?.url).toBe('http://api/schemas?order=name');
@@ -95,7 +95,7 @@ describe('postgrest client', () => {
 			return Promise.resolve(json([], 201));
 		});
 
-		await client.post('/rls', { column_name: 'x' });
+		await client.post('/rls', { column_name: 'x' }, 'config');
 
 		expect(init?.method).toBe('POST');
 		expect(init?.body).toBe('{"column_name":"x"}');
@@ -132,7 +132,7 @@ describe('postgrest client', () => {
 			return Promise.resolve(json([], 201));
 		});
 
-		await client.post('/rls', { column_name: 'x' });
+		await client.post('/rls', { column_name: 'x' }, 'config');
 
 		expect(url).toBe('http://api/rls');
 		expect(new Headers(init?.headers).get('Prefer')).toBe('return=representation');
@@ -146,7 +146,7 @@ describe('postgrest client', () => {
 			return Promise.resolve(json('run-1', 200));
 		});
 
-		expect(await client.rpc('start_sync', v.string(), { schemas: ['sales'], tables: [] })).toEqual({
+		expect(await client.rpc('start_sync', v.string(), { schemas: ['sales'], tables: [] }, 'syncs')).toEqual({
 			ok: true,
 			data: 'run-1'
 		});
@@ -167,20 +167,23 @@ describe('postgrest client page', () => {
 			);
 		});
 
-		expect(await client.page('/runs?limit=1', rows)).toEqual({ ok: true, data: { rows: [{ n: 1 }], total: 42 } });
+		expect(await client.page('/runs?limit=1', rows, 'syncs')).toEqual({
+			ok: true,
+			data: { rows: [{ n: 1 }], total: 42 }
+		});
 		expect(prefer).toBe('count=exact');
 	});
 
 	it('returns a null total when the header is missing', async () => {
 		const client = postgrest('http://api', 'tok', () => Promise.resolve(json([{ n: 1 }], 200)));
 
-		expect(await client.page('/runs', rows)).toEqual({ ok: true, data: { rows: [{ n: 1 }], total: null } });
+		expect(await client.page('/runs', rows, 'syncs')).toEqual({ ok: true, data: { rows: [{ n: 1 }], total: null } });
 	});
 
 	it('returns the refusal of the database', async () => {
 		const client = postgrest('http://api', 'tok', () => Promise.resolve(json({ message: 'no' }, 403)));
 
-		expect(await client.page('/runs', rows)).toMatchObject({ ok: false, status: 403 });
+		expect(await client.page('/runs', rows, 'syncs')).toMatchObject({ ok: false, status: 403 });
 	});
 });
 
