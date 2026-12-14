@@ -1,14 +1,12 @@
 #include "postgres.h"
 #include "pg_data_proxy.h"
-#include "catalog/pg_extension.h"
+#include "backend.h"
 #include "catalog/pg_type_d.h"
-#include "commands/extension.h"
 #include "executor/spi.h"
 #include "fmgr.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "utils/builtins.h"
-#include "utils/syscache.h"
 
 PG_FUNCTION_INFO_V1(pg_data_proxy_compose_query);
 
@@ -168,21 +166,6 @@ static void compose_source(StringInfo sql, HeapTuple row)
     appendStringInfo(sql, " WHERE %s AND %s AND NOT coalesce(%s, FALSE)", policy, include, exclude);
 }
 
-/** Preserve PostgreSQL dependency ownership rather than trusting the owner of a caller-supplied function. */
-static Oid compose_owner(void)
-{
-    const Oid extension = get_extension_oid("pg_data_proxy", false);
-    HeapTuple tuple = SearchSysCache1(EXTENSIONOID, ObjectIdGetDatum(extension));
-    Oid owner;
-
-    if (!HeapTupleIsValid(tuple)) {
-        elog(ERROR, "pg_data_proxy extension catalog entry is missing");
-    }
-    owner = ((Form_pg_extension)GETSTRUCT(tuple))->extowner;
-    ReleaseSysCache(tuple);
-    return owner;
-}
-
 /** Resolve access at execution. The result contains no cached claim or policy and survives SPI_finish. */
 static const char *compose_access(Oid table)
 {
@@ -233,7 +216,7 @@ static const char *compose_connected(Oid table)
 /** Keep the elevation narrow and restore it after success, errors and interrupts. */
 const char *pg_data_proxy_compose(Oid table)
 {
-    const Oid owner = compose_owner();
+    const Oid owner = pg_data_proxy_extension_owner();
     Oid saved_user;
     int saved_context;
     const char *result = NULL;

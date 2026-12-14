@@ -1,0 +1,4 @@
+\set ECHO none
+ok - SQL backend executes as the extension owner and restores the caller
+ok - dispatch refuses unknown protocols, unavailable backends and wrong row shapes without changing the caller
+pg_data_proxy SQL backend dispatch passed

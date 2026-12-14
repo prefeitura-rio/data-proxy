@@ -25,6 +25,20 @@ Registration updates an existing backend but does not enable a disabled backend.
 The baked `duckdb` entry has no SQL handler. `data_proxy.duckdb_sources` describes sources inside that backend, including DuckLake and BigQuery.
 Only the owner supplies source load statements and scan-function names. A source is not a separate backend.
 
+## SQL handler calls
+
+The core calls a registered SQL handler with one bound `jsonb` request and a column declaration from the trusted query plan.
+PostgreSQL checks returned record types against that declaration. An incompatible row fails the request.
+
+Each invocation checks the request protocol and the current registry entry. Disabled backends and changed handler contracts fail before execution.
+The core copies registry options into `request.options`, replacing any options in the request.
+A NULL policy produces no handler call.
+
+Execution uses the extension owner's database privileges. The core preserves claim settings and restores the caller after success or an error.
+A handler must enforce policy, include and exclude selections, exact predicates, ordering, limits and aggregates that its capabilities accept.
+A handler must raise an error instead of returning a partial result after failure.
+The core preserves the handler's SQLSTATE.
+
 ## Declare capabilities
 
 The [capability schema](backend.schema.json) defines the closed vocabulary. `backends.valid_capabilities` enforces that vocabulary during registration and direct registry writes.
