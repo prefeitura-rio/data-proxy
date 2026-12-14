@@ -11,7 +11,9 @@
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION data_proxy.access(p_table regclass)
- RETURNS TABLE (source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint)
+ RETURNS TABLE (
+     source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint
+ )
  LANGUAGE plpgsql
  STABLE
  SET search_path = pg_catalog, pg_temp
@@ -130,7 +132,7 @@ END;
 $function$;
 -- +goose StatementEnd
 
-REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM PUBLIC;
+REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM public;
 
 COMMENT ON FUNCTION data_proxy.access(regclass) IS
 $$Say what the caller may read from one table, and where the rows are

@@ -251,6 +251,39 @@ static void validate_unique_key(DefElem *option, SeenOptions *seen)
     }
 }
 
+/** Accept an ordered backend list. Source suffixes belong only to the baked DuckDB backend. */
+static void validate_backends(DefElem *option, SeenOptions *seen)
+{
+    const char *value = defGetString(option);
+    const char *start = value;
+    bool source = false;
+
+    (void)seen;
+    if (*value == '\0') {
+        invalid_parameter("backends requires a nonempty backend list");
+    }
+    for (const char *cursor = value;; cursor++) {
+        if (*cursor == ',' || *cursor == '\0') {
+            if (cursor == start || cursor[-1] == ':') {
+                invalid_parameter("backends contains an empty entry");
+            }
+            if (*cursor == '\0') {
+                break;
+            }
+            start = cursor + 1;
+            source = false;
+        } else if (*cursor == ':') {
+            if (source || cursor - start != (ptrdiff_t)strlen("duckdb") ||
+                strncmp(start, "duckdb", strlen("duckdb")) != 0) {
+                invalid_parameter("only duckdb backends accept a source suffix");
+            }
+            source = true;
+        } else if (!((*cursor >= 'a' && *cursor <= 'z') || (*cursor >= '0' && *cursor <= '9') || *cursor == '_')) {
+            invalid_parameter("invalid character in backends option");
+        }
+    }
+}
+
 /** Accept the public row estimate. */
 static void validate_rows(DefElem *option, SeenOptions *seen)
 {
@@ -270,7 +303,7 @@ static const struct {
     {"read_function", validate_read},      {"rows", validate_rows},
     {"ordering", validate_switch},         {"aggregate_function", validate_aggregate},
     {"aggregation", validate_aggregation}, {"pushdown", validate_switch},
-    {"unique_key", validate_unique_key},
+    {"unique_key", validate_unique_key},   {"backends", validate_backends},
 };
 
 /** Return the check of a supported option, or NULL for another name. */

@@ -23,7 +23,9 @@ ALTER FUNCTION data_proxy.sees(workflow text, partition_key text) SET SCHEMA syn
 ALTER FUNCTION data_proxy.username() SET SCHEMA syncs;
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION syncs.start_sync(schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[])
+CREATE OR REPLACE FUNCTION syncs.start_sync(
+    schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[]
+)
  RETURNS text
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -74,7 +76,9 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION syncs.start_scope(schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[])
+CREATE OR REPLACE FUNCTION syncs.start_scope(
+    schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[]
+)
  RETURNS text[]
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -323,17 +327,17 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose ENVSUB ON
-REVOKE ALL ON FUNCTION syncs.start_sync(text[], text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.start_scope(text[], text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.retry_run(text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.control_run(text, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.guard_run(text, text[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.guard_schedule(text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.control_schedule(text, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.set_schedule(text, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.schedule_schema(text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.sees(text, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION syncs.username() FROM PUBLIC;
+REVOKE ALL ON FUNCTION syncs.start_sync(text[], text[]) FROM public;
+REVOKE ALL ON FUNCTION syncs.start_scope(text[], text[]) FROM public;
+REVOKE ALL ON FUNCTION syncs.retry_run(text) FROM public;
+REVOKE ALL ON FUNCTION syncs.control_run(text, text) FROM public;
+REVOKE ALL ON FUNCTION syncs.guard_run(text, text[]) FROM public;
+REVOKE ALL ON FUNCTION syncs.guard_schedule(text) FROM public;
+REVOKE ALL ON FUNCTION syncs.control_schedule(text, text) FROM public;
+REVOKE ALL ON FUNCTION syncs.set_schedule(text, text) FROM public;
+REVOKE ALL ON FUNCTION syncs.schedule_schema(text) FROM public;
+REVOKE ALL ON FUNCTION syncs.sees(text, text) FROM public;
+REVOKE ALL ON FUNCTION syncs.username() FROM public;
 GRANT EXECUTE ON FUNCTION syncs.sees(text, text) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION syncs.schedule_schema(text) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION syncs.username() TO "${AUTH_USER_ROLE}";
@@ -406,7 +410,10 @@ $function$;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION syncs.run(
-    action text, id text DEFAULT NULL, schemas text[] DEFAULT NULL, tables text[] DEFAULT NULL
+    action text,
+    id text DEFAULT NULL,
+    schemas text[] DEFAULT NULL,
+    tables text[] DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -439,7 +446,9 @@ $$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION syncs.schedule(action text, name text DEFAULT NULL, cron text DEFAULT NULL)
+CREATE OR REPLACE FUNCTION syncs.schedule(
+    action text, name text DEFAULT NULL, cron text DEFAULT NULL
+)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -487,7 +496,9 @@ ALTER FUNCTION syncs.start_scope(schemas text[], tables text[]) SET SCHEMA data_
 ALTER FUNCTION syncs.start_sync(schemas text[], tables text[]) SET SCHEMA data_proxy;
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION data_proxy.start_sync(schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[])
+CREATE OR REPLACE FUNCTION data_proxy.start_sync(
+    schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[]
+)
  RETURNS text
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -538,7 +549,9 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION data_proxy.start_scope(schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[])
+CREATE OR REPLACE FUNCTION data_proxy.start_scope(
+    schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[]
+)
  RETURNS text[]
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -844,7 +857,12 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION syncs.run(action text, id text DEFAULT NULL::text, schemas text[] DEFAULT NULL::text[], tables text[] DEFAULT NULL::text[])
+CREATE OR REPLACE FUNCTION syncs.run(
+    action text,
+    id text DEFAULT NULL::text,
+    schemas text[] DEFAULT NULL::text[],
+    tables text[] DEFAULT NULL::text[]
+)
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO 'pg_catalog', 'pg_temp'
@@ -876,7 +894,9 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION syncs.schedule(action text, name text DEFAULT NULL::text, cron text DEFAULT NULL::text)
+CREATE OR REPLACE FUNCTION syncs.schedule(
+    action text, name text DEFAULT NULL::text, cron text DEFAULT NULL::text
+)
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO 'pg_catalog', 'pg_temp'
@@ -910,7 +930,9 @@ GRANT EXECUTE ON FUNCTION data_proxy.retry_run(text) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION data_proxy.control_run(text, text) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION data_proxy.guard_run(text, text[]) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION data_proxy.guard_schedule(text) TO "${AUTH_USER_ROLE}";
-GRANT EXECUTE ON FUNCTION data_proxy.control_schedule(text, text) TO "${AUTH_USER_ROLE}";
+GRANT EXECUTE ON FUNCTION data_proxy.control_schedule(
+    text, text
+) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION data_proxy.set_schedule(text, text) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION data_proxy.schedule_schema(text) TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION data_proxy.sees(text, text) TO "${AUTH_USER_ROLE}";

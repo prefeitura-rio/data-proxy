@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Data Proxy backend capabilities, protocol 1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "limit": { "type": "boolean" },
+    "snapshot": { "type": "boolean" },
+    "aggregates": {
+      "type": "array",
+      "items": { "enum": ["count", "sum", "avg", "min", "max"] }
+    },
+    "predicates": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/type" },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "enum": ["eq", "neq", "lt", "lte", "gt", "gte", "eq_any", "neq_all", "distinct", "is_null", "is_not_null", "like", "ilike", "is_true", "is_false", "is_unknown"]
+        }
+      }
+    },
+    "order": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/type" },
+      "additionalProperties": {
+        "type": "array",
+        "items": { "enum": ["C", "POSIX"] }
+      }
+    }
+  },
+  "$defs": {
+    "type": { "enum": ["bigint", "boolean", "uuid", "date", "timestamp", "timestamptz", "text", "numeric"] }
+  }
+}

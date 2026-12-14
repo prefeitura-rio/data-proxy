@@ -68,7 +68,7 @@ Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live 
 
 The existing `name_array` helper renders plain names as a text array. Use the representation that the receiving SQL operation expects.
 
-SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The configured checks and [development commands](dev/index.md#run-the-checks) define current verification.
+SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The lint task checks Jinja templates and Goose migrations separately. Migrations use the placeholder templater for `${ROLE}` syntax, with reserved-word role fixtures that require identifier quotes. The configured checks and [development commands](dev/index.md#run-the-checks) define current verification.
 
 ## Internal scan boundary
 

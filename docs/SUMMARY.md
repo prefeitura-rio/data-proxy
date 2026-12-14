@@ -9,6 +9,7 @@
 - [Sync](sync.md)
 - [Using the API](using.md)
 - [RPC reference](rpc.md)
+- [Backend registry](backends.md)
 - [Proxy](proxy/index.md)
   - [Query pushdown](proxy/pushdown.md)
   - [Cache](proxy/cache.md)

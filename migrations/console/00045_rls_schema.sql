@@ -12,19 +12,26 @@ COMMENT ON SCHEMA rls IS 'The logic of the row rules: list, replace, write and r
 GRANT USAGE ON SCHEMA rls TO "${AUTH_USER_ROLE}";
 -- +goose ENVSUB OFF
 
-ALTER FUNCTION data_proxy.groups() SET SCHEMA rls;
-ALTER FUNCTION rls.groups() SET search_path = pg_catalog, config, pg_temp;
-ALTER FUNCTION data_proxy.write_rls(table_name text, groups jsonb) SET SCHEMA rls;
-ALTER FUNCTION rls.write_rls(table_name text, groups jsonb) RENAME TO write;
-ALTER FUNCTION rls.write(table_name text, groups jsonb) SET search_path = pg_catalog, config, pg_temp;
-ALTER FUNCTION data_proxy.rules() SET SCHEMA rls;
-ALTER FUNCTION rls.rules() RENAME TO list;
-ALTER FUNCTION rls.list() SET search_path = pg_catalog, config, pg_temp;
-ALTER FUNCTION data_proxy.replace_rls(table_name text, groups jsonb) SET SCHEMA rls;
-ALTER FUNCTION rls.replace_rls(table_name text, groups jsonb) RENAME TO replace;
-ALTER FUNCTION rls.replace(table_name text, groups jsonb) SET search_path = pg_catalog, config, pg_temp;
-ALTER FUNCTION data_proxy.mine_table(table_name text) SET SCHEMA rls;
-ALTER FUNCTION rls.mine_table(table_name text) RENAME TO reaches;
+-- Move the helper identities and update their search paths together.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    ALTER FUNCTION data_proxy.groups() SET SCHEMA rls;
+    ALTER FUNCTION rls.groups() SET search_path = pg_catalog, config, pg_temp;
+    ALTER FUNCTION data_proxy.write_rls(table_name text, groups jsonb) SET SCHEMA rls;
+    ALTER FUNCTION rls.write_rls(table_name text, groups jsonb) RENAME TO write;
+    ALTER FUNCTION rls.write(table_name text, groups jsonb) SET search_path = pg_catalog, config, pg_temp;
+    ALTER FUNCTION data_proxy.rules() SET SCHEMA rls;
+    ALTER FUNCTION rls.rules() RENAME TO list;
+    ALTER FUNCTION rls.list() SET search_path = pg_catalog, config, pg_temp;
+    ALTER FUNCTION data_proxy.replace_rls(table_name text, groups jsonb) SET SCHEMA rls;
+    ALTER FUNCTION rls.replace_rls(table_name text, groups jsonb) RENAME TO replace;
+    ALTER FUNCTION rls.replace(table_name text, groups jsonb) SET search_path = pg_catalog, config, pg_temp;
+    ALTER FUNCTION data_proxy.mine_table(table_name text) SET SCHEMA rls;
+    ALTER FUNCTION rls.mine_table(table_name text) RENAME TO reaches;
+END
+$$;
+-- +goose StatementEnd
 
 -- The bodies name the old schema. Postgres stores the text of a SQL function and the text of a plpgsql function, so
 -- each caller is redefined with the new names.

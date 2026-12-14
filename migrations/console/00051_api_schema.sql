@@ -25,8 +25,20 @@ ALTER VIEW console.synced SET SCHEMA api;
 ALTER FUNCTION console.files(text, text) SET SCHEMA api;
 ALTER FUNCTION console.permissions() SET SCHEMA config;
 
-CREATE VIEW console.health WITH (security_invoker = TRUE) AS SELECT * FROM api.health;
-CREATE VIEW console.synced WITH (security_invoker = TRUE) AS SELECT * FROM api.synced;
+CREATE VIEW console.health WITH (security_invoker = TRUE) AS
+SELECT
+name,
+schema_exists,
+view_count
+FROM api.health;
+CREATE VIEW console.synced WITH (security_invoker = TRUE) AS
+SELECT
+schema,
+name,
+synced,
+signature,
+partition_count
+FROM api.synced;
 
 -- +goose StatementBegin
 CREATE FUNCTION console.permissions()
@@ -35,7 +47,7 @@ LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp AS $$ SELECT config.permissions() $$;
 -- +goose StatementEnd
 
-REVOKE ALL ON FUNCTION console.permissions() FROM PUBLIC;
+REVOKE ALL ON FUNCTION console.permissions() FROM public;
 
 COMMENT ON VIEW console.health IS 'Deprecated wrapper of api.health. A later migration drops it.';
 COMMENT ON VIEW console.synced IS 'Deprecated wrapper of api.synced. A later migration drops it.';

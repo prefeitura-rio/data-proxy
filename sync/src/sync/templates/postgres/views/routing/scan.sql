@@ -1,7 +1,10 @@
 {# Validate internal scan candidates and render exact predicates. #}
--- Require the version of the request that this reader understands. The plugin and the readers deploy at different
--- times, so a request in another version fails here, before any predicate or order is read.
-CREATE OR REPLACE FUNCTION {{ schema }}.require_request_version(p_request jsonb) RETURNS void
+-- Require the version of the request that this reader understands. The plugin and
+-- the readers deploy at different
+-- times, so a request in another version fails here, before any predicate or order
+-- is read.
+CREATE OR REPLACE FUNCTION {{ schema }}.require_request_version(p_request jsonb)
+RETURNS void
 LANGUAGE plpgsql IMMUTABLE
 SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -14,7 +17,8 @@ END;
 $$;
 REVOKE ALL ON FUNCTION {{ schema }}.require_request_version(jsonb) FROM public;
 
--- The shape of a date, timestamp or timestamptz value. PostgreSQL decides the rest: pg_input_is_valid has already run.
+-- The shape of a date, timestamp or timestamptz value. PostgreSQL decides the rest:
+-- pg_input_is_valid has already run.
 CREATE OR REPLACE FUNCTION {{ schema }}.temporal_pattern(p_kind text) RETURNS text
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp AS $$
@@ -26,9 +30,12 @@ SET search_path = pg_catalog, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION {{ schema }}.temporal_pattern(text) FROM public;
 
--- Render one predicate node as DuckDB SQL: a comparison, or AND, OR and NOT over child nodes. It returns NULL when a
--- comparison has a source column of another type. One such comparison drops its whole top-level node and never a
--- branch, so an OR never loses a branch and a NOT never turns a dropped term into a stricter filter.
+-- Render one predicate node as DuckDB SQL: a comparison, or AND, OR and NOT over
+-- child nodes. It returns NULL when a
+-- comparison has a source column of another type. One such comparison drops its
+-- whole top-level node and never a
+-- branch, so an OR never loses a branch and a NOT never turns a dropped term into a
+-- stricter filter.
 CREATE OR REPLACE FUNCTION {{ schema }}.scan_condition(
   p_node jsonb, p_columns jsonb, p_depth integer
 ) RETURNS text
@@ -289,8 +296,10 @@ END;
 $$;
 REVOKE ALL ON FUNCTION {{ schema }}.scan_order(jsonb, jsonb) FROM public;
 
--- Bound the rows that the source reads. The plugin sends a limit only for a total order and exact predicates. This reader
--- returns NULL when a predicate drops for a source type mismatch, because PostgreSQL then filters after the cut and a
+-- Bound the rows that the source reads. The plugin sends a limit only for a total
+-- order and exact predicates. This reader
+-- returns NULL when a predicate drops for a source type mismatch, because PostgreSQL
+-- then filters after the cut and a
 -- cut before that filter would lose rows.
 CREATE OR REPLACE FUNCTION {{ schema }}.scan_limit(
   p_request jsonb, p_columns jsonb

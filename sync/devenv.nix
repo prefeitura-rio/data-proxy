@@ -125,7 +125,8 @@
             description = "Lint the SQL templates and the migrations.";
             before = [ "devenv:enterTest" ];
             exec = ''
-              uv run --frozen --project sync sqlfluff lint --dialect postgres sync/src/sync/templates/postgres chart/files/templates sync/tests/templates/postgres migrations
+              uv run --frozen --project sync sqlfluff lint --dialect postgres sync/src/sync/templates/postgres chart/files/templates sync/tests/templates/postgres
+              uv run --frozen --project sync sqlfluff lint --dialect postgres --templater placeholder migrations
               goose -dir migrations/console validate
               goose -dir migrations/ducklake validate
               uv run --frozen --project sync sqlfluff lint --dialect duckdb sync/src/sync/templates/duckdb sync/tests/templates/duckdb sync/tests/templates/bigquery

@@ -26,18 +26,34 @@ DROP TRIGGER normalize_range ON access.policy;
 CREATE TEMPORARY TABLE canonical_range ON COMMIT DROP AS
 SELECT
     ctid AS row_id,
-    subject, scope, unit_type,
+    subject,
+scope,
+unit_type,
     CASE WHEN range ->> 'type' = 'number' THEN
         (range - 'lower' - 'upper')
-        || CASE WHEN range ->> 'lower' IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lower', trim_scale((range ->> 'lower')::numeric)::text) END
-        || CASE WHEN range ->> 'upper' IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('upper', trim_scale((range ->> 'upper')::numeric)::text) END
+        || CASE
+            WHEN range ->> 'lower' IS NULL THEN '{}'::jsonb ELSE
+                jsonb_build_object(
+                    'lower', trim_scale((range ->> 'lower')::numeric)::text
+                )
+        END
+        || CASE
+            WHEN range ->> 'upper' IS NULL THEN '{}'::jsonb ELSE
+                jsonb_build_object(
+                    'upper', trim_scale((range ->> 'upper')::numeric)::text
+                )
+        END
     ELSE range END AS canonical
 FROM access.policy
 WHERE range IS NOT NULL;
 
 DELETE FROM access.policy AS p
 USING (
-    SELECT row_id, row_number() OVER (PARTITION BY subject, scope, unit_type, canonical ORDER BY row_id) AS position
+    SELECT
+        row_id,
+row_number()
+    OVER (PARTITION BY subject, scope, unit_type, canonical ORDER BY row_id)
+    AS position
     FROM canonical_range
 ) AS ranked
 WHERE p.ctid = ranked.row_id AND ranked.position > 1;
@@ -52,7 +68,8 @@ WHERE p.ctid = c.row_id AND p.range IS DISTINCT FROM c.canonical;
 ALTER TABLE access.policy RENAME TO policies;
 ALTER INDEX access.policy_range_key RENAME TO policies_range_key;
 ALTER INDEX access.policy_scope RENAME TO policies_scope;
-ALTER INDEX access.policy_subject_scope_unit_type_unit_id_key RENAME TO policies_subject_scope_unit_type_unit_id_key;
+ALTER INDEX access.policy_subject_scope_unit_type_unit_id_key
+RENAME TO policies_subject_scope_unit_type_unit_id_key;
 ALTER TABLE access.log RENAME TO audit;
 ALTER INDEX access.log_changed_at RENAME TO audit_changed_at;
 ALTER FUNCTION data_proxy.in_reach(ltree) SET SCHEMA access;
@@ -220,7 +237,9 @@ $procedure$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION data_proxy.rls_where(p_schema text, p_scope text, p_subject text, p_mappings jsonb, p_list_form boolean)
+CREATE OR REPLACE FUNCTION data_proxy.rls_where(
+    p_schema text, p_scope text, p_subject text, p_mappings jsonb, p_list_form boolean
+)
  RETURNS text
  LANGUAGE plpgsql
  STABLE
@@ -313,7 +332,9 @@ $function$;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION data_proxy.access(p_table regclass)
- RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint)
+ RETURNS TABLE (
+     source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint
+ )
  LANGUAGE plpgsql
  STABLE
  SET search_path TO 'pg_catalog', 'pg_temp'
@@ -442,12 +463,19 @@ CHECK (range IS NULL OR (unit_type <> '*' AND range = access.validate_range(rang
 COMMENT ON FUNCTION data_proxy.rls_where(text, text, text, jsonb, boolean) IS
 'Render the row policy for the legacy per-table readers. The C policy renderer replaces this function.';
 
-CREATE VIEW access.policy WITH (security_invoker = TRUE) AS SELECT * FROM access.policies;
+CREATE VIEW access.policy WITH (security_invoker = TRUE) AS
+SELECT
+subject,
+scope,
+unit_type,
+unit_id,
+range
+FROM access.policies;
 COMMENT ON VIEW access.policy IS 'Deprecated name of access.policies, for the provider. A later migration drops it.';
 
 -- +goose ENVSUB ON
-REVOKE ALL ON FUNCTION access.validate_range(jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION access.covers(ltree, text) FROM PUBLIC, "${AUTH_USER_ROLE}";
+REVOKE ALL ON FUNCTION access.validate_range(jsonb) FROM public;
+REVOKE ALL ON FUNCTION access.covers(ltree, text) FROM public, "${AUTH_USER_ROLE}";
 GRANT SELECT, INSERT, UPDATE, DELETE ON access.policy TO "${AUTH_USER_ROLE}";
 GRANT EXECUTE ON FUNCTION access.reaches(ltree) TO "${AUTH_USER_ROLE}";
 -- +goose ENVSUB OFF
@@ -459,7 +487,8 @@ DROP VIEW access.policy;
 ALTER TABLE access.policies RENAME TO policy;
 ALTER INDEX access.policies_range_key RENAME TO policy_range_key;
 ALTER INDEX access.policies_scope RENAME TO policy_scope;
-ALTER INDEX access.policies_subject_scope_unit_type_unit_id_key RENAME TO policy_subject_scope_unit_type_unit_id_key;
+ALTER INDEX access.policies_subject_scope_unit_type_unit_id_key
+RENAME TO policy_subject_scope_unit_type_unit_id_key;
 ALTER TABLE access.audit RENAME TO log;
 ALTER INDEX access.audit_changed_at RENAME TO log_changed_at;
 ALTER FUNCTION access.reaches(ltree) RENAME TO in_reach;
@@ -627,7 +656,9 @@ $procedure$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION data_proxy.rls_where(p_schema text, p_scope text, p_subject text, p_mappings jsonb, p_list_form boolean)
+CREATE OR REPLACE FUNCTION data_proxy.rls_where(
+    p_schema text, p_scope text, p_subject text, p_mappings jsonb, p_list_form boolean
+)
  RETURNS text
  LANGUAGE plpgsql
  STABLE
@@ -720,7 +751,9 @@ $function$;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION data_proxy.access(p_table regclass)
- RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint)
+ RETURNS TABLE (
+     source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint
+ )
  LANGUAGE plpgsql
  STABLE
  SET search_path TO 'pg_catalog', 'pg_temp'

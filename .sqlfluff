@@ -25,6 +25,7 @@ filter_columns = "'{}'"
 declarations = ["id bigint"]
 scan_reader = "'data_proxy.read_fixture'"
 aggregate_reader = "'data_proxy.agg_fixture'"
+unique_key = "'id'"
 pushdown = true
 partitioning = id
 sort_columns = id

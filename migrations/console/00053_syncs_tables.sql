@@ -34,7 +34,9 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION syncs.start_sync(schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[])
+CREATE OR REPLACE FUNCTION syncs.start_sync(
+    schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[]
+)
  RETURNS text
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -234,7 +236,9 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION syncs.start_sync(schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[])
+CREATE OR REPLACE FUNCTION syncs.start_sync(
+    schemas text[] DEFAULT '{}'::text[], tables text[] DEFAULT '{}'::text[]
+)
  RETURNS text
  LANGUAGE plpgsql
  SECURITY DEFINER

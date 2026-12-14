@@ -327,13 +327,15 @@ $function$;
 DROP FUNCTION data_proxy.export_config();
 DROP FUNCTION data_proxy.sync_config();
 
-REVOKE ALL ON FUNCTION schemas.export() FROM PUBLIC;
+REVOKE ALL ON FUNCTION schemas.export() FROM public;
 -- +goose ENVSUB ON
 GRANT EXECUTE ON FUNCTION schemas.export() TO "${AUTH_USER_ROLE}";
 -- +goose ENVSUB OFF
 
 ALTER TABLE config.projects DROP CONSTRAINT projects_reserved_name;
-ALTER TABLE config.projects ADD CONSTRAINT projects_reserved_name CHECK (name NOT IN ('config', 'schemas'));
+ALTER TABLE config.projects ADD CONSTRAINT projects_reserved_name CHECK (
+    name NOT IN ('config', 'schemas')
+);
 
 COMMENT ON FUNCTION schemas.export() IS
 $$Export the configuration as one document grouped by project
@@ -346,7 +348,9 @@ COMMENT ON FUNCTION schemas.rename(boolean) IS 'Rename the physical schemas of t
 
 -- +goose Down
 ALTER TABLE config.projects DROP CONSTRAINT projects_reserved_name;
-ALTER TABLE config.projects ADD CONSTRAINT projects_reserved_name CHECK (name <> 'config');
+ALTER TABLE config.projects ADD CONSTRAINT projects_reserved_name CHECK (
+    name <> 'config'
+);
 ALTER FUNCTION schemas.rename(p_forward boolean) RENAME TO rename_schemas;
 ALTER FUNCTION schemas.rename_schemas(p_forward boolean) SET SCHEMA data_proxy;
 ALTER FUNCTION schemas.parse(document jsonb) RENAME TO import_schemas;

@@ -10,3 +10,4 @@ test: estimates
 test: ranges
 test: policy
 test: compose
+test: backends

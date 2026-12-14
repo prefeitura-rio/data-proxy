@@ -100,7 +100,7 @@ CREATE OR REPLACE FUNCTION data_proxy.reload_postgrest()
 AS $function$ SELECT postgrest.reload() $function$;
 -- +goose StatementEnd
 
-REVOKE ALL ON FUNCTION data_proxy.reload_postgrest() FROM PUBLIC;
+REVOKE ALL ON FUNCTION data_proxy.reload_postgrest() FROM public;
 
 COMMENT ON FUNCTION postgrest.pre_request() IS
 $$PostgREST pre-request hook

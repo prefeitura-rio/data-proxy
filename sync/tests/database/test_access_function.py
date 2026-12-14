@@ -24,7 +24,6 @@ UNIT: Final = [{"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": None}]
 FULL: Final = TableState(strategy=Strategy.FULL, signature="s")
 ALL: Final = [{"type": "all"}]
 ONE_RANGE: Final = {"type": "number", "lower": "1", "upper": "10", "bounds": "[)"}
-OTHER_RANGE: Final = {"type": "number", "lower": "20", "upper": "30", "bounds": "[]"}
 
 
 async def seed_table(
