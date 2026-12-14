@@ -6,7 +6,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 
 | Term          | Meaning                                                                                                                                             |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Access policy | The table `access.policy`. Each row names a scope, subject and unit type, plus an exact unit id or typed range. It grants matching rows to that subject.              |
+| Access policy | The table `access.policies`. Each row names a scope, subject and unit type, plus an exact unit id or typed range. It grants matching rows to that subject.              |
 | Adapter       | The code that reads one kind of source. BigQuery is the only adapter today.                                                                         |
 | Batch         | The contiguous changed partitions of one table that a single dump task extracts with one query and one file. `sync.dumpBatchBytes` limits its size. |
 | Catalog       | The DuckLake metadata of one schema. It lives in the `ducklake` database, in a metadata schema with the name of the schema.                         |

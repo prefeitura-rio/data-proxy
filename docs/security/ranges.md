@@ -2,7 +2,7 @@
 
 An exact grant matches a unit ID. A range grant compares a scalar column with numeric or temporal endpoints. Both use the existing column and unit-type mappings. Unit types are non-empty data labels, not SQL identifiers. The subject identifies a person through the configured claim of the schema.
 
-For example, map `account_id` to unit type `account` in the table's row rules. Then add this row to `access.policy` through the `access` profile:
+For example, map `account_id` to unit type `account` in the table's row rules. Then add this row to `access.policies` through the `access` profile:
 
 ```json
 {
@@ -37,7 +37,7 @@ Numbers remain strings in JSON to preserve large integers and decimal precision.
 
 Dates use `YYYY-MM-DD`. Timestamps use ISO date and time, with seconds and at most six fractional digits. `timestamp` endpoints have no timezone offset. `timestamptz` endpoints require `Z` or an explicit offset, such as `-03:00`. The comparison uses instants, not the text order of timezone offsets.
 
-PostgreSQL parses endpoints before storage. Endpoint spelling stays unchanged, so grant identities remain stable. Routing emits canonical temporal literals for DuckDB and uses UTC for timezone-aware values.
+PostgreSQL parses endpoints before storage and stores a number in its shortest form. `10`, `10.0`, `+10` and `1e1` all become `10`, so the same range is one row. Dates and timestamps keep the spelling that you send, because they have only one valid spelling. Routing emits canonical temporal literals for DuckDB and uses UTC for timezone-aware values.
 
 Range grants apply only to compatible numeric or temporal scalar columns. They do not convert numeric-looking text into numbers. Arrays, text ordering and boolean ranges are unsupported. NULL and non-finite values do not match a range. An unsupported precision comparison fails rather than rounding an endpoint.
 
@@ -53,7 +53,7 @@ The same row predicate protects ordinary reads, fallback reads, aggregates, HLL 
 
 The Access tab supports range creation, edits and deletion. Keep exact-value bulk entry for lists of unit IDs. Searches include range endpoints. Rule explanations display the available intervals without reading or counting data rows.
 
-`access.log` records each grant's range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. A grant without a range has a null range field. Backups include the new field.
+`access.audit` records each grant's range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. A grant without a range has a null range field. Backups include the new field.
 
 Cache-sharing identities include the grant kind, type, endpoints and boundary flags. A canonical structured SHA-256 digest distinguishes exact grants from ranges. Different intervals cannot reuse another subject's authorized cached answer. Grant changes also advance the policy revision and queue the existing proxy reload workflow.
 

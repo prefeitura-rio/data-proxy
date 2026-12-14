@@ -83,14 +83,14 @@ erDiagram
   timestamp_with_time_zone updated_at
   text updated_by
 }
-"access.policy" {
+"access.policies" {
   text subject
   ltree scope
   text unit_type
   text unit_id
   jsonb range
 }
-"access.log" {
+"access.audit" {
   text subject
   ltree scope
   text unit_type

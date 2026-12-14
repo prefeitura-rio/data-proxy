@@ -27,7 +27,7 @@ class TestRangeGrants:
     ) -> None:
         grant = {"type": "number", "lower": "1", "upper": "10", "bounds": bounds}
         await routing.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, \"range\") VALUES ('u', '', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, unit_type, \"range\") VALUES ('u', '', 'account', %s)",
             (Jsonb(grant),),
         )
         await routing.connection.execute("SELECT set_config('rbac.schemas', '', true)")
@@ -120,7 +120,7 @@ class TestRangeGrants:
     ) -> None:
         grant = {"type": kind, "lower": low, "upper": high, "bounds": bounds}
         await routing.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, range) VALUES ('u', '', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('u', '', 'account', %s)",
             (Jsonb(grant),),
         )
         where = await scalar(
@@ -150,7 +150,7 @@ pytestmark = pytest.mark.postgres
 
 async def test_routing_preserves_the_database_validator(postgres: Postgres) -> None:
     await postgres.connection.execute(
-        b"CREATE OR REPLACE FUNCTION data_proxy.checked_range(value jsonb) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE STRICT AS $$ BEGIN RAISE EXCEPTION 'migration validator restriction' USING ERRCODE = '23514'; END $$"
+        b"CREATE OR REPLACE FUNCTION access.validate_range(value jsonb) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE STRICT AS $$ BEGIN RAISE EXCEPTION 'migration validator restriction' USING ERRCODE = '23514'; END $$"
     )
     for template in ROUTING_TEMPLATES:
         await postgres.connection.execute(
@@ -162,7 +162,7 @@ async def test_routing_preserves_the_database_validator(postgres: Postgres) -> N
     with pytest.raises(psycopg.Error, match="migration validator restriction") as error:
         async with postgres.connection.transaction():
             await postgres.connection.execute(
-                "INSERT INTO access.policy(subject,scope,unit_type,range) VALUES ('u','default','account',%s)",
+                "INSERT INTO access.policies(subject,scope,unit_type,range) VALUES ('u','default','account',%s)",
                 (Jsonb({"type": "number", "lower": "1"}),),
             )
     assert error.value.sqlstate == "23514"
@@ -217,7 +217,7 @@ async def test_migration_validator_endpoint_limits(
 ) -> None:
     if valid:
         assert await scalar(
-            postgres, "SELECT data_proxy.checked_range(%s::jsonb)", json.dumps(grant)
+            postgres, "SELECT access.validate_range(%s::jsonb)", json.dumps(grant)
         ) == {
             **{key: value for key, value in grant.items() if value is not None},
             "bounds": "[]",
@@ -227,7 +227,7 @@ async def test_migration_validator_endpoint_limits(
             async with postgres.connection.transaction():
                 await scalar(
                     postgres,
-                    "SELECT data_proxy.checked_range(%s::jsonb)",
+                    "SELECT access.validate_range(%s::jsonb)",
                     json.dumps(grant),
                 )
         assert error.value.sqlstate == "23514"
@@ -278,10 +278,11 @@ async def test_range_predicate_refuses_lossy_precision(routing: Postgres) -> Non
     "endpoint", ["1e0001", " 10 "], ids=["native-exponent", "native-whitespace"]
 )
 async def test_native_numeric_parser_forms(postgres: Postgres, endpoint: str) -> None:
+    """The numeric parser of PostgreSQL reads the form, and the stored endpoint is its shortest spelling."""
     grant = {"type": "number", "lower": endpoint}
     assert await scalar(
-        postgres, "SELECT data_proxy.checked_range(%s::jsonb)", json.dumps(grant)
-    ) == {**grant, "bounds": "[]"}
+        postgres, "SELECT access.validate_range(%s::jsonb)", json.dumps(grant)
+    ) == {"type": "number", "lower": "10", "bounds": "[]"}
 
 
 @pytest.mark.parametrize(
@@ -316,7 +317,7 @@ async def test_temporal_parsing_preserves_strict_iso(
         async with postgres.connection.transaction():
             await scalar(
                 postgres,
-                "SELECT data_proxy.checked_range(%s::jsonb)",
+                "SELECT access.validate_range(%s::jsonb)",
                 json.dumps({"type": kind, "lower": endpoint}),
             )
     assert error.value.sqlstate == "23514"
@@ -332,7 +333,7 @@ async def test_temporal_sql_is_canonical_without_changing_grant_identity(
     }
     assert (
         await scalar(
-            routing, "SELECT data_proxy.checked_range(%s::jsonb)", json.dumps(grant)
+            routing, "SELECT access.validate_range(%s::jsonb)", json.dumps(grant)
         )
         == grant
     )
@@ -357,7 +358,7 @@ async def test_unit_type_labels_match_literal_grants(
     routing: Postgres, label: str
 ) -> None:
     await routing.connection.execute(
-        "INSERT INTO access.policy(subject,scope,unit_type,unit_id) VALUES ('u','default.test',%s,'2')",
+        "INSERT INTO access.policies(subject,scope,unit_type,unit_id) VALUES ('u','default.test',%s,'2')",
         (label,),
     )
     await routing.connection.execute("SELECT set_config('rbac.schemas','',true)")

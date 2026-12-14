@@ -705,14 +705,14 @@ class TestRangeGrants:
         await add_schema(console_api, "default__range", claim="preferred_username")
         for subject, upper in [("alice", "5"), ("bob", "10")]:
             await console_api.connection.execute(
-                "INSERT INTO access.policy (subject, scope, unit_type, range) VALUES (%s, '', 'account', %s)",
+                "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES (%s, '', 'account', %s)",
                 (subject, Jsonb({"type": "number", "lower": "1", "upper": upper})),
             )
         scopes = await scalar(console_api, "SELECT data_proxy.scopes()")
         assert isinstance(scopes, dict)
         assert scopes["alice"] != scopes["bob"]
         await console_api.connection.execute(
-            "UPDATE access.policy SET range = %s WHERE subject = 'alice'",
+            "UPDATE access.policies SET range = %s WHERE subject = 'alice'",
             (Jsonb({"type": "number", "lower": "1", "upper": "5", "bounds": "[)"}),),
         )
         changed = await scalar(console_api, "SELECT data_proxy.scopes()")
@@ -1805,7 +1805,7 @@ class TestProxyScopes:
         before = await scalar(console_api, "SELECT data_proxy.scopes() -> 'alice'")
 
         await console_api.connection.execute(
-            "INSERT INTO access.policy VALUES ('alice', 'default.sales', 'cras', '2')"
+            "INSERT INTO access.policies VALUES ('alice', 'default.sales', 'cras', '2')"
         )
 
         assert (
@@ -2467,7 +2467,7 @@ class TestReloadAndTriggers:
                 id="rules-or-policy-revision-moved",
             ),
             pytest.param(
-                "INSERT INTO access.policy VALUES ('ana', 'default.a', 'unit', 'u1') ON CONFLICT DO NOTHING",
+                "INSERT INTO access.policies VALUES ('ana', 'default.a', 'unit', 'u1') ON CONFLICT DO NOTHING",
                 ["reload_proxy"],
                 id="policy-written",
             ),

@@ -33,7 +33,7 @@ The tables of the `config` schema contain the configuration ([Console](console/c
 | Field      | Required                | Meaning                                                                                   |
 | ---------- | ----------------------- | ----------------------------------------------------------------------------------------- |
 | `source`   | No                      | One external source for every table in this schema. Defaults to `{ "type": "bigquery" }`. |
-| `claim`    | When a table uses `rls` | JSON Web Token (JWT) claim matched against `access.policy.subject`.                       |
+| `claim`    | When a table uses `rls` | JSON Web Token (JWT) claim matched against `access.policies.subject`.                       |
 | `tables`   | No                      | Tables in this PostgreSQL schema. Defaults to `[]`.                                       |
 | `ducklake` | No                      | Schema-level DuckLake settings, including `encrypted`.                                    |
 
@@ -124,7 +124,7 @@ A `full` table creates one dump task. A partitioned table creates one extraction
 
 ## Schema initialization
 
-The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policy`, `access.log`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
+The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policies`, `access.audit`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
 
 Application table names are PostgreSQL views over DuckLake functions.
 

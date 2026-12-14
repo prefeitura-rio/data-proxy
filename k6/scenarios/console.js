@@ -139,7 +139,7 @@ function surface() {
         (name) => postgrestCall("console", "GET", `/rpc/${name}`, "admin").status === 404,
     );
     expectEach(
-        ["covers", "in_reach"],
+        ["covers", "in_reach", "validate_range", "checked_range"],
         (name) => `the access helper ${name} is not served`,
         (name) => postgrestCall("access", "GET", `/rpc/${name}`, "admin").status === 404,
     );

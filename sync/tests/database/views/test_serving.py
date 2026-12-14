@@ -297,7 +297,7 @@ class TestServingFunctions:
         """A token that lists the schema, with no wildcard and no grant (*, *), reads no change."""
         await set_setting(ducklake_view, "app.claim_sub", "nobody")
         await ducklake_view.connection.execute(
-            "DELETE FROM access.policy WHERE subject = %s", ("nobody",)
+            "DELETE FROM access.policies WHERE subject = %s", ("nobody",)
         )
         await act_as_token(ducklake_view, "dp_admin", ducklake_view.namespace.schema)
 

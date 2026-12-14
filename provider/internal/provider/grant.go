@@ -31,7 +31,7 @@ var (
 // `project.schema.table`. A table is a label of the ltree column.
 var grantScope = regexp.MustCompile(`^(\*|[a-z][a-z0-9]{0,29}(\.[a-z][a-z0-9_]{0,55}(\.[A-Za-z0-9_-]{1,56})?)?)$`)
 
-// grantResource is the resource data_proxy_grant. It adds and removes one row of access.policy.
+// grantResource is the resource data_proxy_grant. It adds and removes one row of access.policies.
 type grantResource struct {
 	client  *client.Client
 	backoff client.Backoff

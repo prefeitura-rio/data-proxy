@@ -351,13 +351,14 @@ export def live-executor-ids []: record -> list<string> {
     | get metadata.uid
 }
 
-# Return the access tables and dated storage folder for a backup.
+# Return the access tables and dated storage folder for a backup. The object name stays policy and log, so a restore
+# reads the objects of every older backup.
 @example "Locate a daily backup" { backup-plan bucket backups '2026-01-01' | get remote_prefix } --result 'store:bucket/backups/2026-01-01'
 export def backup-plan [bucket: string, prefix: string, date: string]: nothing -> record {
     {
         dumps: [
-            {table: policy, file: '/tmp/access-policy.dump'}
-            {table: log, file: '/tmp/access-log.dump'}
+            {table: policies, name: policy, file: '/tmp/access-policy.dump'}
+            {table: audit, name: log, file: '/tmp/access-log.dump'}
         ]
         remote_prefix: $'store:($bucket)/($prefix)/($date)'
     }

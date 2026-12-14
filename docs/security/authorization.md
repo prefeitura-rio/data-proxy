@@ -56,7 +56,7 @@ AND (unit_id matches the row OR a compatible range contains its value)
 
 A project-bound token whose `schemas` claim has `*`, or `<schema>:*` for the schema of the table, skips this condition and reads every row.
 
-A subject with the grant `unit_type = '*'` and `unit_id = '*'` in `access.policy` reads every row of the tables that the scope of the grant covers. The scope is a project, a schema or a table inside the token project. Existing global scopes require database-operator maintenance. Revoking the grant deletes the row, like any other grant.
+A subject with the grant `unit_type = '*'` and `unit_id = '*'` in `access.policies` reads every row of the tables that the scope of the grant covers. The scope is a project, a schema or a table inside the token project. Existing global scopes require database-operator maintenance. Revoking the grant deletes the row, like any other grant.
 
 ### A list column
 
@@ -106,7 +106,7 @@ Create one confidential client for the service that manages the access policy, a
 }
 ```
 
-The token reads and writes `access.policy` for the scopes that its claim reaches. `dp_policy` has the four policy permissions `read_policy`, `create_policy`, `edit_policy` and `delete_policy`, and `read_config`. `read_config` shows the token the schemas and tables of its claim, and `config.current()`, so a service can list its own scopes. The token can't change the configuration. Deleting a row revokes the grant. The database records the change in `access.log`.
+The token reads and writes `access.policies` for the scopes that its claim reaches. `dp_policy` has the four policy permissions `read_policy`, `create_policy`, `edit_policy` and `delete_policy`, and `read_config`. `read_config` shows the token the schemas and tables of its claim, and `config.current()`, so a service can list its own scopes. The token can't change the configuration. Deleting a row revokes the grant. The database records the change in `access.audit`.
 
 
 A condition can match an exact unit grant or a compatible typed numeric or temporal range grant. See [range grants](ranges.md) for boundary rules and cache isolation.

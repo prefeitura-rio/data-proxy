@@ -41,5 +41,5 @@ sync:
 
 - PostgREST reads the PostgreSQL role from the JSON Web Token (JWT) `role` claim.
 - The bootstrap configuration places `test` in project `default`. The token must contain `project: "default"` and `schemas: ["test"]`.
-- The database matches the `preferred_username` claim with `access.policy.subject`.
+- The database matches the `preferred_username` claim with `access.policies.subject`.
 - A row is visible only when its unit columns match an active access policy row.

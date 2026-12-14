@@ -18,7 +18,7 @@ The Secret of a login has the name `<release>-cnpg-<role>`: `-cnpg-ops`, `-cnpg-
 
 ## Security and predicate pushdown
 
-The PostgreSQL functions are `SECURITY DEFINER` and read `access.policy` using the request claim settings. They build the allowed-row predicate and pass it into the DuckDB SQL query. This enforces RLS before the Parquet scan returns rows.
+The PostgreSQL functions are `SECURITY DEFINER` and read `access.policies` using the request claim settings. They build the allowed-row predicate and pass it into the DuckDB SQL query. This enforces RLS before the Parquet scan returns rows.
 
 An `rls` rule on a list column, such as `ARRAY<STRING>`, gives a row to a user. At least one value of the list must match a grant.
 

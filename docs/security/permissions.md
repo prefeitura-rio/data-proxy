@@ -18,8 +18,8 @@ The `configure-db` job loads the file into the `rbac` schema. The pre-request fu
 | `read_api` | The synced views of the data API. |
 | `read_ducklake` | The table change-feed RPC, `changes`. |
 | `grant_all` | Every schema inside the token project. It never grants another project or bypasses row authorization. |
-| `read_policy` | Read `access.policy` and `access.log`, in the scopes that the claims reach. |
-| `create_policy`, `edit_policy`, `delete_policy` | Insert, update, and delete in `access.policy`, in the scopes that the claims reach. |
+| `read_policy` | Read `access.policies` and `access.audit`, in the scopes that the claims reach. |
+| `create_policy`, `edit_policy`, `delete_policy` | Insert, update, and delete in `access.policies`, in the scopes that the claims reach. |
 
 `POST /rpc/rules` replaces all rules of one table and requires both `create_config` and `delete_config`. It does not use `edit_config` alone.
 

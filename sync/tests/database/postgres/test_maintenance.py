@@ -176,7 +176,7 @@ class TestMaintenanceTemplates:
         """Keeps only the rows of the log that are newer than the retention."""
         for subject, age in (("stale", "100 days"), ("recent", "1 day")):
             await postgres.connection.execute(
-                b"INSERT INTO access.log VALUES (%s, 'sales', 'unit', 'unit_1', 'insert', now() - %s::interval)",
+                b"INSERT INTO access.audit VALUES (%s, 'sales', 'unit', 'unit_1', 'insert', now() - %s::interval)",
                 (subject, age),
             )
         await postgres.connection.commit()

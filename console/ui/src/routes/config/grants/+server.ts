@@ -44,7 +44,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		.join(',');
 	const rows = need(
 		await client.get(
-			`/policy?subject=eq.${encodeURIComponent(subject)}&scope=in.(${scopes})&order=unit_type,unit_id&limit=${MAX_GRANTS}`,
+			`/policies?subject=eq.${encodeURIComponent(subject)}&scope=in.(${scopes})&order=unit_type,unit_id&limit=${MAX_GRANTS}`,
 			v.array(PolicyRow),
 			'access'
 		)

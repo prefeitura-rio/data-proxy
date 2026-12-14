@@ -19,7 +19,7 @@ This page shows the parts of Data Proxy and how they depend on each other. Data 
 PostgreSQL stores metadata only:
 
 - Roles and grants
-- `access.policy` and `access.log`
+- `access.policies` and `access.audit`
 - PostgreSQL views and `SECURITY DEFINER` functions
 - DBOS workflow state
 

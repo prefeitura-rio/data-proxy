@@ -263,7 +263,8 @@ async def seed_grants(pg: Postgres, scopes: list[str]) -> None:
     """Give the subject ana one grant of the unit cpf 1 at each scope, as the owner of the table."""
     for scope in scopes:
         await pg.connection.execute(
-            "INSERT INTO access.policy VALUES ('ana', %s::ltree, 'cpf', '1')", (scope,)
+            "INSERT INTO access.policies VALUES ('ana', %s::ltree, 'cpf', '1')",
+            (scope,),
         )
 
 

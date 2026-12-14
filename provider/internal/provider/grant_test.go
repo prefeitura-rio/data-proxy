@@ -36,7 +36,7 @@ func grantConfig(id types.String) provider.GrantModel {
 
 // The request and the row of the tests: a grant of the unit 42 on the schema sales.orders.
 const (
-	grantURI  = "/policy?scope=eq.sales.orders&subject=eq.reader%40example.org&unit_type=eq.unit&unit_id=eq.42"
+	grantURI  = "/policies?scope=eq.sales.orders&subject=eq.reader%40example.org&unit_type=eq.unit&unit_id=eq.42"
 	grantJSON = `{"scope":"sales.orders","subject":"reader@example.org","unit_type":"unit","unit_id":"42"}`
 )
 
@@ -51,7 +51,7 @@ func TestGrantCreate(t *testing.T) {
 	}{
 		{
 			name:  "adds a row",
-			steps: []step{{method: "POST", uri: "/policy", profile: "access", status: 201, body: grantJSON}},
+			steps: []step{{method: "POST", uri: "/policies", profile: "access", status: 201, body: grantJSON}},
 		},
 		{
 			name:        "names the permission of a refused write",
@@ -375,7 +375,7 @@ resource "data_proxy_grant" "this" {
 func TestRangeGrantCreate(t *testing.T) {
 	t.Parallel()
 	body := `{"scope":"sales.orders","subject":"reader@example.org","unit_type":"account","range":{"type":"number","lower":"1","upper":"1000","bounds":"[)"}}`
-	res := newTestGrant(t, []step{{method: "POST", uri: "/policy", body: body, status: 201, response: "[]"}})
+	res := newTestGrant(t, []step{{method: "POST", uri: "/policies", body: body, status: 201, response: "[]"}})
 	schema := resourceSchema(t, res)
 	model := grantConfig(types.StringNull())
 	model.UnitType = types.StringValue("account")

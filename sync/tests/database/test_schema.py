@@ -95,7 +95,7 @@ class TestSchemaLifecycle:
                 INSERT INTO syncs.error_log (reason, fields) VALUES
                     ('table_blocked', '{{"table": "p.d.people"}}'),
                     ('table_blocked', '{{"table": "p.d.other"}}');
-                INSERT INTO access.policy VALUES
+                INSERT INTO access.policies VALUES
                     ('ana', {path}::ltree, 'unit', '1'),
                     ('ana', {table}::ltree, 'unit', '1'),
                     ('ana', {kept}::ltree, 'unit', '1')

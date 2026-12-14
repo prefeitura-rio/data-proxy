@@ -200,9 +200,9 @@ async def load_claims(
 
 
 async def names_of_scopes(pg: Postgres, prefix: str) -> list[str]:
-    """Return the scopes of access.policy that start with the prefix."""
+    """Return the scopes of access.policies that start with the prefix."""
     cursor = await pg.connection.execute(
-        b"SELECT scope::text FROM access.policy WHERE scope::text LIKE %s ORDER BY 1",
+        b"SELECT scope::text FROM access.policies WHERE scope::text LIKE %s ORDER BY 1",
         (f"{prefix}%",),
     )
 

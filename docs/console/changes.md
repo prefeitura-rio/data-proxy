@@ -4,7 +4,7 @@ This page explains how the console records each change of the configuration, and
 
 ## History of the configuration
 
-`config.audit` records every insert, update and delete in `projects`, `schemas`, `tables` and `rls`. The audit of a project has an empty schema name, and its key is the name of the project. A row contains the time, the user name, the schema, the key and the old and the new row. The trigger `record_change` writes it, and nobody else can. The database refuses an update, a delete and a truncate of the history, also for the owner of the table, as it does for `access.log`. Nothing prunes the history, so it grows without a limit.
+`config.audit` records every insert, update and delete in `projects`, `schemas`, `tables` and `rls`. The audit of a project has an empty schema name, and its key is the name of the project. A row contains the time, the user name, the schema, the key and the old and the new row. The trigger `record_change` writes it, and nobody else can. The database refuses an update, a delete and a truncate of the history, also for the owner of the table, as it does for `access.audit`. Nothing prunes the history, so it grows without a limit.
 
 A token with `read_config` reads the rows of the schemas in its claim, and the Config tab shows them.
 

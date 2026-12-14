@@ -8,7 +8,7 @@ use ./lib.nu [
 ]
 
 # Dump one table of the schema access and upload it to the configured object store.
-def backup-table [remote_prefix: string, dump: record<table: string, file: string>]: nothing -> nothing {
+def backup-table [remote_prefix: string, dump: record<table: string, name: string, file: string>]: nothing -> nothing {
     log info $'Backup table dump started: table=($dump.table)'
     dump-table $env.PG_DATABASE_URL {
         schema: access
@@ -18,7 +18,7 @@ def backup-table [remote_prefix: string, dump: record<table: string, file: strin
 
     log info $'Backup file upload started: file=($dump.file)'
     try {
-        rclone copyto $dump.file $'($remote_prefix)/($dump.table).dump'
+        rclone copyto $dump.file $'($remote_prefix)/($dump.name).dump'
     } catch {|err|
         fail $'S3 upload failed for access.($dump.table): ($err.msg)'
     }

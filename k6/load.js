@@ -13,7 +13,7 @@
  *
  * Traffic of one iteration, with real Keycloak tokens and no write: 92% data reads of the roles `dp_api` (84% in
  * capacity mode), 1% fallback pairs and 1% bottleneck cases (5% each in capacity mode), 5% console reads with the
- * tokens of `console` (70%) and `admin` (30%), and 1% reads of `access.policy` with the token of `policy`. The setup
+ * tokens of `console` (70%) and `admin` (30%), and 1% reads of `access.policies` with the token of `policy`. The setup
  * reads every console route once with each client, seeds the access policy that the reads need, and stops on a
  * failure. The console reads go to `POSTGREST_URL`, as the web app does.
  *

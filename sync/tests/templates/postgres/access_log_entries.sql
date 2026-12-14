@@ -1,8 +1,8 @@
-{# Select the rows of access.log in change order. #}
+{# Select the rows of access.audit in change order. #}
 SELECT
     subject,
     unit_type,
     unit_id,
     action
-FROM access.log
+FROM access.audit
 ORDER BY changed_at

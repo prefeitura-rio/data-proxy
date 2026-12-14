@@ -8,7 +8,7 @@ BEGIN
   LOOP
     EXECUTE format('DROP TABLE IF EXISTS %I.%I CASCADE', '{{ schema }}', relation.tablename);
   END LOOP;
-  DELETE FROM access.policy;
+  DELETE FROM access.policies;
 END;
 $$;
 

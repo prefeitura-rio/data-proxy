@@ -201,7 +201,7 @@ class TestRangeGrants:
         )
         await put_state(pg, ROUTED_TABLE, FULL)
         await pg.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, range) VALUES ('u', '', 'quantity', %s)",
+            "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('u', '', 'quantity', %s)",
             (Jsonb({"type": "number", "lower": "2", "upper": "8", "bounds": "[)"}),),
         )
         await set_setting(pg, "app.claim_sub", "u")
@@ -218,7 +218,7 @@ class TestRangeGrants:
         self, routing: Postgres, tmp_path: Path
     ) -> None:
         await routing.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, range) VALUES ('u', '', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('u', '', 'account', %s)",
             (Jsonb({"type": "number", "lower": "1", "upper": "5"}),),
         )
         where = await scalar(
@@ -256,11 +256,11 @@ class TestRangeGrants:
         self, routing: Postgres, list_form: bool
     ) -> None:
         await routing.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, range) VALUES ('u', '', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('u', '', 'account', %s)",
             (Jsonb({"type": "number", "lower": "1", "upper": "5"}),),
         )
         await routing.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, unit_id) VALUES ('u', '', 'account', '9'), ('u', '', 'region', 'A')"
+            "INSERT INTO access.policies (subject, scope, unit_type, unit_id) VALUES ('u', '', 'account', '9'), ('u', '', 'region', 'A')"
         )
         mappings = [
             {"col": "account", "ut": "account", "ty": "BIGINT", "grp": 1},

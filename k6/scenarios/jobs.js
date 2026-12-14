@@ -26,7 +26,7 @@ export function backup(k8s) {
     runSqlJob(
         k8s,
         "create-stale-log",
-        `INSERT INTO access.log (subject, scope, unit_type, unit_id, action, changed_at) VALUES ('e2e_stale', 'default.test', 'unit', 'unit_9', 'delete', now() - interval '365 days')`,
+        `INSERT INTO access.audit (subject, scope, unit_type, unit_id, action, changed_at) VALUES ('e2e_stale', 'default.test', 'unit', 'unit_9', 'delete', now() - interval '365 days')`,
     );
 
     runCommandJob(k8s, "reset-backup-folder", `${rcloneStore()}; ${base}; rclone purge "$base" || true`, {
@@ -43,7 +43,7 @@ export function backup(k8s) {
         { podSpec, image },
     );
 
-    checkSql(k8s, "check-pruned-log", "SELECT count(*) FROM access.log WHERE subject = 'e2e_stale'", "0");
+    checkSql(k8s, "check-pruned-log", "SELECT count(*) FROM access.audit WHERE subject = 'e2e_stale'", "0");
 }
 
 const RESTORE_SCHEMA = "restore_check";
@@ -54,15 +54,15 @@ const RESTORE_SCHEMA = "restore_check";
  * @returns {string}
  */
 const RESTORE_DUMPS = (table) =>
-    `pg_restore --data-only -f - /tmp/restore/${table}.dump | sed 's/^COPY access\\./COPY ${RESTORE_SCHEMA}./' | psql "$PG_DATABASE_URL" -v ON_ERROR_STOP=1 -q`;
+    `pg_restore --data-only -f - /tmp/restore/${table}.dump | sed 's/^COPY access\\.[a-z_]* /COPY ${RESTORE_SCHEMA}.${table} /' | psql "$PG_DATABASE_URL" -v ON_ERROR_STOP=1 -q`;
 
 /**
  * The text of a query result in the source and in the scratch schema, so that a Job can compare them.
- * @param {string} schema
+ * @param {string} relation
  * @returns {string}
  */
-const ROWS_DIGEST = (schema) =>
-    `psql "$PG_DATABASE_URL" -tAc "SELECT count(*) || ':' || coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '') FROM ${schema}.policy t"`;
+const ROWS_DIGEST = (relation) =>
+    `psql "$PG_DATABASE_URL" -tAc "SELECT count(*) || ':' || coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '') FROM ${relation} t"`;
 
 /**
  * Verifies that the latest backup restores: the dumps go into a scratch schema, the policy rows equal the live rows,
@@ -79,7 +79,7 @@ export function restore(k8s) {
         runSqlJob(
             k8s,
             "prepare-restore",
-            `${drop}; CREATE SCHEMA ${RESTORE_SCHEMA}; CREATE TABLE ${RESTORE_SCHEMA}.policy (LIKE access.policy INCLUDING DEFAULTS); CREATE TABLE ${RESTORE_SCHEMA}.log (LIKE access.log INCLUDING DEFAULTS)`,
+            `${drop}; CREATE SCHEMA ${RESTORE_SCHEMA}; CREATE TABLE ${RESTORE_SCHEMA}.policy (LIKE access.policies INCLUDING DEFAULTS); CREATE TABLE ${RESTORE_SCHEMA}.log (LIKE access.audit INCLUDING DEFAULTS)`,
         );
 
         runCommandJob(
@@ -100,7 +100,7 @@ export function restore(k8s) {
         runCommandJob(
             k8s,
             "check-restored-policy",
-            `test "$(${ROWS_DIGEST("access")})" = "$(${ROWS_DIGEST(RESTORE_SCHEMA)})"`,
+            `test "$(${ROWS_DIGEST("access.policies")})" = "$(${ROWS_DIGEST(`${RESTORE_SCHEMA}.policy`)})"`,
         );
 
         checkSql(

@@ -1,6 +1,6 @@
 # Backups
 
-A sync rebuilds application tables from the source. It doesn't rebuild access grants. The chart backs up the table `access.policy` and the audit trail `access.log`.
+A sync rebuilds application tables from the source. It doesn't rebuild access grants. The chart backs up the table `access.policies` and the audit trail `access.audit`.
 
 ## Operation
 
@@ -10,7 +10,7 @@ A sync rebuilds application tables from the source. It doesn't rebuild access gr
 
 Set `jobs.backup.enabled` to create the backup CronJob. The two tables store the grants of every project, so one run backs up all of them.
 
-The Job exports `access.policy` and `access.log` and uploads both dumps to the separate backup service. It then calls `access.prune_log` to prune rows older than `jobs.backup.accessLog.retentionDays`. The objects are:
+The Job exports `access.policies` and `access.audit` and uploads both dumps to the separate backup service. It then calls `access.prune_log` to prune rows older than `jobs.backup.accessLog.retentionDays`. The objects are:
 
 ```text
 <jobs.backup.prefix>/<date>/policy.dump
@@ -23,7 +23,7 @@ The chart default prefix is:
 backups
 ```
 
-These dumps contain only `access.policy` and `access.log`. They omit configuration, catalog metadata, workflow state and Parquet files. Enable the separate database backup to protect PostgreSQL state.
+These dumps contain only `access.policies` and `access.audit`. They omit configuration, catalog metadata, workflow state and Parquet files. Enable the separate database backup to protect PostgreSQL state.
 
 ## Configuration
 
@@ -61,7 +61,7 @@ pg_restore --list policy.dump
 
 1. Download the reviewed dump from the separate backup service.
 2. Restore it into a temporary database or table.
-3. Compare it with `access.policy`.
+3. Compare it with `access.policies`.
 4. Apply reviewed rows only.
 
 Don't load an unreviewed backup into a live access policy table.

@@ -183,13 +183,13 @@ async def seed(pg: Postgres) -> None:
 async def add_policy_schema(
     pg: Postgres, name: str, grants: dict[str, list[tuple[str, str]]], claim: str
 ) -> None:
-    """Add a provisioned schema, and give each subject the grants in the table access.policy at the scope of the schema."""
+    """Add a provisioned schema, and give each subject the grants in the table access.policies at the scope of the schema."""
     await add_schema(pg, name, claim=claim)
     scope = name.replace("__", ".", 1)
     for subject, units in grants.items():
         for unit_type, unit_id in units:
             await pg.connection.execute(
-                "INSERT INTO access.policy (subject, scope, unit_type, unit_id) VALUES (%s, %s, %s, %s)",
+                "INSERT INTO access.policies (subject, scope, unit_type, unit_id) VALUES (%s, %s, %s, %s)",
                 (subject, scope, unit_type, unit_id),
             )
 

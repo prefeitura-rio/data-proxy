@@ -31,7 +31,7 @@ async def insert_access_policy(
     *,
     scope: str | None = None,
 ) -> None:
-    """Insert one grant into access.policy, at the scope of the test schema unless the test gives another."""
+    """Insert one grant into access.policies, at the scope of the test schema unless the test gives another."""
     await execute_sql(
         pg,
         "postgres/insert_access_policy",

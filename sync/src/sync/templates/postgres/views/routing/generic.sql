@@ -50,8 +50,8 @@ DECLARE
   v_where text;
 BEGIN
   IF rbac.whole(p_schema) OR EXISTS (
-    SELECT 1 FROM access.policy p
-    WHERE p.subject = p_subject AND {{ schema }}.covers(p.scope, p_scope)
+    SELECT 1 FROM access.policies p
+    WHERE p.subject = p_subject AND access.covers(p.scope, p_scope)
       AND p.unit_type = '*' AND p.unit_id = '*'
   ) THEN
     RETURN '';
@@ -88,9 +88,9 @@ BEGIN
         END AS unit_filter,
         '(' || string_agg(DISTINCT {{ schema }}.range_predicate(p.range, t.ty, t.col), ' OR ') || ')' AS range_filter
       FROM jsonb_to_recordset(p_mappings) AS t(col text, ut text, ty text, grp integer)
-      LEFT JOIN access.policy p
+      LEFT JOIN access.policies p
         ON p.unit_type = t.ut AND p.subject = p_subject
-        AND {{ schema }}.covers(p.scope, p_scope)
+        AND access.covers(p.scope, p_scope)
       GROUP BY t.grp, t.col, t.ty, t.ut) AS comparisons
     ) AS rules
     GROUP BY key

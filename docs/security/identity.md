@@ -54,7 +54,7 @@ curl --request POST \
   --data '[
     {"scope": "default.test", "subject": "test_user_1", "unit_type": "region", "unit_id": "region_1"}
   ]' \
-  "${POSTGREST_URL}/policy"
+  "${POSTGREST_URL}/policies"
 ```
 
 The access policy subject must equal the configured identity claim in the end-user JSON Web Token (JWT).

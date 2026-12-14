@@ -141,7 +141,7 @@ VALUES ('p.default__plugin.rows', '{"strategy":"full","signature":"plugin-fixtur
 
 -- Subject `all` reads every row. Subject `restricted` reads only id = 1.
 -- Any other subject, such as `denied`, has no policy and reads nothing.
-INSERT INTO access.policy(subject, scope, unit_type, unit_id) VALUES
+INSERT INTO access.policies(subject, scope, unit_type, unit_id) VALUES
   ('all',        'default.plugin', '*',  '*'),
   ('restricted', 'default.plugin', 'id', '1');
 

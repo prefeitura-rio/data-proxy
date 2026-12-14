@@ -56,12 +56,12 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 	const scopeFilter = `&scope=eq.${encodeURIComponent(scope)}`;
 	const [policy, log] = await Promise.all([
 		client.page(
-			`/policy?order=subject,unit_type,unit_id&${rangeQuery(policyPage)}${scopeFilter}${containsFilter(['subject', 'unit_id', 'range->>lower', 'range->>upper'], url.searchParams.get('q') ?? '')}`,
+			`/policies?order=subject,unit_type,unit_id&${rangeQuery(policyPage)}${scopeFilter}${containsFilter(['subject', 'unit_id', 'range->>lower', 'range->>upper'], url.searchParams.get('q') ?? '')}`,
 			v.array(PolicyRow),
 			ACCESS
 		),
 		client.page(
-			`/log?order=changed_at.desc&${rangeQuery(logPage)}${scopeFilter}${actionFilter}${containsFilter(['subject'], url.searchParams.get('log_subject') ?? '')}`,
+			`/audit?order=changed_at.desc&${rangeQuery(logPage)}${scopeFilter}${actionFilter}${containsFilter(['subject'], url.searchParams.get('log_subject') ?? '')}`,
 			v.array(AccessLogRow),
 			ACCESS
 		)
@@ -126,7 +126,7 @@ export const actions: Actions = {
 		const scope = text(form, 'scope');
 		const subject = text(form, 'subject');
 		const result = await api(locals.session).post(
-			'/policy',
+			'/policies',
 			units.rows.map((row) => ({ scope, subject, ...row })),
 			ACCESS,
 			units.rows[0]?.range ? undefined : { skipDuplicates: ['subject', 'scope', 'unit_type', 'unit_id'] }
@@ -152,7 +152,7 @@ export const actions: Actions = {
 
 		return done(
 			await api(locals.session).patch(
-				`/policy?${match(form, 'old_')}`,
+				`/policies?${match(form, 'old_')}`,
 				{
 					scope: text(form, 'old_scope'),
 					subject: text(form, 'subject'),
@@ -167,6 +167,6 @@ export const actions: Actions = {
 	remove: async ({ locals, request }) => {
 		const form = await request.formData();
 
-		return done(await api(locals.session).delete(`/policy?${match(form, 'old_')}`, ACCESS));
+		return done(await api(locals.session).delete(`/policies?${match(form, 'old_')}`, ACCESS));
 	}
 };

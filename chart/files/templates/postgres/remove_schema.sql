@@ -1,7 +1,7 @@
 {# Remove a schema that the console no longer lists, with the state the engine kept. #}
 {#
 The drop takes the views and the functions with it.
-The delete takes the grants of access.policy with it, those on the schema and those on its tables.
+The delete takes the grants of access.policies with it, those on the schema and those on its tables.
 The access log keeps its rows.
 Run it again without an error.
 #}
@@ -20,7 +20,7 @@ WHERE split_part(fields ->> 'table', '.', 3) IN (
 DELETE FROM syncs.scope
 WHERE schema_name = {{ schema_name }};
 
-DELETE FROM access.policy
+DELETE FROM access.policies
 WHERE scope <@ text2ltree(replace({{ schema_name }}, '__', '.'));
 
 DROP SCHEMA IF EXISTS {{ schema }} CASCADE
