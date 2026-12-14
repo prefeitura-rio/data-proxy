@@ -41,6 +41,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | Path                                | Content                                          |
 | ----------------------------------- | ------------------------------------------------ |
 | `proxy/`                            | OpenResty and Lua, the request path              |
+| `plugin/`                           | C, the PostgreSQL plugin pg_data_proxy           |
 | `sync/`                             | Python, DBOS workflows, DuckLake sync            |
 | `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site          |
 | `chart/`                             | The chart, the job scripts and the SQL templates |
@@ -56,6 +57,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | Files                                     | Section                                                                |
 | ----------------------------------------- | ---------------------------------------------------------------------- |
 | `proxy/**`                               | [Lua](STYLEGUIDE.md#lua)                                               |
+| `plugin/**/*.c`, `plugin/**/*.h`         | [C](STYLEGUIDE.md#c)                                                   |
 | `sync/**/*.py`                            | [Python](STYLEGUIDE.md#python)                                         |
 | `scripts/*.nu`, `chart/files/scripts/*.nu` | [Nushell](STYLEGUIDE.md#nushell)                                       |
 | `**/*.nix`, `devenv.*`                    | [Nix](STYLEGUIDE.md#nix)                                               |

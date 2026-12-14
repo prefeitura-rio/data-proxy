@@ -169,6 +169,10 @@ bool pg_data_proxy_parse_rows(const char *input, double *output);
 ProxyType pg_data_proxy_wire_type(Oid type);
 Integer *pg_data_proxy_type_node(Oid type);
 bool pg_data_proxy_column_type(const Var *column);
+
+/** Print a date or timestamp with its output function under DateStyle ISO and TimeZone UTC, so the text depends on
+ * neither the session nor the database. */
+const char *pg_data_proxy_temporal_output(Oid output, Datum datum);
 bool pg_data_proxy_collation_exact(Oid collation, bool ordered);
 bool pg_data_proxy_const_fits(const Const *constant);
 bool pg_data_proxy_reject(RelOptInfo *relation, ProxyReason reason);

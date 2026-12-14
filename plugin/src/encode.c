@@ -141,7 +141,7 @@ static bool temporal_fields(const TemporalValue *value, struct pg_tm *tm, fsec_t
 
 /** Run an output function with the transmission modes of postgres_fdw: DateStyle ISO and TimeZone UTC. The text of a
  * date or a timestamp then depends on neither the session nor the database. */
-static const char *temporal_output(Oid output, Datum datum)
+const char *pg_data_proxy_temporal_output(Oid output, Datum datum)
 {
     const int nest = NewGUCNestLevel();
     const char *printed;
@@ -193,7 +193,7 @@ static const char *wire_text(const Typed *value)
     }
 
     getTypeOutputInfo(type, &output, &varlena);
-    printed = temporal ? temporal_output(output, datum) : OidOutputFunctionCall(output, datum);
+    printed = temporal ? pg_data_proxy_temporal_output(output, datum) : OidOutputFunctionCall(output, datum);
 
     if ((wire == PROXY_TEXT && strlen(printed) >= PROXY_TEXT_CAPACITY) ||
         (wire == PROXY_NUMERIC && digit_count(printed) > PROXY_NUMERIC_DIGITS)) {
@@ -339,14 +339,17 @@ static void push_value(JsonbParseState **state, ForeignScanState *node, ExprStat
 }
 
 /** Push one planned node and its children. A leaf takes the next value of the walk. */
-static void push_node(JsonbParseState **state, ForeignScanState *node, const List *metadata, const List *values,
-                      int *cursor)
+static void push_node(JsonbParseState **state, ForeignScanState *node, const List *metadata, int *cursor,
+                      const List *values)
 {
+    const ListCell *child;
+
     if (IsA(linitial(metadata), Integer)) {
         pg_data_proxy_begin_tree(state, (ProxyCombine)intVal(linitial(metadata)));
 
-        for (int index = 1; index < list_length(metadata); index++) {
-            push_node(state, node, list_nth(metadata, index), values, cursor);
+        for_each_from(child, metadata, 1)
+        {
+            push_node(state, node, lfirst(child), cursor, values);
         }
 
         pg_data_proxy_end_tree(state);
@@ -376,7 +379,7 @@ static void push_predicates(JsonbParseState **state, ForeignScanState *node, con
 
     foreach_ptr(const List, predicate, planned->predicates)
     {
-        push_node(state, node, predicate, planned->values, &cursor);
+        push_node(state, node, predicate, &cursor, planned->values);
     }
 
     pg_data_proxy_end_list(state);

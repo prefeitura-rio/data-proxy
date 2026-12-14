@@ -106,6 +106,18 @@ Avoid blocking I/O in the request path. Preserve authorization and cache-isolati
 
 The [development guide](docs/dev/index.md) owns dependency and type-library setup. The [proxy architecture](docs/architecture/serving.md) describes request boundaries.
 
+## C
+
+Apply this section to the C code of the PostgreSQL plugin.
+
+Use PostgreSQL facilities before writing a helper. Memory contexts, `List`, `Bitmapset`, `StringInfo`, the node macros and the built-in conversion functions already cover most needs. Define no macro of our own.
+
+Iterate a `List` with `foreach_ptr`, `foreach_node`, `foreach_int` or `foreach_oid` first. Use `for_each_from` when the loop skips the head. Use a plain `for` loop only when the data is not a `List`: an array, the attributes of a `TupleDesc`, the members of a `Bitmapset`, a string or a range of an enum.
+
+Keep every cast and every conversion visible. Write each comment for the contract of the function, and keep the lint settings in `plugin/.clang-tidy` and `plugin/package.nix` as the owner of formatting and warnings.
+
+The [plugin guide](docs/dev/plugin.md) describes the files and the checks.
+
 ## Nushell
 
 Use typed command contracts and structured pipelines to make transformations clear. Make ordering explicit for external side effects.
