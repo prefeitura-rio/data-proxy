@@ -1,6 +1,5 @@
 #include "postgres.h"
 #include "pg_data_proxy.h"
-#include "backend.h"
 #include "catalog/pg_type_d.h"
 #include "executor/spi.h"
 #include "fmgr.h"

@@ -2,6 +2,7 @@
 #define PG_DATA_PROXY_H
 
 #include "utils/jsonb.h"
+#include "utils/tuplestore.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -114,6 +115,17 @@ typedef struct ProxyColumn {
     const char *name;
     ProxyType type;
 } ProxyColumn;
+
+/** One authorized scan request and its PostgreSQL result contract. The caller owns the output tuplestore. */
+typedef struct ProxyBackendCall {
+    const char *name;
+    Jsonb *request;
+    TupleDesc descriptor;
+    Tuplestorestate *rows;
+} ProxyBackendCall;
+
+Oid pg_data_proxy_extension_owner(void);
+void pg_data_proxy_backend_scan(const ProxyBackendCall *call);
 
 bool pg_data_proxy_aggregate_supported(ProxyAggregateKind function, ProxyType type, bool star);
 bool pg_data_proxy_comparison_supported(ProxyType column, ProxyOperator operation, ProxyType value);

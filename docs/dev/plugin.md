@@ -33,7 +33,8 @@ This section is for the reviewer of the C code and the SQL readers. It describes
 | `plugin/src/request.c` | 266 | Holds `type_rules` and the helpers that push the members of the request as `jsonb`. It reads no backend memory. | `pg_data_proxy_open`, `pg_data_proxy_close` and the `pg_data_proxy_push_*` helpers |
 | `plugin/src/scan.c` | 420 | Runs the reader through SPI. Checks the reader descriptor. Asks PostgreSQL to convert each row. | `load_scan`, `pg_data_proxy_iterate_scan` |
 | `plugin/src/options.c` | 348 | Validates the table options. Checks that a reader is trusted. Holds the setting `pg_data_proxy.pushdown`. | `pg_data_proxy_validator`, `pg_data_proxy_executor_function` |
-| `plugin/src/pg_data_proxy.h` | 194 | The one header. States the layout of `fdw_private`, the reasons, the wire types and every shared declaration. | none |
+| `plugin/src/pg_data_proxy.h` | 217 | The single internal header. Holds FDW types, planner metadata and internal declarations, including backend dispatch. | none |
+| `plugin/include/pg_data_proxy_backend.h` | 33 | The public library-backend ABI. | Custom library backends |
 | `routing/scan.sql` | 317 | Renders predicates, order and limit from the request, and checks the version. | `scan_predicates`, `scan_order`, `scan_limit`, `scan_condition` |
 | `routing/scan_aggregate.sql` | 165 | Renders aggregates and finishes averages. | `scan_aggregate`, `finish_aggregate` |
 | `macros.sql` | 162 | Shapes the reader function: permission, scope, row policy, snapshot and source. | `scan_body` |

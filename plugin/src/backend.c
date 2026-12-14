@@ -1,5 +1,5 @@
 #include "postgres.h"
-#include "backend.h"
+#include "pg_data_proxy.h"
 #include "pg_data_proxy_backend.h"
 #include "access/htup_details.h"
 #include "catalog/pg_extension.h"

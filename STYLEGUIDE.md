@@ -110,6 +110,8 @@ The [development guide](docs/dev/index.md) owns dependency and type-library setu
 
 Apply this section to the C code of the PostgreSQL plugin.
 
+Keep one internal header, `plugin/src/pg_data_proxy.h`. Keep the public backend API in `plugin/include/pg_data_proxy_backend.h`.
+
 Use PostgreSQL facilities before writing a helper. Memory contexts, `List`, `Bitmapset`, `StringInfo`, the node macros and the built-in conversion functions already cover most needs. Define no macro of our own.
 
 Iterate a `List` with `foreach_ptr`, `foreach_node`, `foreach_int` or `foreach_oid` first. Use `for_each_from` when the loop skips the head. Use a plain `for` loop only when the data is not a `List`: an array, the attributes of a `TupleDesc`, the members of a `Bitmapset`, a string or a range of an enum.
