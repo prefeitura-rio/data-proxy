@@ -1,0 +1,5 @@
+\set ECHO none
+ok - the composer applies execution-time policy and emits no query for a denied subject
+ok - the composer pins snapshots and applies published selections
+ok - the composer reads access as the extension owner and restores the request role
+pg_data_proxy plain composer passed

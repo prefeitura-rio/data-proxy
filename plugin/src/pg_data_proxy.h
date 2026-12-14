@@ -177,6 +177,9 @@ const char *pg_data_proxy_temporal_output(Oid output, Datum datum);
 /** Render trusted range and policy data as parenthesized DuckDB conditions. NULL policy permits no query. */
 const char *pg_data_proxy_render_range(Jsonb *range, const char *name, const char *type);
 const char *pg_data_proxy_render_policy(Jsonb *policy);
+
+/** Resolve execution-time access as the extension owner and compose a plain DuckLake scan. */
+const char *pg_data_proxy_compose(Oid table);
 bool pg_data_proxy_collation_exact(Oid collation, bool ordered);
 bool pg_data_proxy_const_fits(const Const *constant);
 bool pg_data_proxy_reject(RelOptInfo *relation, ProxyReason reason);
