@@ -122,7 +122,7 @@ serviceAccount:
 ## PostgREST read API. One workload serves all schemas.
 postgrest:
   ## PostgREST container image.
-  image: postgrest/postgrest:v16.6@sha256:5ce030c153500fe90ba157da4da8ba99ab51d3bc7b95e071bd0b544b67a632f7
+  image: postgrest/postgrest:v16.8@sha256:ffef8afee67c1496cf617f21720073295ea5cf8809e8b9b9c1adbb58853f68fe
   ## External URL that PostgREST uses in the OpenAPI specification.
   proxyUri: ""
   ## JWKS URI for JWT validation. PostgREST fetches and caches the public keys at startup.
@@ -164,7 +164,7 @@ postgrest:
 ## PgDog sits between PostgREST and PostgreSQL. It sends read-only transactions to a standby and every other
 ## transaction to the primary. It pools transactions, so many PostgREST connections share a few backends.
 pgdog:
-  image: ghcr.io/pgdogdev/pgdog:v0.1.66@sha256:5bb1ccd631f1783af211738cde0f135858bc7dc04c2273560c7fefffae2600e4
+  image: ghcr.io/pgdogdev/pgdog:0.1.68@sha256:28fb79561cb69d7a7e0af0b0a50885b2bf50c2772d9ebc7793e44fab4df01ed5
   ## A fixed number of pods, for availability. One pod serves far more than PostgREST sends (about 20000
   ## queries a second against 1200 for one PostgREST pod), and each extra pod opens its own pools.
   replicas: 2
