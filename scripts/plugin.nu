@@ -128,6 +128,8 @@ def prepare []: nothing -> string {
 
     migrate $url $catalog $macros $output
 
+    checked 'Installing the test backend library' podman cp $env.PLUGIN_TEST_BACKEND $'($env.TEST_POSTGRES_CONTAINER):/tmp/pg_data_proxy_test_backend.so' | ignore
+
     for name in [
         quoting
         snapshot

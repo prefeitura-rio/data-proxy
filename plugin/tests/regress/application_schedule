@@ -12,3 +12,4 @@ test: policy
 test: compose
 test: backends
 test: backend_dispatch
+test: library

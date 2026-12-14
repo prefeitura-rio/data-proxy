@@ -15,6 +15,7 @@ let
       ./.clang-format
       ./.clang-tidy
       ./src
+      ./include
       ./pg_data_proxy.control
       ./pg_data_proxy--1.0.0.sql
     ];
@@ -47,8 +48,8 @@ let
         cp -r --no-preserve=mode ${sources} work && cd work
         server="$(pg_config --includedir-server)"
         internal="$(pg_config --includedir)/internal"
-        includes="-I$server -I$internal -D_GNU_SOURCE"
-        flags="-isystem $server -isystem $internal -D_GNU_SOURCE $(pg_config --cppflags)"
+        includes="-Iinclude -I$server -I$internal -D_GNU_SOURCE"
+        flags="-Iinclude -isystem $server -isystem $internal -D_GNU_SOURCE $(pg_config --cppflags)"
         ${script}
         touch $out
       '';
@@ -72,14 +73,33 @@ postgresql_18.pkgs.callPackage (
 
     passthru.tarball = runCommand "pg_data_proxy-tarball" { } ''
       mkdir -p stage/pg_data_proxy "$out"
-      cp -rL ${finalAttrs.finalPackage}/lib ${finalAttrs.finalPackage}/share stage/pg_data_proxy/
+      cp -rL ${finalAttrs.finalPackage}/lib ${finalAttrs.finalPackage}/share ${finalAttrs.finalPackage}/include stage/pg_data_proxy/
       chmod -R u+w stage
       tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='@0' -C stage -cf - pg_data_proxy \
         | gzip --no-name > "$out/pg_data_proxy.tar.gz"
     '';
 
+    passthru.testBackend =
+      runCommand "pg_data_proxy-test-backend"
+        {
+          nativeBuildInputs = [
+            clang
+            clang-tools
+            postgresql_18.pg_config
+          ];
+        }
+        ''
+          mkdir -p "$out"
+          clang-format --style=file:${./.clang-format} --dry-run --Werror ${./tests/lib/backend.c}
+          clang -shared -fPIC -Wall -Wextra -Werror \
+            -isystem "$(pg_config --includedir-server)" -I${./include} \
+            ${./tests/lib/backend.c} -o "$out/pg_data_proxy_test_backend.so"
+        '';
+
     passthru.checks = {
-      format = mkSourceCheck "format" [ clang-tools ] "clang-format --dry-run --Werror src/*.c src/*.h";
+      format = mkSourceCheck "format" [
+        clang-tools
+      ] "clang-format --dry-run --Werror src/*.c src/*.h include/*.h";
       clang-warnings = mkSourceCheck "clang-warnings" [ clang ] ''
         for source in src/*.c; do
           clang -O2 -c -o /dev/null -Werror -Weverything \

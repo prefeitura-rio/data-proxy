@@ -1,0 +1,5 @@
+\set ECHO none
+ok - the library entry point returns typed rows as the extension owner and restores the caller
+ok - the core refuses incompatible library APIs and wrong row shapes and preserves backend errors
+ok - NULL policy never invokes the library callback
+pg_data_proxy library backend passed

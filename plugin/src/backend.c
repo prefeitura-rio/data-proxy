@@ -1,11 +1,14 @@
 #include "postgres.h"
 #include "backend.h"
+#include "pg_data_proxy_backend.h"
 #include "access/htup_details.h"
 #include "catalog/pg_extension.h"
+#include "catalog/pg_language_d.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type_d.h"
 #include "commands/extension.h"
 #include "commands/trigger.h"
+#include "executor/executor.h"
 #include "executor/spi.h"
 #include "fmgr.h"
 #include "funcapi.h"
@@ -20,6 +23,12 @@
 
 PG_FUNCTION_INFO_V1(pg_data_proxy_invalidate_backends);
 PG_FUNCTION_INFO_V1(pg_data_proxy_backend_scan_rows);
+
+/** C handlers also identify a library API. Other languages use the ordinary SQL function contract. */
+typedef struct BackendHandler {
+    const char *name;
+    const char *library;
+} BackendHandler;
 
 /** Preserve an internal SPI failure instead of silently retaining stale plans. */
 static pg_noreturn void backend_spi_failed(void)
@@ -131,11 +140,11 @@ static Datum backend_field(int column)
 }
 
 /** Recheck the callable contract, because ALTER FUNCTION can change an already registered handler. */
-static const char *backend_handler(Oid function)
+static BackendHandler backend_handler(Oid function)
 {
     HeapTuple tuple = SearchSysCache1(PROCOID, ObjectIdGetDatum(function));
     Form_pg_proc handler;
-    const char *qualified;
+    BackendHandler resolved = {.name = NULL, .library = NULL};
 
     if (!HeapTupleIsValid(tuple)) {
         backend_unavailable("registered handler");
@@ -148,9 +157,12 @@ static const char *backend_handler(Oid function)
         ReleaseSysCache(tuple);
         backend_unavailable("registered handler");
     }
-    qualified = quote_qualified_identifier(get_namespace_name(handler->pronamespace), NameStr(handler->proname));
+    resolved.name = quote_qualified_identifier(get_namespace_name(handler->pronamespace), NameStr(handler->proname));
+    if (handler->prolang == ClanguageId) {
+        resolved.library = TextDatumGetCString(SysCacheGetAttrNotNull(PROCOID, tuple, Anum_pg_proc_probin));
+    }
     ReleaseSysCache(tuple);
-    return qualified;
+    return resolved;
 }
 
 /** The trusted plan supplies names and PostgreSQL types. Backend SQL cannot alter this result declaration. */
@@ -175,16 +187,14 @@ static const char *backend_query(const char *handler, TupleDesc descriptor)
 }
 
 /** Check the actual SPI descriptor before copying rows into the caller's result store. */
-static void backend_shape(TupleDesc expected)
+static void backend_shape(TupleDesc actual, const ProxyBackendCall *call)
 {
-    TupleDesc actual = SPI_tuptable->tupdesc;
-
-    if (actual->natts != expected->natts) {
+    if (actual == NULL || actual->natts != call->descriptor->natts) {
         backend_wrong_shape("backend returned the wrong number of columns");
     }
     for (int index = 0; index < actual->natts; index++) {
         const FormData_pg_attribute *column = TupleDescAttr(actual, index);
-        const FormData_pg_attribute *target = TupleDescAttr(expected, index);
+        const FormData_pg_attribute *target = TupleDescAttr(call->descriptor, index);
 
         if (column->atttypid != target->atttypid || column->atttypmod != target->atttypmod ||
             strcmp(NameStr(column->attname), NameStr(target->attname)) != 0) {
@@ -193,15 +203,71 @@ static void backend_shape(TupleDesc expected)
     }
 }
 
-/** Resolve a live registry row, then execute a SQL handler with one bound JSONB request. */
+/** PostgreSQL's loader returns an untyped symbol. Adapt its platform representation to the backend entry-point type. */
+static const ProxyBackendApi *backend_api(const char *library)
+{
+    union {
+        void *symbol;
+        ProxyBackendEntrypoint backend;
+    } entry;
+    const ProxyBackendApi *api;
+
+    entry.symbol = load_external_function(library, "data_proxy_backend", true, NULL);
+    api = entry.backend();
+    if (api == NULL || api->abi_version != PROXY_BACKEND_ABI_VERSION || api->struct_size != sizeof(ProxyBackendApi) ||
+        api->scan == NULL) {
+        backend_invalid_request("incompatible backend library API");
+    }
+    return api;
+}
+
+/** Consume a library result only after its descriptor matches the trusted plan. */
+static void backend_library(const ProxyBackendCall *call, Jsonb *request, const char *library)
+{
+    const ProxyBackendApi *api = backend_api(library);
+    const ProxyBackendResult result = api->scan(request);
+    TupleTableSlot *slot;
+
+    backend_shape(result.descriptor, call);
+    if (result.rows == NULL) {
+        backend_wrong_shape("backend library returned no row store");
+    }
+    slot = MakeSingleTupleTableSlot(result.descriptor, &TTSOpsMinimalTuple);
+    while (tuplestore_gettupleslot(result.rows, true, false, slot)) {
+        CHECK_FOR_INTERRUPTS();
+        tuplestore_puttupleslot(call->rows, slot);
+        ExecClearTuple(slot);
+    }
+    ExecDropSingleTupleTableSlot(slot);
+    tuplestore_end(result.rows);
+    FreeTupleDesc(result.descriptor);
+}
+
+/** Execute a SQL handler with one bound JSONB request. PostgreSQL checks the record against the column declaration. */
+static void backend_sql(const ProxyBackendCall *call, const Jsonb *request, const char *handler)
+{
+    Oid request_type = JSONBOID;
+    Datum argument = JsonbPGetDatum(request);
+    const char *query = backend_query(handler, call->descriptor);
+    const int status = SPI_execute_with_args(query, 1, &request_type, &argument, NULL, true, 0);
+
+    if (status != SPI_OK_SELECT) {
+        backend_unavailable(call->name);
+    }
+    backend_shape(SPI_tuptable->tupdesc, call);
+    for (uint64 index = 0; index < SPI_processed; index++) {
+        tuplestore_puttuple(call->rows, SPI_tuptable->vals[index]);
+    }
+}
+
+/** Resolve a live registry row, then dispatch a bound request to its SQL or library implementation. */
 static void backend_execute(const ProxyBackendCall *call)
 {
     enum { REGISTRY_HANDLER = 1, REGISTRY_PROTOCOL, REGISTRY_ENABLED, REGISTRY_REQUEST };
     Oid arguments[] = {TEXTOID, JSONBOID};
     Datum values[] = {CStringGetTextDatum(call->name), JsonbPGetDatum(call->request)};
-    Oid request_type = JSONBOID;
-    Datum request;
-    const char *query;
+    Jsonb *request;
+    BackendHandler handler;
     int status;
 
     status =
@@ -214,15 +280,12 @@ static void backend_execute(const ProxyBackendCall *call)
     if (DatumGetInt32(backend_field(REGISTRY_PROTOCOL)) != 1 || !DatumGetBool(backend_field(REGISTRY_ENABLED))) {
         backend_unavailable(call->name);
     }
-    query = backend_query(backend_handler(DatumGetObjectId(backend_field(REGISTRY_HANDLER))), call->descriptor);
-    request = JsonbPGetDatum(DatumGetJsonbPCopy(backend_field(REGISTRY_REQUEST)));
-    status = SPI_execute_with_args(query, 1, &request_type, &request, NULL, true, 0);
-    if (status != SPI_OK_SELECT) {
-        backend_unavailable(call->name);
-    }
-    backend_shape(call->descriptor);
-    for (uint64 index = 0; index < SPI_processed; index++) {
-        tuplestore_puttuple(call->rows, SPI_tuptable->vals[index]);
+    handler = backend_handler(DatumGetObjectId(backend_field(REGISTRY_HANDLER)));
+    request = DatumGetJsonbPCopy(backend_field(REGISTRY_REQUEST));
+    if (handler.library != NULL) {
+        backend_library(call, request, handler.library);
+    } else {
+        backend_sql(call, request, handler.name);
     }
 }
 
