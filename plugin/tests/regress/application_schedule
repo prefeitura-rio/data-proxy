@@ -8,3 +8,4 @@ test: counterexamples
 test: boundary
 test: estimates
 test: ranges
+test: policy

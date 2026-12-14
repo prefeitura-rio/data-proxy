@@ -173,6 +173,10 @@ bool pg_data_proxy_column_type(const Var *column);
 /** Print a date or timestamp with its output function under DateStyle ISO and TimeZone UTC, so the text depends on
  * neither the session nor the database. */
 const char *pg_data_proxy_temporal_output(Oid output, Datum datum);
+
+/** Render trusted range and policy data as parenthesized DuckDB conditions. NULL policy permits no query. */
+const char *pg_data_proxy_render_range(Jsonb *range, const char *name, const char *type);
+const char *pg_data_proxy_render_policy(Jsonb *policy);
 bool pg_data_proxy_collation_exact(Oid collation, bool ordered);
 bool pg_data_proxy_const_fits(const Const *constant);
 bool pg_data_proxy_reject(RelOptInfo *relation, ProxyReason reason);

@@ -351,14 +351,20 @@ static const char *range_condition(const RangeGrant *grant, const RangeOperand *
     return condition.data;
 }
 
-/** Render the condition that keeps the rows inside one range grant, as DuckDB SQL for one column. */
-Datum pg_data_proxy_range_filter(PG_FUNCTION_ARGS)
+/** Render a stored range for the policy renderer and the SQL diagnostic binding. */
+const char *pg_data_proxy_render_range(Jsonb *range, const char *name, const char *type)
 {
-    const RangeGrant grant = range_decode(PG_GETARG_JSONB_P(0));
-    const RangeColumn column = {.name = text_to_cstring(PG_GETARG_TEXT_PP(2)),
-                                .type = text_to_cstring(PG_GETARG_TEXT_PP(1))};
+    const RangeGrant grant = range_decode(range);
+    const RangeColumn column = {.name = name, .type = type};
     const RangeOperand operand =
         strcmp(grant.kind, "number") == 0 ? number_operand(&grant, &column) : temporal_operand(&grant, &column);
 
-    PG_RETURN_TEXT_P(cstring_to_text(range_condition(&grant, &operand)));
+    return range_condition(&grant, &operand);
+}
+
+/** Render the condition that keeps the rows inside one range grant, as DuckDB SQL for one column. */
+Datum pg_data_proxy_range_filter(PG_FUNCTION_ARGS)
+{
+    PG_RETURN_TEXT_P(cstring_to_text(pg_data_proxy_render_range(
+        PG_GETARG_JSONB_P(0), text_to_cstring(PG_GETARG_TEXT_PP(2)), text_to_cstring(PG_GETARG_TEXT_PP(1)))));
 }
