@@ -1,4 +1,4 @@
-ARG PG_DUCKDB_IMAGE=docker.io/pgduckdb/pgduckdb:18-v1.2.2@sha256:057e58e05e6390913561e60635ef211fb21f20e399fbba3f91973930d238aeef
+ARG PG_DUCKDB_IMAGE=docker.io/pgduckdb/pgduckdb:18-v1.2.3@sha256:515797cd8728efa5fb5a291aaec3a4e8ceaf225923479c5563c2dbf121f6fa09
 FROM ${PG_DUCKDB_IMAGE}
 
 USER root
@@ -12,8 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   apt-get clean && rm -rf /var/lib/apt/lists/*
 
 ARG PG_DUCKDB_IMAGE
-ARG PG_DUCKDB_AMD64=v1.2.2@afd0b35dfc94354f20e7c53ef2bf40cab3a7046f0185d45b826c4b29b33d5547
-ARG PG_DUCKDB_ARM64=v1.2.2@2145df55d302b0fab6b842c2f75d54f0f0f78575497b604f67349f21aeeb76ef
+ARG PG_DUCKDB_AMD64=v1.2.3@0ad2119261737474d8b79a56caf5a01da786ef895c7e7f067edb47907cd18b6c
+ARG PG_DUCKDB_ARM64=v1.2.3@d267fa7a800b654a9839800dbf8f491a954b72ea74408cd32ab659bbbeb8edd2
 
 RUN version="${PG_DUCKDB_IMAGE#*:18-}" && version="${version%@*}" && \
   test "${PG_DUCKDB_AMD64%@*}" = "${version}" && \
