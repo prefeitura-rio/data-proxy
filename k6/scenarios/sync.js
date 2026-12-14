@@ -72,7 +72,7 @@ function blockedTable(k8s) {
     runSqlJob(
         k8s,
         "clear-blocked-errors",
-        `DELETE FROM data_proxy.errors WHERE ${failing}`,
+        `DELETE FROM syncs.error_log WHERE ${failing}`,
         "DBOS_SYSTEM_DATABASE_URL",
     );
 
@@ -84,7 +84,7 @@ function blockedTable(k8s) {
         checkSql(
             k8s,
             `check-${reason}`,
-            `SELECT count(*) > 0 FROM data_proxy.errors WHERE reason = '${reason}' AND ${failing}`,
+            `SELECT count(*) > 0 FROM syncs.error_log WHERE reason = '${reason}' AND ${failing}`,
             "t",
             "DBOS_SYSTEM_DATABASE_URL",
         );

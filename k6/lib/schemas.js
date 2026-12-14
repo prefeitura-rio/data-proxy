@@ -125,7 +125,7 @@ export function tableFilesGone(k8s, schema, table) {
  * @returns {boolean}
  */
 export function stateGone(k8s, source) {
-    const query = `SELECT (SELECT count(*) FROM data_proxy.state WHERE table_name = '${source}') + (SELECT count(*) FROM data_proxy.errors WHERE fields ->> 'table' = '${source}')`;
+    const query = `SELECT (SELECT count(*) FROM data_proxy.state WHERE table_name = '${source}') + (SELECT count(*) FROM syncs.error_log WHERE fields ->> 'table' = '${source}')`;
 
     return succeeds(() => runCommandJob(k8s, "check-state-gone", sqlEquals(query, "0", '"$PG_DATABASE_URL"')));
 }

@@ -4,13 +4,12 @@ from typing import Final
 import duckdb
 import psycopg
 import pytest
-from psycopg.sql import SQL, Identifier
+from psycopg.sql import SQL
 
 from sync.models import (
     Strategy,
     TableState,
 )
-from sync.settings import settings
 from tests.constants import (
     ROUTED_TABLE,
 )
@@ -100,8 +99,8 @@ class TestTableFunction:
         """A token sees a workflow when its queue partition or one of its recorded schemas is in the claim."""
         await postgres.connection.execute(
             SQL(
-                "INSERT INTO {}.scope (workflow_id, run_id, schema_name) VALUES ('w1', 'r1', 'default__s1')"
-            ).format(Identifier(settings.DBOS_APP_SCHEMA))
+                "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES ('w1', 'r1', 'default__s1')"
+            )
         )
         await act_as_token(postgres, "dp_console", claim)
 

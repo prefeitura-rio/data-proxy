@@ -32,17 +32,15 @@ async def write_scope(pg_conn: Postgres, rows: list[ScopeRow]) -> None:
     """Record the schemas of a run and its dump tasks, so the console can scope them."""
     await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
         "postgres/insert_scope",
-        mapping={"schema": schema()},
         params={"rows": dumps([row._asdict() for row in rows])},
     )
     await pg_conn.commit()
 
 
 async def emit_error(pg_conn: Postgres, reason: str, **fields: str) -> None:
-    """Persist one structured error event in the data_proxy.errors table."""
+    """Persist one structured error event in the syncs.error_log table."""
     await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
         "postgres/insert_error",
-        mapping={"schema": schema()},
         params={"reason": reason, "fields": dumps(fields, default=str)},
     )
     await pg_conn.commit()

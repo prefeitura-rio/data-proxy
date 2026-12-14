@@ -91,6 +91,63 @@ class TestResourceRPCs:
 
 
 @pytest.mark.postgres
+class TestSyncsTables:
+    """The sync engine writes scope and error_log in syncs. No request role reads them, and the views do."""
+
+    async def test_the_tables_moved_out_of_data_proxy(
+        self, console_api: Postgres
+    ) -> None:
+        """Each table lives in one schema, so the engine and the views name one place."""
+        found = await (
+            await console_api.connection.execute(
+                "SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE c.relkind = 'r' AND c.relname IN ('scope', 'errors', 'error_log') "
+                "AND n.nspname IN ('data_proxy', 'syncs') ORDER BY 1"
+            )
+        ).fetchall()
+
+        assert [row[0] for row in found] == ["syncs.error_log", "syncs.scope"]
+
+    @pytest.mark.parametrize("table", ["scope", "error_log"])
+    @pytest.mark.parametrize("role", ["dp_api", "anon"])
+    async def test_no_request_role_reads_the_tables(
+        self, console_api: Postgres, table: str, role: str
+    ) -> None:
+        """A request role reaches the rows only through the views, which filter by the token."""
+        assert (
+            await scalar(
+                console_api,
+                "SELECT has_table_privilege(%s, %s, 'SELECT, INSERT, UPDATE, DELETE')",
+                role,
+                f"syncs.{table}",
+            )
+            is False
+        )
+
+    async def test_the_error_view_reads_the_error_log(
+        self, console_api: Postgres
+    ) -> None:
+        """An error row of a schema that the token reaches shows in syncs.errors, and one of another schema does not."""
+        await two_schemas(console_api)
+        await console_api.connection.execute(
+            "INSERT INTO syncs.error_log (reason, fields) VALUES "
+            '(\'probe_mine\', \'{"schema": "default__sales", "table": "p.d.mine"}\'), '
+            '(\'probe_other\', \'{"schema": "default__other", "table": "p.d.other"}\')'
+        )
+        await as_token(
+            console_api, "dp_console", ["default__sales"], database_role=True
+        )
+
+        rows = await (
+            await console_api.connection.execute(
+                "SELECT reason FROM syncs.errors WHERE reason LIKE 'probe_%' ORDER BY 1"
+            )
+        ).fetchall()
+
+        assert rows == [("probe_mine",)]
+
+
+@pytest.mark.postgres
 class TestSyncsHelpers:
     """The helpers of the sync commands live in syncs, a schema that PostgREST serves. They are not routes."""
 
@@ -383,7 +440,7 @@ class TestViewsAreScopedBySchema:
         await two_schemas(console_api)
         await console_api.connection.execute(
             """
-            INSERT INTO data_proxy.errors (reason, fields) VALUES
+            INSERT INTO syncs.error_log (reason, fields) VALUES
                 ('in sales by schema', '{"schema": "default__sales"}'),
                 ('in sales by table', '{"table": "p.d.orders"}'),
                 ('in hr by table', '{"table": "p.d.staff"}'),
@@ -634,7 +691,7 @@ class TestStartSync:
         assert await cursor.fetchall() == [("run_sync", "sync", "ENQUEUED", "lia")]
         assert await values(
             console_api,
-            "SELECT schema_name FROM data_proxy.scope WHERE run_id = %s",
+            "SELECT schema_name FROM syncs.scope WHERE run_id = %s",
             run,
         ) == ["default__hr"]
 
@@ -878,7 +935,7 @@ class TestRunControl:
         assert again != run
         assert await values(
             console_api,
-            "SELECT schema_name FROM data_proxy.scope WHERE run_id = %s ORDER BY 1",
+            "SELECT schema_name FROM syncs.scope WHERE run_id = %s ORDER BY 1",
             again,
         ) == ["default__hr", "default__sales"]
 
@@ -895,7 +952,7 @@ class TestRunControl:
 
         assert await values(
             console_api,
-            "SELECT schema_name FROM data_proxy.scope WHERE run_id = %s",
+            "SELECT schema_name FROM syncs.scope WHERE run_id = %s",
             again,
         ) == ["default__sales"]
 

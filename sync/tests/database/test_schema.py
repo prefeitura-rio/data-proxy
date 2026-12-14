@@ -90,9 +90,9 @@ class TestSchemaLifecycle:
                 CREATE VIEW {gone}.people AS SELECT 1 AS id;
                 INSERT INTO {app}.state VALUES
                     ('p.d.people', '{{}}'), ('p.d.other', '{{}}');
-                INSERT INTO {app}.scope VALUES
+                INSERT INTO syncs.scope VALUES
                     ('w1', 'r1', {name}, ''), ('w2', 'r2', 'kept', '');
-                INSERT INTO {app}.errors (reason, fields) VALUES
+                INSERT INTO syncs.error_log (reason, fields) VALUES
                     ('table_blocked', '{{"table": "p.d.people"}}'),
                     ('table_blocked', '{{"table": "p.d.other"}}');
                 INSERT INTO access.policy VALUES
@@ -133,9 +133,9 @@ class TestSchemaLifecycle:
                 SELECT
                     (SELECT array_agg(table_name) FROM {app}.state
                      WHERE table_name IN ('p.d.people', 'p.d.other')),
-                    (SELECT array_agg(schema_name) FROM {app}.scope
+                    (SELECT array_agg(schema_name) FROM syncs.scope
                      WHERE workflow_id IN ('w1', 'w2')),
-                    (SELECT array_agg(fields ->> 'table') FROM {app}.errors
+                    (SELECT array_agg(fields ->> 'table') FROM syncs.error_log
                      WHERE fields ->> 'table' IN ('p.d.people', 'p.d.other'))
                 """
             ).format(app=app)

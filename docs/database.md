@@ -15,10 +15,10 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 | `rls` | Private | The row-rule helpers `list()`, `replace()`, `write()`, `groups()` and `reaches()`. The rules are in the table `config.rls`. PostgREST doesn't serve it. |
 | `schemas` | Private | The whole-document tooling of the configuration: `export()`, `import()`, `parse()` and `rename()`. `config.current` calls it. PostgREST doesn't serve it, so none of its functions is a route. |
 | `postgrest` | Private | The hooks of PostgREST: `pre_request()` and `reload()`. PostgREST does not serve it. |
-| `syncs` | API, served | The sync views `runs`, `tasks`, `steps`, `logs`, `queues`, `errors`, `schedules` and `overview`, and the `run` and `schedule` RPCs. It also holds the helpers of those RPCs. Each helper checks the token, and the request role runs only `sees`, `schedule_schema` and `username`, which the views call. |
+| `syncs` | API, served | The sync views `runs`, `tasks`, `steps`, `logs`, `queues`, `errors`, `schedules` and `overview`, and the `run` and `schedule` RPCs. It also holds the tables `scope` and `error_log` that the sync engine writes, and the helpers of those RPCs. Each helper checks the token, and the request role runs only `sees`, `schedule_schema` and `username`, which the views call. |
 | `api` | API, served | The views `health` and `synced`, and the `files` RPC. |
 | `console` | API, served | Three wrappers for one release: the views `health` and `synced`, and the `permissions` function. An older provider calls them. A later migration drops the wrappers and the schema. |
-| `data_proxy` | Private | The `state`, `errors`, and `scope` tables of the engine, the routing and reload functions, and the maintenance procedures. |
+| `data_proxy` | Private | The `state` and `meta` tables of the engine, the routing and reload functions, and the maintenance procedures. |
 | `dbos` | Private, owned by DBOS | The workflow tables. |
 | `access` | API, served | The table `policy`, which stores the grants of every project, and the table `log`, which records each change. A scope of one `ltree` column says what a grant covers. |
 | One schema for each source schema | API, served | The foreign tables and schema-scoped RPCs of synced tables. |
@@ -28,7 +28,7 @@ A source schema has a physical name, which is `<project>__<short name>`, also in
 
 The `ducklake` database contains one metadata schema for each source schema, with the same name. It's a separate database because the catalog has its own owner, `ops`, and its own read-only login, `duckdb`.
 
-DBOS stays in the application database. The console views join `dbos.workflow_status` with `data_proxy.scope` and `data_proxy.state`, and PostgreSQL can't join across databases. POST `/rpc/run` with `action: "start"` and the `reload_proxy` trigger enqueue a workflow with `dbos.enqueue_workflow()`, and the trigger does it in the same transaction as the edit. A second database in the same cluster would share the write-ahead log and the disks, so it would isolate nothing. If the workflow load ever hurts the serving layer, move DBOS to its own CNPG cluster. Then let the console read workflow state through a second API.
+DBOS stays in the application database. The console views join `dbos.workflow_status` with `syncs.scope` and `data_proxy.state`, and PostgreSQL can't join across databases. POST `/rpc/run` with `action: "start"` and the `reload_proxy` trigger enqueue a workflow with `dbos.enqueue_workflow()`, and the trigger does it in the same transaction as the edit. A second database in the same cluster would share the write-ahead log and the disks, so it would isolate nothing. If the workflow load ever hurts the serving layer, move DBOS to its own CNPG cluster. Then let the console read workflow state through a second API.
 
 ## Shared objects
 

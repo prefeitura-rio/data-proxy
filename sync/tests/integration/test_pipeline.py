@@ -30,7 +30,7 @@ async def test_a_table_that_fails_to_dump_is_recorded_and_left_unpublished(
     assert await read_signature(pipeline, pipeline.broken) is None
     reasons = await (
         await pipeline.pg.connection.execute(
-            b"SELECT reason, fields ->> 'error' FROM data_proxy.errors WHERE fields ->> 'table' = %s",
+            b"SELECT reason, fields ->> 'error' FROM syncs.error_log WHERE fields ->> 'table' = %s",
             (pipeline.broken,),
         )
     ).fetchall()
@@ -50,7 +50,7 @@ async def test_the_run_records_the_schema_and_each_dump_task_in_its_scope(
 
     rows = await (
         await pipeline.pg.connection.execute(
-            b"SELECT workflow_id = run_id, table_name FROM data_proxy.scope WHERE schema_name = %s ORDER BY table_name",
+            b"SELECT workflow_id = run_id, table_name FROM syncs.scope WHERE schema_name = %s ORDER BY table_name",
             (pipeline.schema,),
         )
     ).fetchall()

@@ -65,7 +65,7 @@ async def test_an_extraction_error_persists_its_reason_and_fields(
 
     rows = await (
         await dbos_conn.execute(
-            "SELECT reason, fields FROM data_proxy.errors WHERE fields ->> 'table' = %s",
+            "SELECT reason, fields FROM syncs.error_log WHERE fields ->> 'table' = %s",
             ("p.d.t",),
         )
     ).fetchall()

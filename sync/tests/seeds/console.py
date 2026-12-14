@@ -82,7 +82,7 @@ with connect(
             ) AS id
             FROM generate_series(1, 30)
         )
-        INSERT INTO data_proxy.scope (workflow_id, run_id, schema_name)
+        INSERT INTO syncs.scope (workflow_id, run_id, schema_name)
         SELECT id, id, 'default__test' FROM runs
         """
     )
@@ -108,7 +108,7 @@ with connect(
     )
     connection.execute(
         """
-        INSERT INTO data_proxy.errors (reason, fields)
+        INSERT INTO syncs.error_log (reason, fields)
         SELECT 'seed error ' || n, jsonb_build_object('schema', 'default__test', 'table', 'full_table')
         FROM generate_series(1, 15) AS n
         """
@@ -137,7 +137,7 @@ with connect(
         {"run": RUN_ID},
     )
     connection.execute(
-        "INSERT INTO data_proxy.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
+        "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
         (RUN_ID, RUN_ID),
     )
     connection.execute(
@@ -187,7 +187,7 @@ with connect(
         (BIG_LOG_RUN_ID,),
     )
     connection.execute(
-        "INSERT INTO data_proxy.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
+        "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
         (BIG_LOG_RUN_ID, BIG_LOG_RUN_ID),
     )
     connection.execute(

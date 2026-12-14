@@ -153,7 +153,7 @@ class TestRoutingCoverage:
             SQL("SELECT table_name FROM {}.state").format(app)
         )
         errors = await routing.connection.execute(
-            SQL("SELECT fields ->> 'table' FROM {}.errors").format(app)
+            SQL("SELECT fields ->> 'table' FROM syncs.error_log")
         )
         assert await states.fetchall() == [("p.d.kept",)]
         assert await errors.fetchall() == [("p.d.kept",)]

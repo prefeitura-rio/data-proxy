@@ -28,11 +28,11 @@ BEGIN
   IF to_regclass('data_proxy.state') IS NOT NULL THEN
     DELETE FROM data_proxy.state;
   END IF;
-  IF to_regclass('data_proxy.errors') IS NOT NULL THEN
-    DELETE FROM data_proxy.errors;
+  IF to_regclass('syncs.error_log') IS NOT NULL THEN
+    DELETE FROM syncs.error_log;
   END IF;
-  IF to_regclass('data_proxy.scope') IS NOT NULL THEN
-    DELETE FROM data_proxy.scope;
+  IF to_regclass('syncs.scope') IS NOT NULL THEN
+    DELETE FROM syncs.scope;
   END IF;
   IF to_regclass('dbos.workflow_status') IS NOT NULL THEN
     UPDATE dbos.workflow_status

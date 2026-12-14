@@ -233,9 +233,7 @@ class TestMaintenanceTemplates:
                 },
             )
             await postgres.connection.execute(
-                SQL(
-                    "INSERT INTO {}.scope (workflow_id, run_id, schema_name) VALUES (%s, 'r1', 's1')"
-                ).format(target),
+                "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES (%s, 'r1', 's1')",
                 (workflow,),
             )
             await postgres.connection.commit()
@@ -255,7 +253,7 @@ class TestMaintenanceTemplates:
             ) == ([(workflow, status, True)] if kept else [])
             assert await scalar(
                 postgres,
-                SQL("SELECT count(*) FROM {}.scope").format(target).as_string(),
+                "SELECT count(*) FROM syncs.scope",
             ) == (1 if kept else 0)
         finally:
             await postgres.connection.rollback()
@@ -285,10 +283,8 @@ class TestMaintenanceTemplates:
         psql = Psql(postgres.connection.info.dbname)
         target = postgres.namespace.identifier
         await postgres.connection.execute(
-            SQL(
-                "INSERT INTO {}.errors (reason, fields, recorded_at) "
-                "VALUES ('extraction_failed', '{{}}', now() - make_interval(days => %s))"
-            ).format(target),
+            "INSERT INTO syncs.error_log (reason, fields, recorded_at) "
+            "VALUES ('prune_probe', '{}', now() - make_interval(days => %s))",
             (age_days,),
         )
         await postgres.connection.commit()
@@ -301,8 +297,13 @@ class TestMaintenanceTemplates:
         )
 
         assert await scalar(
-            postgres, SQL("SELECT count(*) FROM {}.errors").format(target).as_string()
+            postgres,
+            "SELECT count(*) FROM syncs.error_log WHERE reason = 'prune_probe'",
         ) == (1 if kept else 0)
+        await postgres.connection.execute(
+            "DELETE FROM syncs.error_log WHERE reason = 'prune_probe'"
+        )
+        await postgres.connection.commit()
 
     async def test_recover_orphaned_workflows_re_enqueues_only_orphaned_workflows(
         self, postgres: Postgres, psql: Psql, dbos_schema: str

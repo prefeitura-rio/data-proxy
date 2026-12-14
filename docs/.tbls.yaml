@@ -19,7 +19,7 @@ application:
         - rbac.*
         - access.*
   relations:
-    - table: data_proxy.scope
+    - table: syncs.scope
       columns:
         - schema_name
       parentTable: config.schemas

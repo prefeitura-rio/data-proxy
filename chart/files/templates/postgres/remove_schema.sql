@@ -11,13 +11,13 @@ WHERE split_part(table_name, '.', 3) IN (
     WHERE schemaname = {{ schema_name }}
 );
 
-DELETE FROM {{ app_schema }}.errors
+DELETE FROM syncs.error_log
 WHERE split_part(fields ->> 'table', '.', 3) IN (
     SELECT viewname FROM pg_views
     WHERE schemaname = {{ schema_name }}
 );
 
-DELETE FROM {{ app_schema }}.scope
+DELETE FROM syncs.scope
 WHERE schema_name = {{ schema_name }};
 
 DELETE FROM access.policy

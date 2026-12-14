@@ -20,7 +20,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Role          | One of `dp_api`, `dp_policy`, `dp_console` and `dp_admin`. The database has a role with the same name.                                              |
 | Row policy    | A PostgreSQL row-level security (RLS) policy. It limits which rows of a table a role may read or write. It isn't a row of the access policy.        |
 | Sync run      | One execution of the `run_sync` workflow. A sync run has tasks.                                                                                     |
-| Scope         | The schemas and tables that a sync run covers. The table `data_proxy.scope` records it.                                                             |
+| Scope         | The schemas and tables that a sync run covers. The table `syncs.scope` records it.                                                             |
 | Snapshot      | One version of a DuckLake catalog. Each catalog commit creates a snapshot. Publication and maintenance can create several snapshots in one sync run.                                                                           |
 | Source        | The external system that contains the original tables.                                                                                              |
 | Step          | One recorded operation inside a workflow.                                                                                                           |

@@ -267,13 +267,11 @@ async def pipeline(
                     (table,),
                 )
             await cleanup.execute(
-                SQL("DELETE FROM {}.scope WHERE schema_name = %s").format(app),
+                "DELETE FROM syncs.scope WHERE schema_name = %s",
                 (schema,),
             )
             await cleanup.execute(
-                SQL("DELETE FROM {}.errors WHERE fields ->> 'table' LIKE %s").format(
-                    app
-                ),
+                "DELETE FROM syncs.error_log WHERE fields ->> 'table' LIKE %s",
                 (f"p.{schema}.%",),
             )
         finally:

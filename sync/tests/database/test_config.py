@@ -2169,6 +2169,48 @@ class TestSchemasSchema:
 
         assert rows == []
 
+    async def test_rename_follows_the_schema_in_the_scope_and_the_error_log(
+        self, console_api: Postgres
+    ) -> None:
+        """The tables that the engine writes keep the name of the schema that they record, so a rename updates them."""
+        await console_api.connection.execute(
+            "INSERT INTO config.projects (name) VALUES ('acme')"
+        )
+        await console_api.connection.execute(
+            "INSERT INTO config.schemas (project, short_name, claim) VALUES ('acme', 'sales', 'cpf')"
+        )
+        await console_api.connection.execute("SELECT schemas.rename(false)")
+        await console_api.connection.execute(
+            "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES ('w-rename', 'r-rename', 'acme_sales')"
+        )
+        await console_api.connection.execute(
+            "INSERT INTO syncs.error_log (reason, fields) VALUES ('rename_probe', "
+            '\'{"schema": "acme_sales", "table": "acme_sales.p.d.t"}\')'
+        )
+
+        await console_api.connection.execute("SELECT schemas.rename(true)")
+
+        scope = await scalar(
+            console_api,
+            "SELECT schema_name FROM syncs.scope WHERE workflow_id = 'w-rename'",
+        )
+        error = await (
+            await console_api.connection.execute(
+                "SELECT fields ->> 'schema', fields ->> 'table' FROM syncs.error_log WHERE reason = 'rename_probe'"
+            )
+        ).fetchone()
+        assert scope == "acme__sales"
+        assert error == ("acme__sales", "acme__sales.p.d.t")
+        triggers = await (
+            await console_api.connection.execute(
+                "SELECT tgname, tgenabled FROM pg_trigger WHERE tgrelid IN ('config.audit'::regclass, "
+                "'config.schemas'::regclass, 'config.tables'::regclass) AND tgname IN ('keep_history', 'record_change', 'stamp') "
+                "ORDER BY tgrelid::regclass::text, 1"
+            )
+        ).fetchall()
+        assert {row[1] for row in triggers} == {"O"}
+        assert ("keep_history", "O") in triggers
+
     async def test_a_role_without_a_grant_cannot_call_a_function(
         self, console_api: Postgres
     ) -> None:

@@ -37,8 +37,7 @@ async def dbos_conn(
     monkeypatch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(url))
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
         await conn.execute(
-            SQL("TRUNCATE {}.state, {}.errors").format(
-                Identifier(settings.DBOS_APP_SCHEMA),
+            SQL("TRUNCATE {}.state, syncs.error_log").format(
                 Identifier(settings.DBOS_APP_SCHEMA),
             )
         )

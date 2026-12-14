@@ -6,5 +6,5 @@ WITH removed_state AS (
     WHERE table_name NOT IN (SELECT jsonb_array_elements_text(%(kept)s::jsonb))
 )
 
-DELETE FROM {{ schema }}.errors
+DELETE FROM syncs.error_log
 WHERE fields ->> 'table' NOT IN (SELECT jsonb_array_elements_text(%(kept)s::jsonb));

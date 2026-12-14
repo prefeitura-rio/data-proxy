@@ -15,7 +15,8 @@ The application database `data-proxy` has four groups of tables.
 ```
 
 - **Configuration (`config`):** `projects`, `schemas`, `tables` and `rls` store the sync configuration. A table belongs to one schema, and a row policy rule (`rls`) belongs to one table. The name of a schema is `<project>__<schema>`. `audit` records every change of these four tables, and nobody can change or delete a row of it. The schema `console` keeps the views and the functions of the sync runs and their schedules. See [Configuration](console/configuration.md) and [Changes](console/changes.md).
-- **Engine (`data_proxy`):** `state` has the state of each synced table as JSON. `meta` stores routing metadata, columns and row-rule mappings for generated data views. `errors` has the engine errors. `scope` links a workflow to the schemas and tables that a sync run covers. The console views use it to show a user only the sync runs of its own schemas.
+- **Engine (`data_proxy`):** `state` has the state of each synced table as JSON. `meta` stores routing metadata, columns and row-rule mappings for generated data views.
+- **Sync (`syncs`):** `error_log` has the engine errors. `scope` links a workflow to the schemas and tables that a sync run covers. The views use it to show a user only the sync runs of its own schemas.
 - **Rules (`rbac`):** `roles` has the permissions of each role, filled from `rbac.toml`. `revision` is a single row with a counter. The proxy reads the counter to find a change of the rules.
 - **Access policy (`access`):** `policy` has exact-unit and typed-range grants for subjects, in scopes of one `ltree` column. `log` records each change. A trigger writes the log. See [Authorization](security/authorization.md).
 
@@ -33,6 +34,6 @@ The console reads these keys to sign file links. See [Query tab](console/query.m
 
 ## External dependencies
 
-DBOS owns the workflow tables. Data Proxy starts workflows through `dbos.enqueue_workflow()` and controls them through the DBOS SDK. The owned `data_proxy.scope` table links workflow identifiers to the schemas and tables of a sync run. See [Control a run and a schedule](console/runs.md).
+DBOS owns the workflow tables. Data Proxy starts workflows through `dbos.enqueue_workflow()` and controls them through the DBOS SDK. The owned `syncs.scope` table links workflow identifiers to the schemas and tables of a sync run. See [Control a run and a schedule](console/runs.md).
 
 DuckLake owns its catalog metadata. Data Proxy reads selected metadata for file access, sorting and partitioning, but the diagrams omit that internal schema. See [DuckLake storage](database.md#ducklake-storage).

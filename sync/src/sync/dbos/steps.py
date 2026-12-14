@@ -264,7 +264,7 @@ async def extract_task(task: DumpTask) -> None:
 
 @transient_step
 async def record_dump_failure(task: DumpTask, error: str) -> None:
-    """Persist one dump error in the data_proxy.errors table."""
+    """Persist one dump error in the syncs.error_log table."""
     metrics.dump_tasks_total.add(
         1,
         {
