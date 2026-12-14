@@ -50,7 +50,7 @@ These fields describe one table of a schema in `sync.json`. The table says which
 | `name`      | Yes              | Reference validated by the schema source. BigQuery uses `project.dataset.table`.                           |
 | `strategy`  | Yes              | `full` replaces the DuckLake table, and `partitioned` updates physical partitions.                         |
 | `n`         | No               | Keep the newest `n` time partitions.                                                                       |
-| `fallback`  | Partitioned only | Allow the configured source to serve uncovered partitions when it has fallback metadata. Default: `false`. |
+| `backends`  | No               | Ordered read backends. Default: `[{"backend":"duckdb","source":"ducklake"}]`. Ingestion still uses the schema `source`. |
 | `cache_ttl` | No               | Proxy cache lifetime in seconds.                                                                           |
 | `rls`       | No               | Rules, each `{"conditions": [...]}`. A table with no rules returns no row, except to a wildcard claim or a `*` grant. See [Security](security/index.md). |
 | `ducklake`  | No               | Table-level DuckLake settings, including `sort` and `partitioning`.                                        |
@@ -87,19 +87,26 @@ A rename appears as removal of the old column and addition of a new column. The 
 
 The sync workers write the catalog as `ops` through the primary, and every PostgreSQL pod reads it as `duckdb` from its own instance. The Parquet files are at `s3://<bucket>/ducklake/<schema>/<table>/`. See [Serving layer](architecture/serving.md#ducklake-read-path).
 
-## Partition fallback
+## Read backends
 
-Set `fallback: true` on a partitioned table to let its configured schema source serve data that DuckLake doesn't store. For a BigQuery schema, the private reader reads published partitions from DuckLake and every other partition from BigQuery.
+The table's `backends` list controls reads independently of ingestion. The configuration rejects `fallback`.
+Entries on the same backend share one request. Each entry receives disjoint include and exclude selections.
 
 ```json
 {
   "name": "project.dataset.events",
   "strategy": "partitioned",
-  "fallback": true
+  "backends": [
+    {"backend": "duckdb", "source": "ducklake"},
+    {"backend": "crm", "reference": "events"}
+  ]
 }
 ```
 
-`fallback` is invalid on full tables. It's also invalid when the configured source has no fallback metadata. Without it, the private reader reads DuckLake only. See [Proxy](proxy/index.md).
+The owner must register custom backends before a request uses them. A disabled or unavailable selected backend fails the whole request.
+A pinned snapshot selects DuckLake only. It never invokes another backend.
+The current DuckDB composer accepts DuckLake only. Other DuckDB sources fail until their composer support arrives.
+See the [backend guide](backends.md).
 
 ## Adding a source
 
@@ -109,7 +116,7 @@ Register the source in `sync/src/sync/sources/registry.py`.
 
 Each PostgreSQL schema has exactly one source. Add `source.settings` only when a source requires non-secret settings. Put credentials in environment variables or Kubernetes Secrets, not in `sync.json`.
 
-DuckLake is the fixed local primary source. The configured schema source is the only possible partition fallback.
+The schema source controls ingestion only. It does not automatically become a read backend.
 
 ## Partitions
 

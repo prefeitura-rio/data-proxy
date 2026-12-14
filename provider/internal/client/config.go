@@ -51,7 +51,6 @@ type Table struct {
 	Schema       string          `json:"schema"`
 	Strategy     string          `json:"strategy"`
 	N            *int            `json:"n"`
-	Fallback     bool            `json:"fallback"`
 	CacheTTL     *int            `json:"cache_ttl"`
 	Partitioning json.RawMessage `json:"partitioning"`
 	Sort         []string        `json:"sort"`
@@ -65,7 +64,6 @@ type TableInput struct {
 	Schema       string          `json:"schema"`
 	Strategy     string          `json:"strategy,omitempty"`
 	N            *int            `json:"n,omitempty"`
-	Fallback     bool            `json:"fallback"`
 	CacheTTL     *int            `json:"cache_ttl,omitempty"`
 	Partitioning json.RawMessage `json:"partitioning,omitempty"`
 	Sort         []string        `json:"sort,omitempty"`
@@ -75,7 +73,6 @@ type TableInput struct {
 type TableUpdate struct {
 	Strategy     string          `json:"strategy"`
 	N            *int            `json:"n"`
-	Fallback     bool            `json:"fallback"`
 	CacheTTL     *int            `json:"cache_ttl"`
 	Partitioning json.RawMessage `json:"partitioning"`
 	Sort         []string        `json:"sort"`

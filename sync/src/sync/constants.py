@@ -5,7 +5,6 @@ from types import MappingProxyType
 from typing import Final
 
 SQL_DIR = Path(__file__).parent / "templates"
-DUCKDB_VIEW_PREFIX = "source_"
 PROTECTED_VIEW_NAMES = frozenset({"access_policy", "access_log", "state"})
 DEFAULT_SOURCE: Final = "bigquery"
 

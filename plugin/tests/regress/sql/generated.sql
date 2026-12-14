@@ -38,6 +38,8 @@ SET client_min_messages = warning;
 -- ==== Fixture =================================================================
 
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER proxy_generated FOREIGN DATA WRAPPER pg_data_proxy;
 
 -- Native rows: NULL keys, duplicates, both int64 limits and every flag value.
@@ -48,73 +50,11 @@ INSERT INTO public.gen_reference VALUES
   ('-9223372036854775808', false, 'min'), ('9223372036854775807', NULL, 'max'),
   ('9223372036854775807', true, 'max2'), (42, false, 'x');
 
--- Scan reader: honors the ordering request and returns every row for local rechecks.
-CREATE FUNCTION data_proxy.gen_rows(request jsonb)
-RETURNS TABLE(id bigint, flag boolean, name text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE
-  item jsonb;
-  ordering text[] := ARRAY[]::text[];
-BEGIN
-  FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
-    ordering := array_append(ordering, format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls'));
-  END LOOP;
-  RETURN QUERY EXECUTE 'SELECT * FROM public.gen_reference' ||
-    CASE WHEN cardinality(ordering) = 0 THEN '' ELSE ' ORDER BY ' || array_to_string(ordering, ', ') END;
-END
-$$;
-
--- Aggregate reader: applies the pushed predicates, then computes the requested groups.
--- The plugin sends every qualification of an eligible aggregate here and rechecks nothing,
--- so the reader must apply them exactly. Operators are the wire names of the plugin.
-CREATE FUNCTION data_proxy.gen_aggregates(request jsonb) RETURNS TABLE(result text[])
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE
-  item jsonb;
-  fields text[] := ARRAY[]::text[];
-  groups text[] := ARRAY[]::text[];
-  conditions text[] := ARRAY['true'];
-  column_ text;
-  type_ text;
-  value jsonb;
-  members text[];
-BEGIN
-  FOR item IN SELECT jsonb_array_elements(coalesce(request -> 'predicates', '[]')) LOOP
-    column_ := format('%I', item ->> 'column');
-    type_ := item ->> 'type';
-    value := item -> 'value';
-    IF item ->> 'operator' IN ('eq_any', 'neq_all') THEN
-      members := CASE WHEN jsonb_typeof(value) = 'null' THEN NULL
-        ELSE coalesce((SELECT array_agg(m) FROM jsonb_array_elements_text(value) m), ARRAY[]::text[]) END;
-      conditions := array_append(conditions, format('%s %s (%L::%s[])', column_,
-        CASE item ->> 'operator' WHEN 'eq_any' THEN '= ANY' ELSE '<> ALL' END, members, type_));
-    ELSIF item ->> 'operator' IN ('is_null', 'is_not_null') THEN
-      conditions := array_append(conditions, format('%s IS %sNULL', column_,
-        CASE item ->> 'operator' WHEN 'is_null' THEN '' ELSE 'NOT ' END));
-    ELSE
-      conditions := array_append(conditions, format('%s %s %s', column_,
-        CASE item ->> 'operator' WHEN 'eq' THEN '=' WHEN 'neq' THEN '<>' WHEN 'lt' THEN '<'
-          WHEN 'lte' THEN '<=' WHEN 'gt' THEN '>' WHEN 'gte' THEN '>=' END,
-        CASE WHEN jsonb_typeof(value) = 'null' THEN 'NULL' ELSE format('%L::%s', value #>> '{}', type_) END));
-    END IF;
-  END LOOP;
-  FOR item IN SELECT jsonb_array_elements(request -> 'group_by') LOOP
-    fields := array_append(fields, format('%I::text', item ->> 'column'));
-    groups := array_append(groups, format('%I', item ->> 'column'));
-  END LOOP;
-  FOR item IN SELECT jsonb_array_elements(request -> 'aggregates') LOOP
-    fields := array_append(fields, format('%s(%s)::text', item ->> 'function',
-      CASE WHEN item ? 'column' THEN format('%I', item ->> 'column') ELSE '*' END));
-  END LOOP;
-  RETURN QUERY EXECUTE 'SELECT ARRAY[' || array_to_string(fields, ',') || '] FROM public.gen_reference WHERE '
-    || array_to_string(conditions, ' AND ')
-    || CASE WHEN cardinality(groups) = 0 THEN '' ELSE ' GROUP BY ' || array_to_string(groups, ',') END;
-END
-$$;
-
+CREATE FUNCTION backends.gen_rows(jsonb) RETURNS SETOF record LANGUAGE sql STABLE
+SET search_path = pg_catalog AS $$ SELECT * FROM public.gen_reference $$;
 CREATE FOREIGN TABLE public.fdw_gen(id bigint, flag boolean, name text)
-SERVER proxy_generated OPTIONS (read_function 'data_proxy.gen_rows', ordering 'true',
-  aggregate_function 'data_proxy.gen_aggregates', aggregation 'true');
+SERVER proxy_generated OPTIONS (backends 'gen_rows');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.fdw_gen', 'backends.gen_rows(jsonb)'); END $$;
 
 -- Helper: pick one element of a list, from the seed, a case number and a slot number.
 CREATE FUNCTION pg_temp.pick(items text[], seed int, n int, slot int) RETURNS text
@@ -206,10 +146,11 @@ INSERT INTO public.gen_tree_reference SELECT * FROM (VALUES
   (NULL, NULL, NULL, NULL), (1, NULL, 'b', '2025-03-04'), (2, true, NULL, '2024-01-01'), (3, false, 'a', NULL),
   (0, false, '', '1970-01-01'), (-1, NULL, 'it''s', '2024-02-29'),
   (4, true, 'd', '0044-03-15 BC'), (5, false, 'e', '10000-01-01')) AS v;
-CREATE FUNCTION data_proxy.gen_tree_rows(request jsonb) RETURNS SETOF public.gen_tree_reference
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$ SELECT * FROM public.gen_tree_reference $$;
+CREATE FUNCTION backends.gen_tree_rows(request jsonb) RETURNS SETOF record
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$ SELECT * FROM public.gen_tree_reference $$;
 CREATE FOREIGN TABLE public.fdw_gen_tree(id bigint, flag boolean, label text, day date)
-SERVER proxy_generated OPTIONS (read_function 'data_proxy.gen_tree_rows');
+SERVER proxy_generated OPTIONS (backends 'gen_tree_rows');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.fdw_gen_tree', 'backends.gen_tree_rows(jsonb)'); END $$;
 
 -- Helper: build one random tree as SQL text. Depth 0 is a leaf. A deeper node is AND, OR or NOT over smaller trees.
 CREATE FUNCTION pg_temp.tree(seed int, n int, path text, depth int) RETURNS text
@@ -267,40 +208,11 @@ $$;
 CREATE TABLE public.gen_page_reference(id bigint NOT NULL, grp bigint, flag boolean, label text COLLATE "C");
 INSERT INTO public.gen_page_reference SELECT n, CASE WHEN n % 7 = 0 THEN NULL ELSE n % 4 END,
   CASE n % 3 WHEN 0 THEN NULL WHEN 1 THEN true ELSE false END, CASE WHEN n % 5 = 0 THEN NULL ELSE chr(97 + n % 6) END FROM generate_series(1, 40) n;
-CREATE FUNCTION data_proxy.gen_page_condition(node jsonb) RETURNS text
-LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
-DECLARE child jsonb; parts text[] := ARRAY[]::text[];
-BEGIN
-  IF node ? 'op' THEN
-    FOR child IN SELECT jsonb_array_elements(node -> 'args') LOOP parts := array_append(parts, data_proxy.gen_page_condition(child)); END LOOP;
-    RETURN CASE node ->> 'op' WHEN 'not' THEN '(NOT ' || parts[1] || ')'
-      ELSE '(' || array_to_string(parts, CASE node ->> 'op' WHEN 'or' THEN ' OR ' ELSE ' AND ' END) || ')' END;
-  END IF;
-  RETURN CASE node ->> 'operator'
-    WHEN 'is_null' THEN format('%I IS NULL', node ->> 'column')
-    WHEN 'is_not_null' THEN format('%I IS NOT NULL', node ->> 'column')
-    WHEN 'distinct' THEN format('%I IS DISTINCT FROM %L', node ->> 'column', node ->> 'value')
-    ELSE format('%I %s %L', node ->> 'column',
-      CASE node ->> 'operator' WHEN 'eq' THEN '=' WHEN 'neq' THEN '<>' WHEN 'lt' THEN '<' WHEN 'lte' THEN '<=' WHEN 'gt' THEN '>' ELSE '>=' END,
-      node ->> 'value') END;
-END
-$$;
-CREATE FUNCTION data_proxy.gen_page_rows(request jsonb) RETURNS SETOF public.gen_page_reference
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE item jsonb; ordering text[] := ARRAY[]::text[]; conditions text[] := ARRAY[]::text[];
-BEGIN
-  FOR item IN SELECT jsonb_array_elements(request -> 'predicates') LOOP conditions := array_append(conditions, data_proxy.gen_page_condition(item)); END LOOP;
-  FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
-    ordering := array_append(ordering, format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls'));
-  END LOOP;
-  RETURN QUERY EXECUTE 'SELECT * FROM public.gen_page_reference'
-    || CASE WHEN cardinality(conditions) = 0 THEN '' ELSE ' WHERE ' || array_to_string(conditions, ' AND ') END
-    || CASE WHEN cardinality(ordering) = 0 THEN '' ELSE ' ORDER BY ' || array_to_string(ordering, ', ') END
-    || CASE WHEN request ? 'limit' THEN ' LIMIT ' || (request ->> 'limit') ELSE '' END;
-END
-$$;
+CREATE FUNCTION backends.gen_page_rows(jsonb) RETURNS SETOF record LANGUAGE sql STABLE
+SET search_path = pg_catalog AS $$ SELECT * FROM public.gen_page_reference $$;
 CREATE FOREIGN TABLE public.fdw_gen_page(id bigint NOT NULL, grp bigint, flag boolean, label text COLLATE "C")
-SERVER proxy_generated OPTIONS (read_function 'data_proxy.gen_page_rows', ordering 'true', unique_key 'id');
+SERVER proxy_generated OPTIONS (backends 'gen_page_rows', unique_key 'id');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.fdw_gen_page', 'backends.gen_page_rows(jsonb)'); END $$;
 
 DO $$
 DECLARE
@@ -392,11 +304,11 @@ $$;
 -- ==== Cleanup =================================================================
 
 DROP FOREIGN TABLE public.fdw_gen, public.fdw_gen_tree, public.fdw_gen_page;
-DROP FUNCTION data_proxy.gen_page_rows(jsonb), data_proxy.gen_page_condition(jsonb);
+DROP FUNCTION backends.gen_page_rows(jsonb);
 DROP TABLE public.gen_page_reference;
-DROP FUNCTION data_proxy.gen_tree_rows(jsonb);
+DROP FUNCTION backends.gen_tree_rows(jsonb);
 DROP TABLE public.gen_tree_reference;
-DROP FUNCTION data_proxy.gen_rows(jsonb), data_proxy.gen_aggregates(jsonb);
+DROP FUNCTION backends.gen_rows(jsonb);
 DROP TABLE public.gen_reference;
 DROP SERVER proxy_generated;
 DROP EXTENSION pg_data_proxy;

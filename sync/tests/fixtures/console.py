@@ -174,8 +174,10 @@ async def seed(pg: Postgres) -> None:
     await add_table(pg, "p.d.staff", "default__hr")
     await pg.connection.execute(
         """
-        INSERT INTO config.tables (name, schema, strategy, n, fallback, partitioning, sort)
-        VALUES ('p.d.events', 'default__sales', 'partitioned', 4, TRUE, '[{"column": "dt"}]', ARRAY['dt', 'id'])
+        INSERT INTO config.tables (name, schema, strategy, n, backends, partitioning, sort)
+        VALUES ('p.d.events', 'default__sales', 'partitioned', 4,
+          '[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"bigquery"}]',
+          '[{"column": "dt"}]', ARRAY['dt', 'id'])
         """
     )
 

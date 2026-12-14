@@ -13,5 +13,5 @@ ok - a cursor of subject a kept its rows while subject b scanned
 a
 -
 ok - after the transaction, the claim of SET LOCAL is gone and the scan sees no rows
-ok - with pushdown off, subjects a, b and none stay isolated
+ok - after role reentry, subjects a, b and none stay isolated
 pg_data_proxy identity isolation passed

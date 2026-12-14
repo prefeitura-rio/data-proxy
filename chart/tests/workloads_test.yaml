@@ -114,24 +114,18 @@ tests:
             value: "ducklake"
         template: deployment-sync.yaml
 
-  - it: sync caps an aggregate at the rows that PostgREST gives
+  - it: sync does not configure the removed reader aggregate cap
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: AGGREGATE_MAX_ROWS
-            value: "1000"
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "AGGREGATE_MAX_ROWS")]
         template: deployment-sync.yaml
 
-  - it: sync follows postgrest.maxRows for the cap of an aggregate
+  - it: a custom PostgREST limit does not configure a reader aggregate cap
     set:
       postgrest.maxRows: 250
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: AGGREGATE_MAX_ROWS
-            value: "250"
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "AGGREGATE_MAX_ROWS")]
         template: deployment-sync.yaml
 
   - it: sync limits the memory and the threads of each DuckDB connection

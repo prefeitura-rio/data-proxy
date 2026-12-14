@@ -10,25 +10,10 @@ if TYPE_CHECKING:
     from .partitions import PartitionRequest, PhysicalPartition
 
 
-class Fallback(Protocol):
-    """PostgreSQL fallback metadata for one external source."""
-
-    @property
-    def suffix(self) -> str:
-        """Return the private helper function suffix."""
-        ...
-
-    @property
-    def template(self) -> str:
-        """Return the fallback helper template path."""
-        ...
-
-
 class Source(Protocol):
     """One configured external synchronization source."""
 
     name: str
-    fallback: Fallback | None
     load: str
     extensions: tuple[str, ...]
 

@@ -71,6 +71,6 @@ def rbac_connection(database: str) -> Iterator[psycopg.Connection[TupleRow]]:
 @pytest.fixture
 async def ruled_aggregate(executor_stub: Postgres) -> Postgres:
     """Install the aggregate function for a table with row rules."""
-    await install_executor_stub(executor_stub, has_rls=True, fallbacks=[])
+    await install_executor_stub(executor_stub, has_rls=True)
     await put_state(executor_stub, ROUTED_TABLE, FULL)
     return executor_stub

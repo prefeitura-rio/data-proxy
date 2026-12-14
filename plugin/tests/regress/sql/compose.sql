@@ -9,13 +9,15 @@ CREATE FUNCTION plugin_test.compose(regclass) RETURNS text
 AS '$libdir/pg_data_proxy', 'pg_data_proxy_compose_query' LANGUAGE C STABLE STRICT;
 REVOKE ALL ON FUNCTION plugin_test.compose(regclass) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION plugin_test.compose(regclass) TO "user";
-CREATE TABLE default__plugin.compose_input(id bigint, name text);
+CREATE SERVER compose_api FOREIGN DATA WRAPPER pg_data_proxy;
+CREATE FOREIGN TABLE default__plugin.compose_input(id bigint, name text)
+SERVER compose_api OPTIONS (backends 'duckdb:ducklake');
 GRANT SELECT ON default__plugin.compose_input TO "user";
 INSERT INTO data_proxy.meta
-(schema_name, table_name, source_table, scope_path, claim_setting, data_path, view, max_rows, column_names, rls_mappings, fallbacks)
+(schema_name, table_name, source_table, scope_path, claim_setting, data_path, column_names, rls_mappings)
 VALUES ('default__plugin', 'compose_input', 'p.default__plugin.rows', 'default.plugin.rows', 'app.claim_sub',
-'s3://test-bucket/plugin/', 'unused', 1000, ARRAY['id','name'],
-'[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]', '[]');
+'s3://test-bucket/plugin/', ARRAY['id','name'],
+'[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]');
 
 CREATE FUNCTION plugin_test.composed_ids() RETURNS text LANGUAGE plpgsql AS $$
 DECLARE query text; ids text;
@@ -65,7 +67,9 @@ DO $$ BEGIN
   IF plugin_test.composed_ids() IS DISTINCT FROM '1,2' THEN RAISE EXCEPTION 'include slice did not filter'; END IF;
 END $$;
 UPDATE data_proxy.state SET state = '{"strategy":"full","signature":"plugin-fixture"}' WHERE table_name = 'p.default__plugin.rows';
-UPDATE data_proxy.meta SET fallbacks = '[{"name":"missing_backend"}]' WHERE table_name = 'compose_input';
+ALTER FOREIGN TABLE default__plugin.compose_input OPTIONS (SET backends 'duckdb:ducklake,missing_backend');
+UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake"},{"backend":"missing_backend"}]'
+WHERE table_name = 'compose_input';
 DELETE FROM data_proxy.state WHERE table_name = 'p.default__plugin.rows';
 SELECT set_config('request.headers', jsonb_build_object('x-ducklake-snapshot',
   (SELECT id::text FROM plugin_test.snapshots WHERE name = 'first'))::text, false);
@@ -80,7 +84,8 @@ DO $$ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
 END $$;
-UPDATE data_proxy.meta SET fallbacks = '[]' WHERE table_name = 'compose_input';
+ALTER FOREIGN TABLE default__plugin.compose_input OPTIONS (SET backends 'duckdb:ducklake');
+UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake"}]' WHERE table_name = 'compose_input';
 INSERT INTO data_proxy.state VALUES ('p.default__plugin.rows', '{"strategy":"full","signature":"plugin-fixture"}');
 \echo ok - the composer pins snapshots and applies published selections
 
@@ -102,6 +107,7 @@ RESET ROLE;
 DROP FUNCTION plugin_test.composed_ids();
 DROP FUNCTION plugin_test.compose(regclass);
 DELETE FROM data_proxy.meta WHERE table_name = 'compose_input';
-DROP TABLE default__plugin.compose_input;
+DROP FOREIGN TABLE default__plugin.compose_input;
+DROP SERVER compose_api;
 \o
 SELECT 'pg_data_proxy plain composer passed';

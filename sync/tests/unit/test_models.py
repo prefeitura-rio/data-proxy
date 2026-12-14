@@ -7,6 +7,7 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from sync.models import (
+    BackendConfig,
     DuckLakePartition,
     DuckLakePartitionTransform,
     DuckLakeTableConfig,
@@ -51,19 +52,17 @@ class TestTableConfiguration:
         )
 
     def test_rejects_fallback_on_a_full_table(self) -> None:
-        """Allow fallback only for partitioned tables."""
+        """Reject the removed serving flag."""
         with pytest.raises(ValidationError, match="fallback"):
             FullTable.model_validate({"name": "p.d.events", "fallback": True})
 
-    def test_includes_partition_fallback_in_the_signature(self) -> None:
-        """Resync when partition fallback changes."""
-        without_fallback = PartitionedTable(name="p.d.events")
-        with_fallback = PartitionedTable(name="p.d.events", fallback=True)
-
-        assert (
-            without_fallback.config_signature_fields()
-            != with_fallback.config_signature_fields()
+    def test_read_backends_do_not_change_the_ingestion_signature(self) -> None:
+        """A read backend change needs publication, not another extraction."""
+        first = PartitionedTable(name="p.d.events")
+        second = PartitionedTable(
+            name="p.d.events", backends=[BackendConfig(backend="crm")]
         )
+        assert first.config_signature_fields() == second.config_signature_fields()
 
     def test_rejects_table_level_encryption(self) -> None:
         """Require encryption to be configured on the schema."""
@@ -92,21 +91,25 @@ class TestSchemaConfiguration:
         with pytest.raises(ValueError, match="must be omitted"):
             SourceConfig(type="bigquery", settings={})
 
-    def test_rejects_partition_fallback_without_source_support(
+    def test_read_backends_do_not_need_ingestion_fallback_support(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Reject fallback when the configured source has no helper metadata."""
+        """Read backends do not depend on ingestion helper metadata."""
         monkeypatch.setitem(sources.sources, "no-fallback", NoFallbackSource())
-
-        with pytest.raises(ValueError, match="does not support partition fallback"):
-            SyncConfig(
-                schemas={
-                    "app": SchemaConfig(
-                        source=SourceConfig(type="no-fallback"),
-                        tables=[PartitionedTable(name="p.d.events", fallback=True)],
-                    )
-                }
-            )
+        config = SyncConfig(
+            schemas={
+                "app": SchemaConfig(
+                    source=SourceConfig(type="no-fallback"),
+                    tables=[
+                        PartitionedTable(
+                            name="p.d.events", backends=[BackendConfig(backend="crm")]
+                        )
+                    ],
+                )
+            }
+        )
+        assert config.tables[0].resolved_source == "no-fallback"
+        assert config.tables[0].backends[0].backend == "crm"
 
     def test_rejects_an_unknown_schema_source(self) -> None:
         """Reject a schema source absent from the ingestion registry."""

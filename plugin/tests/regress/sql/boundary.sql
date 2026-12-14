@@ -7,7 +7,7 @@
 -- boundary: every read path gives the same rows to the same caller.
 --
 -- One caller is observed through six paths: the foreign table scan, count(*) and count(row),
--- the grouped aggregate, the direct scan reader and the direct aggregate reader. Each result
+-- the grouped aggregate, the materialized scan and the subquery aggregate. Each result
 -- must equal an expected value that is computed without any reader, from plugin_test.boundary_mirror.
 --
 -- Proves:
@@ -31,10 +31,7 @@
 SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
-CREATE SERVER plugin_boundary FOREIGN DATA WRAPPER pg_data_proxy;
-CREATE FOREIGN TABLE default__plugin.boundary_rows(id bigint, flag boolean, name text, amount numeric, payload jsonb, stamp timestamp)
-SERVER plugin_boundary OPTIONS (read_function 'data_proxy.read_plugin', aggregate_function 'data_proxy.agg_plugin', aggregation 'true');
-GRANT SELECT ON default__plugin.boundary_rows TO "user";
+SELECT plugin_test.publish('boundary_rows');
 
 -- The earlier cases publish id 5 into the source. The native reference holds it once.
 -- The mirror copies the reference and adds row 5, so the expected rows stay independent of every reader.
@@ -45,7 +42,6 @@ BEGIN
   TRUNCATE plugin_test.boundary_mirror;
   INSERT INTO plugin_test.boundary_mirror SELECT id, flag, name FROM plugin_test.reference;
   -- The application case and the aggregate case each published id 5 into the source.
-  INSERT INTO plugin_test.boundary_mirror VALUES (5, true, 'published');
 END $$;
 SELECT plugin_test.boundary_sync();
 
@@ -76,10 +72,9 @@ BEGIN
   SELECT coalesce(jsonb_object_agg(coalesce(flag::text, 'null'), n), '{}') INTO groups FROM (
     SELECT flag, count(*) AS n FROM default__plugin.boundary_rows GROUP BY flag) g;
   SELECT coalesce(jsonb_agg(id ORDER BY id NULLS LAST), '[]') INTO reader_ids
-    FROM data_proxy.read_plugin('{"operation":"scan","version":4}');
-  SELECT result INTO aggregate_rows FROM (
-    SELECT to_jsonb(r.result) AS result FROM data_proxy.agg_plugin(
-      '{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"count"},{"function":"sum","column":"id","type":"bigint"}]}') r) q;
+    FROM (SELECT * FROM default__plugin.boundary_rows OFFSET 0) q;
+  SELECT jsonb_build_array(count(*)::text, sum(id)::text) INTO aggregate_rows
+    FROM (SELECT * FROM default__plugin.boundary_rows OFFSET 0) q;
   IF whole IS DISTINCT FROM star THEN
     RAISE EXCEPTION 'whole-row count % differs from count(*) %', whole, star;
   END IF;
@@ -111,13 +106,13 @@ BEGIN
     RAISE EXCEPTION '[%] groups differ: % versus %', p_label, observed -> 'groups', expected -> 'groups';
   END IF;
   IF observed -> 'reader_ids' IS DISTINCT FROM expected -> 'ids' THEN
-    RAISE EXCEPTION '[%] direct scan reader differs: % versus %', p_label, observed -> 'reader_ids', expected -> 'ids';
+    RAISE EXCEPTION '[%] materialized scan differs: % versus %', p_label, observed -> 'reader_ids', expected -> 'ids';
   END IF;
   IF (observed #>> '{reader_aggregate,0}')::bigint IS DISTINCT FROM (expected ->> 'rows')::bigint THEN
-    RAISE EXCEPTION '[%] direct aggregate reader count differs: % versus %', p_label, observed -> 'reader_aggregate', expected ->> 'rows';
+    RAISE EXCEPTION '[%] subquery aggregate count differs: % versus %', p_label, observed -> 'reader_aggregate', expected ->> 'rows';
   END IF;
   IF reader_total IS DISTINCT FROM (expected ->> 'total') THEN
-    RAISE EXCEPTION '[%] direct aggregate reader sum differs: % versus %', p_label, reader_total, expected ->> 'total';
+    RAISE EXCEPTION '[%] subquery aggregate sum differs: % versus %', p_label, reader_total, expected ->> 'total';
   END IF;
 END $$;
 GRANT EXECUTE ON FUNCTION plugin_test.boundary_expected(text), plugin_test.boundary_observed(), plugin_test.boundary(text,text) TO "user";
@@ -139,17 +134,17 @@ SELECT plugin_test.boundary('denied subject', 'false');
 RESET ROLE;
 SELECT plugin_test.authenticate('all', 'dp_api', 'other', ',other__plugin,');
 SET ROLE dp_api;
-SELECT plugin_test.boundary('other project', 'false');
+SELECT plugin_test.error($q$SELECT plugin_test.boundary('other project', 'false')$q$, '42501');
 RESET ROLE;
 SELECT plugin_test.authenticate('all', 'dp_api', 'other', ',*,');
 SET ROLE dp_api;
-SELECT plugin_test.boundary('project wildcard', 'false');
+SELECT plugin_test.error($q$SELECT plugin_test.boundary('project wildcard', 'false')$q$, '42501');
 RESET ROLE;
 SELECT plugin_test.authenticate('all', 'dp_api', 'default', ',default__other,');
 SET ROLE dp_api;
-SELECT plugin_test.boundary('other schema', 'false');
+SELECT plugin_test.error($q$SELECT plugin_test.boundary('other schema', 'false')$q$, '42501');
 RESET ROLE;
-\echo ok - the 6 paths agree for subject all, restricted (id 1), denied, another project, a project wildcard and another schema scope
+\echo ok - scan, count, whole-row, group and subquery paths agree for permitted subjects and reject foreign scopes
 
 
 -- ==== Check: a role without read permission ===================================
@@ -159,10 +154,10 @@ SET ROLE dp_policy;
 SELECT plugin_test.error('SELECT count(*) FROM default__plugin.boundary_rows', '42501');
 SELECT plugin_test.error('SELECT count(t.*) FROM default__plugin.boundary_rows t', '42501');
 SELECT plugin_test.error('SELECT flag, count(*) FROM default__plugin.boundary_rows GROUP BY flag', '42501');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4}')$q$, '42501');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin('{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"count"}]}')$q$, '42501');
+SELECT plugin_test.error('SELECT count(*) FROM (SELECT * FROM default__plugin.boundary_rows OFFSET 0) q', '42501');
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.access('default__plugin.boundary_rows')$q$, '42501');
 RESET ROLE;
-\echo ok - dp_policy gets 42501 on a count, a whole-row count, a group-by, the scan reader and the aggregate reader
+\echo ok - dp_policy gets 42501 on counts, groups, subqueries and private access
 
 
 -- ==== Check: a pinned snapshot ================================================
@@ -187,7 +182,7 @@ SET request.headers = '{}';
 
 -- ==== Check: a publication inside one transaction =============================
 -- A publication between a count and a page cannot change the rows of the same request transaction.
--- The count, the page, the grouped aggregate and the direct reader all read the transaction's snapshot.
+-- The count, the page, the grouped aggregate and the whole-row count all read the transaction's snapshot.
 SELECT plugin_test.authenticate('all');
 SELECT dblink_connect('boundary_publisher', 'dbname=pg_data_proxy_regress host=127.0.0.1 port=' || current_setting('port') || ' user=test password=test');
 CREATE FUNCTION plugin_test.boundary_page() RETURNS jsonb LANGUAGE sql AS $$
@@ -195,7 +190,7 @@ CREATE FUNCTION plugin_test.boundary_page() RETURNS jsonb LANGUAGE sql AS $$
     'count', (SELECT count(*) FROM default__plugin.boundary_rows),
     'page', (SELECT coalesce(jsonb_agg(id), '[]') FROM (SELECT id FROM default__plugin.boundary_rows ORDER BY id NULLS LAST LIMIT 4 OFFSET 2) p),
     'groups', (SELECT coalesce(jsonb_object_agg(coalesce(flag::text, 'null'), n), '{}') FROM (SELECT flag, count(*) AS n FROM default__plugin.boundary_rows GROUP BY flag) g),
-    'reader', (SELECT count(*) FROM data_proxy.read_plugin('{"operation":"scan","version":4}')))
+    'reader', (SELECT count(t.*) FROM default__plugin.boundary_rows t))
 $$;
 GRANT EXECUTE ON FUNCTION plugin_test.boundary_page() TO "user";
 CREATE TEMP TABLE boundary_before(result jsonb);
@@ -213,7 +208,7 @@ BEGIN
     RAISE EXCEPTION 'a publication changed the count and page of one transaction: % versus %', before, after;
   END IF;
   IF (before ->> 'count')::bigint IS DISTINCT FROM (before ->> 'reader')::bigint THEN
-    RAISE EXCEPTION 'count and direct reader disagree inside one transaction: %', before;
+    RAISE EXCEPTION 'count and whole-row count disagree inside one transaction: %', before;
   END IF;
 END $$;
 COMMIT;
@@ -225,7 +220,7 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
-\echo ok - a publication inside one transaction changes neither the count, the page, the groups nor the direct reader
+\echo ok - a publication inside one transaction changes neither the count, the page, the groups nor the whole-row count
 \echo ok - the next transaction reads the published row
 
 
@@ -254,6 +249,6 @@ SELECT dblink_disconnect('boundary_publisher');
 DROP FUNCTION plugin_test.boundary_page();
 DROP FUNCTION plugin_test.boundary(text, text), plugin_test.boundary_observed(), plugin_test.boundary_expected(text);
 DROP FOREIGN TABLE default__plugin.boundary_rows;
-DROP SERVER plugin_boundary;
+DELETE FROM data_proxy.meta WHERE table_name = 'boundary_rows';
 \o
 SELECT 'pg_data_proxy trusted boundary passed';

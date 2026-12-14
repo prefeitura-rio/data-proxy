@@ -13,3 +13,7 @@ test: compose
 test: backends
 test: backend_dispatch
 test: library
+test: owner_context
+test: backend_config
+test: publish
+test: read_path

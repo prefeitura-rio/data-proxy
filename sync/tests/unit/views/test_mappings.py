@@ -1,110 +1,102 @@
-import json
-import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 
 import pytest
-from psycopg.sql import Literal
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 import sync.views.mappings as utils
-from sync.models import (
-    FullTable,
-    PartitionedTable,
-    RlsRule,
-    UnitMapping,
-)
-from sync.settings import settings
+from sync.models import BackendConfig, FullTable, PartitionedTable, RlsRule, UnitMapping
 from sync.templates import render_template
-from sync.types import TemplateValue
 
 
 def decoded_mappings(
-    mapping: Mapping[str, TemplateValue],
+    mapping: Mapping[str, JsonValue],
 ) -> list[dict[str, str | int | None]]:
-    """Read the JSON list of unit mappings that the table function passes to rls_where."""
-    literal = mapping["rls_mappings"]
-    assert isinstance(literal, Literal)
-    return TypeAdapter(list[dict[str, str | int | None]]).validate_json(
-        literal.as_string(None).strip("'").replace("''", "'")
+    """Read the structured policy mappings from a publication definition."""
+    return TypeAdapter(list[dict[str, str | int | None]]).validate_python(
+        mapping["rls"]
     )
 
 
 class TestForeignTableMapping:
-    """Foreign tables retain API types and disable unsafe source pushdown."""
-
     @pytest.mark.parametrize(
         "kind", ["VARIANT", "JSON", "STRUCT(id BIGINT)", "BIGINT[]"]
     )
     def test_nested_columns_use_jsonb(self, kind: str) -> None:
-        mapping = utils.foreign_table_mapping(
-            "app", FullTable(name="p.d.people"), [("payload", kind)]
+        definition = utils.publication_definition(
+            "app", FullTable(name="p.d.people"), [("payload", kind)], None
         )
-        rendered = render_template("postgres/views/create_foreign_table", mapping)
-        assert '"payload" jsonb' in rendered
-        assert "read_function" in rendered
-        assert "ordering 'true'" in rendered
-        assert "aggregation 'true'" in rendered
+        assert definition["columns"] == [
+            {"name": "payload", "type": "jsonb", "source_type": kind}
+        ]
 
-    def test_fallback_tables_keep_order_and_aggregation_local(self) -> None:
-        table = PartitionedTable(name="p.d.people", fallback=True)
-        rendered = render_template(
-            "postgres/views/create_foreign_table",
-            utils.foreign_table_mapping("app", table, [("cpf", "BIGINT")]),
+    def test_multiple_backends_do_not_render_reader_sql(self) -> None:
+        table = PartitionedTable(
+            name="p.d.people",
+            backends=[
+                BackendConfig(backend="duckdb", source="ducklake"),
+                BackendConfig(backend="duckdb", source="bigquery"),
+            ],
         )
-        assert "ordering 'false'" in rendered
-        assert "aggregation 'false'" in rendered
+        rendered = render_template(
+            "postgres/publish",
+            utils.publication_mapping("app", table, [("cpf", "BIGINT")], None),
+        )
+        assert "read_function" not in rendered
+        assert "aggregate_function" not in rendered
+        assert "fallback" not in rendered
 
 
 class TestUniqueKey:
-    """The foreign table declares a unique key only when one source can cut the rows and the key is usable."""
-
-    @staticmethod
-    def render(
-        table: FullTable | PartitionedTable, columns: list[tuple[str, str]]
-    ) -> str:
-        return render_template(
-            "postgres/views/create_foreign_table",
-            utils.foreign_table_mapping("app", table, columns),
+    @pytest.mark.parametrize("model", [FullTable, PartitionedTable])
+    def test_a_declared_key_reaches_publication(
+        self, model: type[FullTable] | type[PartitionedTable]
+    ) -> None:
+        table = model(name="p.d.people", unique_key="cpf")
+        assert (
+            utils.publication_definition("app", table, [("cpf", "BIGINT")], None)[
+                "unique_key"
+            ]
+            == "cpf"
         )
 
-    def test_a_declared_key_reaches_the_option(self) -> None:
-        table = FullTable(name="p.d.people", unique_key="cpf")
-        assert "unique_key 'cpf'" in self.render(table, [("cpf", "BIGINT")])
+    def test_no_key_remains_null(self) -> None:
+        assert (
+            utils.publication_definition(
+                "app", FullTable(name="p.d.people"), [("cpf", "BIGINT")], None
+            )["unique_key"]
+            is None
+        )
 
-    def test_no_key_writes_no_option(self) -> None:
-        table = FullTable(name="p.d.people")
-        assert "unique_key" not in self.render(table, [("cpf", "BIGINT")])
-
-    @pytest.mark.parametrize(
-        ("columns", "id"),
-        [
-            pytest.param([("other", "BIGINT")], "unknown column", id="unknown"),
-            pytest.param([("cpf", "DOUBLE")], "type outside the protocol", id="double"),
-            pytest.param([("cpf", "VARIANT")], "nested type", id="variant"),
-        ],
-    )
-    def test_an_unusable_key_writes_no_option(
-        self, columns: list[tuple[str, str]], id: str
+    @pytest.mark.parametrize("kind", ["DOUBLE", "VARIANT"])
+    def test_publication_keeps_the_declared_key_without_promising_pushdown(
+        self, kind: str
     ) -> None:
         table = FullTable(name="p.d.people", unique_key="cpf")
-        assert "unique_key" not in self.render(table, columns), id
+        definition = utils.publication_definition("app", table, [("cpf", kind)], None)
+        assert definition["unique_key"] == "cpf"
+        assert "order" not in definition
+        assert "limit" not in definition
 
-    def test_a_fallback_table_writes_no_option(self) -> None:
-        table = PartitionedTable(name="p.d.people", fallback=True, unique_key="cpf")
-        assert "unique_key" not in self.render(table, [("cpf", "BIGINT")])
-
-    def test_a_partitioned_table_without_fallback_keeps_the_key(self) -> None:
-        table = PartitionedTable(name="p.d.people", unique_key="cpf")
-        assert "unique_key 'cpf'" in self.render(table, [("cpf", "BIGINT")])
+    def test_a_multibackend_key_remains_an_owner_assertion(self) -> None:
+        table = PartitionedTable(
+            name="p.d.people", unique_key="cpf", backends=[BackendConfig(backend="crm")]
+        )
+        assert (
+            utils.publication_definition("app", table, [("cpf", "BIGINT")], None)[
+                "unique_key"
+            ]
+            == "cpf"
+        )
 
     def test_an_empty_key_is_rejected(self) -> None:
         with pytest.raises(ValueError):
             FullTable(name="p.d.people", unique_key="")
 
     def test_the_key_does_not_change_the_sync_signature(self) -> None:
-        with_key = FullTable(name="p.d.people", unique_key="cpf")
-        without = FullTable(name="p.d.people")
-        assert with_key.config_signature_fields() == without.config_signature_fields()
+        assert (
+            FullTable(name="p.d.people", unique_key="cpf").config_signature_fields()
+            == FullTable(name="p.d.people").config_signature_fields()
+        )
 
 
 class TestPredicateType:
@@ -182,14 +174,14 @@ class TestListColumns:
     def test_passes_the_type_of_the_rls_column_to_the_macro(
         self, duckdb_type: str
     ) -> None:
-        """The mapping of the table function carries the type, and the macro chooses the predicate."""
+        """Publication preserves the source type of the policy column."""
         table = FullTable(
             name="p.d.people",
             resolved_source="bigquery",
             rls=[RlsRule(conditions=[UnitMapping(column="area", unit_type="area")])],
         )
 
-        mapping = utils.table_function_mapping(
+        mapping = utils.publication_definition(
             "app", table, [("area", duckdb_type)], "sub"
         )
 
@@ -252,13 +244,13 @@ class TestListColumns:
     def test_numbers_the_groups_by_position_only_to_render_the_sql(
         self, rls: list[dict[str, object]], expected: list[tuple[str, str, str]]
     ) -> None:
-        """The number is internal. It goes to the template and nowhere else."""
+        """Publication preserves the grouping of policy conditions."""
         table = FullTable.model_validate(
             {"name": "p.d.people", "resolved_source": "bigquery", "rls": rls}
         )
         columns: list[tuple[str, str]] = [(name, "VARCHAR") for name in "abcde"]
 
-        mapping = utils.table_function_mapping("app", table, columns, "sub")
+        mapping = utils.publication_definition("app", table, columns, "sub")
 
         assert [
             (
@@ -270,21 +262,7 @@ class TestListColumns:
         ] == expected
 
 
-def render_macro(name: str, *arguments: object) -> str:
-    """Render one macro of the serving macros with the arguments of its call."""
-    from sync.constants import SQL_DIR
-    from sync.templates import jinja_environment
-
-    module = (
-        jinja_environment(SQL_DIR).get_template("postgres/macros.sql").make_module()
-    )
-    macro: Callable[..., object] = getattr(module, name)
-    return str(macro(*arguments))
-
-
 class TestSourceMappings:
-    """Source adapter and table function mapping behavior."""
-
     @pytest.mark.parametrize(
         ("duckdb_type", "exact"),
         [
@@ -307,20 +285,6 @@ class TestSourceMappings:
     ) -> None:
         """A decimal pushes only when DuckDB compares it to the digit, and a whole number always does."""
         assert utils.is_exact_numeric(duckdb_type) is exact
-
-    @pytest.mark.parametrize("duckdb_type", ["STRUCT(id BIGINT)", "VARIANT"])
-    def test_marks_nested_columns_as_json(self, duckdb_type: str) -> None:
-        """The table function returns nested columns as text, and the boundary view converts them to jsonb."""
-        columns = utils.function_columns(
-            [("payload", duckdb_type), ("count", "BIGINT")],
-            raw_json=False,
-        )
-
-        assert columns[0]["is_json"] is True
-        assert columns[0]["pg_type"] == "text"
-        assert columns[0]["return_type"] == "text"
-        assert columns[1]["is_json"] is False
-        assert columns[1]["pg_type"] == "bigint"
 
     @pytest.mark.parametrize(
         "duckdb_type",
@@ -368,193 +332,76 @@ class TestSourceMappings:
         self, duckdb_type: str, expected: str
     ) -> None:
         """A decimal and a float keep a numeric type, so PostgreSQL compares and sums them as numbers."""
-        assert utils.return_type_for(duckdb_type) == expected
+        assert utils.pg_scalar_type(duckdb_type) == expected
 
-    def test_asks_duckdb_for_valid_json_of_every_nested_column(self) -> None:
-        """DuckDB prints a STRUCT as {'a': 1} and a LIST as [t1, x], which PostgreSQL rejects as json. to_json prints valid JSON."""
-        columns = utils.function_columns(
-            [
-                ("doc", "STRUCT(a BIGINT)"),
-                ("tags", "VARCHAR[]"),
-                ("payload", "VARIANT"),
-                ("n", "BIGINT"),
-            ],
-            raw_json=True,
+
+class TestPublicationMetadata:
+    def test_preserves_column_order(self) -> None:
+        definition = utils.publication_definition(
+            "p__d",
+            FullTable(name="p.d.people"),
+            [("unit_id", "VARCHAR"), ("qty", "BIGINT")],
+            "email",
         )
-
-        sql = render_macro("duckdb_query_select", columns, "duckdb_view")
-
-        assert 'CAST(to_json("doc") AS VARCHAR) AS "doc"' in sql
-        assert 'CAST(to_json("tags") AS VARCHAR) AS "tags"' in sql
-        assert 'CAST(to_json("payload") AS VARCHAR) AS "payload"' in sql
-        assert 'to_json("n")' not in sql
-
-    @pytest.mark.parametrize(
-        ("table", "fallback_names", "rls_columns"),
-        [
-            pytest.param(
-                FullTable(name="p.d.people", resolved_source="bigquery"),
-                [],
-                [],
-                id="local",
-            ),
-            pytest.param(
-                PartitionedTable(
-                    name="p.d.people", resolved_source="bigquery", fallback=True
-                ),
-                ["bigquery"],
-                [],
-                id="bq",
-            ),
-            pytest.param(
-                FullTable(
-                    name="p.d.people",
-                    resolved_source="bigquery",
-                    rls=[
-                        RlsRule(
-                            conditions=[UnitMapping(column="unit_id", unit_type="unit")]
-                        )
-                    ],
-                ),
-                [],
-                ["unit_id"],
-                id="rls",
-            ),
-        ],
-    )
-    def test_passes_the_fallback_the_row_rules_and_the_claim_to_the_table_function(
-        self,
-        table: FullTable | PartitionedTable,
-        fallback_names: list[str],
-        rls_columns: list[str],
-    ) -> None:
-        """Name the fallback sources, list the columns of the row rules, and name the claim setting."""
-        mapping = utils.table_function_mapping(
-            "app", table, [("unit_id", "VARCHAR")], "sub"
+        columns = TypeAdapter(list[dict[str, str]]).validate_python(
+            definition["columns"]
         )
+        assert [column["name"] for column in columns] == ["unit_id", "qty"]
 
-        fallbacks_value = mapping["fallback_sources"]
-        assert isinstance(fallbacks_value, list)
-        assert [
-            f["name"] for f in fallbacks_value if isinstance(f, dict)
-        ] == fallback_names
-        rls_value = mapping["rls_mappings"]
-        assert isinstance(rls_value, Literal)
-        assert [
-            entry["col"]
-            for entry in TypeAdapter(list[dict[str, str | int | None]]).validate_json(
-                rls_value.as_string(None).strip("'")
-            )
-        ] == rls_columns
-        assert "has_rls" not in mapping
-        assert mapping["claim_setting"] == Literal("app.claim_sub")
-
-
-class TestAggregateFunction:
-    """The aggregate function of a table has a name that PostgreSQL keeps whole."""
-
-    def test_maps_the_column_names_of_meta(self) -> None:
-        """The change feed reads the names in order, so a column never moves."""
-        table = FullTable(name="p.d.people", resolved_source="bigquery")
-
-        mapping = utils.meta_mapping(
-            "p__d", table, [("unit_id", "VARCHAR"), ("qty", "BIGINT")], "email"
-        )
-
-        assert mapping["column_names"].as_string(None) == "'{unit_id,qty}'"  # type: ignore[union-attr]
-
-    def test_maps_the_row_of_meta(self) -> None:
-        """The row carries the scope, the claim setting, the cap and the rules, as the generic functions read them."""
+    def test_maps_scope_claim_and_rules(self) -> None:
         table = FullTable(
             name="p.d.people",
-            resolved_source="bigquery",
             rls=[RlsRule(conditions=[UnitMapping(column="unit_id", unit_type="unit")])],
         )
-
-        mapping = utils.meta_mapping(
+        definition = utils.publication_definition(
             "p__d", table, [("unit_id", "VARCHAR"), ("qty", "BIGINT")], "email"
         )
-
-        assert mapping["claim_setting"].as_string(None) == "'app.claim_email'"  # type: ignore[union-attr]
-        assert mapping["scope_path"].as_string(None) == "'p.d.people'"  # type: ignore[union-attr]
-        assert mapping["max_rows"] == str(settings.AGGREGATE_MAX_ROWS)
-        assert json.loads(mapping["rls_mappings"].as_string(None).strip("'")) == [  # type: ignore[union-attr]
+        assert definition["claim"] == "app.claim_email"
+        assert definition["scope"] == "p.d.people"
+        assert "max_rows" not in definition
+        assert decoded_mappings(definition) == [
             {"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": None}
         ]
 
     @pytest.mark.parametrize(
-        ("table", "template", "mapping_function", "as_list"),
+        "backend",
         [
-            pytest.param(
-                FullTable(
-                    name="p.d.people",
-                    resolved_source="bigquery",
-                    rls=[
-                        RlsRule(
-                            conditions=[UnitMapping(column="unit_id", unit_type="unit")]
-                        )
-                    ],
-                ),
-                "postgres/views/create_executor",
-                utils.executor_function_mapping,
-                True,
-                id="table-without-fallback",
-            ),
-            pytest.param(
-                PartitionedTable(
-                    name="p.d.people",
-                    resolved_source="bigquery",
-                    fallback=True,
-                    rls=[
-                        RlsRule(
-                            conditions=[UnitMapping(column="unit_id", unit_type="unit")]
-                        )
-                    ],
-                ),
-                "postgres/views/create_executor",
-                utils.executor_function_mapping,
-                False,
-                id="table-with-fallback",
-            ),
+            BackendConfig(backend="duckdb", source="ducklake"),
+            BackendConfig(backend="crm", reference="people"),
         ],
     )
-    def test_passes_the_grants_to_duckdb_as_a_list_when_only_duckdb_reads_them(
-        self,
-        table: FullTable | PartitionedTable,
-        template: str,
-        mapping_function: Callable[..., dict[str, TemplateValue] | None],
-        as_list: bool,
+    def test_backends_do_not_change_policy_metadata(
+        self, backend: BackendConfig
     ) -> None:
-        """A list of 2,000 literals in an IN costs DuckDB about 150 ms, and the same list in a subquery about 40 ms. A fallback source cannot read the list, so its table keeps the literals."""
-        columns = [("unit_id", "VARCHAR"), ("qty", "BIGINT")]
-        mapping = mapping_function("app", table, columns, "sub")
-        assert mapping is not None
-
-        sql = render_template(template, mapping)
-
-        call = re.search(r"rls_where\((?P<arguments>.+?)\n\s*\);", sql, re.DOTALL)
-        assert call is not None
-        assert call.group("arguments").rstrip().endswith(str(as_list).lower())
+        table = FullTable(
+            name="p.d.people",
+            backends=[backend],
+            rls=[RlsRule(conditions=[UnitMapping(column="unit_id", unit_type="unit")])],
+        )
+        definition = utils.publication_definition(
+            "app", table, [("unit_id", "VARCHAR")], "sub"
+        )
+        assert definition["backends"] == [backend.model_dump(exclude_none=True)]
+        assert definition["claim"] == "app.claim_sub"
+        assert decoded_mappings(definition) == [
+            {"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": None}
+        ]
 
 
 @pytest.mark.parametrize("claim", ["sub'", "sub', true); PERFORM pg_sleep(60); --"])
-def test_quotes_legacy_claims_without_quoting_json_values(claim: str) -> None:
-    """Quoted legacy values remain SQL data, and the JSON mappings keep their original strings."""
-    unit_type = "unit'legacy"
-    condition = UnitMapping.model_construct(column="unit_id", unit_type=unit_type)
-    table = FullTable(
-        name="p.d.people",
-        resolved_source="bigquery",
-        rls=[RlsRule(conditions=[condition])],
-    )
-    mapping = utils.executor_function_mapping(
+def test_keeps_claims_and_rule_values_as_data(claim: str) -> None:
+    condition = UnitMapping.model_construct(column="unit_id", unit_type="unit'quoted")
+    table = FullTable(name="p.d.people", rls=[RlsRule(conditions=[condition])])
+    definition = utils.publication_definition(
         "app", table, [("unit_id", "VARCHAR")], claim
     )
-
-    rendered = render_template("postgres/views/create_executor", mapping)
-
-    literal = Literal(f"app.claim_{claim}").as_string(None)
-    assert f"current_setting({literal}, true)" in rendered
-    assert decoded_mappings(mapping) == [
-        {"col": "unit_id", "ut": unit_type, "ty": "VARCHAR", "grp": None}
+    assert definition["claim"] == f"app.claim_{claim}"
+    assert decoded_mappings(definition) == [
+        {"col": "unit_id", "ut": "unit'quoted", "ty": "VARCHAR", "grp": None}
     ]
+    statement = render_template(
+        "postgres/publish",
+        utils.publication_mapping("app", table, [("unit_id", "VARCHAR")], claim),
+    )
+    assert "current_setting(" not in statement
+    assert "rls_where(" not in statement

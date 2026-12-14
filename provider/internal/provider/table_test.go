@@ -24,7 +24,7 @@ import (
 
 // The rows that the test server gives for the table sales.orders and its row policies.
 const (
-	tableRowJSON = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
+	tableRowJSON = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
 	rlsRowsJSON = `[{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
 		`{"conditions":[{"column":"region_id","unit_type":"region"}]}]}]`
@@ -54,7 +54,6 @@ func tableConfig(t *testing.T, rules ...provider.RlsModel) provider.TableModel {
 		Schema:       types.StringValue("sales_orders"),
 		Strategy:     types.StringValue("partitioned"),
 		N:            types.Int64Value(3),
-		Fallback:     types.BoolValue(false),
 		CacheTTL:     types.Int64Value(60),
 		Partitioning: types.StringNull(),
 		Sort:         sort,
@@ -185,7 +184,7 @@ func TestTableCreate(t *testing.T) {
 		profile:  "config",
 		status:   201,
 		response: "[" + tableRowJSON + "]",
-		body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
+		body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
 			`"cache_ttl":60,"sort":["order_id"]}`,
 	}
 	rulesStep := step{
@@ -340,7 +339,7 @@ func TestTableUpdate(t *testing.T) {
 
 	patch := step{
 		method: "PATCH", uri: "/tables?name=eq.sales.orders", profile: "config", response: "[" + tableRowJSON + "]",
-		body: `{"strategy":"partitioned","n":3,"fallback":false,"cache_ttl":60,"partitioning":null,"sort":["order_id"]}`,
+		body: `{"strategy":"partitioned","n":3,"cache_ttl":60,"partitioning":null,"sort":["order_id"]}`,
 	}
 	replaceRules := step{method: "POST", uri: "/rpc/rules", response: "null"}
 
@@ -468,40 +467,34 @@ func TestTableValidateConfig(t *testing.T) {
 		name     string
 		strategy types.String
 		n        types.Int64
-		fallback types.Bool
 		want     []string
 	}{
 		{
-			name:     "a partitioned table with n and fallback",
+			name:     "a partitioned table with n",
 			strategy: types.StringValue("partitioned"),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(true),
 		},
 		{
-			name:     "a full table without n and fallback",
+			name:     "a full table without n",
 			strategy: types.StringValue("full"),
 			n:        types.Int64Null(),
-			fallback: types.BoolValue(false),
 		},
 		{
 			name:     "a table without a strategy and with n",
 			strategy: types.StringNull(),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(false),
 			want:     []string{"Invalid n"},
 		},
 		{
-			name:     "a full table with n and fallback",
+			name:     "a full table with n",
 			strategy: types.StringValue("full"),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(true),
-			want:     []string{"Invalid n", "Invalid fallback"},
+			want:     []string{"Invalid n"},
 		},
 		{
 			name:     "an unknown strategy",
 			strategy: types.StringUnknown(),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(true),
 		},
 	}
 
@@ -512,7 +505,7 @@ func TestTableValidateConfig(t *testing.T) {
 			res := newTestTable(t, nil)
 			s := resourceSchema(t, res)
 			model := tableConfig(t)
-			model.Strategy, model.N, model.Fallback = testCase.strategy, testCase.n, testCase.fallback
+			model.Strategy, model.N = testCase.strategy, testCase.n
 			config := tfsdk.Config{Schema: s, Raw: makePlan(t, s, model).Raw}
 			resp := resource.ValidateConfigResponse{}
 

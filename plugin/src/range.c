@@ -5,11 +5,25 @@
 #include "lib/stringinfo.h"
 #include "utils/builtins.h"
 #include "utils/fmgrprotos.h"
+#include "utils/guc.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/numeric.h"
 
 PG_FUNCTION_INFO_V1(pg_data_proxy_range_filter);
+
+/** Render temporal policy values in ISO form and UTC, independently of caller settings. */
+const char *pg_data_proxy_temporal_output(Oid output, Datum datum)
+{
+    const int nest = NewGUCNestLevel();
+    const char *printed;
+
+    set_config_option("DateStyle", "ISO", PGC_USERSET, PGC_S_SESSION, GUC_ACTION_SAVE, true, 0, false);
+    set_config_option("TimeZone", "UTC", PGC_USERSET, PGC_S_SESSION, GUC_ACTION_SAVE, true, 0, false);
+    printed = OidOutputFunctionCall(output, datum);
+    AtEOXact_GUC(false, nest);
+    return printed;
+}
 
 /** Limits of the exact comparison. DuckDB holds at most 38 digits in a DECIMAL, so both sides of a comparison must fit
  * them. The integer types hold the digits of their widest value. */

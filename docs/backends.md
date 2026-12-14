@@ -34,7 +34,9 @@ Each invocation checks the request protocol and the current registry entry. Disa
 The core copies registry options into `request.options`, replacing any options in the request.
 A NULL policy produces no handler call.
 
-Execution uses the extension owner's database privileges. The core preserves claim settings and restores the caller after success or an error.
+Execution uses the extension owner's database privileges and `search_path = pg_catalog, pg_temp`.
+Qualify handler source names or set an explicitly trusted search path.
+The core preserves claim settings and restores caller privileges and GUC state after success or an error.
 A handler must enforce policy, include and exclude selections, exact predicates, ordering, limits and aggregates that its capabilities accept.
 A handler must raise an error instead of returning a partial result after failure.
 The core preserves the handler's SQLSTATE.

@@ -3,7 +3,7 @@ ok - subjects all, restricted and denied (7, 1 and 0 rows) plan 1000 rows
 expect SQLSTATE PZ001: with rows 7 the estimate equals the private count of 7:
 ERROR:  PZ001
 ok - with rows 1000 restored, the guard passes again
-expect SQLSTATE PZ002: an aggregate reader that adds LIMIT 1000 truncates the 2100 groups:
+expect SQLSTATE PZ002: an intermediate LIMIT 1000 truncates the 2100 groups:
 ERROR:  PZ002
-ok - with the real aggregate reader restored, 2100 groups come back complete
+ok - without an intermediate cap, 2100 groups come back complete
 pg_data_proxy counterexamples passed

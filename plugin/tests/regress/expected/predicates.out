@@ -1,17 +1,17 @@
 \set ECHO none
-ok - bigint and boolean comparisons and an OR of exact comparisons are pushed. Casts, local ranges and local functions are not
+ok - bigint, boolean, OR, casts, ranges and functions keep native predicate results
 ok - user operators named > and = are never pushed, also with int8eq as the function
-ok - a built-in operator with its schema is pushed, and a user operator in another schema with another name is not
-ok - a built-in cross-type operator and a negated equality are pushed by strategy, and a user <> with a built-in function is not
+ok - built-in and user operators keep their PostgreSQL semantics
+ok - cross-type, negated and user operators keep their native semantics
 ok - a user operator inside the default btree family stays local, whatever its strategy
 ok - a bigint parameter keeps int64 bounds and NULL exact on every execution
 ok - a boolean parameter keeps true, false and NULL
-ok - a boolean inequality is pushed as neq
+ok - a Boolean inequality keeps its native result
 ok - an array parameter keeps NULL members, empty, NULL, shifted bounds, 2-D shape and int64 bounds
 ok - an exclusion array (neq_all) keeps 10 members, NULL, empty and NULL array
 ok - smallint and integer arrays widen exactly to bigint
 ok - a boolean array keeps NULL and true
-ok - ANY with another operator stays local, and a text array and an array built from a parameter are pushed
-ok - random() and an array subscript stay local, and an exact conjunct beside random() is still pushed
-ok - the 6 comparison names, NULL tests, array forms and int64 bounds reach the reader exactly
+ok - ANY operators, text arrays and parameter-built arrays keep native results
+ok - random(), subscripts and exact conjuncts retain PostgreSQL semantics
+ok - comparisons, NULL tests, array forms and int64 bounds preserve native results
 pg_data_proxy predicate requests passed

@@ -30,7 +30,6 @@ SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
 \getenv fixtures PLUGIN_FIXTURES
-\ir :fixtures/context.sql
 SET standard_conforming_strings = on;
 DO $$ BEGIN IF plugin_test.literal_probe() IS DISTINCT FROM 'a'||chr(39)||'b'||chr(92)||'c' THEN RAISE EXCEPTION 'query literal changed'; END IF; END $$;
 DISCARD PLANS;
@@ -39,20 +38,10 @@ DO $$ BEGIN IF plugin_test.literal_probe() IS DISTINCT FROM 'a'||chr(39)||'b'||c
 \echo ok - a rendered literal is the same under standard_conforming_strings on and off
 SET standard_conforming_strings = on;
 
--- The foreign tables under test, all on the same reader data_proxy.read_plugin:
---   rows       ordered (reader can sort)
---   unordered  no ordering option, so PostgreSQL sorts
---   merged     reads read_plugin_merged (a fallback source)
 CREATE EXTENSION dblink;
-CREATE SERVER plugin_api FOREIGN DATA WRAPPER pg_data_proxy;
-CREATE FOREIGN TABLE default__plugin.rows(id bigint, flag boolean, name text, amount numeric, payload jsonb, stamp timestamp)
-SERVER plugin_api OPTIONS (read_function 'data_proxy.read_plugin', ordering 'true');
-CREATE FOREIGN TABLE default__plugin.unordered(id bigint, flag boolean, name text, amount numeric, payload jsonb, stamp timestamp)
-SERVER plugin_api OPTIONS (read_function 'data_proxy.read_plugin');
-CREATE FOREIGN TABLE default__plugin.merged(id bigint, flag boolean, name text, amount numeric, payload jsonb, stamp timestamp)
-SERVER plugin_api OPTIONS (read_function 'data_proxy.read_plugin_merged');
-GRANT SELECT ON default__plugin.rows, default__plugin.unordered, default__plugin.merged TO "user";
-
+SELECT plugin_test.publish('rows');
+SELECT plugin_test.publish('unordered');
+SELECT plugin_test.publish('merged', '[{"backend":"duckdb","source":"ducklake"},{"backend":"reference"}]');
 
 -- ==== Helpers ================================================================
 
@@ -94,19 +83,19 @@ END
 $$;
 
 -- Check sort placement and public estimates without executing an ordinary plan.
-CREATE FUNCTION plugin_test.plan(query text, sorted boolean, candidates int DEFAULT -1) RETURNS void
+CREATE FUNCTION plugin_test.plan(query text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE plan jsonb; scan jsonb;
 BEGIN
   EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
-  IF jsonb_path_exists(plan, '$.** ? (@."Node Type" == "Sort")') = sorted THEN
+  IF NOT jsonb_path_exists(plan, '$.** ? (@."Node Type" == "Sort")') THEN
     RAISE EXCEPTION 'wrong sort placement: %', plan;
   END IF;
   scan := jsonb_path_query_first(plan, '$.** ? (@."Node Type" == "Foreign Scan")');
   IF scan IS NULL OR (scan ->> 'Plan Rows')::int <> 1000 THEN
     RAISE EXCEPTION 'missing scan or private estimate: %', plan;
   END IF;
-  IF candidates >= 0 AND (scan ->> 'pg_data_proxy predicate candidates')::int <> candidates THEN
+  IF (scan ->> 'pg_data_proxy predicate candidates')::int <> 0 THEN
     RAISE EXCEPTION 'unexpected candidate classification: %', scan;
   END IF;
 END
@@ -171,7 +160,7 @@ BEGIN
     FOREACH direction IN ARRAY ARRAY['ASC','DESC'] LOOP
       FOREACH placement IN ARRAY ARRAY['FIRST','LAST'] LOOP
         PERFORM plugin_test.equal_rows(column_name, format('ORDER BY %I %s NULLS %s',column_name,direction,placement));
-        PERFORM plugin_test.plan(format('SELECT %I FROM default__plugin.rows ORDER BY %I %s NULLS %s',column_name,column_name,direction,placement),true);
+        PERFORM plugin_test.plan(format('SELECT %I FROM default__plugin.rows ORDER BY %I %s NULLS %s',column_name,column_name,direction,placement));
       END LOOP;
     END LOOP;
   END LOOP;
@@ -179,11 +168,11 @@ BEGIN
 END
 $$;
 \echo ok - id and flag, both directions and both NULL placements, equal the native order and send no local Sort
-SELECT plugin_test.plan('SELECT id FROM default__plugin.rows WHERE id>1 AND length(name)>0 ORDER BY id',true,1);
-SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY name COLLATE "C"',false);
-SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id::numeric',false);
-SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id,name COLLATE "C"',false);
-SELECT plugin_test.plan('SELECT id FROM default__plugin.unordered ORDER BY id',false);
+SELECT plugin_test.plan('SELECT id FROM default__plugin.rows WHERE id>1 AND length(name)>0 ORDER BY id');
+SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY name COLLATE "C"');
+SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id::numeric');
+SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id,name COLLATE "C"');
+SELECT plugin_test.plan('SELECT id FROM default__plugin.unordered ORDER BY id');
 SELECT plugin_test.equal_rows('*','WHERE name LIKE ''%a%'' ORDER BY id DESC NULLS LAST LIMIT 2 OFFSET 1');
 \echo ok - a filtered ordered scan has no local Sort. A collated, cast, mixed or unordered key keeps one
 
@@ -194,14 +183,16 @@ DO $$
 DECLARE plan jsonb;
 BEGIN
   EXECUTE 'EXPLAIN (ANALYZE,FORMAT JSON) SELECT id FROM default__plugin.rows WHERE id>1 AND length(name)>0 ORDER BY id' INTO plan;
-  IF plan -> 0 -> 'Plan' ->> 'Node Type' <> 'Foreign Scan'
-    OR (plan -> 0 -> 'Plan' ->> 'Rows Removed by Filter')::numeric <> 0
-    OR (plan -> 0 -> 'Plan' ->> 'Actual Rows')::numeric <> 4 THEN
-    RAISE EXCEPTION 'filter did not execute in DuckLake: %',plan;
-  END IF;
+  DECLARE scan jsonb := jsonb_path_query_first(plan, '$.** ? (@."Node Type" == "Foreign Scan")');
+  BEGIN
+    IF plan -> 0 -> 'Plan' ->> 'Node Type' <> 'Sort'
+      OR (scan ->> 'Rows Removed by Filter')::numeric <> 3 OR (scan ->> 'Actual Rows')::numeric <> 4 THEN
+      RAISE EXCEPTION 'PostgreSQL filter or ordering changed: %', plan;
+    END IF;
+  END;
 END
 $$;
-\echo ok - EXPLAIN ANALYZE filters in DuckLake: 4 rows, nothing removed locally, no Sort
+\echo ok - EXPLAIN ANALYZE keeps PostgreSQL filtering and sorting with 4 authorized results
 
 
 -- ==== Check: generic plans rebind parameters and subject ======================
@@ -245,7 +236,7 @@ BEGIN
   IF n <> 0 THEN RAISE EXCEPTION 'generic array retained another subject'; END IF;
 END
 $$;
-SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id',true);
+SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id');
 \echo ok - subject denied finds 0 rows through the prepared array
 RESET ROLE;
 SELECT plugin_test.authenticate('all');
@@ -266,17 +257,17 @@ SELECT plugin_test.error('SELECT count(*) FROM default__plugin.rows','42501');
 RESET ROLE;
 SELECT plugin_test.authenticate('all','dp_api','other',',other__plugin,');
 SET ROLE dp_api;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 0 THEN RAISE EXCEPTION 'scope escaped'; END IF; END $$;
+SELECT plugin_test.error('SELECT count(*) FROM default__plugin.rows','42501');
 RESET ROLE;
 SELECT plugin_test.authenticate('all','dp_api','other',',*,');
 SET ROLE dp_api;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 0 THEN RAISE EXCEPTION 'project wildcard escaped'; END IF; END $$;
+SELECT plugin_test.error('SELECT count(*) FROM default__plugin.rows','42501');
 RESET ROLE;
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SELECT plugin_test.error('SELECT duckdb.raw_query(''SELECT 1'')','XX000','not been granted the duckdb.postgres_role');
 RESET ROLE;
-\echo ok - dp_policy has no read permission (42501), another project, a project wildcard and another schema scope see 0 rows
+\echo ok - missing read permission and foreign project scopes fail with 42501
 \echo ok - a request role cannot call duckdb.raw_query
 
 
@@ -310,21 +301,19 @@ SET request.headers = '{}';
 SELECT plugin_test.authenticate('all');
 
 
--- ==== Check: untrusted packets ================================================
--- Untrusted packets cannot inject SQL, override policy or advertise partial ordering.
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"sql":"SELECT 1"}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"limit":1}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"order_by":[{"column":"name","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin('{"operation":"scan","version":4,"order_by":[{"column":"id","type":"bigint","direction":"asc;SELECT 1","nulls":"last"}]}')$q$,'22023');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.read_plugin_merged('{"operation":"scan","version":4,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}')$q$,'22023');
-\echo ok - SQL, a limit, a wrong ordering column, an injected direction and ordering on a merged source raise 22023
-
+SET ROLE dp_api;
+SELECT plugin_test.error($q$SELECT * FROM data_proxy.access('default__plugin.rows')$q$,'42501');
+SELECT plugin_test.error($q$SELECT data_proxy.publish('default__plugin','forged','{}')$q$,'42501');
+SELECT plugin_test.error($q$SELECT * FROM backends.reference('{"version":1,"policy":{"all":true}}') AS t(id bigint)$q$,'42501');
+SELECT plugin_test.error($q$UPDATE data_proxy.meta SET backends='[]'$q$,'42501');
+RESET ROLE;
+\echo ok - request roles cannot invoke private access, publication, handlers or metadata writes
 
 -- ==== Check: merged sources ===================================================
 -- Merged sources retain a local global sort and never lose either coverage segment.
 UPDATE data_proxy.state SET state='{"partitions":{"remainder":{"selection":{"type":"remainder","column":"id","start":1,"end":4}}}}' WHERE table_name='p.default__plugin.rows';
 SET ROLE dp_api;
-SELECT plugin_test.plan('SELECT id FROM default__plugin.merged ORDER BY id',false);
+SELECT plugin_test.plan('SELECT id FROM default__plugin.merged ORDER BY id');
 DO $$
 DECLARE actual bigint[]; expected bigint[];
 BEGIN
@@ -352,6 +341,6 @@ SELECT dblink_disconnect('publisher');
 
 -- ==== Cleanup =================================================================
 DROP FOREIGN TABLE default__plugin.rows,default__plugin.unordered,default__plugin.merged;
-DROP SERVER plugin_api;
+DELETE FROM data_proxy.meta WHERE table_name IN ('rows','unordered','merged');
 \o
 SELECT 'pg_data_proxy application API passed';

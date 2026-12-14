@@ -1,13 +1,7 @@
 \set ECHO none
-ok - a valid reader keeps numeric(5,2) rounding, jsonb parsing, dropped columns and collation
-ok - numeric overflow raises 22003
-ok - swapped, retyped, empty, renamed, integer and text-for-numeric readers raise 42804
-ok - 4 rows of edge values equal the reader output, also under TimeZone Asia/Kolkata
-ok - values of 224000 and 288000 bytes keep their length, and jsonb keeps its content
-ok - varchar(3) overflow raises 22001, timestamp(0) rounds, and a NOT NULL domain works
-ok - text for jsonb, a numeric typmod, a domain and a middle dropped column equal the native table
-ok - an aggregate scan of 400000 groups keeps the peak memory of the backend within 25 MB
-ok - a prepared scan fails with 42804 after its reader changes type
-ok - a conversion error equals the native table error in state and message, and has no column context line
-ok - ALTER FOREIGN TABLE after a cached plan raises 42804 for a changed column type and 42703 for a dropped column, and the plan recovers
+ok - SQL backends preserve native numeric typmods, JSONB and NULL values
+ok - retyped and empty records fail while exact native integer widening succeeds
+ok - 17 native types preserve TOAST, NaN, infinity, BC, wide years, arrays, enums and JSONB
+ok - domains and native numeric overflow keep PostgreSQL constraint errors
+ok - generic plans recheck handler identity and reject incompatible re-registration
 pg_data_proxy descriptors passed

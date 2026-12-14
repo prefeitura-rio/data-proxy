@@ -122,8 +122,18 @@ $$;
 -- ==== Check: a fallback-capable reader ========================================
 -- A fallback-capable reader cannot return partially aggregated source results.
 SELECT plugin_test.authenticate('all');
-SELECT plugin_test.error($q$SELECT * FROM data_proxy.agg_plugin_merged('{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"count"}]}')$q$,'22023','single source');
-\echo ok - an aggregate request to a merged source raises 22023 (single source only)
+SELECT plugin_test.publish('aggregate_contract', '[{"backend":"duckdb","source":"ducklake"},{"backend":"reference"}]');
+UPDATE data_proxy.state SET state = '{"partitions":{"p":{"selection":{"type":"range","column":"id","lower":1,"upper":4}}}}'
+WHERE table_name = 'p.default__plugin.rows';
+DO $$ DECLARE actual jsonb; expected jsonb; BEGIN
+  SELECT to_jsonb(r) INTO actual FROM (SELECT count(*), sum(id), avg(id) FROM default__plugin.aggregate_contract) r;
+  SELECT to_jsonb(r) INTO expected FROM (SELECT count(*), sum(id), avg(id) FROM plugin_test.reference) r;
+  IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'cross-backend aggregate differs: % / %', actual, expected; END IF;
+END $$;
+DROP FOREIGN TABLE default__plugin.aggregate_contract;
+DELETE FROM data_proxy.meta WHERE table_name = 'aggregate_contract';
+UPDATE data_proxy.state SET state = '{"strategy":"full","signature":"plugin-fixture"}' WHERE table_name = 'p.default__plugin.rows';
+\echo ok - PostgreSQL computes exact aggregates across disjoint backend sources
 
 
 -- ==== Check: finishing an average =============================================

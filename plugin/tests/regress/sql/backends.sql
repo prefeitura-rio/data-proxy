@@ -77,14 +77,14 @@ BEGIN
     refused := false;
     BEGIN
       EXECUTE format('CREATE FOREIGN TABLE default__plugin.bad_backend_list(id bigint) SERVER registry_api '
-        || 'OPTIONS (read_function ''data_proxy.read_plugin'', backends %L)', backend_list);
+        || 'OPTIONS (backends %L)', backend_list);
     EXCEPTION WHEN invalid_parameter_value THEN refused := true;
     END;
     IF NOT refused THEN RAISE EXCEPTION 'invalid backend list accepted: %', backend_list; END IF;
   END LOOP;
 END $$;
 CREATE FOREIGN TABLE default__plugin.registry_dependency(id bigint)
-SERVER registry_api OPTIONS (read_function 'data_proxy.read_plugin', backends 'registry_test');
+SERVER registry_api OPTIONS (backends 'registry_test');
 DO $$ BEGIN
   BEGIN
     PERFORM backends.unregister('registry_test');

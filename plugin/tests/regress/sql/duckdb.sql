@@ -27,6 +27,8 @@ SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER proxy_runtime FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE ROLE proxy_runtime_reader;
 
@@ -53,15 +55,15 @@ $duck$);
 -- Reader: queries DuckDB under the current subject, never under a cached claim.
 -- Subjects: all = every row, denied or missing = none, planning-must-not-execute = error,
 -- invalid-json = a value that is not JSON, any other = row 2 only.
-CREATE FUNCTION data_proxy.runtime_scan(request jsonb)
-RETURNS TABLE(id bigint, amount numeric, payload text, stamp timestamp)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION backends.runtime_scan(request jsonb)
+RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 DECLARE
   subject text := current_setting('request.jwt.claims', true)::jsonb ->> 'sub';
+  item record;
 BEGIN
-  IF (request - 'predicates') IS DISTINCT FROM '{"operation":"scan","version":4}'::jsonb THEN
-    RAISE EXCEPTION 'unexpected internal request';
-  END IF;
+  PERFORM data_proxy.sdk_capture('test.duckdb_request', request);
+  PERFORM data_proxy.sdk_plain_request('test.duckdb_request');
   IF subject = 'planning-must-not-execute' THEN
     RAISE EXCEPTION 'executor ran during planning';
   END IF;
@@ -69,22 +71,24 @@ BEGIN
     RETURN;
   END IF;
   -- pg_duckdb needs a literal query during planning to resolve result types.
-  RETURN QUERY EXECUTE format($query$
-    SELECT r['id']::bigint, r['amount']::numeric,
-      r['payload']::text, r['stamp']::timestamp
+  FOR item IN EXECUTE format($query$
+    SELECT r['id']::bigint AS id, r['amount']::numeric AS amount,
+      r['payload']::text AS payload, r['stamp']::timestamp AS stamp
     FROM duckdb.query(%L) AS r
   $query$, format(
     'SELECT id, amount, CASE WHEN %L = ''invalid-json'' THEN CAST(to_json(''NaN''::DOUBLE) AS VARCHAR) '
     'ELSE CAST(to_json(payload) AS VARCHAR) END AS payload, stamp '
     'FROM fdw_runtime WHERE %L = ''all'' OR id = 2', subject, subject
-  ));
+  )) LOOP
+    RETURN NEXT ROW(item.id, item.amount, item.payload::jsonb, item.stamp);
+  END LOOP;
 END
 $$;
-REVOKE ALL ON FUNCTION data_proxy.runtime_scan(jsonb) FROM public;
+REVOKE ALL ON FUNCTION backends.runtime_scan(jsonb) FROM public;
 GRANT USAGE ON SCHEMA data_proxy TO proxy_runtime_reader;
-GRANT EXECUTE ON FUNCTION data_proxy.runtime_scan(jsonb) TO proxy_runtime_reader;
 CREATE FOREIGN TABLE public.fdw_runtime(id bigint, amount numeric, payload jsonb, stamp timestamp)
-SERVER proxy_runtime OPTIONS (read_function 'data_proxy.runtime_scan');
+SERVER proxy_runtime OPTIONS (backends 'runtime_scan');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.fdw_runtime', 'backends.runtime_scan(jsonb)'); END $$;
 GRANT SELECT ON public.fdw_runtime TO proxy_runtime_reader;
 
 
@@ -193,7 +197,7 @@ $$;
 -- ==== Cleanup =================================================================
 
 DROP FOREIGN TABLE public.fdw_runtime;
-DROP FUNCTION data_proxy.runtime_scan(jsonb);
+DROP FUNCTION backends.runtime_scan(jsonb);
 REVOKE USAGE ON SCHEMA data_proxy FROM proxy_runtime_reader;
 DROP ROLE proxy_runtime_reader;
 DROP SERVER proxy_runtime;

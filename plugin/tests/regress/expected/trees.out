@@ -21,7 +21,7 @@ ok - NOT over a local leaf stays local
 ok - a bare Boolean column in an OR stays local
 ok - an AND inside an OR with one local leaf stays local
 ok - a range comparison under IS DISTINCT FROM stays local
-ok - a tree of 30 levels pushes and a tree of 33 levels stays local
+ok - trees of 30 and 33 levels preserve native Boolean semantics
 1
 3
 3

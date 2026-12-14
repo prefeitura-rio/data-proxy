@@ -42,11 +42,11 @@ BEGIN
     RAISE EXCEPTION 'JSON boundary changed';
   END IF;
   EXECUTE 'EXPLAIN (FORMAT JSON) SELECT count(*) FROM default__plugin.cutover' INTO plan;
-  IF NOT jsonb_path_exists(plan, '$.** ? (@."pg_data_proxy aggregation" == "DuckDB; complete groups")') THEN
-    RAISE EXCEPTION 'single-source aggregation did not push';
+  IF NOT jsonb_path_exists(plan, '$.** ? (@."pg_data_proxy aggregation" == "PostgreSQL-local")') THEN
+    RAISE EXCEPTION 'single-source aggregation left PostgreSQL';
   END IF;
 END $$;
-\echo ok - a single source returns 8 rows, filters, orders and limits in SQL, keeps jsonb, and pushes count(*)
+\echo ok - a single source returns 8 rows, keeps JSONB and computes filters, order, limits and counts in PostgreSQL
 
 -- ==== Check: merged source with fallback ======================================
 RESET ROLE;
@@ -96,6 +96,6 @@ UPDATE data_proxy.state SET state='{"strategy":"full","signature":"plugin-fixtur
 SELECT plugin_test.authenticate('all');
 SET request.headers = '{}';
 DROP FOREIGN TABLE default__plugin.cutover, default__plugin.cutover_merged;
-DROP SERVER data_proxy;
+DELETE FROM data_proxy.meta WHERE table_name IN ('cutover','cutover_merged');
 \o
 SELECT 'pg_data_proxy coordinated cutover passed';

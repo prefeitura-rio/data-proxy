@@ -145,7 +145,8 @@ class TestServingFunctions:
         query = f'SELECT count(*) FROM "{ducklake_view.namespace.schema}".people'
         assert await scalar(ducklake_view, query) == 20
         await act_as_token(ducklake_view, role, "*", project="other")
-        assert await scalar(ducklake_view, query) == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            await scalar(ducklake_view, query)
 
     async def test_operator_reaches_data_without_bypassing_subject_grants(
         self, ducklake_view: Postgres
@@ -243,16 +244,16 @@ class TestServingFunctions:
         assert error.value.sqlstate == "PT404"
 
     @pytest.mark.parametrize(
-        ("pinned", "checked"),
+        "pinned",
         [
-            pytest.param(None, False, id="latest-snapshot-needs-no-check"),
-            pytest.param("1", True, id="pinned-snapshot-is-checked"),
+            pytest.param(None, id="latest-snapshot"),
+            pytest.param("1", id="pinned-snapshot"),
         ],
     )
-    async def test_view_function_snapshot_checks_the_snapshot_only_when_the_request_pins_it(
-        self, ducklake_view: Postgres, pinned: str | None, checked: bool
+    async def test_snapshot_validation_creates_no_duckdb_view(
+        self, ducklake_view: Postgres, pinned: str | None
     ) -> None:
-        """Checks the snapshot only when the request pins it."""
+        """Snapshot validation never creates a view for another request to reuse."""
         if pinned is not None:
             await set_request_headers(ducklake_view, {"x-ducklake-snapshot": pinned})
         await scalar(
@@ -262,7 +263,7 @@ class TestServingFunctions:
 
         views = await scalar(ducklake_view, CHECK_VIEWS)
 
-        assert views == int(checked)
+        assert views == 0
 
     @pytest.mark.parametrize(
         ("start", "end", "expected"),

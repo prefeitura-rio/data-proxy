@@ -97,24 +97,6 @@ BEGIN
 END
 $$;
 
--- The reader function of the serving relation: the legacy function while api.rows is
--- a view, and the plugin reader once api.rows is a foreign table (relkind 'f').
-CREATE FUNCTION plugin_rollout.reader_of_rows() RETURNS jsonb
-LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
-  SELECT jsonb_build_object(
-    'owner',      p.proowner::regrole::text,
-    'definer',    p.prosecdef,
-    'volatility', p.provolatile,
-    'config',     p.proconfig,
-    'acl',        plugin_rollout.acl_of(p.proacl, acldefault('f', p.proowner)))
-  FROM pg_proc p
-  WHERE p.oid = CASE
-    WHEN (SELECT relkind FROM pg_class WHERE oid = 'api.rows'::regclass) = 'f'
-      THEN to_regprocedure('data_proxy.rollout_read(jsonb)')
-    ELSE to_regprocedure('api.rows_fn()')
-  END
-$$;
-
 CREATE FUNCTION plugin_rollout.snapshot() RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
   SELECT jsonb_build_object(
@@ -122,10 +104,14 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
     'application', plugin_rollout.rows_of('data_proxy.application_rows'),
     'keep_data',   plugin_rollout.rows_of('api.keep_data'),
     'owner',       (SELECT relowner::regrole::text FROM pg_class WHERE oid = 'api.rows'::regclass),
-    'reader',      plugin_rollout.reader_of_rows(),
     'schemas',     (SELECT jsonb_agg(jsonb_build_array(nspname, nspacl::text) ORDER BY nspname)
                     FROM pg_namespace WHERE nspname IN ('api', 'data_proxy')),
     'acl',         (SELECT plugin_rollout.acl_of(c.relacl, acldefault('r', c.relowner))
                     FROM pg_class c WHERE c.oid = 'api.rows'::regclass)
   )
 $$;
+
+-- New connections on both nodes use the fixture's allowed metadata subject.
+DO $$ BEGIN
+  EXECUTE format('ALTER DATABASE %I SET request.jwt.claims = %L', current_database(), '{"sub":"all"}');
+END $$;

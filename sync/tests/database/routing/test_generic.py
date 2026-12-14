@@ -37,7 +37,7 @@ async def call(pg: Postgres, sql: str, *params: object) -> object:
 @pytest.fixture
 async def served(executor_stub: Postgres) -> Postgres:
     """Install the wrappers and the row of meta for the stub table, with the grant that reads every row."""
-    await install_executor_stub(executor_stub, has_rls=False, fallbacks=[])
+    await install_executor_stub(executor_stub, has_rls=False)
     await put_state(executor_stub, ROUTED_TABLE, FULL)
     await grant_everything(executor_stub)
     await act_as_token(executor_stub, "dp_admin", executor_stub.namespace.schema)

@@ -9,7 +9,7 @@
 --
 -- Functions:
 --   literal_probe()             a rendered string literal, to test quoting
---   <schema>.rows_fallback()    a second source with disjoint coverage
+--   publish(table, backends)    owner-only publication for the fixture
 --   publish_row_5()             publish row id 5 from a second connection
 --   publish_boundary_row(id)    publish one boundary row from a second connection
 --   publish_many_groups()       publish 2100 rows with distinct ids
@@ -28,20 +28,44 @@ CREATE FUNCTION plugin_test.literal_probe() RETURNS text LANGUAGE sql AS $$
 $$;
 
 
--- ==== A second source with disjoint coverage =================================
-
--- Model a fallback source through the actual routing plan: it creates the DuckDB view
--- that reads the rows which the main source does not cover.
-CREATE FUNCTION {{ schema }}.rows_fallback(p_where text, p_remaining text) RETURNS void
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+-- Publish the fixture's canonical foreign tables without per-table readers.
+CREATE FUNCTION plugin_test.publish(p_table text, p_backends jsonb DEFAULT '[{"backend":"duckdb","source":"ducklake"}]') RETURNS void
+LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM duckdb.raw_query('CREATE OR REPLACE VIEW fallback_default__plugin_rows AS '
-    || 'SELECT * FROM "dl_default__plugin".rows '
-    || data_proxy.and_where(p_where, p_remaining));
-END
-$$;
-REVOKE ALL ON FUNCTION {{ schema }}.rows_fallback(text, text) FROM public;
+  PERFORM data_proxy.publish('default__plugin', p_table, jsonb_build_object(
+    'source','p.default__plugin.rows', 'scope','default.plugin.rows', 'claim','app.claim_sub',
+    'data_path', {{ sql_literal(data_path) }},
+    'rls','[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]'::jsonb,
+    'columns','[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"flag","type":"boolean","source_type":"BOOLEAN"},{"name":"name","type":"text","source_type":"VARCHAR"},{"name":"amount","type":"numeric","source_type":"DECIMAL(18,2)"},{"name":"payload","type":"jsonb","source_type":"VARIANT"},{"name":"stamp","type":"timestamp","source_type":"TIMESTAMP"}]'::jsonb,
+    'backends',p_backends));
+END $$;
+REVOKE ALL ON FUNCTION plugin_test.publish(text,jsonb) FROM PUBLIC;
 
+CREATE FUNCTION plugin_test.selected(selection jsonb, id bigint) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  CASE selection ->> 'type'
+    WHEN 'all' THEN RETURN true;
+    WHEN 'range' THEN RETURN id >= (selection ->> 'lower')::bigint AND id < (selection ->> 'upper')::bigint;
+    WHEN 'remainder' THEN RETURN id IS NULL OR id < (selection ->> 'start')::bigint OR id >= (selection ->> 'end')::bigint;
+    ELSE RAISE EXCEPTION 'unsupported fixture selection: %', selection;
+  END CASE;
+END $$;
+REVOKE ALL ON FUNCTION plugin_test.selected(jsonb,bigint) FROM PUBLIC;
+CREATE FUNCTION backends.reference(request jsonb) RETURNS SETOF record LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, pg_temp AS $$
+DECLARE restricted boolean;
+BEGIN
+  IF request -> 'policy' = '{"all":true}'::jsonb THEN restricted := false;
+  ELSIF request -> 'policy' = '{"any_of":[{"all_of":[{"column":"id","type":"BIGINT","values":["1"]}]}]}'::jsonb THEN restricted := true;
+  ELSE RAISE EXCEPTION 'unexpected fixture policy: %', request -> 'policy'; END IF;
+  RETURN QUERY SELECT r.* FROM plugin_test.reference r WHERE (NOT restricted OR r.id = 1) AND EXISTS (
+    SELECT FROM jsonb_array_elements(request -> 'sources') s
+    WHERE EXISTS (SELECT FROM jsonb_array_elements(s -> 'include') i WHERE plugin_test.selected(i,r.id))
+    AND NOT EXISTS (SELECT FROM jsonb_array_elements(s -> 'exclude') e WHERE plugin_test.selected(e,r.id))
+  );
+END $$;
+REVOKE ALL ON FUNCTION backends.reference(jsonb) FROM PUBLIC;
+SELECT backends.register('reference', 'backends.reference(jsonb)', 1, '{}', '{}');
 
 -- ==== Publication from a second backend ======================================
 
@@ -54,6 +78,7 @@ BEGIN
   PERFORM duckdb.raw_query('ATTACH IF NOT EXISTS ''ducklake:ducklake_catalog'' AS publisher ('
     || 'DATA_PATH ''{{ data_path }}'', METADATA_SCHEMA ''{{ schema }}'', DATA_INLINING_ROW_LIMIT 0)');
   PERFORM duckdb.raw_query('INSERT INTO publisher.rows VALUES (5,true,''published'',5.0,NULL,NULL)');
+  INSERT INTO plugin_test.reference VALUES (5,true,'published',5.0,NULL,NULL);
 END
 $$;
 REVOKE ALL ON FUNCTION plugin_test.publish_row_5() FROM public;

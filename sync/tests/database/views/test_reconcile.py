@@ -1,7 +1,9 @@
+import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier, Literal
 
 from sync.models import (
+    BackendConfig,
     FullTable,
     SchemaConfig,
     SyncConfig,
@@ -67,7 +69,7 @@ class TestInstalledObjects:
     async def test_reconcile_creates_the_view_and_every_managed_function(
         self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """One DuckLake table gets its view, its helpers, and the routing functions."""
+        """Publication creates a foreign table without private table readers."""
         await reconcile_one_table(postgres, monkeypatch, [("cpf", "BIGINT")])
         schema = postgres.namespace.schema
 
@@ -85,7 +87,7 @@ class TestInstalledObjects:
                 "plan_sources(text, text[], boolean)",
             ),
             await function_exists(postgres, schema, "people_bq_fn(text, text)"),
-        ] == [True, False, True, True, True, True, False]
+        ] == [True, False, False, True, True, True, False]
         assert (
             await scalar(
                 postgres,
@@ -96,10 +98,8 @@ class TestInstalledObjects:
             == "f"
         )
 
-    async def test_reconcile_replaces_legacy_views_and_removes_rpc_functions(
-        self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """One transaction replaces a legacy view and removes its obsolete RPCs."""
+    async def test_reconcile_rejects_unmanaged_views(self, postgres: Postgres) -> None:
+        """A hard cut never deletes an unrelated view or its functions."""
         schema = postgres.namespace.identifier
         await postgres.connection.execute(
             SQL(
@@ -110,11 +110,19 @@ class TestInstalledObjects:
                 "CREATE FUNCTION {}.hll(text,text,text,integer) RETURNS json LANGUAGE sql AS 'SELECT NULL::json'"
             ).format(schema, schema, schema, schema, schema)
         )
-        await reconcile_one_table(postgres, monkeypatch, [("cpf", "BIGINT")])
+        with pytest.raises(psycopg.errors.WrongObjectType):
+            async with postgres.connection.transaction():
+                await stages.create_table_views(
+                    postgres.backend,
+                    postgres.namespace.schema,
+                    FullTable(name=f"p.{postgres.namespace.schema}.people"),
+                    [("cpf", "BIGINT")],
+                    None,
+                )
         name = postgres.namespace.schema
-        assert not await function_exists(postgres, name, "people_fn()")
-        assert not await function_exists(postgres, name, "agg(text)")
-        assert not await function_exists(postgres, name, "hll(text,text,text,integer)")
+        assert await function_exists(postgres, name, "people_fn()")
+        assert await function_exists(postgres, name, "agg(text)")
+        assert await function_exists(postgres, name, "hll(text,text,text,integer)")
         assert (
             await scalar(
                 postgres,
@@ -122,7 +130,26 @@ class TestInstalledObjects:
                 "WHERE n.nspname=%s AND c.relname='people'",
                 name,
             )
-            == "f"
+            == "v"
+        )
+
+    async def test_reconcile_repairs_missing_publication_metadata(
+        self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A table comment alone cannot hide a missing publication row."""
+        await reconcile_one_table(postgres, monkeypatch, [("cpf", "BIGINT")])
+        await postgres.connection.execute(
+            "DELETE FROM data_proxy.meta WHERE schema_name = %s AND table_name = 'people'",
+            (postgres.namespace.schema,),
+        )
+        await reconcile_one_table(postgres, monkeypatch, [("cpf", "BIGINT")])
+        assert (
+            await scalar(
+                postgres,
+                "SELECT count(*) FROM data_proxy.meta WHERE schema_name = %s AND table_name = 'people'",
+                postgres.namespace.schema,
+            )
+            == 1
         )
 
     async def test_reconcile_declares_variant_as_jsonb(
@@ -141,17 +168,30 @@ class TestInstalledObjects:
             == "jsonb"
         )
 
-    async def test_reconcile_creates_the_bigquery_helper_of_a_fallback(
+    async def test_reconcile_publishes_bigquery_without_a_private_helper(
         self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A table that falls back to BigQuery gets a function that reads it."""
+        """Read backends reach metadata without creating source reader functions."""
         await reconcile_one_table(
-            postgres, monkeypatch, [("cpf", "BIGINT")], fallback=True
+            postgres,
+            monkeypatch,
+            [("cpf", "BIGINT")],
+            backends=[
+                BackendConfig(backend="duckdb", source="ducklake"),
+                BackendConfig(backend="duckdb", source="bigquery"),
+            ],
         )
-
-        assert await function_exists(
+        assert not await function_exists(
             postgres, postgres.namespace.schema, "people_bq_fn(text, text)"
         )
+        assert await scalar(
+            postgres,
+            "SELECT backends FROM data_proxy.meta WHERE schema_name = %s AND table_name = 'people'",
+            postgres.namespace.schema,
+        ) == [
+            {"backend": "duckdb", "source": "ducklake"},
+            {"backend": "duckdb", "source": "bigquery"},
+        ]
 
     async def test_reconcile_replaces_the_columns_of_the_view_after_a_source_change(
         self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch

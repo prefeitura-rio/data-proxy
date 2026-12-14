@@ -15,7 +15,7 @@ const (
 	projectRow = `{"name":"sales","updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
 	schemaRow  = `{"name":"sales_orders","project":"sales","short_name":"orders","source":"bigquery","settings":null,` +
 		`"claim":"preferred_username","encrypted":false,"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
-	tableRow = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
+	tableRow = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"backends":[{"backend":"duckdb","source":"ducklake"}],` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"t","updated_by":"u"}`
 )
 
@@ -135,7 +135,7 @@ func TestConfigOperations(t *testing.T) {
 					uri:            "/tables",
 					contentProfile: "config",
 					body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
-						`"fallback":false,"cache_ttl":60,"sort":["order_id"]}`,
+						`"cache_ttl":60,"sort":["order_id"]}`,
 					status:   201,
 					response: "[" + tableRow + "]",
 				},
@@ -163,7 +163,7 @@ func TestConfigOperations(t *testing.T) {
 					method:         "PATCH",
 					uri:            "/tables?name=eq.sales.orders",
 					contentProfile: "config",
-					body: `{"strategy":"partitioned","n":3,"fallback":false,"cache_ttl":null,"partitioning":null,` +
+					body: `{"strategy":"partitioned","n":3,"cache_ttl":null,"partitioning":null,` +
 						`"sort":["order_id"]}`,
 					response: "[" + tableRow + "]",
 				},

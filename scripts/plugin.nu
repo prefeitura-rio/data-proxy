@@ -106,7 +106,7 @@ def create-bucket []: nothing -> record {
     $storage
 }
 
-# Build the application database like production: roles, RBAC, migrations, DuckLake readers.
+# Build the application database with production migrations, RBAC and backend publication.
 # Return the directory of the rendered fixture files.
 def prepare []: nothing -> string {
     let root = $env.DEVENV_ROOT
@@ -160,7 +160,8 @@ def prepare []: nothing -> string {
     render $macros ($fixtures | path join setup.sql) $context | run-sql $url
     render $macros ($fixtures | path join context.sql) $context | write-text ($output | path join context.sql) --force
 
-    create-readers $url $macros $context.data_path $output
+    read-text ($output | path join context.sql) | run-sql $url
+    create-boundaries $output
 
     $output
 }
@@ -225,113 +226,13 @@ def migrate [
     render-template ($chart | path join create_schema.sql) {schema: $SCHEMA, user_role: '"user"'} | run-sql $url
 }
 
-# Create the readers for one source, a partial source, and a merged source with a fallback.
-# Also render the two cutover foreign tables to a file for the cutover test.
-def create-readers [
-    url: string
-    macros: path
-    data_path: string
-    output: path
-]: nothing -> nothing {
-    let templates = $env.DEVENV_ROOT | path join sync src sync templates
-    let views = $templates | path join postgres views
-    let columns_file = regress-path fixtures columns.json
-
-    let common = {
-        schema: $SCHEMA
-        schema_literal: $"E'($SCHEMA)'"
-        scope_path: "'default.plugin.rows'"
-        app_schema: data_proxy
-        function_name: read_plugin
-        dl_function: rows_dl_fn
-        duckdb_view: dl_default__plugin_rows
-        columns: (
-            try { open $columns_file } catch {|err| fail $'Cannot read columns.json: ($err.msg)' }
-        )
-        filter_columns: r#'E'{"id":"bigint","flag":"boolean","name":"text","amount":"numeric","payload":null,"stamp":"timestamp"}''#
-        claim_setting: "'app.claim_sub'"
-        rls_mappings: r#'E'[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]''#
-        source_table: "'p.default__plugin.rows'"
-        fallback_sources: []
-        user_role: '"user"'
-        source_expression: '"dl_default__plugin".rows'
-        metadata_schema: $SCHEMA
-        data_path: $data_path
-    }
-
-    let merged = $common | merge {
-        dl_function: rows_partial_dl_fn
-        fallback_sources: [
-            {name: fallback, function: rows_fallback, view: fallback_default__plugin_rows}
-        ]
-    }
-
-    let partial = {
-        function_name: rows_partial_dl_fn
-        source_expression: '"dl_default__plugin".rows_partial'
-    }
-
-    let readers = [
-        {
-            file: ducklake.sql
-            inputs: ($common | merge {function_name: rows_dl_fn})
-        }
-        {
-            file: ducklake.sql
-            inputs: ($common | merge $partial)
-        }
-        {file: create_executor.sql, inputs: $common}
-        {
-            file: create_aggregate.sql
-            inputs: ($common | merge {function_name: agg_plugin})
-        }
-        {
-            file: create_executor.sql
-            inputs: ($merged | merge {function_name: read_plugin_merged})
-        }
-        {
-            file: create_aggregate.sql
-            inputs: ($merged | merge {function_name: agg_plugin_merged})
-        }
-    ]
-
-    for reader in $readers {
-        render $macros ($views | path join $reader.file) $reader.inputs | run-sql $url
-    }
-
-    (render
-        $macros
-        ($templates | path join postgres create_snapshot.sql)
-        ($common | merge {function_name: snapshot})
-    ) | run-sql $url
-
-    let declarations = [
-        'id bigint'
-        'flag boolean'
-        'name text'
-        'amount numeric'
-        'payload jsonb'
-        'stamp timestamp'
-    ]
-
+# Write the publication statements that the application boundary test consumes.
+def create-boundaries [output: path]: nothing -> nothing {
     [
-        {
-            view_name: cutover
-            scan_reader: "'data_proxy.read_plugin'"
-            aggregate_reader: "'data_proxy.agg_plugin'"
-            pushdown: 'true'
-        }
-        {
-            view_name: cutover_merged
-            scan_reader: "'data_proxy.read_plugin_merged'"
-            aggregate_reader: "'data_proxy.agg_plugin_merged'"
-            pushdown: 'false'
-        }
+        "SELECT plugin_test.publish('cutover');"
+        r#'SELECT plugin_test.publish('cutover_merged', '[{"backend":"duckdb","source":"ducklake"},{"backend":"reference"}]');'#
     ]
-    | each {|table|
-        render $macros ($views | path join create_foreign_table.sql) ($table | merge {schema: $SCHEMA, declarations: $declarations})
-    }
-    | str join ';'
+    | str join (char nl)
     | write-text ($output | path join foreign_tables.sql) --force
 }
 
@@ -477,7 +378,7 @@ def assert-serving [server: record, kind: string, baseline: record]: nothing -> 
     let plan = sql-json $url 'EXPLAIN (FORMAT JSON) SELECT * FROM api.rows' | first
 
     if $kind == f {
-        assert equal ($plan | get Plan."pg_data_proxy execution") 'private SPI executor'
+        assert equal ($plan | get Plan."pg_data_proxy execution") 'owner backend SPI'
     } else {
         assert (not ($plan | to json | str contains '"Foreign Scan"')) 'The legacy view still uses a foreign scan'
     }
@@ -622,6 +523,9 @@ def "main cancel" []: nothing -> nothing {
 
         try {
             $'CREATE EXTENSION pg_duckdb; ALTER DATABASE ($CANCEL_DATABASE) SET duckdb.unsafe_allow_execution_inside_functions = on;' | run-sql $url
+            'CREATE EXTENSION pg_data_proxy;' | run-sql $url
+            $"ALTER DATABASE ($CANCEL_DATABASE) SET request.jwt.claims = '{\"sub\":\"all\"}';" | run-sql $url
+            read-text (regress-path fixtures sdk.sql) | run-sql $url
             read-text $fixture | run-sql $url
             assert-usable $url
 
@@ -656,6 +560,8 @@ def "main http" []: nothing -> nothing {
     start-server $server
 
     let result = try {
+        'CREATE EXTENSION pg_data_proxy;' | run-sql $server.url
+        read-text (regress-path fixtures sdk.sql) | run-sql $server.url
         read-text ($tests | path join setup.sql) | run-sql $server.url
 
         let postgrest = job spawn {
@@ -737,6 +643,7 @@ def "main rollout" []: nothing -> nothing {
 
         # Cutover: install the extension, then replace the view with a foreign table.
         $up | run-sql $primary.url
+        read-text (regress-path fixtures sdk.sql) | run-sql $primary.url
         read-text ($tests | path join cutover.sql) | run-sql $primary.url
         wait-replay $primary $standby
 

@@ -43,7 +43,7 @@ export function contract() {
     }
 
     requirePrecondition("the partitioned fixture is partitioned", partitioned?.strategy === "partitioned", {});
-    requirePrecondition("the partitioned fixture has a fallback", partitioned?.fallback === true, {});
+    requirePrecondition("the partitioned fixture has a fallback", partitioned?.backends?.some((entry) => entry.backend === "duckdb" && entry.source === "bigquery"), {});
     requirePrecondition("the partitioned fixture keeps four partitions", partitioned?.n === SYNCED_PARTITIONS, {});
     requirePrecondition("the large fixture is partitioned", table(BIG_TABLE)?.strategy === "partitioned", {});
     requirePrecondition("the large fixture keeps thirty partitions", table(BIG_TABLE)?.n === 30, {});

@@ -1,7 +1,7 @@
 \set ECHO none
 ok - a full scan keeps every row and NULL, and a local filter removes rows
 ok - generic prepared filters rebind NULL and changed parameters
-ok - EXPLAIN does not run the reader and plans a foreign scan of 1000 rows
+ok - EXPLAIN does not run the backend and plans a foreign scan of 1000 rows
 ok - subject "all" sees three rows
 ok - subject "restricted" sees only row 2
 ok - subject "denied" sees no rows
@@ -9,7 +9,7 @@ prepared statement as subject "all" counts 3 rows
 3
 same prepared statement as subject "denied" counts 0 rows
 0
-ok - a caller without EXECUTE on the reader gets insufficient_privilege
+ok - table SELECT needs no direct backend EXECUTE privilege
 ok - a nested loop rescan returns 3 rows on each of 2 passes
 ok - system columns of a foreign row: ctid is the invalid block, xmin is 0, tableoid is the table
 ok - debug_parallel_query gives the same rows

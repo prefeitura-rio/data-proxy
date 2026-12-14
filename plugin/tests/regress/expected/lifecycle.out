@@ -1,12 +1,12 @@
 \set ECHO none
-ok - text converts to boolean, numeric(8,2), jsonb and timestamp; a dropped column is skipped
+ok - native boolean, numeric(8,2), jsonb and timestamp survive a dropped column
 ok - 5000 spilled rows keep their count, id sum and payload length
-ok - a wrong tuple shape raises datatype_mismatch and the backend stays usable
-ok - a reader that returns to SECURITY DEFINER works again
+ok - a wrong backend row shape raises a result-type error and the backend stays usable
+ok - a backend that returns to STABLE works again
 expect SQLSTATE 57014 (query_canceled) from the slow reader:
 ERROR:  57014
 ok - the backend is usable after a cancel
-expect SQLSTATE 57014 (query_canceled) from the slow reader with pushdown off:
+expect SQLSTATE 57014 (query_canceled) from the slow backend with a local filter:
 ERROR:  57014
-ok - with pushdown off, a timeout still cancels and the backend stays usable
+ok - a local filter does not prevent cancellation and recovery
 pg_data_proxy lifecycle passed

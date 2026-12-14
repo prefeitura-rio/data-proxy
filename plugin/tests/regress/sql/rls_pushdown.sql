@@ -25,6 +25,8 @@ SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER proxy_rls FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE ROLE proxy_rls_user;
 CREATE TABLE public.rls_reference(id bigint, unit text, amount numeric(18,2));
@@ -39,32 +41,22 @@ $$;
 CREATE FUNCTION public.rls_units_volatile() RETURNS text[]
 LANGUAGE sql VOLATILE AS $$ SELECT public.rls_units() $$;
 
--- Reader: records the request and applies the units of the equality predicate over the native table.
-CREATE FUNCTION data_proxy.rls_rows(request jsonb)
-RETURNS TABLE(id bigint, unit text, amount numeric(18,2))
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE
-  item jsonb;
-  units text[];
+CREATE FUNCTION backends.rls_rows(request jsonb) RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 BEGIN
-  PERFORM set_config('test.rls_request', request::text, false);
-  FOR item IN SELECT jsonb_array_elements(request -> 'predicates') LOOP
-    IF item ->> 'column' = 'unit' THEN
-      SELECT array_agg(v ->> 'value') INTO units FROM jsonb_array_elements(item -> 'values') v;
-    END IF;
-  END LOOP;
-  RETURN QUERY SELECT * FROM public.rls_reference r WHERE units IS NULL OR r.unit = ANY (units);
-END
-$$;
-REVOKE ALL ON FUNCTION data_proxy.rls_rows(jsonb) FROM public;
+  PERFORM data_proxy.sdk_capture('test.rls_request', request);
+  PERFORM data_proxy.sdk_plain_request('test.rls_request');
+  RETURN QUERY SELECT * FROM public.rls_reference;
+END $$;
+REVOKE ALL ON FUNCTION backends.rls_rows(jsonb) FROM PUBLIC;
 GRANT USAGE ON SCHEMA data_proxy TO proxy_rls_user;
-GRANT EXECUTE ON FUNCTION data_proxy.rls_rows(jsonb) TO proxy_rls_user;
 
 -- A partitioned table with a foreign partition. A foreign table has no policy of its own, so the policy sits on
 -- the parent, as the application does.
 CREATE TABLE public.rls_rows(id bigint, unit text, amount numeric(18,2)) PARTITION BY RANGE (id);
 CREATE FOREIGN TABLE public.rls_rows_part PARTITION OF public.rls_rows FOR VALUES FROM (0) TO (1000)
-SERVER proxy_rls OPTIONS (read_function 'data_proxy.rls_rows');
+SERVER proxy_rls OPTIONS (backends 'rls_rows');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.rls_rows_part', 'backends.rls_rows(jsonb)'); END $$;
 ALTER TABLE public.rls_rows ENABLE ROW LEVEL SECURITY;
 CREATE POLICY rls_stable ON public.rls_rows USING (unit = ANY (public.rls_units()));
 GRANT SELECT ON public.rls_rows, public.rls_rows_part TO proxy_rls_user;
@@ -77,9 +69,9 @@ DECLARE plan jsonb; found text;
 BEGIN
   EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
   SELECT string_agg(reason, ' | ' ORDER BY reason) INTO found FROM (
-    SELECT DISTINCT node ->> 'pg_data_proxy local reasons' AS reason
+    SELECT DISTINCT node ->> 'pg_data_proxy predicates' AS reason
     FROM jsonb_path_query(plan, 'strict $.**') AS node
-    WHERE jsonb_typeof(node) = 'object' AND node ? 'pg_data_proxy local reasons'
+    WHERE jsonb_typeof(node) = 'object' AND node ? 'pg_data_proxy predicates'
   ) AS reasons;
   RETURN coalesce(found, 'no foreign scan');
 END
@@ -100,10 +92,8 @@ LANGUAGE plpgsql AS $$
 DECLARE ids text;
 BEGIN
   PERFORM set_config('test.units', units, false);
-  PERFORM set_config('test.rls_request', '', false);
   EXECUTE statement INTO ids;
-  RETURN coalesce(ids, '-') || ' | '
-    || coalesce(nullif(current_setting('test.rls_request'), '')::jsonb -> 'predicates' -> 0 -> 'values', 'null'::jsonb)::text;
+  RETURN coalesce(ids, '-');
 END
 $$;
 
@@ -111,14 +101,14 @@ SET ROLE proxy_rls_user;
 
 -- ==== Check: the policy qual is pushed =======================================
 SET test.units = 'a';
-SELECT public.test_ok('a policy qual with a stable function and no column is pushed, so no reason keeps it local',
-  public.rls_reasons_of('SELECT id FROM public.rls_rows') = 'none');
+SELECT public.test_ok('a stable RLS qualification stays in PostgreSQL',
+  public.rls_reasons_of('SELECT id FROM public.rls_rows') = 'PostgreSQL-local');
 
 -- ==== Check: the rows equal the native table =================================
 SELECT public.test_ok('the rows of each subject equal the rows of the native table with the same policy',
-  public.rls_seen('a', 'SELECT string_agg(id::text, '','' ORDER BY id) FROM public.rls_rows') LIKE '1,2 | %'
-  AND public.rls_seen('b,c', 'SELECT string_agg(id::text, '','' ORDER BY id) FROM public.rls_rows') LIKE '3,4,5 | %'
-  AND public.rls_seen('', 'SELECT string_agg(id::text, '','' ORDER BY id) FROM public.rls_rows') LIKE '- | %');
+  public.rls_seen('a', 'SELECT string_agg(id::text, '','' ORDER BY id) FROM public.rls_rows') = '1,2'
+  AND public.rls_seen('b,c', 'SELECT string_agg(id::text, '','' ORDER BY id) FROM public.rls_rows') = '3,4,5'
+  AND public.rls_seen('', 'SELECT string_agg(id::text, '','' ORDER BY id) FROM public.rls_rows') = '-');
 
 -- ==== Check: two subjects on one generic plan ================================
 -- One prepared statement runs under two subjects. The generic plan holds the policy qual with its function call,
@@ -147,7 +137,7 @@ DROP FUNCTION public.rls_seen(text, text);
 DROP FUNCTION public.test_ok(text, boolean);
 DROP FUNCTION public.rls_reasons_of(text);
 DROP TABLE public.rls_rows;
-DROP FUNCTION data_proxy.rls_rows(jsonb);
+DROP FUNCTION backends.rls_rows(jsonb);
 DROP FUNCTION public.rls_units_volatile();
 DROP TABLE public.rls_reference;
 DROP FUNCTION public.rls_units();

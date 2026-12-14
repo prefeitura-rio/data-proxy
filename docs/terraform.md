@@ -126,7 +126,8 @@ resource "data_proxy_table" "orders" {
 ```
 
 - `name` and `schema`: a change replaces the table and syncs it again.
-- `strategy`: `full` (default) or `partitioned`. `n` and `fallback` need `partitioned`.
+- `strategy`: `full` (default) or `partitioned`. `n` needs `partitioned`.
+- The provider no longer accepts `fallback`. Configure read `backends` through the configuration document. The provider does not manage backend registration or lists.
 - `cache_ttl`: the seconds that the proxy caches an answer.
 - `partitioning`: a JSON array of partition transforms. `sort`: a list of columns.
 - `rls`: a row policy. The schema needs a `claim`, or the database refuses it. Policies are alternatives. Write one condition as `column_name` and `unit_type`. Write two or more conditions that all must match as `condition` blocks. The two forms don't mix, and one `condition` block is refused. The order of the blocks stays the same.

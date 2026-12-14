@@ -1874,7 +1874,7 @@ class TestWorkerContract:
     async def test_a_partitioned_table_keeps_its_settings_through_the_database(
         self, console_api: Postgres
     ) -> None:
-        """Carry n, the fallback, the partitioning and the sort from the row to the model."""
+        """Preserve partition settings and the read backend list through the database."""
         await seed(console_api)
 
         config = SyncConfig.model_validate_json(
@@ -1885,11 +1885,11 @@ class TestWorkerContract:
             t for t in config.schemas["default__sales"].tables if t.name == "p.d.events"
         ]
         assert isinstance(events, PartitionedTable)
-        assert (events.n, events.fallback, events.ducklake.sort) == (
-            4,
-            True,
-            ["dt", "id"],
-        )
+        assert (events.n, events.ducklake.sort) == (4, ["dt", "id"])
+        assert [entry.model_dump(exclude_none=True) for entry in events.backends] == [
+            {"backend": "duckdb", "source": "ducklake"},
+            {"backend": "duckdb", "source": "bigquery"},
+        ]
         partitioning = events.ducklake.partitioning
         assert partitioning is not None
         assert [partition.column for partition in partitioning] == ["dt"]

@@ -28,6 +28,8 @@ SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER proxy_temporal FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE TABLE public.temporal_reference(
   id bigint, day date, stamp timestamp, at timestamptz, clock time, gap interval);
@@ -43,41 +45,16 @@ INSERT INTO public.temporal_reference VALUES
   (9, '10000-01-01', '10000-01-01 00:00:00', '10000-01-01 00:00:00+00', NULL, NULL),
   (10, '5874897-12-31', '294276-12-31 23:59:59.999999', '294276-12-31 23:59:59.999999+00', NULL, NULL);
 
--- Reader: records the request and returns every row, in the order of the request. PostgreSQL rechecks every qualification.
-CREATE FUNCTION data_proxy.temporal_rows(request jsonb)
-RETURNS SETOF public.temporal_reference
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE
-  item jsonb;
-  ordering text[] := ARRAY[]::text[];
+CREATE FUNCTION backends.temporal_rows(request jsonb) RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 BEGIN
-  PERFORM set_config('test.temporal_request', request::text, false);
-  FOR item IN SELECT jsonb_array_elements(request -> 'order_by') LOOP
-    ordering := array_append(ordering, format('%I %s NULLS %s', item ->> 'column', item ->> 'direction', item ->> 'nulls'));
-  END LOOP;
-  RETURN QUERY EXECUTE 'SELECT * FROM public.temporal_reference'
-    || CASE WHEN cardinality(ordering) = 0 THEN '' ELSE ' ORDER BY ' || array_to_string(ordering, ', ') END;
-END
-$$;
--- Aggregate reader: counts over the native table and applies the pushed predicates.
-CREATE FUNCTION data_proxy.temporal_results(request jsonb) RETURNS TABLE(result text[])
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE item jsonb; conditions text[] := ARRAY[]::text[];
-BEGIN
-  PERFORM set_config('test.temporal_request', request::text, false);
-  FOR item IN SELECT jsonb_array_elements(request -> 'predicates') LOOP
-    conditions := array_append(conditions, format('%I %s %L::%s', item ->> 'column',
-      CASE item ->> 'operator' WHEN 'eq' THEN '=' WHEN 'neq' THEN '<>' WHEN 'lt' THEN '<' WHEN 'lte' THEN '<=' WHEN 'gt' THEN '>' ELSE '>=' END,
-      item ->> 'value', CASE item ->> 'type' WHEN 'timestamptz' THEN 'timestamptz' ELSE item ->> 'type' END));
-  END LOOP;
-  RETURN QUERY EXECUTE 'SELECT ARRAY[count(*)::text] FROM public.temporal_reference'
-    || CASE WHEN cardinality(conditions) = 0 THEN '' ELSE ' WHERE ' || array_to_string(conditions, ' AND ') END;
-END
-$$;
+  PERFORM data_proxy.sdk_capture('test.temporal_request', request);
+  RETURN QUERY SELECT * FROM public.temporal_reference;
+END $$;
 CREATE FOREIGN TABLE public.temporal_rows(
   id bigint, day date, stamp timestamp, at timestamptz, clock time, gap interval)
-SERVER proxy_temporal OPTIONS (read_function 'data_proxy.temporal_rows',
-  aggregate_function 'data_proxy.temporal_results', aggregation 'true', ordering 'true');
+SERVER proxy_temporal OPTIONS (backends 'temporal_rows');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.temporal_rows', 'backends.temporal_rows(jsonb)'); END $$;
 
 -- Helper: run a query on both tables, require equal rows, and return the request of the last reader call.
 CREATE FUNCTION public.temporal_probe(projection text, suffix text DEFAULT '') RETURNS jsonb
@@ -93,219 +70,128 @@ BEGIN
   IF actual IS DISTINCT FROM expected THEN
     RAISE EXCEPTION 'rows differ for %: % versus %', suffix, actual, expected;
   END IF;
-  RETURN current_setting('test.temporal_request')::jsonb;
+  RETURN data_proxy.sdk_plain_request('test.temporal_request');
 END
 $$;
 
 -- One case: a WHERE clause and the request that must reach the reader, or none for a local predicate.
-CREATE TABLE public.temporal_cases(ord serial, label text, filter text, expected jsonb);
-INSERT INTO public.temporal_cases(label, filter, expected) VALUES
-  ('date = the leap day', 'day = ''2024-02-29''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"eq","type":"date","value":"2024-02-29"}]}'),
-  ('date <> the epoch', 'day <> ''1970-01-01''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"neq","type":"date","value":"1970-01-01"}]}'),
-  ('date < 9999-12-31', 'day < ''9999-12-31''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"lt","type":"date","value":"9999-12-31"}]}'),
-  ('date >= the epoch', 'day >= ''1970-01-01''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"gte","type":"date","value":"1970-01-01"}]}'),
-  ('date IS NULL', 'day IS NULL', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"is_null","type":"date"}]}'),
-  ('date = ANY with a NULL member', 'day = ANY(ARRAY[''2026-03-08''::date, NULL])', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"eq_any","type":"date","value":["2026-03-08",null]}]}'),
-  ('timestamp = microseconds', 'stamp = ''2026-01-01 00:00:00.123456''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"eq","type":"timestamp","value":"2026-01-01 00:00:00.123456"}]}'),
-  ('timestamp > the New York skipped hour', 'stamp > ''2026-03-08 02:30:00''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"gt","type":"timestamp","value":"2026-03-08 02:30:00"}]}'),
-  ('timestamp <= the New York repeated hour', 'stamp <= ''2026-11-01 01:30:00''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"lte","type":"timestamp","value":"2026-11-01 01:30:00"}]}'),
-  ('timestamp < the last microsecond', 'stamp < ''9999-12-31 23:59:59.999999''', '{"operation":"scan","version":4,"predicates":[{"column":"stamp","operator":"lt","type":"timestamp","value":"9999-12-31 23:59:59.999999"}]}'),
-  ('timestamptz > the spring-forward instant', 'at > ''2026-03-08 06:59:59.999999+00''', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"gt","type":"timestamptz","value":"2026-03-08 06:59:59.999999+00"}]}'),
-  ('timestamptz = the repeated instant', 'at = ''2026-11-01 05:30:00+00''', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"eq","type":"timestamptz","value":"2026-11-01 05:30:00+00"}]}'),
-  ('timestamptz given in another offset', 'at = ''2026-11-01 01:30:00-04''', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"eq","type":"timestamptz","value":"2026-11-01 05:30:00+00"}]}'),
-  ('timestamptz IS NOT NULL', 'at IS NOT NULL', '{"operation":"scan","version":4,"predicates":[{"column":"at","operator":"is_not_null","type":"timestamptz"}]}'),
-  ('time stays local', 'clock = ''12:34:56.123456''', '{"operation":"scan","version":4}'),
-  ('interval stays local', 'gap = ''1 day''', '{"operation":"scan","version":4}'),
-  ('a subquery stays local', 'at > (SELECT max(at) FROM public.temporal_reference)', '{"operation":"scan","version":4}'),
-  ('date against timestamp stays local', 'day = stamp', '{"operation":"scan","version":4}'),
-  ('timestamp against timestamptz stays local', 'stamp < at', '{"operation":"scan","version":4}'),
-  ('an infinite date is not pushed as a constant', 'day = ''infinity''', '{"operation":"scan","version":4}'),
-  ('an infinite timestamptz is not pushed as a constant', 'at = ''infinity''', '{"operation":"scan","version":4}'),
-  ('a BC date is not pushed as a constant', 'day = ''0044-03-15 BC''', '{"operation":"scan","version":4}'),
-  ('a date of year 10000 is not pushed as a constant', 'day = ''10000-01-01''', '{"operation":"scan","version":4}'),
-  ('a BC timestamp is not pushed as a constant', 'stamp = ''0044-03-15 00:00:00 BC''', '{"operation":"scan","version":4}'),
-  ('a timestamp of year 294276 is not pushed as a constant', 'stamp = ''294276-12-31 23:59:59.999999''', '{"operation":"scan","version":4}'),
-  ('a timestamptz of year 10000 is not pushed as a constant', 'at = ''10000-01-01 00:00:00+00''', '{"operation":"scan","version":4}'),
-  ('a BC timestamptz is not pushed as a constant', 'at = ''0044-03-15 00:00:00+00 BC''', '{"operation":"scan","version":4}'),
-  ('the first day of year 1 is still pushed', 'day = ''0001-01-01''', '{"operation":"scan","version":4,"predicates":[{"column":"day","operator":"eq","type":"date","value":"0001-01-01"}]}');
+CREATE TABLE public.temporal_cases(ord serial, label text, filter text);
+INSERT INTO public.temporal_cases(label, filter) VALUES
+  ('date = the leap day', 'day = ''2024-02-29'''),
+  ('date <> the epoch', 'day <> ''1970-01-01'''),
+  ('date < 9999-12-31', 'day < ''9999-12-31'''),
+  ('date >= the epoch', 'day >= ''1970-01-01'''),
+  ('date IS NULL', 'day IS NULL'),
+  ('date = ANY with a NULL member', 'day = ANY(ARRAY[''2026-03-08''::date, NULL])'),
+  ('timestamp = microseconds', 'stamp = ''2026-01-01 00:00:00.123456'''),
+  ('timestamp > the New York skipped hour', 'stamp > ''2026-03-08 02:30:00'''),
+  ('timestamp <= the New York repeated hour', 'stamp <= ''2026-11-01 01:30:00'''),
+  ('timestamp < the last microsecond', 'stamp < ''9999-12-31 23:59:59.999999'''),
+  ('timestamptz > the spring-forward instant', 'at > ''2026-03-08 06:59:59.999999+00'''),
+  ('timestamptz = the repeated instant', 'at = ''2026-11-01 05:30:00+00'''),
+  ('timestamptz given in another offset', 'at = ''2026-11-01 01:30:00-04'''),
+  ('timestamptz IS NOT NULL', 'at IS NOT NULL'),
+  ('time stays local', 'clock = ''12:34:56.123456'''),
+  ('interval stays local', 'gap = ''1 day'''),
+  ('a subquery stays local', 'at > (SELECT max(at) FROM public.temporal_reference)'),
+  ('date against timestamp stays local', 'day = stamp'),
+  ('timestamp against timestamptz stays local', 'stamp < at'),
+  ('an infinite date stays PostgreSQL-local', 'day = ''infinity'''),
+  ('an infinite timestamptz stays PostgreSQL-local', 'at = ''infinity'''),
+  ('a BC date stays PostgreSQL-local', 'day = ''0044-03-15 BC'''),
+  ('a date of year 10000 stays PostgreSQL-local', 'day = ''10000-01-01'''),
+  ('a BC timestamp stays PostgreSQL-local', 'stamp = ''0044-03-15 00:00:00 BC'''),
+  ('a timestamp of year 294276 stays PostgreSQL-local', 'stamp = ''294276-12-31 23:59:59.999999'''),
+  ('a timestamptz of year 10000 stays PostgreSQL-local', 'at = ''10000-01-01 00:00:00+00'''),
+  ('a BC timestamptz stays PostgreSQL-local', 'at = ''0044-03-15 00:00:00+00 BC'''),
+  ('the first day of year 1 keeps PostgreSQL semantics', 'day = ''0001-01-01''');
 
--- ==== Check: each case under each zone ========================================
--- The request must equal the expected text under all three zones, and the rows must equal the native table.
-DO $$
-DECLARE
-  current_case public.temporal_cases;
-  zone text;
-  actual jsonb;
-  failures text := '';
-BEGIN
-  FOR current_case IN SELECT * FROM public.temporal_cases ORDER BY ord LOOP
-    FOREACH zone IN ARRAY ARRAY['UTC', 'America/Sao_Paulo', 'America/New_York'] LOOP
+-- Every temporal query must equal native PostgreSQL under each zone and DateStyle.
+DO $$ DECLARE item record; zone text; BEGIN
+  FOR item IN SELECT * FROM public.temporal_cases ORDER BY ord LOOP
+    FOREACH zone IN ARRAY ARRAY['UTC','America/Sao_Paulo','America/New_York'] LOOP
       PERFORM set_config('TimeZone', zone, false);
-      actual := public.temporal_probe('id', 'WHERE ' || current_case.filter);
-      IF actual IS DISTINCT FROM current_case.expected THEN
-        failures := failures || format(E'\n  %s under %s: request %s, expected %s', current_case.label, zone, actual, current_case.expected);
-      END IF;
+      PERFORM public.temporal_probe('id', 'WHERE ' || item.filter);
     END LOOP;
   END LOOP;
   PERFORM set_config('TimeZone', 'UTC', false);
-  IF failures <> '' THEN RAISE EXCEPTION 'temporal request mismatches:%', failures; END IF;
-END
-$$;
+END $$;
 SELECT 'ok - ' || label FROM public.temporal_cases ORDER BY ord;
-
--- ==== Check: the session DateStyle does not change the request ===============
--- The transmission modes set DateStyle to ISO while the plugin prints a value, so every style gives the same text.
-DO $$
-DECLARE
-  current_case public.temporal_cases;
-  style text;
-  actual jsonb;
-  failures text := '';
-BEGIN
-  FOR current_case IN SELECT * FROM public.temporal_cases ORDER BY ord LOOP
-    FOREACH style IN ARRAY ARRAY['German, DMY', 'SQL, DMY', 'SQL, MDY', 'Postgres, DMY'] LOOP
+DO $$ DECLARE item record; style text; BEGIN
+  FOR item IN SELECT * FROM public.temporal_cases ORDER BY ord LOOP
+    FOREACH style IN ARRAY ARRAY['German, DMY','SQL, DMY','SQL, MDY','Postgres, DMY'] LOOP
       PERFORM set_config('DateStyle', style, false);
-      actual := public.temporal_probe('id', 'WHERE ' || current_case.filter);
-      IF actual IS DISTINCT FROM current_case.expected THEN
-        failures := failures || format(E'\n  %s under %s: request %s, expected %s', current_case.label, style, actual, current_case.expected);
-      END IF;
+      PERFORM public.temporal_probe('id', 'WHERE ' || item.filter);
     END LOOP;
   END LOOP;
   PERFORM set_config('DateStyle', 'ISO, MDY', false);
-  IF failures <> '' THEN RAISE EXCEPTION 'DateStyle changed a request:%', failures; END IF;
-END
-$$;
-\echo ok - German, SQL and Postgres DateStyle give the same request text
+END $$;
+\echo ok - German, SQL and Postgres DateStyle preserve native temporal results
 
--- ==== Check: a local time that the zone skips or repeats =====================
--- The same literal is a different instant in each zone, so the expected text comes from PostgreSQL.
--- In New York, 2026-03-08 02:30 does not exist and PostgreSQL reads it as 03:30 EDT (07:30 UTC).
--- And 2026-11-01 01:30 happens twice, and PostgreSQL reads it as the second one, 01:30 EST (06:30 UTC).
-DO $$
-DECLARE
-  failures text := '';
-  actual jsonb;
-BEGIN
+DO $$ BEGIN
   PERFORM set_config('TimeZone', 'America/New_York', false);
-  actual := public.temporal_probe('id', 'WHERE at = ''2026-03-08 02:30:00''::timestamptz');
-  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-03-08 07:30:00+00' THEN
-    failures := failures || format(E'\n  skipped hour: %s', actual);
+  IF '2026-03-08 02:30:00'::timestamptz <> '2026-03-08 07:30:00+00'::timestamptz
+    OR '2026-11-01 01:30:00'::timestamptz <> '2026-11-01 06:30:00+00'::timestamptz THEN
+    RAISE EXCEPTION 'unexpected PostgreSQL gap or overlap resolution';
   END IF;
-  actual := public.temporal_probe('id', 'WHERE at = ''2026-11-01 01:30:00''::timestamptz');
-  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-11-01 06:30:00+00' THEN
-    failures := failures || format(E'\n  repeated hour: %s', actual);
-  END IF;
+  PERFORM public.temporal_probe('id', 'WHERE at = ''2026-03-08 02:30:00''::timestamptz');
+  PERFORM public.temporal_probe('id', 'WHERE at = ''2026-11-01 01:30:00''::timestamptz');
   PERFORM set_config('TimeZone', 'UTC', false);
-  actual := public.temporal_probe('id', 'WHERE at = ''2026-03-08 02:30:00''::timestamptz');
-  IF actual -> 'predicates' -> 0 ->> 'value' IS DISTINCT FROM '2026-03-08 02:30:00+00' THEN
-    failures := failures || format(E'\n  the same literal in UTC: %s', actual);
-  END IF;
-  IF failures <> '' THEN RAISE EXCEPTION 'zone gap mismatches:%', failures; END IF;
-END
-$$;
-\echo ok - a New York local time that is skipped or repeated becomes the instant that PostgreSQL chooses (07:30Z and 06:30Z), in Z form
+  PERFORM public.temporal_probe('id', 'WHERE at = ''2026-03-08 02:30:00''::timestamptz');
+END $$;
+\echo ok - skipped and repeated New York times use PostgreSQL instant semantics
 
--- ==== Check: ordering and count ===============================================
-DO $$
-DECLARE zone text; actual jsonb; failures text := '';
-BEGIN
-  FOREACH zone IN ARRAY ARRAY['UTC', 'America/Sao_Paulo', 'America/New_York'] LOOP
+DO $$ DECLARE zone text; BEGIN
+  FOREACH zone IN ARRAY ARRAY['UTC','America/Sao_Paulo','America/New_York'] LOOP
     PERFORM set_config('TimeZone', zone, false);
-    actual := public.temporal_probe('id', 'ORDER BY at DESC NULLS LAST');
-    IF actual <> '{"operation":"scan","version":4,"order_by":[{"column":"at","type":"timestamptz","direction":"desc","nulls":"last"}]}'::jsonb THEN
-      failures := failures || format(E'\n  timestamptz ordering under %s: %s', zone, actual);
-    END IF;
-    actual := public.temporal_probe('id', 'ORDER BY stamp ASC NULLS FIRST');
-    IF actual <> '{"operation":"scan","version":4,"order_by":[{"column":"stamp","type":"timestamp","direction":"asc","nulls":"first"}]}'::jsonb THEN
-      failures := failures || format(E'\n  timestamp ordering under %s: %s', zone, actual);
-    END IF;
-    actual := public.temporal_probe('count(*) AS n', 'WHERE day >= ''2026-03-08''');
-    IF actual <> '{"operation":"aggregate","version":4,"predicates":[{"column":"day","operator":"gte","type":"date","value":"2026-03-08"}],"group_by":[],"aggregates":[{"function":"count"}]}'::jsonb THEN
-      failures := failures || format(E'\n  date count under %s: %s', zone, actual);
-    END IF;
+    PERFORM public.temporal_probe('id', 'ORDER BY at DESC NULLS LAST');
+    PERFORM public.temporal_probe('id', 'ORDER BY stamp ASC NULLS FIRST');
+    PERFORM public.temporal_probe('count(*) AS n', 'WHERE day >= ''2026-03-08''');
   END LOOP;
   PERFORM set_config('TimeZone', 'UTC', false);
-  IF failures <> '' THEN RAISE EXCEPTION 'temporal ordering or count mismatches:%', failures; END IF;
-END
-$$;
-\echo ok - ordering by timestamp and timestamptz and a date count go to the reader under all three zones
+END $$;
+\echo ok - PostgreSQL orders timestamps and counts dates under all three zones
 
--- ==== Check: a generic plan binds the current parameter =======================
--- 2026-03-08 01:59:59-05 is 06:59:59 UTC. The text must be that instant in Z form under each zone.
 SET plan_cache_mode = force_generic_plan;
-PREPARE temporal_plan(timestamptz) AS SELECT id FROM public.temporal_rows WHERE at > $1;
-\o /dev/null
-SET TimeZone = 'America/New_York';
-EXECUTE temporal_plan('2026-03-08 01:59:59-05');
-SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 ->> 'value' = '2026-03-08 06:59:59+00' AS new_york \gset
-SET TimeZone = 'America/Sao_Paulo';
-EXECUTE temporal_plan('2026-03-08 01:59:59-05');
-SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 ->> 'value' = '2026-03-08 06:59:59+00' AS sao_paulo \gset
-EXECUTE temporal_plan(NULL);
-SELECT current_setting('test.temporal_request')::jsonb -> 'predicates' -> 0 -> 'value' = 'null'::jsonb AS null_kept \gset
-\o
+PREPARE temporal_plan(timestamptz) AS SELECT jsonb_agg(id ORDER BY id) FROM public.temporal_rows WHERE at > $1;
+DO $$ DECLARE zone text; actual jsonb; expected jsonb; BEGIN
+  FOREACH zone IN ARRAY ARRAY['America/New_York','America/Sao_Paulo'] LOOP
+    PERFORM set_config('TimeZone', zone, false);
+    EXECUTE 'EXECUTE temporal_plan(''2026-03-08 01:59:59-05'')' INTO actual;
+    SELECT jsonb_agg(id ORDER BY id) INTO expected FROM public.temporal_reference WHERE at > '2026-03-08 06:59:59+00'::timestamptz;
+    IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'generic instant changed under %', zone; END IF;
+    EXECUTE 'EXECUTE temporal_plan(NULL)' INTO actual;
+    IF actual IS NOT NULL THEN RAISE EXCEPTION 'NULL temporal parameter matched rows'; END IF;
+  END LOOP;
+  PERFORM set_config('TimeZone', 'UTC', false);
+END $$;
 DEALLOCATE temporal_plan;
-RESET plan_cache_mode;
-RESET TimeZone;
-\if :new_york
-  \if :sao_paulo
-    \if :null_kept
-      \echo ok - a timestamptz parameter is the same instant in Z form under two zones, and NULL stays NULL
-    \else
-      \echo not ok - a NULL parameter did not stay NULL
-      \quit 1
-    \endif
-  \else
-    \echo not ok - the Sao Paulo parameter text changed
-    \quit 1
-  \endif
-\else
-  \echo not ok - the New York parameter text changed
-  \quit 1
-\endif
+\echo ok - generic timestamptz parameters keep their instant and NULL under two zones
 
--- ==== Check: a parameter outside the years 1 to 9999 AD ======================
--- A parameter is bound after the plan exists, so the predicate cannot go local. The scan must raise
--- 22008 (datetime_field_overflow) and never send text that the reader regex refuses. Year 1 and
--- year 9999 still work.
-SET plan_cache_mode = force_generic_plan;
-PREPARE temporal_year_plan(date) AS SELECT id FROM public.temporal_rows WHERE day = $1;
-PREPARE temporal_stamp_plan(timestamp) AS SELECT id FROM public.temporal_rows WHERE stamp = $1;
-DO $$
-DECLARE
-  value text;
-  refused integer := 0;
-BEGIN
-  FOREACH value IN ARRAY ARRAY['0044-03-15 BC', '10000-01-01'] LOOP
-    BEGIN
-      EXECUTE format('EXECUTE temporal_year_plan(%L)', value);
-    EXCEPTION WHEN datetime_field_overflow THEN
-      refused := refused + 1;
-    END;
+PREPARE temporal_year_plan(date) AS SELECT jsonb_agg(id ORDER BY id) FROM public.temporal_rows WHERE day = $1;
+PREPARE temporal_stamp_plan(timestamp) AS SELECT jsonb_agg(id ORDER BY id) FROM public.temporal_rows WHERE stamp = $1;
+DO $$ DECLARE value text; actual jsonb; expected jsonb; BEGIN
+  FOREACH value IN ARRAY ARRAY['0044-03-15 BC','10000-01-01','5874897-12-31','0001-01-01','9999-12-31','infinity'] LOOP
+    EXECUTE format('EXECUTE temporal_year_plan(%L)', value) INTO actual;
+    SELECT jsonb_agg(id ORDER BY id) INTO expected FROM public.temporal_reference WHERE day = value::date;
+    IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'date parameter changed: %', value; END IF;
   END LOOP;
-  FOREACH value IN ARRAY ARRAY['0044-03-15 00:00:00 BC', '294276-12-31 23:59:59.999999'] LOOP
-    BEGIN
-      EXECUTE format('EXECUTE temporal_stamp_plan(%L)', value);
-    EXCEPTION WHEN datetime_field_overflow THEN
-      refused := refused + 1;
-    END;
+  FOREACH value IN ARRAY ARRAY['0044-03-15 00:00:00 BC','294276-12-31 23:59:59.999999','0001-01-01','9999-12-31','infinity'] LOOP
+    EXECUTE format('EXECUTE temporal_stamp_plan(%L)', value) INTO actual;
+    SELECT jsonb_agg(id ORDER BY id) INTO expected FROM public.temporal_reference WHERE stamp = value::timestamp;
+    IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'timestamp parameter changed: %', value; END IF;
   END LOOP;
-  IF refused <> 4 THEN RAISE EXCEPTION 'only % of 4 out-of-range parameters were refused', refused; END IF;
-  EXECUTE 'EXECUTE temporal_year_plan(''0001-01-01'')';
-  EXECUTE 'EXECUTE temporal_year_plan(''9999-12-31'')';
-END
-$$;
+END $$;
 DEALLOCATE temporal_year_plan;
 DEALLOCATE temporal_stamp_plan;
 RESET plan_cache_mode;
-\echo ok - a parameter outside the years 1 to 9999 AD raises 22008, and years 1 and 9999 still work
+\echo ok - generic parameters preserve BC, wide-year, boundary and infinite temporal values
 
 -- ==== Cleanup =================================================================
 DROP TABLE public.temporal_cases;
 DROP FUNCTION public.temporal_probe(text, text);
 DROP FOREIGN TABLE public.temporal_rows;
-DROP FUNCTION data_proxy.temporal_results(jsonb);
-DROP FUNCTION data_proxy.temporal_rows(jsonb);
+DROP FUNCTION backends.temporal_rows(jsonb);
 DROP TABLE public.temporal_reference;
 DROP SERVER proxy_temporal;
 DROP EXTENSION pg_data_proxy;

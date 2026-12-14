@@ -215,25 +215,115 @@ static const char *compose_connected(Oid table)
 /** Keep the elevation narrow and restore it after success, errors and interrupts. */
 const char *pg_data_proxy_compose(Oid table)
 {
-    const Oid owner = pg_data_proxy_extension_owner();
-    Oid saved_user;
-    int saved_context;
+    const ProxyOwnerContext context = pg_data_proxy_save_context();
     const char *result = NULL;
-
-    GetUserIdAndSecContext(&saved_user, &saved_context);
     PG_TRY();
     {
-        SetUserIdAndSecContext(owner, saved_context | SECURITY_LOCAL_USERID_CHANGE);
+        pg_data_proxy_enter_owner(&context);
         result = compose_connected(table);
     }
     PG_CATCH();
     {
-        SetUserIdAndSecContext(saved_user, saved_context);
+        pg_data_proxy_restore_context(&context);
         PG_RE_THROW();
     }
     PG_END_TRY();
-    SetUserIdAndSecContext(saved_user, saved_context);
+    pg_data_proxy_restore_context(&context);
     return result;
+}
+
+/** Read a structured request member without treating scalar values as JSON containers. */
+static Jsonb *compose_member(JsonbContainer *object, const char *name)
+{
+    JsonbValue value;
+
+    if (!JsonContainerIsObject(object) ||
+        getKeyJsonValueFromContainer(object, name, (int)strlen(name), &value) == NULL || value.type != jbvBinary) {
+        invalid_source();
+    }
+    return JsonbValueToJsonb(&value);
+}
+
+/** Render the trusted result columns by name. PostgreSQL applies their output types after DuckDB execution. */
+static const char *compose_backend_columns(Jsonb *columns)
+{
+    StringInfoData sql;
+
+    if (!JB_ROOT_IS_ARRAY(columns) || JB_ROOT_COUNT(columns) == 0) {
+        invalid_source();
+    }
+    initStringInfo(&sql);
+    for (uint32 index = 0; index < JB_ROOT_COUNT(columns); index++) {
+        const JsonbValue *column = getIthJsonbValueFromContainer(&columns->root, index);
+
+        if (column->type != jbvBinary || !JsonContainerIsObject(column->val.binary.data)) {
+            invalid_source();
+        }
+        appendStringInfo(&sql, "%s%s", index == 0 ? "" : ", ",
+                         duckdb_identifier(selection_text(column->val.binary.data, "name")));
+    }
+    return sql.data;
+}
+
+/** A snapshot crosses the protocol as text, but SQL receives only the parsed, canonical integer. */
+static const char *compose_snapshot(Jsonb *request)
+{
+    JsonbValue value;
+    int64 snapshot;
+
+    if (getKeyJsonValueFromContainer(&request->root, "snapshot", (int)strlen("snapshot"), &value) == NULL ||
+        value.type == jbvNull) {
+        return NULL;
+    }
+    if (value.type != jbvString) {
+        invalid_source();
+    }
+    snapshot = pg_strtoint64(pnstrdup(value.val.string.val, (size_t)value.val.string.len));
+    if (snapshot < 0) {
+        invalid_source();
+    }
+    return psprintf(INT64_FORMAT, snapshot);
+}
+
+/** Consume the authorized protocol request. Do not resolve claims or access again inside a backend. */
+const char *pg_data_proxy_compose_request(Jsonb *request)
+{
+    Jsonb *table = compose_member(&request->root, "table");
+    Jsonb *sources = compose_member(&request->root, "sources");
+    Jsonb *policy_data = compose_member(&request->root, "policy");
+    const char *policy = pg_data_proxy_render_policy(policy_data);
+    const char *columns = compose_backend_columns(compose_member(&request->root, "columns"));
+    const char *schema = duckdb_identifier(psprintf("dl_%s", selection_text(&table->root, "schema")));
+    const char *snapshot = compose_snapshot(request);
+    StringInfoData sql;
+
+    if (policy == NULL || !JB_ROOT_IS_ARRAY(sources) || JB_ROOT_COUNT(sources) == 0) {
+        invalid_source();
+    }
+    initStringInfo(&sql);
+    for (uint32 index = 0; index < JB_ROOT_COUNT(sources); index++) {
+        const JsonbValue *value = getIthJsonbValueFromContainer(&sources->root, index);
+        JsonbContainer *source;
+        const char *include;
+        const char *exclude;
+
+        if (value->type != jbvBinary || !JsonContainerIsObject(value->val.binary.data)) {
+            invalid_source();
+        }
+        source = value->val.binary.data;
+        if (strcmp(selection_text(source, "name"), "ducklake") != 0) {
+            invalid_source();
+        }
+        include = compose_selections(compose_member(source, "include"));
+        exclude = compose_selections(compose_member(source, "exclude"));
+        appendStringInfo(&sql, "%sSELECT %s FROM %s.main.%s", index == 0 ? "" : " UNION ALL ", columns, schema,
+                         duckdb_identifier(selection_text(source, "reference")));
+        if (snapshot != NULL) {
+            appendStringInfo(&sql, " AT (VERSION => %s)", snapshot);
+        }
+        appendStringInfo(&sql, " WHERE %s AND %s AND NOT coalesce(%s, FALSE)", policy, include, exclude);
+    }
+    return sql.data;
 }
 
 /** pg_regress binds this diagnostic explicitly. The extension installs no query-text endpoint. */

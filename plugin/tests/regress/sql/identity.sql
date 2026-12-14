@@ -28,14 +28,16 @@ SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER proxy_identity FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE ROLE proxy_identity_user;
 
 -- Reader: returns two rows tagged with the subject of the current claim. The subject `broken` raises
 -- an error, and the subject `none` or a missing claim returns no rows.
-CREATE FUNCTION data_proxy.identity_scan(request jsonb)
-RETURNS TABLE(id bigint, owner text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION backends.identity_scan(request jsonb)
+RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 DECLARE
   subject text := nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub';
 BEGIN
@@ -48,11 +50,11 @@ BEGIN
   RETURN QUERY SELECT n::bigint, subject FROM generate_series(1, 2) AS n;
 END
 $$;
-REVOKE ALL ON FUNCTION data_proxy.identity_scan(jsonb) FROM public;
+REVOKE ALL ON FUNCTION backends.identity_scan(jsonb) FROM public;
 GRANT USAGE ON SCHEMA data_proxy TO proxy_identity_user;
-GRANT EXECUTE ON FUNCTION data_proxy.identity_scan(jsonb) TO proxy_identity_user;
 CREATE FOREIGN TABLE public.identity_rows(id bigint, owner text)
-SERVER proxy_identity OPTIONS (read_function 'data_proxy.identity_scan');
+SERVER proxy_identity OPTIONS (backends 'identity_scan');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.identity_rows', 'backends.identity_scan(jsonb)'); END $$;
 GRANT SELECT ON public.identity_rows TO proxy_identity_user;
 
 -- Helper: raise when a check fails, otherwise print `ok - <label>`.
@@ -152,14 +154,12 @@ COMMIT;
 SELECT coalesce(string_agg(DISTINCT owner, ','), '-') FROM public.identity_rows;
 \echo ok - after the transaction, the claim of SET LOCAL is gone and the scan sees no rows
 
--- ==== Check: pushdown off gives the same isolation ============================
+-- Reentering the request role must not retain a previous claim or row store.
 RESET ROLE;
-SET pg_data_proxy.pushdown = off;
 SET ROLE proxy_identity_user;
-SELECT public.identity_sequence('with pushdown off, subjects a, b and none stay isolated',
+SELECT public.identity_sequence('after role reentry, subjects a, b and none stay isolated',
   ARRAY['a','b','none','a'], ARRAY['a','b','-','a']);
 RESET ROLE;
-RESET pg_data_proxy.pushdown;
 
 -- ==== Cleanup =================================================================
 RESET request.jwt.claims;
@@ -167,7 +167,7 @@ DROP FUNCTION public.identity_sequence(text, text[], text[]);
 DROP FUNCTION public.test_ok(text, boolean);
 DROP FUNCTION public.identity_seen(text);
 DROP FOREIGN TABLE public.identity_rows;
-DROP FUNCTION data_proxy.identity_scan(jsonb);
+DROP FUNCTION backends.identity_scan(jsonb);
 REVOKE USAGE ON SCHEMA data_proxy FROM proxy_identity_user;
 DROP ROLE proxy_identity_user;
 DROP SERVER proxy_identity;

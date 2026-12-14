@@ -31,14 +31,10 @@
 SET client_min_messages=warning;
 
 -- ==== Fixture =================================================================
-CREATE SERVER plugin_aggregate_api FOREIGN DATA WRAPPER pg_data_proxy;
-CREATE FOREIGN TABLE default__plugin.aggregate_rows(id bigint,flag boolean,name text,amount numeric(18,2),payload jsonb,stamp timestamp)
-SERVER plugin_aggregate_api OPTIONS(read_function 'data_proxy.read_plugin',aggregate_function 'data_proxy.agg_plugin',aggregation 'true');
-GRANT SELECT ON default__plugin.aggregate_rows TO "user";
-INSERT INTO plugin_test.reference VALUES(5,true,'published',5,NULL,NULL);
+SELECT plugin_test.publish('aggregate_rows');
 
 -- Helper: compare actual DuckLake aggregates with native PostgreSQL rows and plans.
-CREATE FUNCTION plugin_test.aggregate_rows(projection text,suffix text DEFAULT '',remote boolean DEFAULT true) RETURNS void
+CREATE FUNCTION plugin_test.aggregate_rows(projection text,suffix text DEFAULT '') RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE query text; actual jsonb; expected jsonb; plan jsonb;
 BEGIN
@@ -48,7 +44,7 @@ BEGIN
   EXECUTE 'SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM (' || replace(replace(query,'default__plugin.aggregate_rows','plugin_test.reference'),'aggregate_rows.*','reference.*') || ') r' INTO expected;
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'DuckLake aggregate differs for %: % versus %',query,actual,expected; END IF;
   EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
-  IF jsonb_path_exists(plan,'$.** ? (@."Node Type" == "Aggregate")')=remote THEN
+  IF jsonb_path_exists(plan,'$.** ? (@."pg_data_proxy aggregation" != "PostgreSQL-local")') THEN
     RAISE EXCEPTION 'wrong aggregate placement: %',plan;
   END IF;
 END
@@ -64,20 +60,20 @@ SELECT plugin_test.aggregate_rows('flag,count(aggregate_rows.*),sum(id)','GROUP 
 SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE id>0');
 SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE id=42');
 SELECT plugin_test.aggregate_rows('count(aggregate_rows.*),count(id)','WHERE id IS NULL');
-SELECT plugin_test.aggregate_rows('count(DISTINCT aggregate_rows.*)','',false);
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*) FILTER(WHERE flag)','',false);
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE length(name)>0',false);
-SELECT plugin_test.aggregate_rows('count(ROW(id,flag))','',false);
+SELECT plugin_test.aggregate_rows('count(DISTINCT aggregate_rows.*)','');
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*) FILTER(WHERE flag)','');
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE length(name)>0');
+SELECT plugin_test.aggregate_rows('count(ROW(id,flag))','');
 SELECT plugin_test.aggregate_rows('flag,count(*),count(id),sum(id),avg(id),min(id),max(id)','GROUP BY flag ORDER BY flag NULLS LAST');
 SELECT plugin_test.aggregate_rows('count(*),sum(id),avg(id)','WHERE id>0');
 SELECT plugin_test.aggregate_rows('count(*),sum(id),avg(id),min(id),max(id)','WHERE id=42');
 SELECT plugin_test.aggregate_rows('count(*),count(id),sum(id),avg(id)','WHERE id IS NULL');
 SELECT plugin_test.aggregate_rows('flag,id,count(*)','GROUP BY flag,id ORDER BY flag NULLS LAST,id NULLS LAST');
 SELECT plugin_test.aggregate_rows('flag,count(*)','GROUP BY flag ORDER BY count(*) DESC,flag NULLS LAST LIMIT 1 OFFSET 1');
-SELECT plugin_test.aggregate_rows('sum(id)','WHERE length(name)>0',false);
-SELECT plugin_test.aggregate_rows('count(DISTINCT id)','',false);
-SELECT plugin_test.aggregate_rows('count(*) FILTER(WHERE flag)','',false);
-SELECT plugin_test.aggregate_rows('flag,count(*)','GROUP BY flag HAVING count(*)>1 ORDER BY flag NULLS LAST',false);
+SELECT plugin_test.aggregate_rows('sum(id)','WHERE length(name)>0');
+SELECT plugin_test.aggregate_rows('count(DISTINCT id)','');
+SELECT plugin_test.aggregate_rows('count(*) FILTER(WHERE flag)','');
+SELECT plugin_test.aggregate_rows('flag,count(*)','GROUP BY flag HAVING count(*)>1 ORDER BY flag NULLS LAST');
 SELECT plugin_test.aggregate_rows('sum(amount),avg(amount),min(amount),max(amount),count(amount)');
 SELECT plugin_test.aggregate_rows('amount,count(*)','GROUP BY amount');
 SELECT plugin_test.aggregate_rows('flag,sum(amount),avg(amount)','GROUP BY flag');
@@ -88,12 +84,12 @@ SELECT plugin_test.aggregate_rows('count(stamp),count(name)');
 SELECT plugin_test.aggregate_rows('min(stamp),max(stamp),count(*)','WHERE id>1');
 SELECT plugin_test.aggregate_rows('flag,min(stamp),max(stamp)','GROUP BY flag ORDER BY flag NULLS LAST');
 SELECT plugin_test.aggregate_rows('min(stamp)','WHERE id=-1');
-SELECT plugin_test.aggregate_rows('name,count(*)','GROUP BY name ORDER BY name COLLATE "C"',false);
+SELECT plugin_test.aggregate_rows('name,count(*)','GROUP BY name ORDER BY name COLLATE "C"');
 SELECT plugin_test.aggregate_rows('name,count(*),min(id)','GROUP BY name');
 SELECT plugin_test.aggregate_rows('stamp,count(*)','GROUP BY stamp');
 SELECT plugin_test.aggregate_rows('name,flag,count(*)','GROUP BY name,flag');
-SELECT plugin_test.aggregate_rows('min(name),max(name)','',false);
-\echo ok - 36 aggregate queries equal the native table, and each stays remote or local as expected
+SELECT plugin_test.aggregate_rows('min(name),max(name)','');
+\echo ok - 36 aggregate queries equal native PostgreSQL over authorized DuckLake rows
 
 
 -- ==== Check: a denied subject =================================================
@@ -157,10 +153,7 @@ END $$;
 RESET ROLE;
 SELECT plugin_test.authenticate('all','dp_api','other',',*,');
 SET ROLE dp_api;
-DO $$ DECLARE row record; BEGIN
-  EXECUTE 'EXECUTE aggregate_subject(0)' INTO row;
-  IF row.n<>0 OR row.whole_rows IS DISTINCT FROM row.n OR row.total IS NOT NULL THEN RAISE EXCEPTION 'aggregate escaped its project'; END IF;
-END $$;
+SELECT plugin_test.error('EXECUTE aggregate_subject(0)','42501');
 RESET ROLE;
 SELECT plugin_test.authenticate('all','dp_policy');
 SET ROLE dp_policy;
@@ -168,8 +161,8 @@ SELECT plugin_test.error('SELECT count(*) FROM default__plugin.aggregate_rows','
 RESET ROLE;
 SELECT plugin_test.authenticate('all','dp_api','default',',default__other,');
 SET ROLE dp_api;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>0 THEN RAISE EXCEPTION 'aggregate escaped its schema'; END IF; END $$;
-\echo ok - another project, dp_policy (42501) and another schema scope aggregate nothing
+SELECT plugin_test.error('SELECT count(*) FROM default__plugin.aggregate_rows','42501');
+\echo ok - another project, dp_policy and another schema scope fail with 42501
 RESET ROLE;
 SELECT plugin_test.authenticate('all');
 DEALLOCATE aggregate_subject;
@@ -221,6 +214,6 @@ SELECT dblink_disconnect('aggregate_publisher');
 
 -- ==== Cleanup =================================================================
 DROP FOREIGN TABLE default__plugin.aggregate_rows;
-DROP SERVER plugin_aggregate_api;
+DELETE FROM data_proxy.meta WHERE table_name = 'aggregate_rows';
 \o
 SELECT 'pg_data_proxy DuckLake aggregates passed';

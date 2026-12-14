@@ -1,24 +1,24 @@
 \set ECHO none
-ok - five pages of three rows, the last one empty, equal the native pages and send limit offset + 3
-ok - a first page sends LIMIT
+ok - five pages of three rows, including an empty page, equal native PostgreSQL
+ok - a first page uses a local LIMIT
 ok - LIMIT 0 reads nothing and returns no row
-ok - an offset past the end sends the sum and returns no row
+ok - an offset past the end returns no row
 ok - a descending order with NULLS FIRST
 ok - a text key under C ahead of the unique key
-ok - a pushed qualification with a page
+ok - a qualification with local paging
 ok - an OR tree with a page
 ok - FETCH FIRST n ROWS ONLY
-ok - no unique_key option sends no limit
-ok - an order without the key sends no limit
-ok - an order with the key second sends the limit
-ok - a local qualification sends no limit
-ok - a local OR branch sends no limit
-ok - WITH TIES sends no limit
-ok - an offset without an order sends no limit
-ok - a table with ordering off sends no limit
-ok - no LIMIT sends no limit
+ok - no unique_key option keeps the limit local
+ok - an order without the key keeps the limit local
+ok - a second unique key keeps local paging exact
+ok - a local qualification keeps the limit local
+ok - a local OR branch keeps the limit local
+ok - WITH TIES keeps the limit local
+ok - an offset without an order keeps the limit local
+ok - an equivalent table keeps paging local
+ok - no LIMIT keeps the limit local
 ok - DISTINCT, GROUP BY and a join send no limit
-ok - a LIMIT parameter in a generic plan sends no limit
-ok - EXPLAIN prints the fetch limit, and the reason no unique key when the table has none
+ok - a LIMIT parameter in a generic plan keeps the limit local
+ok - EXPLAIN keeps ordering and limits in PostgreSQL
 ok - an unknown, an empty and a repeated unique_key raise 22023
 pg_data_proxy pagination passed

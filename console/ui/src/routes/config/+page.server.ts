@@ -185,7 +185,9 @@ export const actions: Actions = {
 		const name = text(form, 'name');
 
 		if (text(form, 'confirm') !== name) {
-			return fail(400, { message: 'Type the name of the schema to delete it.' });
+			return fail(400, {
+				message: 'Type the name of the schema to delete it.'
+			});
 		}
 
 		return done(await api(locals.session).delete(`/schemas?name=eq.${encodeURIComponent(name)}`, CONFIG));
@@ -200,8 +202,7 @@ export const actions: Actions = {
 				{
 					name: text(form, 'name'),
 					schema: text(form, 'schema'),
-					strategy,
-					fallback: form.get('fallback') === 'on'
+					strategy
 				},
 				CONFIG
 			)
@@ -217,7 +218,6 @@ export const actions: Actions = {
 				{
 					strategy: text(form, 'strategy') || 'full',
 					n: whole(form, 'n'),
-					fallback: form.get('fallback') === 'on',
 					cache_ttl: whole(form, 'cache_ttl'),
 					sort: list(form, 'sort')
 				},

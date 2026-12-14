@@ -1,5 +1,5 @@
 \set ECHO none
-ok - a single source returns 8 rows, filters, orders and limits in SQL, keeps jsonb, and pushes count(*)
+ok - a single source returns 8 rows, keeps JSONB and computes filters, order, limits and counts in PostgreSQL
 ok - a merged source equals the native table, and its aggregates stay local
 ok - subject restricted sees 1 row of the merged source
 ok - subject denied sees 0 rows of the merged source

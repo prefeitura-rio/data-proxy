@@ -4,7 +4,7 @@
 \pset tuples_only on
 
 -- =============================================================================
--- scan: a foreign table returns the rows of its reader function, per subject.
+-- scan: a foreign table returns rows from a registered SQL backend, per subject.
 --
 -- Proves:
 --   * A scan returns every row that the reader returns, with NULLs intact.
@@ -12,7 +12,7 @@
 --   * The planner never runs the reader (EXPLAIN is safe) and estimates 1000 rows.
 --   * The subject in request.jwt.claims decides the rows: all, restricted, denied.
 --   * A prepared statement reads the subject again on each execution.
---   * The caller needs EXECUTE on the reader. SPI keeps that check.
+--   * The caller needs table SELECT, not direct backend EXECUTE.
 --   * A nested loop rescans the foreign table and returns every row each time.
 --
 -- Needs:  only the extension. No application, no DuckDB.
@@ -24,6 +24,8 @@ SET client_min_messages = warning;
 -- ==== Fixture ================================================================
 
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER pg_data_proxy_test FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE ROLE proxy_test_reader;
 
@@ -39,13 +41,14 @@ END
 $$;
 
 -- Return fixture rows according to the current request subject.
-CREATE FUNCTION data_proxy.test_scan(request jsonb)
-RETURNS TABLE(id bigint, payload text) LANGUAGE plpgsql STABLE SECURITY DEFINER
+CREATE FUNCTION backends.test_scan(request jsonb)
+RETURNS SETOF record LANGUAGE plpgsql STABLE
 SET search_path = pg_catalog AS $$
 DECLARE
   subject text := current_setting('request.jwt.claims', true)::jsonb ->> 'sub';
 BEGIN
-  IF (request - 'predicates') <> '{"operation":"scan","version":4}'::jsonb THEN
+  IF request ->> 'version' <> '1' OR request ->> 'operation' <> 'scan'
+    OR request -> 'policy' <> '{"all":true}'::jsonb OR request ? 'predicates' THEN
     RAISE EXCEPTION 'unexpected request: %', request;
   END IF;
   IF subject = 'planning-must-not-execute' THEN
@@ -58,11 +61,11 @@ BEGIN
     WHERE subject = 'all' OR rows.id = 2;
 END
 $$;
-REVOKE ALL ON FUNCTION data_proxy.test_scan(jsonb) FROM public;
+REVOKE ALL ON FUNCTION backends.test_scan(jsonb) FROM public;
 GRANT USAGE ON SCHEMA data_proxy TO proxy_test_reader;
-GRANT EXECUTE ON FUNCTION data_proxy.test_scan(jsonb) TO proxy_test_reader;
 CREATE FOREIGN TABLE public.fdw_rows(id bigint, payload text)
-SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.test_scan');
+SERVER pg_data_proxy_test OPTIONS (backends 'test_scan');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.fdw_rows', 'backends.test_scan(jsonb)'); END $$;
 GRANT SELECT ON public.fdw_rows TO proxy_test_reader;
 
 -- ==== Check: unprivileged rows, local filters, prepared plans, planner ======
@@ -113,7 +116,7 @@ SET request.jwt.claims = '{"sub":"all"}';
 DO $$ BEGIN PERFORM data_proxy.test_assert_scan(); END $$;
 \echo ok - a full scan keeps every row and NULL, and a local filter removes rows
 \echo ok - generic prepared filters rebind NULL and changed parameters
-\echo ok - EXPLAIN does not run the reader and plans a foreign scan of 1000 rows
+\echo ok - EXPLAIN does not run the backend and plans a foreign scan of 1000 rows
 
 -- ==== Check: the subject decides the rows ====================================
 
@@ -140,24 +143,19 @@ EXECUTE changing_subject;
 DEALLOCATE changing_subject;
 RESET ROLE;
 
--- ==== Check: the caller needs EXECUTE on the reader ==========================
-
-REVOKE EXECUTE ON FUNCTION data_proxy.test_scan(jsonb) FROM proxy_test_reader;
+-- The caller needs table SELECT, never direct access to the private backend.
+SET request.jwt.claims = '{"sub":"all"}';
 SET ROLE proxy_test_reader;
--- SPI keeps the privilege check of the caller.
-DO $$
-BEGIN
+DO $$ BEGIN
+  IF (SELECT count(*) FROM public.fdw_rows) <> 3 THEN RAISE EXCEPTION 'private backend scan failed'; END IF;
   BEGIN
-    PERFORM * FROM public.fdw_rows;
-    RAISE EXCEPTION 'executor privilege check did not run';
-  EXCEPTION WHEN insufficient_privilege THEN
-    NULL;
+    PERFORM * FROM backends.test_scan('{"version":1,"policy":{"all":true}}') AS t(id bigint, payload text);
+    RAISE EXCEPTION 'caller executed the private backend directly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END
-$$;
-\echo ok - a caller without EXECUTE on the reader gets insufficient_privilege
+END $$;
+\echo ok - table SELECT needs no direct backend EXECUTE privilege
 RESET ROLE;
-GRANT EXECUTE ON FUNCTION data_proxy.test_scan(jsonb) TO proxy_test_reader;
 
 -- ==== Check: a nested loop rescans the foreign table =========================
 
@@ -212,7 +210,7 @@ DROP FUNCTION data_proxy.test_plan_has(text, text);
 
 DROP FOREIGN TABLE public.fdw_rows;
 DROP FUNCTION data_proxy.test_assert_scan();
-DROP FUNCTION data_proxy.test_scan(jsonb);
+DROP FUNCTION backends.test_scan(jsonb);
 DROP FUNCTION data_proxy.test_ok(text, boolean);
 REVOKE USAGE ON SCHEMA data_proxy FROM proxy_test_reader;
 DROP ROLE proxy_test_reader;

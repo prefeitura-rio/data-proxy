@@ -116,12 +116,35 @@ class DuckLakeTableConfig(BaseModel):
         return self
 
 
+class BackendConfig(BaseModel):
+    """One owner-configured read backend, independent of the ingestion source."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
+
+    backend: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    source: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+    reference: NonEmptyString | None = None
+
+    @model_validator(mode="after")
+    def validate_source(self) -> Self:
+        """Require a source for DuckDB and forbid source suffixes on custom backends."""
+        if self.backend == "duckdb" and self.source is None:
+            raise ValueError("DuckDB backends require a source")
+        if self.backend != "duckdb" and self.source is not None:
+            raise ValueError("Only DuckDB backends accept a source")
+        return self
+
+
 class Table(BaseModel):
     """Common configuration shared by every synced table strategy."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
     name: NonEmptyString
+    backends: list[BackendConfig] = Field(
+        default_factory=lambda: [BackendConfig(backend="duckdb", source="ducklake")],
+        min_length=1,
+    )
     rls: list[RlsRule] | None = None
     cache_ttl: int | None = None
     """Lifetime of a proxy cache entry for this table, in seconds."""
@@ -205,7 +228,6 @@ class PartitionedTable(Table):
 
     strategy: Literal[Strategy.PARTITIONED] = Strategy.PARTITIONED
     n: PositiveInt | None = None
-    fallback: bool = False
     """Keep only the last N time partitions. Time-partitioned tables only."""
 
     @override
@@ -214,7 +236,6 @@ class PartitionedTable(Table):
         fields = super().config_signature_fields()
         fields["strategy"] = self.strategy
         fields["n"] = self.n
-        fields["fallback"] = self.fallback
         return fields
 
 
@@ -348,21 +369,6 @@ class SyncConfig(BaseModel):
         )
         if len(duplicates) > 0:
             raise ValueError(f"Duplicate destination table names: {duplicates}")
-        return self
-
-    @model_validator(mode="after")
-    def validate_partition_fallbacks(self) -> Self:
-        """Allow partition fallback only when the schema source supports it."""
-        for table in self.tables:
-            if not isinstance(table, PartitionedTable) or not table.fallback:
-                continue
-            source = sources.configure(
-                table.resolved_source, table.resolved_source_settings
-            )
-            if source.fallback is None:
-                raise ValueError(
-                    f"Source {source.name!r} does not support partition fallback"
-                )
         return self
 
     @model_validator(mode="after")

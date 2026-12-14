@@ -2,7 +2,6 @@
 	import { enhance } from '$app/forms';
 	import { Plus } from '@lucide/svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import Check from '#lib/components/Check.svelte';
 	import DeleteButton from '#lib/components/DeleteButton.svelte';
 	import EditButton from '#lib/components/EditButton.svelte';
 	import Field from '#lib/components/Field.svelte';
@@ -93,7 +92,7 @@
 			<tr>
 				<td>{table.name}</td>
 				<td>{table.schema}</td>
-				<td>{table.strategy}{table.n ? `, n=${table.n}` : ''}{table.fallback ? ', fallback' : ''}</td>
+				<td>{table.strategy}{table.n ? `, n=${table.n}` : ''}</td>
 				<td>{table.cache_ttl ?? ''}</td>
 				<td>{table.sort?.join(', ') ?? ''}</td>
 				<td title={row?.signature ?? ''}>
@@ -131,7 +130,6 @@
 				<span>Strategy</span>
 				<select class="select select-sm" name="strategy"><option>full</option><option>partitioned</option></select>
 			</label>
-			<Check label="fallback" name="fallback" />
 			<SubmitButton class="btn-primary btn-sm" pending={create.pending}><Plus size={14} /> Add table</SubmitButton>
 		</form>
 	{/if}
@@ -167,7 +165,6 @@
 			placeholder="sort columns, separated by commas"
 			value={editing.sort?.join(', ') ?? ''}
 		/>
-		<Check label="fallback" name="fallback" checked={editing.fallback} />
 	{/if}
 </FormDialog>
 

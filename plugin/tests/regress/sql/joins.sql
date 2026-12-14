@@ -24,6 +24,8 @@ SET track_functions = 'all';
 
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER pg_data_proxy_test FOREIGN DATA WRAPPER pg_data_proxy;
 
 -- Source rows. The owner column stands for the row policy of each reader.
@@ -39,24 +41,26 @@ INSERT INTO public.join_child_source VALUES
   (15, 99, 'orphan', 'restricted'), (16, 3, 'c5', 'restricted');
 
 -- Readers apply the request subject. A denied or missing subject receives no rows.
-CREATE FUNCTION data_proxy.join_parents(jsonb) RETURNS TABLE(id bigint, name text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION backends.join_parents(jsonb) RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 DECLARE subject text := current_setting('request.jwt.claims', true)::jsonb ->> 'sub';
 BEGIN
   IF subject IS NULL OR subject = 'denied' THEN RETURN; END IF;
   RETURN QUERY SELECT p.id, p.name FROM public.join_parent_source p WHERE subject = 'all' OR p.owner = subject;
 END $$;
-CREATE FUNCTION data_proxy.join_children(jsonb) RETURNS TABLE(id bigint, parent_id bigint, label text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION backends.join_children(jsonb) RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 DECLARE subject text := current_setting('request.jwt.claims', true)::jsonb ->> 'sub';
 BEGIN
   IF subject IS NULL OR subject = 'denied' THEN RETURN; END IF;
   RETURN QUERY SELECT c.id, c.parent_id, c.label FROM public.join_child_source c WHERE subject = 'all' OR c.owner = subject;
 END $$;
 CREATE FOREIGN TABLE public.join_parents(id bigint, name text)
-SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.join_parents');
+SERVER pg_data_proxy_test OPTIONS (backends 'join_parents');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.join_parents', 'backends.join_parents(jsonb)'); END $$;
 CREATE FOREIGN TABLE public.join_children(id bigint, parent_id bigint, label text)
-SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.join_children');
+SERVER pg_data_proxy_test OPTIONS (backends 'join_children');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.join_children', 'backends.join_children(jsonb)'); END $$;
 
 -- Helper: rebuild the plain reference tables from the same rule, written without the readers.
 CREATE FUNCTION data_proxy.join_reference(subject text) RETURNS void LANGUAGE plpgsql AS $$
@@ -90,8 +94,8 @@ INSERT INTO public.join_shapes VALUES
 CREATE FUNCTION data_proxy.join_measure(shape text, settings jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
-  parent_oid oid := 'data_proxy.join_parents(jsonb)'::regprocedure;
-  child_oid oid := 'data_proxy.join_children(jsonb)'::regprocedure;
+  parent_oid oid := 'backends.join_parents(jsonb)'::regprocedure;
+  child_oid oid := 'backends.join_children(jsonb)'::regprocedure;
   parent_before bigint := coalesce(pg_stat_get_xact_function_calls(parent_oid), 0);
   child_before bigint := coalesce(pg_stat_get_xact_function_calls(child_oid), 0);
   plan jsonb;
@@ -228,8 +232,8 @@ BEGIN
   -- A denied subject has no outer rows, so the inner reader is never called.
   PERFORM set_config('request.jwt.claims', '{"sub":"denied"}', false);
   measured := data_proxy.join_measure(shape, '{"enable_hashjoin":"off","enable_mergejoin":"off","enable_material":"off"}');
-  IF measured ->> 'parent_calls' <> '1' OR measured ->> 'child_calls' <> '0' THEN
-    RAISE EXCEPTION 'a denied subject must not call the inner reader: %', measured;
+  IF measured ->> 'parent_calls' <> '0' OR measured ->> 'child_calls' <> '0' THEN
+    RAISE EXCEPTION 'a denied subject must not call either backend: %', measured;
   END IF;
 END $$;
 \echo ok - nested loop calls the inner reader once per outer row, hash and merge joins read each side once
@@ -238,7 +242,7 @@ END $$;
 
 -- ==== Cleanup =================================================================
 DROP FOREIGN TABLE public.join_parents, public.join_children;
-DROP FUNCTION data_proxy.join_parents(jsonb), data_proxy.join_children(jsonb),
+DROP FUNCTION backends.join_parents(jsonb), backends.join_children(jsonb),
   data_proxy.join_reference(text), data_proxy.join_json(text, text, text),
   data_proxy.join_measure(text, jsonb);
 DROP TABLE public.join_shapes, public.join_parent_source, public.join_child_source;

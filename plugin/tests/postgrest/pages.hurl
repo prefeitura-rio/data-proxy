@@ -152,13 +152,15 @@ HTTP 200
 [Asserts]
 body == {{reference}}
 
-# The plan sends the fetch limit to the reader.
+# PostgreSQL applies the final order and limit.
 GET http://{{host}}/pages?order=grp.nullslast,id&limit=3&offset=3
 Accept: application/vnd.pgrst.plan+json
 
 HTTP 200
 [Asserts]
-body contains "fetch limit"
+body contains "Limit"
+body contains "Sort"
+body not contains "fetch limit"
 
 # A count=exact request returns the same count and range as the native table.
 GET http://{{host}}/page_reference?order=id&limit=3

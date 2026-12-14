@@ -40,7 +40,6 @@ class RangeSource:
     """A source of 20 rows. A table named broken fails when DuckDB reads it, and not when it plans."""
 
     name: str = "range"
-    fallback: None = None
     load: str = ""
     extensions: tuple[str, ...] = ()
 

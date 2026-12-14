@@ -2,6 +2,7 @@ import json
 from time import time
 from typing import Final
 
+import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier, Literal
 
@@ -27,27 +28,31 @@ HOUR_MS: Final = 3_600_000
 class TestMaintenanceTemplates:
     """The templates that clean up stale objects, prune old rows and recover workflows."""
 
-    async def test_cleanup_stale_objects_drops_only_views_missing_from_the_config(
+    async def test_cleanup_drops_only_managed_tables_missing_from_the_config(
         self, postgres: Postgres, psql: Psql
     ) -> None:
-        """Drops only views missing from the config, with their table and aggregate functions."""
+        """Remove stale foreign tables and metadata without deleting unrelated objects."""
         schema = postgres.namespace.schema
         target = postgres.namespace.identifier
         try:
             psql.run(
                 psql_script(
-                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, data_path, view, max_rows, column_names, rls_mappings, fallbacks) "
-                    f"SELECT '{schema}', t, t, t, 'c', 'p', 'v', 1, '{{}}', '[]', '[]' FROM unnest(ARRAY['stale', 'kept']) AS t",
-                    render_template(
-                        "postgres/create_view",
-                        {"schema": target, "view_name": Identifier("kept")},
-                        root=TEST_SQL_DIR,
-                    ),
-                    render_template(
-                        "postgres/create_view",
-                        {"schema": target, "view_name": Identifier("stale")},
-                        root=TEST_SQL_DIR,
-                    ),
+                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, data_path, column_names, rls_mappings) "
+                    f"SELECT '{schema}', t, t, t, 'c', 'p', '{{}}', '[]' FROM unnest(ARRAY['stale', 'kept']) AS t",
+                    "CREATE SERVER IF NOT EXISTS data_proxy FOREIGN DATA WRAPPER pg_data_proxy",
+                    SQL(
+                        "CREATE FOREIGN TABLE {}.kept(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake')"
+                    )
+                    .format(target)
+                    .as_string(),
+                    SQL(
+                        "CREATE FOREIGN TABLE {}.stale(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake')"
+                    )
+                    .format(target)
+                    .as_string(),
+                    SQL("CREATE VIEW {}.custom AS SELECT 1 AS id")
+                    .format(target)
+                    .as_string(),
                     render_template(
                         "postgres/create_stub_function",
                         {"schema": target, "function_name": Identifier("stale_fn")},
@@ -76,11 +81,12 @@ class TestMaintenanceTemplates:
                 await relation_exists(postgres, schema, "kept"),
                 await relation_exists(postgres, schema, "stale"),
                 await function_exists(postgres, schema, "stale_fn()"),
+                await relation_exists(postgres, schema, "custom"),
                 await scalar(
                     postgres,
                     f"SELECT array_agg(table_name ORDER BY table_name) FROM data_proxy.meta WHERE schema_name = '{schema}'",
                 ),
-            ] == [True, False, False, ["kept"]]
+            ] == [True, False, True, True, ["kept"]]
 
         finally:
             psql.run(
@@ -89,23 +95,61 @@ class TestMaintenanceTemplates:
                 )
             )
 
+    async def test_cleanup_preserves_unmanaged_dependents(
+        self, postgres: Postgres
+    ) -> None:
+        """Cleanup must not cascade into a view that the user owns."""
+        await postgres.connection.execute(
+            SQL(
+                "CREATE SERVER IF NOT EXISTS data_proxy FOREIGN DATA WRAPPER pg_data_proxy; "
+                "CREATE FOREIGN TABLE {}.stale(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake'); "
+                "CREATE VIEW {}.dependent AS SELECT * FROM {}.stale"
+            ).format(
+                postgres.namespace.identifier,
+                postgres.namespace.identifier,
+                postgres.namespace.identifier,
+            )
+        )
+        with pytest.raises(psycopg.errors.DependentObjectsStillExist):
+            async with postgres.connection.transaction():
+                await postgres.connection.execute(
+                    "CALL data_proxy.cleanup_stale_objects(%s::jsonb, NULL)",
+                    (
+                        json.dumps(
+                            {"schemas": {postgres.namespace.schema: {"tables": []}}}
+                        ),
+                    ),
+                )
+        assert await relation_exists(postgres, postgres.namespace.schema, "stale")
+        assert await relation_exists(postgres, postgres.namespace.schema, "dependent")
+
     @pytest.mark.parametrize(
         "selected_only", [False, True], ids=["all-configured", "one-schema"]
     )
-    async def test_cleanup_respects_schema_selection_and_reserved_views(
+    async def test_cleanup_respects_schema_selection_and_unmanaged_views(
         self, postgres: Postgres, psql: Psql, selected_only: bool
     ) -> None:
         first = postgres.namespace.schema
         sibling, unconfigured = first + "_other", first + "_outside"
         schemas = [first, sibling, unconfigured]
-        statements: list[str] = []
+        statements: list[str] = [
+            "CREATE SERVER IF NOT EXISTS data_proxy FOREIGN DATA WRAPPER pg_data_proxy"
+        ]
         for schema in schemas:
             statements.append(
                 SQL("CREATE SCHEMA IF NOT EXISTS {}")
                 .format(Identifier(schema))
                 .as_string()
             )
-            for name in ["stale", "kept", "access_policy", "access_log"]:
+            for name in ["stale", "kept"]:
+                statements.append(
+                    SQL(
+                        "CREATE FOREIGN TABLE {}.{}(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake')"
+                    )
+                    .format(Identifier(schema), Identifier(name))
+                    .as_string()
+                )
+            for name in ["custom", "access_policy", "access_log"]:
                 statements.append(
                     SQL("CREATE VIEW {}.{} AS SELECT 1 AS id")
                     .format(Identifier(schema), Identifier(name))
@@ -119,7 +163,7 @@ class TestMaintenanceTemplates:
                 .as_string()
             )
             statements.append(
-                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,data_path,view,max_rows,column_names,rls_mappings,fallbacks) SELECT '{schema}',t,t,t,'c','p','v',1,'{{}}','[]','[]' FROM unnest(ARRAY['stale','kept']) t"
+                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,data_path,column_names,rls_mappings) SELECT '{schema}',t,t,t,'c','p','{{}}','[]' FROM unnest(ARRAY['stale','kept']) t"
             )
         command = helm_sql(
             "call_cleanup_stale_objects",
@@ -145,10 +189,8 @@ class TestMaintenanceTemplates:
             for schema in schemas:
                 removed = schema == first or (schema == sibling and not selected_only)
                 assert await relation_exists(postgres, schema, "stale") is not removed
-                assert (
-                    await function_exists(postgres, schema, "stale_fn()") is not removed
-                )
-                for name in ["kept", "access_policy", "access_log"]:
+                assert await function_exists(postgres, schema, "stale_fn()") is True
+                for name in ["kept", "custom", "access_policy", "access_log"]:
                     assert await relation_exists(postgres, schema, name)
                 assert await scalar(
                     postgres,

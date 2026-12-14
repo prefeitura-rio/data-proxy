@@ -8,24 +8,16 @@ from psycopg.sql import Identifier, Literal
 from sync.constants import PROTECTED_VIEW_NAMES
 from sync.ducklake import data_path
 from sync.executor import Executor
-from sync.models import PartitionedTable, SyncConfig, TableConfig
+from sync.models import SyncConfig, TableConfig
 from sync.schema import schema as app_schema
 from sync.settings import settings
-from sync.sources.registry import sources
 from sync.types import PostgresParams
 from sync.utils import destination_name
 
 from .mappings import (
-    aggregate_function_mapping,
-    aggregate_function_name,
     column_types_from_duckdb,
-    ducklake_function_mapping,
-    executor_function_mapping,
-    executor_function_name,
-    foreign_table_mapping,
-    meta_mapping,
+    publication_mapping,
     serving_definition_signature,
-    source_function_mapping,
 )
 
 if TYPE_CHECKING:
@@ -89,37 +81,13 @@ async def existing_views(
 async def existing_view_signatures(
     pg_conn: Postgres, schema_names: list[str]
 ) -> dict[tuple[str, str], str | None]:
-    """Read serving signatures and mark absent or incompatible private readers stale."""
+    """Read the serving signatures that publication stores on foreign tables."""
     rows = await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
         "postgres/list_view_signatures",
-        mapping={"schemas": Literal(schema_names)},
+        mapping={"schemas": Literal(schema_names), "app_schema": app_schema()},
         expect=tuple[str, str, str | None],
     )
-    expected = {
-        callback(schema, name)
-        for schema, name, _ in rows
-        for callback in (executor_function_name, aggregate_function_name)
-    }
-    executors: list[tuple[str]] = (
-        await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
-            "postgres/list_executor_functions",
-            mapping={
-                "schema_name": Literal(settings.DBOS_APP_SCHEMA),
-                "functions": Literal(sorted(expected)),
-            },
-            expect=tuple[str],
-        )
-        if len(expected) > 0
-        else []
-    )
-    installed = {row[0] for row in executors}
-    return {
-        (schema, name): signature
-        if executor_function_name(schema, name) in installed
-        and aggregate_function_name(schema, name) in installed
-        else None
-        for schema, name, signature in rows
-    }
+    return {(schema, name): signature for schema, name, signature in rows}
 
 
 async def drop_removed_functions(
@@ -140,26 +108,15 @@ async def drop_removed_functions(
 async def drop_view_objects(
     pg_conn: Postgres, schema_name: str, view_name: str
 ) -> None:
-    """Drop one table view, its table function, and every source helper."""
+    """Drop one managed foreign table and its publication metadata."""
     await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
         "postgres/drop_view_objects",
         mapping={
             "schema": Identifier(schema_name),
             "view_name": Identifier(view_name),
-            "function_name": Identifier(f"{view_name}_fn"),
-            "executor_name": Identifier(executor_function_name(schema_name, view_name)),
-            "aggregator": Identifier(aggregate_function_name(schema_name, view_name)),
             "app_schema": app_schema(),
             "schema_name": Literal(schema_name),
             "table_name": Literal(view_name),
-            "source_helper_functions": [
-                Identifier(f"{view_name}_dl_fn"),
-                *[
-                    Identifier(f"{view_name}_{source.fallback.suffix}")
-                    for source in sources.all()
-                    if source.fallback is not None
-                ],
-            ],
         },
     )
 
@@ -212,88 +169,6 @@ async def create_table_files_function(pg_conn: Postgres, schema: str) -> None:
     )
 
 
-async def grant_view_select(pg_conn: Postgres, schema: str, view_name: str) -> None:
-    """Grant select on a configured view to the user role."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/grant_select",
-        mapping={
-            "schema": Identifier(schema),
-            "relation": Identifier(view_name),
-            "user_role": Identifier(settings.AUTH_USER_ROLE),
-        },
-    )
-
-
-async def create_source_helpers(
-    executor: Executor[PostgresParams, list[TupleRow]],
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-) -> None:
-    """Create the DuckLake helper and optional configured-source fallback helper."""
-    await executor.execute(
-        "postgres/views/ducklake",
-        mapping=ducklake_function_mapping(schema, table, columns),
-    )
-
-    if isinstance(table, PartitionedTable) and table.fallback:
-        source = sources.configure(
-            table.resolved_source, table.resolved_source_settings
-        )
-        fallback = source.fallback
-        if fallback is None:  # pragma: no cover
-            raise RuntimeError(f"Source {source.name!r} has no fallback helper")
-        await executor.execute(
-            fallback.template,
-            mapping=source_function_mapping(schema, table, columns, source),
-        )
-
-
-async def create_table_function(
-    executor: Executor[PostgresParams, list[TupleRow]],
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-    claim: str | None,
-) -> None:
-    """Create private typed scan and aggregate readers."""
-    await executor.execute(
-        "postgres/views/create_executor",
-        mapping=executor_function_mapping(schema, table, columns, claim),
-    )
-    await executor.execute(
-        "postgres/views/create_aggregate",
-        mapping=aggregate_function_mapping(schema, table, columns, claim),
-    )
-
-
-async def write_meta(
-    executor: Executor[PostgresParams, list[TupleRow]],
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-    claim: str | None,
-) -> None:
-    """Write the facts that the generic functions read for this table."""
-    await executor.execute(
-        "postgres/write_meta",
-        mapping=meta_mapping(schema, table, columns, claim),
-    )
-
-
-async def create_boundary_view(
-    executor: Executor[PostgresParams, list[TupleRow]],
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-) -> None:
-    """Create the API foreign table over private readers."""
-    await executor.execute(
-        "postgres/views/create_foreign_table",
-        mapping=foreign_table_mapping(schema, table, columns),
-    )
-
-
 async def create_table_views(
     pg_conn: Postgres,
     schema: str,
@@ -301,33 +176,16 @@ async def create_table_views(
     columns: list[tuple[str, str]],
     claim: str | None,
 ) -> None:
-    """Recreate one table view, its table function, and the private helpers.
-
-    Dropping first lets a source column change alter the returned row type.
-    """
+    """Publish the foreign table, metadata and grant in one transaction."""
     if len(columns) == 0:
         table_name = destination_name(table.resolved_schema, table.table_name)
         raise RuntimeError(f"DuckDB returned no columns for table {table_name}")
 
     executor: Executor[PostgresParams, list[TupleRow]] = Executor(conn=pg_conn)
 
-    await drop_view_objects(pg_conn, schema, table.table_name)
-    await create_source_helpers(executor, schema, table, columns)
-    await create_table_function(executor, schema, table, columns, claim)
-    await write_meta(executor, schema, table, columns, claim)
-    await create_boundary_view(executor, schema, table, columns)
-
     await executor.execute(
-        "postgres/write_view_signature",
-        mapping={
-            "schema": Identifier(schema),
-            "view_name": Identifier(table.table_name),
-            "view_signature": Literal(
-                serving_definition_signature(schema, table, columns, claim)
-            ),
-        },
+        "postgres/publish", mapping=publication_mapping(schema, table, columns, claim)
     )
-    await grant_view_select(pg_conn, schema, table.table_name)
 
 
 async def reconcile_schema(

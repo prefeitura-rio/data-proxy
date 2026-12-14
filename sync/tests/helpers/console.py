@@ -79,7 +79,10 @@ EVENTS: Document = {
     "name": "p.d.events",
     "strategy": "partitioned",
     "n": 4,
-    "fallback": True,
+    "backends": [
+        {"backend": "duckdb", "source": "ducklake"},
+        {"backend": "duckdb", "source": "bigquery"},
+    ],
     "ducklake": {"partitioning": [{"column": "dt"}], "sort": ["dt", "id"]},
 }
 

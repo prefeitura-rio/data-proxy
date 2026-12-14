@@ -59,8 +59,8 @@ BEGIN
     OR EXISTS(SELECT FROM pg_proc WHERE oid IN ('data_proxy.pg_data_proxy_handler()'::regprocedure,'data_proxy.pg_data_proxy_validator(text[],oid)'::regprocedure) AND proowner<>owner_oid) THEN
     RAISE EXCEPTION 'incorrect entry-point types or ownership';
   END IF;
-  IF EXISTS(SELECT FROM pg_proc WHERE oid IN ('data_proxy.read_plugin(jsonb)'::regprocedure,'data_proxy.agg_plugin(jsonb)'::regprocedure) AND proowner<>owner_oid) THEN
-    RAISE EXCEPTION 'generated readers and extension have different owners';
+  IF EXISTS(SELECT FROM pg_proc WHERE oid IN ('backends.reference(jsonb)'::regprocedure,'data_proxy.publish(text,text,jsonb)'::regprocedure) AND proowner<>owner_oid) THEN
+    RAISE EXCEPTION 'backend, publisher and extension have different owners';
   END IF;
   IF EXISTS(SELECT FROM plugin_install.before_schema b JOIN pg_namespace n ON n.oid=b.oid
     WHERE n.nspowner<>b.nspowner OR n.nspacl IS DISTINCT FROM b.nspacl) THEN
@@ -86,7 +86,7 @@ BEGIN
   END LOOP;
 END
 $$;
-\echo ok - FDW, handler, validator and readers share the extension owner, and PUBLIC has no entry-point privilege
+\echo ok - FDW, handler, validator, backend and publisher share the extension owner, and PUBLIC has no entry-point privilege
 \echo ok - the request roles have no extension administration, and schema ACLs, rows and grants stay unchanged
 \echo ok - migration 38 applied exactly once
 
@@ -121,18 +121,17 @@ RESET extension_control_path;
 GRANT USAGE ON SCHEMA plugin_install TO "user",anon;
 CREATE SCHEMA plugin_install_untrusted AUTHORIZATION dp_api;
 CREATE SERVER install_reader FOREIGN DATA WRAPPER pg_data_proxy;
-CREATE FOREIGN TABLE plugin_install.owner_rows(id bigint,flag boolean,name text,amount numeric,payload jsonb,stamp timestamp)
-SERVER install_reader OPTIONS(read_function 'data_proxy.read_plugin');
+SELECT plugin_test.publish('install_rows');
 SELECT plugin_test.authenticate('all');
-DO $$ BEGIN IF (SELECT count(*) FROM plugin_install.owner_rows)<>7 THEN RAISE EXCEPTION 'owner could not use the migrated reader'; END IF; END $$;
-\echo ok - the owner reads 7 rows through the migrated reader
+DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.install_rows)<>7 THEN RAISE EXCEPTION 'owner could not use the migrated reader'; END IF; END $$;
+\echo ok - the owner reads 7 rows through a published backend table
 SET ROLE dp_api;
 SELECT plugin_install.error('CREATE SERVER forbidden FOREIGN DATA WRAPPER pg_data_proxy','42501');
-SELECT plugin_install.error('CREATE FOREIGN TABLE plugin_install_untrusted.forbidden(id bigint) SERVER install_reader OPTIONS(read_function ''data_proxy.read_plugin'')','42501');
+SELECT plugin_install.error('CREATE FOREIGN TABLE plugin_install_untrusted.forbidden(id bigint) SERVER install_reader OPTIONS(backends ''duckdb:ducklake'')','42501');
 \echo ok - the request role dp_api cannot create a server or a foreign table (42501)
 RESET ROLE;
 SELECT plugin_install.error('DROP EXTENSION pg_data_proxy','2BP01');
-DO $$ BEGIN IF to_regclass('plugin_install.owner_rows') IS NULL OR NOT EXISTS(SELECT FROM pg_extension WHERE extname='pg_data_proxy') THEN RAISE EXCEPTION 'rollback removed a dependent object'; END IF; END $$;
+DO $$ BEGIN IF to_regclass('default__plugin.install_rows') IS NULL OR NOT EXISTS(SELECT FROM pg_extension WHERE extname='pg_data_proxy') THEN RAISE EXCEPTION 'rollback removed a dependent object'; END IF; END $$;
 \echo ok - DROP EXTENSION fails with 2BP01 while a foreign table depends on it, and removes nothing
 -- A different migration owner must not silently adopt an existing installation.
 CREATE ROLE plugin_install_other_owner SUPERUSER NOLOGIN;
@@ -141,8 +140,10 @@ SELECT plugin_install.error('SELECT plugin_install.apply_up()','55000');
 RESET ROLE;
 \echo ok - a different migration owner is refused with 55000
 DROP ROLE plugin_install_other_owner;
-DROP FOREIGN TABLE plugin_install.owner_rows;
+DROP FOREIGN TABLE default__plugin.install_rows;
+DELETE FROM data_proxy.meta WHERE table_name = 'install_rows';
 DROP SERVER install_reader;
+DROP SERVER data_proxy;
 DROP SCHEMA plugin_install_untrusted;
 
 

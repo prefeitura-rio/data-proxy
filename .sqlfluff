@@ -20,6 +20,7 @@ function_name = people_bq_fn
 executor_name = read_fixture
 aggregator = agg_fixture
 schema_name = "'data_proxy'"
+definition = "'{}'"
 functions = "ARRAY['read_fixture']"
 filter_columns = "'{}'"
 declarations = ["id bigint"]

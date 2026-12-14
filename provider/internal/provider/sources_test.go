@@ -138,7 +138,6 @@ func TestTableDataSource(t *testing.T) {
 		Schema:       types.StringNull(),
 		Strategy:     types.StringNull(),
 		N:            types.Int64Null(),
-		Fallback:     types.BoolNull(),
 		CacheTTL:     types.Int64Null(),
 		Partitioning: types.StringNull(),
 		Sort:         types.ListNull(types.StringType),

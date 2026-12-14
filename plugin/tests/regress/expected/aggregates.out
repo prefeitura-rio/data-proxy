@@ -1,22 +1,22 @@
 \set ECHO none
-ok - count, sum, avg, min and max, with and without GROUP BY, go to the aggregate reader
-ok - min, max, sum, avg and count of each pushed type equal the native result over data, no rows and only NULL rows
+ok - PostgreSQL computes count, sum, avg, min and max with and without GROUP BY
+ok - min, max, sum, avg and count of each type equal the native result over data, no rows and only NULL rows
 ok - group keys of text, numeric, date, timestamp and timestamptz keep the NULL group and the trailing space
 ok - min and max of text under the default collation, and numeric(30,2) aggregates, stay local and equal the native result
 ok - DISTINCT, FILTER, a local WHERE and ROW() counts stay local
-ok - a user aggregate named sum stays local, and the built-in sum is pushed
+ok - user and built-in sum keep their native PostgreSQL semantics
 ok - a group key under a user equality operator stays local and equals the native result
-ok - the request lists group keys, then aggregates, in the written order
-ok - ordering and LIMIT go remote. HAVING, a text key with a COLLATE clause, floats, DISTINCT, expressions, ROLLUP and joins stay local
+ok - grouped and ungrouped aggregates retain complete PostgreSQL input
+ok - ordering, LIMIT, HAVING, collations, floats, DISTINCT, expressions, ROLLUP and joins keep native aggregate results
 ok - an aggregate rescan keeps every row
 ok - a row with only NULL fields counts, an unmatched outer-join row does not, and both stay local
-ok - planning does not run the aggregate reader
-ok - a NULL, a short, a 2-D and a non-integer result raise 42804, 42804, 42804 and 22P02
+ok - planning does not run a backend for aggregates
+ok - wrong NULL types, widths, array fields and invalid integer values fail before aggregation
 ok - a failed aggregate conversion raises the error of a native cast
 expect SQLSTATE 57014 (query_canceled) from the slow aggregate reader:
 ERROR:  57014
 ok - the backend aggregates again after an error and a cancel
-ok - with aggregation false, PostgreSQL aggregates locally
-ok - an empty table counts 0 rows through the aggregate reader
+ok - PostgreSQL aggregates complete backend rows locally
+ok - an empty backend table counts 0 rows
 ok - an aggregate over a foreign partition and a local partition runs in PostgreSQL and equals the native result
 pg_data_proxy aggregate paths passed

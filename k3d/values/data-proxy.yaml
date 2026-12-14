@@ -50,7 +50,11 @@ sync:
                 unit_type: unit
           - name: rj-ia-desenvolvimento.dev.partitioned_table
             strategy: partitioned
-            fallback: true
+            backends:
+              - backend: duckdb
+                source: ducklake
+              - backend: duckdb
+                source: bigquery
             "n": 4
             cache_ttl: 600
             rls:

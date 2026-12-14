@@ -76,7 +76,6 @@ class NoFallbackSource:
     """Source test double without PostgreSQL fallback support."""
 
     name: str = "no-fallback"
-    fallback: None = None
     load: str = ""
     extensions: tuple[str, ...] = ()
 
@@ -105,7 +104,6 @@ class FullOnlySource:
     """Source test double without physical partition support."""
 
     name: str = "full-only"
-    fallback: None = None
     load: str = ""
     extensions: tuple[str, ...] = ()
 

@@ -207,15 +207,11 @@ func newTableDataSource() datasource.DataSource {
 		description: "Reads a table and its row policies by its name.",
 		permission:  readConfig,
 		attributes: updatedAttributes(map[string]schema.Attribute{
-			"id":       computedString("The name of the table."),
-			attrName:   requiredString("The name of the table in the source."),
-			attrSchema: computedString("The physical name of the schema."),
-			"strategy": computedString("`full` or `partitioned`."),
-			"n":        schema.Int64Attribute{Description: "The number of newest partitions to keep.", Computed: true},
-			"fallback": schema.BoolAttribute{
-				Description: "Whether the source serves the partitions that the schema doesn't store.",
-				Computed:    true,
-			},
+			"id":           computedString("The name of the table."),
+			attrName:       requiredString("The name of the table in the source."),
+			attrSchema:     computedString("The physical name of the schema."),
+			"strategy":     computedString("`full` or `partitioned`."),
+			"n":            schema.Int64Attribute{Description: "The number of newest partitions to keep.", Computed: true},
 			"cache_ttl":    schema.Int64Attribute{Description: "The seconds that the proxy caches an answer.", Computed: true},
 			"partitioning": computedString("The partition transforms as a JSON array."),
 			"sort": schema.ListAttribute{

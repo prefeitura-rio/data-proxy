@@ -1,84 +1,84 @@
 \set ECHO none
-ok - a leakproof qual under row-level security is pushed, a qual that is not leakproof stays local with the reason unsafe qualification, and the rows equal the native table
-ok - a pushed predicate -> none
-ok - a pushed aggregate -> none
-ok - a pushed ordering -> none
-ok - a join -> join
-ok - HAVING -> HAVING
-ok - ROLLUP -> query shape
-ok - count DISTINCT -> aggregate modifier
-ok - an aggregate outside the list -> function or operator
-ok - count over text -> none
-ok - min over text under the default collation -> collation
-ok - min over a C text column -> none
-ok - max over a C text column -> none
-ok - sum over text -> function or operator
-ok - a text grouping key under a deterministic collation -> none
-ok - a numeric grouping key -> none
-ok - a text grouping key with min of a numeric -> none
-ok - a date aggregate -> none
-ok - a timestamptz aggregate -> none
-ok - an aggregate outside the list -> function or operator
-ok - count over uuid -> none
-ok - min over a time column -> type
-ok - count over a time column -> type
-ok - a numeric(30,2) aggregate -> type
-ok - an expression grouping key -> function or operator, ordering key
-ok - a text equality predicate -> none
-ok - a text range under the default collation -> collation
-ok - a text range on a C column -> none
-ok - a text range after COLLATE -> expression
-ok - a text constant of 256 bytes -> expression
-ok - a char(n) predicate -> type
-ok - a numeric predicate -> none
-ok - a numeric constant of 19 digits -> expression
-ok - a limit without a unique key -> no unique key
-ok - a page with the unique key in the order -> none
-ok - a page with the key after a C column -> none
-ok - a page with a key under the default collation -> collation, no unique key
-ok - a limit with an order that omits the key -> no unique key
-ok - a limit with a local qualification -> function or operator, local qualification
-ok - a limit that is a join -> join
-ok - a limit over a grouped query -> none
-ok - a numeric sum -> none
-ok - a numeric avg -> none
-ok - a numeric min and max -> none
-ok - a function in a predicate -> function or operator
-ok - arithmetic in a predicate -> function or operator
-ok - a text comparison after a cast -> expression
-ok - OR over two columns -> none
-ok - an AND inside an OR -> none
-ok - NOT over a comparison -> none
-ok - IS DISTINCT FROM -> none
-ok - IS NOT DISTINCT FROM -> none
-ok - IS DISTINCT FROM with a range operator -> function or operator
-ok - an OR with one local leaf -> function or operator
-ok - an OR with a local text range -> collation
-ok - a NOT over a local leaf -> function or operator
-ok - an aggregate over an OR -> none
-ok - a bare Boolean column in an OR -> expression
-ok - an aggregate over a local OR -> function or operator, local qualification
-ok - a predicate without a column -> expression
-ok - a local predicate under an aggregate -> function or operator, local qualification
-ok - a pushed uuid predicate -> none
-ok - a pushed uuid ordering -> none
-ok - a uuid range comparison -> function or operator
-ok - a pushed date predicate -> none
-ok - a pushed timestamp ordering -> none
-ok - a pushed timestamptz predicate -> none
-ok - a time predicate -> type
-ok - a date against a timestamp -> expression
-ok - a timestamptz against now() -> none
-ok - a timestamptz against a subquery -> expression
-ok - a volatile call with no column -> function or operator
-ok - an infinite date constant -> expression
-ok - a bytea predicate -> type
-ok - ordering by text -> collation
-ok - ordering by a C column -> none
-ok - ordering by text after COLLATE -> ordering key
-ok - ordering by an expression -> ordering key
-ok - ordering with the option off -> ordering option off
-ok - aggregation with the option off -> aggregation option off
-ok - a tree of 30 levels -> none
-ok - a tree of 33 levels -> expression
-pg_data_proxy local reasons passed
+ok - leakproof and non-leakproof qualifications preserve native row-level security
+ok - a local predicate -> PostgreSQL-local
+ok - a local aggregate -> PostgreSQL-local
+ok - a local ordering -> PostgreSQL-local
+ok - a join -> PostgreSQL-local
+ok - HAVING -> PostgreSQL-local
+ok - ROLLUP -> PostgreSQL-local
+ok - count DISTINCT -> PostgreSQL-local
+ok - an aggregate outside the list -> PostgreSQL-local
+ok - count over text -> PostgreSQL-local
+ok - min over text under the default collation -> PostgreSQL-local
+ok - min over a C text column -> PostgreSQL-local
+ok - max over a C text column -> PostgreSQL-local
+ok - sum over text -> PostgreSQL-local
+ok - a text grouping key under a deterministic collation -> PostgreSQL-local
+ok - a numeric grouping key -> PostgreSQL-local
+ok - a text grouping key with min of a numeric -> PostgreSQL-local
+ok - a date aggregate -> PostgreSQL-local
+ok - a timestamptz aggregate -> PostgreSQL-local
+ok - an aggregate outside the list -> PostgreSQL-local
+ok - count over uuid -> PostgreSQL-local
+ok - min over a time column -> PostgreSQL-local
+ok - count over a time column -> PostgreSQL-local
+ok - a numeric(30,2) aggregate -> PostgreSQL-local
+ok - an expression grouping key -> PostgreSQL-local
+ok - a text equality predicate -> PostgreSQL-local
+ok - a text range under the default collation -> PostgreSQL-local
+ok - a text range on a C column -> PostgreSQL-local
+ok - a text range after COLLATE -> PostgreSQL-local
+ok - a text constant of 256 bytes -> PostgreSQL-local
+ok - a char(n) predicate -> PostgreSQL-local
+ok - a numeric predicate -> PostgreSQL-local
+ok - a numeric constant of 19 digits -> PostgreSQL-local
+ok - a limit without a unique key -> PostgreSQL-local
+ok - a page with the unique key in the order -> PostgreSQL-local
+ok - a page with the key after a C column -> PostgreSQL-local
+ok - a page with a key under the default collation -> PostgreSQL-local
+ok - a limit with an order that omits the key -> PostgreSQL-local
+ok - a limit with a local qualification -> PostgreSQL-local
+ok - a limit that is a join -> PostgreSQL-local
+ok - a limit over a grouped query -> PostgreSQL-local
+ok - a numeric sum -> PostgreSQL-local
+ok - a numeric avg -> PostgreSQL-local
+ok - a numeric min and max -> PostgreSQL-local
+ok - a function in a predicate -> PostgreSQL-local
+ok - arithmetic in a predicate -> PostgreSQL-local
+ok - a text comparison after a cast -> PostgreSQL-local
+ok - OR over two columns -> PostgreSQL-local
+ok - an AND inside an OR -> PostgreSQL-local
+ok - NOT over a comparison -> PostgreSQL-local
+ok - IS DISTINCT FROM -> PostgreSQL-local
+ok - IS NOT DISTINCT FROM -> PostgreSQL-local
+ok - IS DISTINCT FROM with a range operator -> PostgreSQL-local
+ok - an OR with one local leaf -> PostgreSQL-local
+ok - an OR with a local text range -> PostgreSQL-local
+ok - a NOT over a local leaf -> PostgreSQL-local
+ok - an aggregate over an OR -> PostgreSQL-local
+ok - a bare Boolean column in an OR -> PostgreSQL-local
+ok - an aggregate over a local OR -> PostgreSQL-local
+ok - a predicate without a column -> PostgreSQL-local
+ok - a local predicate under an aggregate -> PostgreSQL-local
+ok - a local uuid predicate -> PostgreSQL-local
+ok - a local uuid ordering -> PostgreSQL-local
+ok - a uuid range comparison -> PostgreSQL-local
+ok - a local date predicate -> PostgreSQL-local
+ok - a local timestamp ordering -> PostgreSQL-local
+ok - a local timestamptz predicate -> PostgreSQL-local
+ok - a time predicate -> PostgreSQL-local
+ok - a date against a timestamp -> PostgreSQL-local
+ok - a timestamptz against now() -> PostgreSQL-local
+ok - a timestamptz against a subquery -> PostgreSQL-local
+ok - a volatile call with no column -> PostgreSQL-local
+ok - an infinite date constant -> PostgreSQL-local
+ok - a bytea predicate -> PostgreSQL-local
+ok - ordering by text -> PostgreSQL-local
+ok - ordering by a C column -> PostgreSQL-local
+ok - ordering by text after COLLATE -> PostgreSQL-local
+ok - ordering by an expression -> PostgreSQL-local
+ok - ordering with the option off -> PostgreSQL-local
+ok - aggregation with the option off -> PostgreSQL-local
+ok - a tree of 30 levels -> PostgreSQL-local
+ok - a tree of 33 levels -> PostgreSQL-local
+pg_data_proxy local placement passed

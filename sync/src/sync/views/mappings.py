@@ -3,20 +3,16 @@
 import json
 import re
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from psycopg.sql import Identifier, Literal
+from pydantic import JsonValue
 
-from sync.constants import (
-    DUCKDB_VIEW_PREFIX,
-)
 from sync.ducklake import data_path
 from sync.executor import Executor
-from sync.models import PartitionedTable, RlsRule, TableConfig, UnitMapping
+from sync.models import RlsRule, TableConfig, UnitMapping
 from sync.schema import schema as app_schema
-from sync.settings import settings
 from sync.sources.registry import sources
-from sync.templates import render_template
 from sync.types import DescribeRow
 from sync.utils import json_digest
 
@@ -24,7 +20,6 @@ if TYPE_CHECKING:
     from psycopg.rows import TupleRow
 
     from sync.postgres import Postgres
-    from sync.sources.source import Source
     from sync.types import PostgresParams, TemplateValue
 
 
@@ -187,11 +182,6 @@ def scope_path(schema: str, table: str | None = None) -> str:
     return path
 
 
-def quoted_identifier(identifier: str) -> str:
-    """Quote an identifier for PostgreSQL and DuckDB SQL."""
-    return Identifier(identifier).as_string(None)
-
-
 def return_type_for(duckdb_type: str) -> str:
     """Return the PostgreSQL type for one DuckDB column."""
     if is_nested_or_json(duckdb_type):
@@ -240,68 +230,6 @@ async def column_types_from_duckdb(
         await source.close()
 
 
-def ducklake_function_mapping(
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-) -> dict[str, TemplateValue]:
-    """Return mappings for the private DuckLake helper template."""
-    table_name = table.table_name
-    return {
-        "schema": Identifier(schema),
-        "app_schema": app_schema(),
-        "function_name": Identifier(f"{table_name}_dl_fn"),
-        "columns": function_columns(columns, raw_json=True),
-        "duckdb_view": f"dl_{schema}_{table_name}",
-        "source_expression": f'"dl_{schema}".{quoted_identifier(table_name)}',
-        "metadata_schema": schema,
-        "data_path": data_path(schema),
-    }
-
-
-def source_function_mapping(
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-    source: Source,
-) -> dict[str, TemplateValue]:
-    """Return mappings for one private source helper template."""
-    table_name = table.table_name
-    fallback = source.fallback
-    if fallback is None:  # pragma: no cover
-        raise RuntimeError(f"Source {source.name!r} has no fallback helper")
-    return {
-        "schema": Identifier(schema),
-        "app_schema": app_schema(),
-        "function_name": Identifier(f"{table_name}_{fallback.suffix}"),
-        "columns": function_columns(columns, raw_json=False),
-        "duckdb_view": f"{DUCKDB_VIEW_PREFIX}{schema}_{table_name}",
-        "load_statement": source.load,
-        "source_expression": source.scan(table.name).as_string(None).replace("'", "''"),
-    }
-
-
-def executor_function_name(schema: str, table: str) -> str:
-    """Name a private scan without identifier truncation or ambiguous name joins."""
-    return f"read_{json_digest([schema, table])[:32]}"
-
-
-def aggregate_function_name(schema: str, table: str) -> str:
-    """Name the fixed aggregate boundary for one logical table identity."""
-    return f"agg_{json_digest([schema, table])[:32]}"
-
-
-def aggregate_function_mapping(
-    schema: str, table: TableConfig, columns: list[tuple[str, str]], claim: str | None
-) -> dict[str, TemplateValue]:
-    """Bind aggregate execution to the same source and authorization as scans."""
-    mapping = executor_function_mapping(schema, table, columns, claim)
-    mapping["function_name"] = Identifier(
-        aggregate_function_name(schema, table.table_name)
-    )
-    return mapping
-
-
 MICROSECOND_PREDICATE_TYPES: Final = frozenset(
     {"DATE", "TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}
 )
@@ -331,23 +259,6 @@ def predicate_type(duckdb_type: str) -> str | None:
     return kind if exact_source else None
 
 
-def executor_function_mapping(
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-    claim: str | None,
-) -> dict[str, TemplateValue]:
-    """Bind a private typed scan to the same policy and sources as its API view."""
-    mapping = table_function_mapping(schema, table, columns, claim)
-    mapping["function_name"] = Identifier(
-        executor_function_name(schema, table.table_name)
-    )
-    mapping["filter_columns"] = Literal(
-        json.dumps({name: predicate_type(kind) for name, kind in columns})
-    )
-    return mapping
-
-
 def serving_definition_signature(
     schema: str,
     table: TableConfig,
@@ -355,159 +266,52 @@ def serving_definition_signature(
     claim: str | None,
 ) -> str:
     """Return the hash of the generated serving PostgreSQL definitions."""
-    definitions = [
-        render_template(
-            "postgres/views/ducklake", ducklake_function_mapping(schema, table, columns)
-        ),
-        render_template(
-            "postgres/views/create_executor",
-            executor_function_mapping(schema, table, columns, claim),
-        ),
-        render_template(
-            "postgres/views/create_aggregate",
-            aggregate_function_mapping(schema, table, columns, claim),
-        ),
-        render_template(
-            "postgres/views/create_foreign_table",
-            foreign_table_mapping(schema, table, columns),
-        ),
-        render_template(
-            "postgres/write_meta",
-            meta_mapping(schema, table, columns, claim),
-        ),
-    ]
-    source = sources.configure(table.resolved_source, table.resolved_source_settings)
-    if isinstance(table, PartitionedTable) and table.fallback:
-        fallback = source.fallback
-        if fallback is None:  # pragma: no cover
-            raise RuntimeError(f"Source {source.name!r} has no fallback helper")
-        definitions.append(
-            render_template(
-                fallback.template,
-                source_function_mapping(schema, table, columns, source),
-            )
-        )
-    return json_digest(definitions)
+    return json_digest(publication_definition(schema, table, columns, claim))
 
 
-def unique_key_option(
-    table: TableConfig, columns: list[tuple[str, str]]
-) -> Literal | str:
-    """Return the unique_key option value, or an empty string when the table cannot use it.
-
-    A fallback table reads more than one source, so no one source can cut the rows. A key that the table does not
-    describe, or that has a type outside the protocol, never reaches the plugin.
-    """
-    key = table.unique_key
-    if key is None or (isinstance(table, PartitionedTable) and table.fallback):
-        return ""
-    kinds = dict(columns)
-    if key not in kinds or predicate_type(kinds[key]) is None:
-        return ""
-    return Literal(key)
-
-
-def foreign_table_mapping(
-    schema: str, table: TableConfig, columns: list[tuple[str, str]]
-) -> dict[str, TemplateValue]:
-    """Declare API types and enable ordered and aggregate scans for one source."""
-    private = settings.DBOS_APP_SCHEMA
+def publication_definition(
+    schema: str,
+    table: TableConfig,
+    columns: list[tuple[str, str]],
+    claim: str | None,
+) -> dict[str, JsonValue]:
+    """Describe the foreign table, metadata and read backends as JSON data."""
     return {
-        "schema": Identifier(schema),
-        "view_name": Identifier(table.table_name),
-        "declarations": [
-            f"{quoted_identifier(name)} {'jsonb' if is_nested_or_json(kind) else pg_scalar_type(kind)}"
+        "source": table.name,
+        "scope": scope_path(schema, table.table_name),
+        "claim": f"app.claim_{claim if claim is not None and len(claim) > 0 else 'sub'}",
+        "data_path": data_path(schema),
+        "columns": [
+            {
+                "name": name,
+                "type": "jsonb" if is_nested_or_json(kind) else pg_scalar_type(kind),
+                "source_type": kind,
+            }
             for name, kind in columns
         ],
-        "scan_reader": Literal(
-            Identifier(
-                private, executor_function_name(schema, table.table_name)
-            ).as_string(None)
+        "rls": cast(
+            JsonValue,
+            rls_mappings_json(
+                rls_mapping_entries(table.rls if table.rls is not None else [], columns)
+            ),
         ),
-        "aggregate_reader": Literal(
-            Identifier(
-                private, aggregate_function_name(schema, table.table_name)
-            ).as_string(None)
-        ),
-        "pushdown": "false"
-        if isinstance(table, PartitionedTable) and table.fallback
-        else "true",
-        "unique_key": unique_key_option(table, columns),
+        "backends": [entry.model_dump(exclude_none=True) for entry in table.backends],
+        "unique_key": table.unique_key,
     }
 
 
-def table_function_mapping(
+def publication_mapping(
     schema: str,
     table: TableConfig,
     columns: list[tuple[str, str]],
     claim: str | None,
 ) -> dict[str, TemplateValue]:
-    """Return mappings for the function behind one table view."""
-    table_name = table.table_name
-    claim_name = claim if claim is not None and len(claim) > 0 else "sub"
-    rls: list[RlsRule] = [] if table.rls is None else table.rls
-
-    source = sources.configure(table.resolved_source, table.resolved_source_settings)
-
-    fallback: list[dict[str, TemplateValue]] = []
-    if isinstance(table, PartitionedTable) and table.fallback:
-        fallback_helper = source.fallback
-        if fallback_helper is None:  # pragma: no cover
-            raise RuntimeError(f"Source {source.name!r} has no fallback helper")
-        fallback = [
-            {
-                "name": source.name,
-                "function": Identifier(f"{table_name}_{fallback_helper.suffix}"),
-                "view": f"{DUCKDB_VIEW_PREFIX}{schema}_{table_name}",
-            }
-        ]
-    return {
-        "schema": Identifier(schema),
-        "schema_literal": Literal(schema),
-        "scope_path": Literal(scope_path(schema, table_name)),
-        "app_schema": app_schema(),
-        "function_name": Identifier(f"{table_name}_fn"),
-        "dl_function": Identifier(f"{table_name}_dl_fn"),
-        "duckdb_view": f"dl_{schema}_{table_name}",
-        "columns": function_columns(columns, raw_json=True),
-        "claim_setting": Literal(f"app.claim_{claim_name}"),
-        "rls_mappings": Literal(
-            json.dumps(rls_mappings_json(rls_mapping_entries(rls, columns)))
-        ),
-        "source_table": Literal(table.name),
-        "fallback_sources": fallback,
-        "user_role": Identifier(settings.AUTH_USER_ROLE),
-    }
-
-
-def meta_mapping(
-    schema: str,
-    table: TableConfig,
-    columns: list[tuple[str, str]],
-    claim: str | None,
-) -> dict[str, TemplateValue]:
-    """Return the mapping of the row of `meta`, the facts that the generic functions read when they run."""
-    table_name = table.table_name
-    claim_name = claim if claim is not None and len(claim) > 0 else "sub"
-    rls: list[RlsRule] = [] if table.rls is None else table.rls
-    source = sources.configure(table.resolved_source, table.resolved_source_settings)
-    fallbacks: list[dict[str, str]] = (
-        [{"name": source.name}]
-        if isinstance(table, PartitionedTable) and table.fallback
-        else []
-    )
-    mappings = rls_mappings_json(rls_mapping_entries(rls, columns))
+    """Bind the owner-only publication call and its serving signature."""
+    definition = publication_definition(schema, table, columns, claim)
+    definition["signature"] = json_digest(definition)
     return {
         "app_schema": app_schema(),
         "schema_name": Literal(schema),
-        "table_name": Literal(table_name),
-        "source_table": Literal(table.name),
-        "scope_path": Literal(scope_path(schema, table_name)),
-        "claim_setting": Literal(f"app.claim_{claim_name}"),
-        "data_path": Literal(data_path(schema)),
-        "duckdb_view": Literal(f"dl_{schema}_{table_name}"),
-        "max_rows": str(settings.AGGREGATE_MAX_ROWS),
-        "column_names": Literal([name for name, _ in columns]),
-        "rls_mappings": Literal(json.dumps(mappings)),
-        "fallback_sources": Literal(json.dumps(fallbacks)),
+        "table_name": Literal(table.table_name),
+        "definition": Literal(json.dumps(definition)),
     }

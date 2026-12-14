@@ -25,7 +25,7 @@ Accept: application/vnd.pgrst.plan+json
 
 HTTP 200
 [Asserts]
-body contains "DuckDB; complete groups"
+body contains "PostgreSQL-local"
 body contains "Sort"
 
 # The sort and the page run after complete groups. Page past the first group with an exact total.
@@ -86,8 +86,8 @@ Accept: application/vnd.pgrst.plan+json
 
 HTTP 200
 [Asserts]
-body contains "DuckDB; complete groups"
-body contains "complete remote aggregate input"
+body contains "PostgreSQL-local"
+body contains "Filter"
 
 # A filter that removes every row returns no group on the native table.
 GET http://{{host}}/tally_reference?select=flag,n:count()&id=gt.1000&order=flag

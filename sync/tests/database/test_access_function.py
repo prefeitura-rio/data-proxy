@@ -6,6 +6,7 @@ from typing import Final
 
 import psycopg
 import pytest
+from psycopg.sql import SQL, Identifier, Literal
 from psycopg.types.json import Jsonb
 
 from sync.models import Strategy, TableState
@@ -32,22 +33,36 @@ async def seed_table(
     rules: Sequence[Mapping[str, str | int | None]] | None = None,
     fallbacks: tuple[str, ...] = (),
 ) -> str:
-    """Create a plain table and its meta row. Return the quoted name of the table."""
+    """Create a backend foreign table and its meta row. Return the quoted table name."""
     schema = pg.namespace.schema
     await pg.connection.execute(
-        f'CREATE TABLE "{schema}".t (unit_id text, qty bigint)'.encode()
+        SQL("CREATE SERVER {} FOREIGN DATA WRAPPER pg_data_proxy").format(
+            Identifier(schema)
+        )
+    )
+    await pg.connection.execute(
+        SQL(
+            "CREATE FOREIGN TABLE {}.t (unit_id text, qty bigint) SERVER {} OPTIONS (backends {})"
+        ).format(
+            Identifier(schema),
+            Identifier(schema),
+            Literal(",".join(("duckdb:ducklake", *fallbacks))),
+        )
     )
     await pg.connection.execute(
         "INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, "
-        "data_path, view, max_rows, column_names, rls_mappings, fallbacks) "
-        "VALUES (%s, 't', %s, %s, 'app.claim_sub', 's3://unused', 'dl_t', 1000, %s, %s, %s)",
+        "data_path, column_names, rls_mappings, backends) "
+        "VALUES (%s, 't', %s, %s, 'app.claim_sub', 's3://unused', %s, %s, %s)",
         (
             schema,
             ROUTED_TABLE,
             scope_path(schema, "t"),
             ["unit_id", "qty"],
             Jsonb(UNIT if rules is None else rules),
-            Jsonb([{"name": name} for name in fallbacks]),
+            Jsonb(
+                [{"backend": "duckdb", "source": "ducklake"}]
+                + [{"backend": name} for name in fallbacks]
+            ),
         ),
     )
     return f'"{schema}".t'

@@ -54,11 +54,11 @@ class TestCreateTableViews:
         executor.assert_not_called()
 
 
-class TestLegacyCutover:
-    async def test_converts_legacy_tables_even_without_a_source_update(
+class TestMissingPublication:
+    async def test_publishes_missing_tables_even_without_a_source_update(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A partial sync cannot leave an unselected legacy view in a served schema."""
+        """A partial sync still creates a missing configured foreign table."""
         columns = AsyncMock(return_value=[("cpf", "BIGINT")])
         create = AsyncMock()
         monkeypatch.setattr(stages, "column_types_from_duckdb", columns)
@@ -144,21 +144,22 @@ class TestTableMetadata:
         assert mapping["table_name"].as_string(None) == "'people'"
 
     @pytest.mark.asyncio
-    async def test_writes_the_row_of_meta_with_the_table(self) -> None:
-        """Write the facts when the view is made, so a generic function finds the table the moment PostgREST sees it."""
+    async def test_publishes_metadata_with_the_table(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Publish metadata and the foreign table through one SQL call."""
         executor = AsyncMock()
-
-        await stages.write_meta(
-            executor,
-            "app",
-            FullTable(name="p.d.people", resolved_source="bigquery"),
-            [("qty", "BIGINT")],
-            "sub",
+        monkeypatch.setattr(stages, "Executor", MagicMock(return_value=executor))
+        await stages.create_table_views(
+            AsyncMock(), "app", FullTable(name="p.d.people"), [("qty", "BIGINT")], "sub"
         )
-
         assert [call.args[0] for call in executor.execute.await_args_list] == [
-            "postgres/write_meta"
+            "postgres/publish"
         ]
+        mapping: dict[str, Composable] = executor.execute.await_args.kwargs["mapping"]
+        definition = mapping["definition"].as_string(None)
+        assert '"source": "p.d.people"' in definition
+        assert '"claim": "app.claim_sub"' in definition
 
     def test_puts_the_row_of_meta_in_the_serving_signature(self) -> None:
         """Change the signature when a column or a rule changes, so the next reconcile writes the row again."""
@@ -176,12 +177,12 @@ class TestTableMetadata:
 
 class TestViewDefinition:
     def test_desires_one_view_per_table(self) -> None:
-        """Serve every table through one view, with or without fallback."""
+        """Serve every configured table through one foreign table."""
         config = SyncConfig(
             schemas={
                 "app": SchemaConfig(
                     tables=[
-                        PartitionedTable(name="p.d.people", fallback=True),
+                        PartitionedTable(name="p.d.people"),
                         FullTable(name="p.d.private"),
                     ]
                 )

@@ -139,8 +139,6 @@ async def install_executor_stub(
     pg: Postgres,
     *,
     has_rls: bool,
-    fallbacks: list[str],
-    max_rows: int = 1000,
 ) -> None:
     """Write the row of `meta` for the stub table and create the wrappers of the test schema."""
     columns = [
@@ -163,19 +161,17 @@ async def install_executor_stub(
     await pg.connection.execute(
         SQL(
             "INSERT INTO {app}.meta (schema_name, table_name, source_table, scope_path, claim_setting, "
-            "data_path, view, max_rows, column_names, rls_mappings, fallbacks) "
-            "VALUES (%s, 't', %s, %s, 'app.claim_sub', 's3://unused', 'dl_t', %s, %s, %s, %s) "
-            "ON CONFLICT (schema_name, table_name) DO UPDATE SET max_rows = excluded.max_rows, "
-            "column_names = excluded.column_names, rls_mappings = excluded.rls_mappings, fallbacks = excluded.fallbacks"
+            "data_path, column_names, rls_mappings) "
+            "VALUES (%s, 't', %s, %s, 'app.claim_sub', 's3://unused', %s, %s) "
+            "ON CONFLICT (schema_name, table_name) DO UPDATE SET "
+            "column_names = excluded.column_names, rls_mappings = excluded.rls_mappings"
         ).format(app=Identifier(settings.DBOS_APP_SCHEMA)),
         (
             pg.namespace.schema,
             ROUTED_TABLE,
             scope_path(pg.namespace.schema, "t"),
-            max_rows,
             [name for name, _ in columns],
             Jsonb(mappings),
-            Jsonb([{"name": name} for name in fallbacks]),
         ),
     )
     await install_schema_rpc(pg)

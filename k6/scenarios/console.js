@@ -417,7 +417,10 @@ function behaviour() {
         name: "p.d.part",
         strategy: "partitioned",
         n: 4,
-        fallback: true,
+        backends: [
+            { backend: "duckdb", source: "ducklake" },
+            { backend: "duckdb", source: "bigquery" },
+        ],
         ducklake: { sort: ["created"], partitioning: [{ column: "created", transform: "day" }] },
     };
 

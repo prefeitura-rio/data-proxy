@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from sync.constants import BIGQUERY_TABLE_REFERENCE_PATTERN
 
 from .clients import BigQuery
-from .fallback import BigQueryFallback
 from .partitions import (
     parse_table_reference,
     physical_partitions,
@@ -20,7 +19,6 @@ from .partitions import (
 
 if TYPE_CHECKING:
     from sync.sources.partitions import PartitionRequest, PhysicalPartition
-    from sync.sources.source import Fallback
 
 
 class BigQuerySourceSettings(BaseModel):
@@ -34,7 +32,6 @@ class BigQuerySource:
     """Build BigQuery expressions and validate BigQuery table references."""
 
     name: str = "bigquery"
-    fallback: Fallback | None = field(default_factory=BigQueryFallback)
     load: str = "LOAD bigquery"
     extensions: tuple[str, ...] = ("bigquery",)
     settings: BigQuerySourceSettings = field(default_factory=BigQuerySourceSettings)

@@ -156,7 +156,7 @@ Accept: application/vnd.pgrst.plan+json
 
 HTTP 200
 [Asserts]
-body contains "DuckDB; complete groups"
+body contains "PostgreSQL-local"
 
 # The native table groups by flag with a count and a sum.
 GET http://{{host}}/count_reference?select=flag,n:count(),total:id.sum()&order=flag.nullslast
@@ -178,7 +178,7 @@ Accept: application/vnd.pgrst.plan+json
 
 HTTP 200
 [Asserts]
-body contains "DuckDB; complete groups"
+body contains "PostgreSQL-local"
 
 # The native table counts and sums with no group key.
 GET http://{{host}}/count_reference?select=n:count(),total:id.sum()

@@ -6,6 +6,7 @@ import pytest
 from psycopg.sql import SQL, Identifier, Literal
 
 from sync.models import (
+    BackendConfig,
     DumpTask,
     FullTable,
     PartitionChange,
@@ -239,15 +240,13 @@ async def reconcile_one_table(
     monkeypatch: pytest.MonkeyPatch,
     columns: list[tuple[str, str]],
     *,
-    fallback: bool = False,
+    backends: list[BackendConfig] | None = None,
 ) -> None:
     """Reconcile the views of one table whose BigQuery source reports the given columns."""
     schema = postgres.namespace.schema
-    table: TableConfig = (
-        PartitionedTable(name=f"p.{schema}.people", fallback=True)
-        if fallback
-        else FullTable(name=f"p.{schema}.people")
-    )
+    table = FullTable(name=f"p.{schema}.people")
+    if backends is not None:
+        table.backends = backends
 
     config = SyncConfig(schemas={schema: SchemaConfig(tables=[table])})
 

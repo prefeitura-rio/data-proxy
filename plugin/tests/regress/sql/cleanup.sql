@@ -23,30 +23,32 @@ SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER pg_data_proxy_test FOREIGN DATA WRAPPER pg_data_proxy;
 
 -- Readers: one that works, and three that fail after producing rows.
-CREATE FUNCTION data_proxy.clean_ok(jsonb) RETURNS TABLE(id bigint, payload text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION backends.clean_ok(jsonb) RETURNS SETOF record
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
   SELECT n::bigint, repeat('x', 1024) FROM generate_series(1, 5000) AS n
 $$;
 -- The 3,001st row raises an error after the tuplestore holds spilled rows.
-CREATE FUNCTION data_proxy.clean_error(jsonb) RETURNS TABLE(id bigint, payload text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION backends.clean_error(jsonb) RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 BEGIN
   RETURN QUERY SELECT n::bigint, repeat('x', 1024) FROM generate_series(1, 3000) AS n;
   RAISE EXCEPTION 'reader failed after rows' USING ERRCODE = 'P0001';
 END $$;
 -- The reader returns text for a jsonb column, and the last value is not valid JSON.
 -- The descriptor allows this pair, so the failure comes from the jsonb input function after stored rows.
-CREATE FUNCTION data_proxy.clean_bad_value(jsonb) RETURNS TABLE(id bigint, payload text)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
-  SELECT n::bigint, CASE WHEN n = 3000 THEN '{broken' ELSE '{"k":' || n || ',"pad":"' || repeat('x', 1000) || '"}' END
+CREATE FUNCTION backends.clean_bad_value(jsonb) RETURNS SETOF record
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
+  SELECT n::bigint, (CASE WHEN n = 3000 THEN '{broken' ELSE '{"k":' || n || ',"pad":"' || repeat('x', 1000) || '"}' END)::jsonb
   FROM generate_series(1, 3000) AS n
 $$;
 -- The reader sleeps after producing its rows, so a timeout fires with a loaded result set.
-CREATE FUNCTION data_proxy.clean_slow(jsonb) RETURNS TABLE(id bigint, payload text)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+CREATE FUNCTION backends.clean_slow(jsonb) RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
 BEGIN
   RETURN QUERY SELECT n::bigint, repeat('x', 1024) FROM generate_series(1, 3000) AS n;
   PERFORM pg_sleep(10);
@@ -62,10 +64,14 @@ BEGIN
 END
 $$;
 
-CREATE FOREIGN TABLE public.clean_ok(id bigint, payload text) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.clean_ok');
-CREATE FOREIGN TABLE public.clean_error(id bigint, payload text) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.clean_error');
-CREATE FOREIGN TABLE public.clean_bad_value(id bigint, payload jsonb) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.clean_bad_value');
-CREATE FOREIGN TABLE public.clean_slow(id bigint, payload text) SERVER pg_data_proxy_test OPTIONS (read_function 'data_proxy.clean_slow');
+CREATE FOREIGN TABLE public.clean_ok(id bigint, payload text) SERVER pg_data_proxy_test OPTIONS (backends 'clean_ok');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.clean_ok', 'backends.clean_ok(jsonb)'); END $$;
+CREATE FOREIGN TABLE public.clean_error(id bigint, payload text) SERVER pg_data_proxy_test OPTIONS (backends 'clean_error');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.clean_error', 'backends.clean_error(jsonb)'); END $$;
+CREATE FOREIGN TABLE public.clean_bad_value(id bigint, payload jsonb) SERVER pg_data_proxy_test OPTIONS (backends 'clean_bad_value');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.clean_bad_value', 'backends.clean_bad_value(jsonb)'); END $$;
+CREATE FOREIGN TABLE public.clean_slow(id bigint, payload text) SERVER pg_data_proxy_test OPTIONS (backends 'clean_slow');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.clean_slow', 'backends.clean_slow(jsonb)'); END $$;
 
 -- Count the backend's allocated memory, so a leak anywhere shows as growth.
 CREATE FUNCTION data_proxy.clean_bytes() RETURNS bigint LANGUAGE sql AS
@@ -171,7 +177,7 @@ RESET work_mem;
 
 DROP TABLE data_proxy.clean_growth;
 DROP FOREIGN TABLE public.clean_ok, public.clean_error, public.clean_bad_value, public.clean_slow;
-DROP FUNCTION data_proxy.clean_ok(jsonb), data_proxy.clean_error(jsonb), data_proxy.clean_bad_value(jsonb), data_proxy.clean_slow(jsonb),
+DROP FUNCTION backends.clean_ok(jsonb), backends.clean_error(jsonb), backends.clean_bad_value(jsonb), backends.clean_slow(jsonb),
   data_proxy.clean_bytes(), data_proxy.clean_expect(text, text, text);
 DROP FUNCTION public.test_ok(text, boolean);
 DROP SERVER pg_data_proxy_test;

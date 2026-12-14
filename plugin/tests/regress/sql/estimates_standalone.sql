@@ -23,13 +23,15 @@ SET client_min_messages=warning;
 
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
+\getenv regression_input PG_ABS_SRCDIR
+\ir :regression_input/fixtures/sdk.sql
 CREATE SERVER proxy_estimate_test FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE TABLE public.estimate_reference(id bigint);
 INSERT INTO public.estimate_reference SELECT generate_series(1,7);
 
 -- Reader: returns rows by subject, and fails when test.estimate_planning is on.
-CREATE FUNCTION data_proxy.estimate_reader(jsonb) RETURNS TABLE(id bigint)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+CREATE FUNCTION backends.estimate_reader(jsonb) RETURNS SETOF record
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
 BEGIN
   IF current_setting('test.estimate_planning',true)='on' THEN RAISE EXCEPTION 'reader executed during planning'; END IF;
   RETURN QUERY SELECT r.id FROM public.estimate_reference r
@@ -38,7 +40,8 @@ BEGIN
 END
 $$;
 CREATE FOREIGN TABLE public.estimate_rows(id bigint) SERVER proxy_estimate_test
-OPTIONS(read_function 'data_proxy.estimate_reader');
+OPTIONS (backends 'estimate_reader');
+DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.estimate_rows', 'backends.estimate_reader(jsonb)'); END $$;
 
 
 -- ==== Check: the plan ignores the subject =====================================
@@ -94,7 +97,7 @@ RESET plan_cache_mode;
 
 -- ==== Cleanup =================================================================
 DROP FOREIGN TABLE public.estimate_rows;
-DROP FUNCTION data_proxy.estimate_reader(jsonb);
+DROP FUNCTION backends.estimate_reader(jsonb);
 DROP TABLE public.estimate_reference;
 DROP SERVER proxy_estimate_test;
 DROP EXTENSION pg_data_proxy;

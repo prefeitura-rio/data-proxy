@@ -25,10 +25,7 @@
 SET client_min_messages=warning;
 
 -- ==== Fixture =================================================================
-CREATE SERVER plugin_estimates FOREIGN DATA WRAPPER pg_data_proxy;
-CREATE FOREIGN TABLE default__plugin.estimates(id bigint,flag boolean,name text,amount numeric,payload jsonb,stamp timestamp)
-SERVER plugin_estimates OPTIONS(read_function 'data_proxy.read_plugin',aggregate_function 'data_proxy.agg_plugin',ordering 'true',aggregation 'true');
-GRANT SELECT ON default__plugin.estimates TO "user";
+SELECT plugin_test.publish('estimates');
 
 -- Establish genuinely different authorized row counts (7, 1, 0) before poisoning the readers.
 SELECT set_config('request.headers',jsonb_build_object('x-ducklake-snapshot',(SELECT id::text FROM plugin_test.snapshots WHERE name='second'))::text,false);
@@ -47,14 +44,13 @@ RESET ROLE;
 
 \echo ok - the fixture exposes 7 rows to all, 1 to restricted and 0 to denied
 
--- Poison the readers: these exact production signatures must stay untouched by EXPLAIN.
-CREATE OR REPLACE FUNCTION data_proxy.read_plugin(request jsonb)
-RETURNS TABLE(id bigint,flag boolean,name text,amount numeric,payload text,stamp timestamp)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-BEGIN RAISE EXCEPTION 'scan reader executed during EXPLAIN'; END $$;
-CREATE OR REPLACE FUNCTION data_proxy.agg_plugin(request jsonb)
-RETURNS TABLE(result text[]) LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
-BEGIN RAISE EXCEPTION 'aggregate reader executed during EXPLAIN'; END $$;
+-- Planning must not resolve private caller access, even for an aggregate or a generic plan.
+ALTER FUNCTION data_proxy.access(regclass) RENAME TO estimate_real_access;
+CREATE FUNCTION data_proxy.access(regclass)
+RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint, backend text, reference text)
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
+BEGIN RAISE EXCEPTION 'private access executed during planning'; END $$;
+REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM PUBLIC;
 
 -- Helper: the plan signature of a query: node type, rows, startup cost and total cost of every node.
 CREATE FUNCTION plugin_test.estimate_signature(query text) RETURNS jsonb
@@ -147,7 +143,7 @@ SET request.headers='{}';
 
 -- ==== Check: the public rows option ===========================================
 -- Public option changes affect identities equally, including prepared plans.
-ALTER FOREIGN TABLE default__plugin.estimates OPTIONS(ADD rows '25');
+ALTER FOREIGN TABLE default__plugin.estimates OPTIONS(SET rows '25');
 SET ROLE dp_api;
 SELECT plugin_test.capture_estimates();
 DO $$ DECLARE plan jsonb; BEGIN
@@ -195,6 +191,8 @@ RESET ROLE;
 
 -- ==== Cleanup =================================================================
 DROP FOREIGN TABLE default__plugin.estimates;
-DROP SERVER plugin_estimates;
+DELETE FROM data_proxy.meta WHERE table_name = 'estimates';
+DROP FUNCTION data_proxy.access(regclass);
+ALTER FUNCTION data_proxy.estimate_real_access(regclass) RENAME TO access;
 \o
 SELECT 'pg_data_proxy estimate privacy passed';
