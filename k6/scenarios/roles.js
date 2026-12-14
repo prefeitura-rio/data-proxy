@@ -277,7 +277,7 @@ function accessCatalog(k8s) {
         [
             "access-rbac-functions",
             "SELECT string_agg(DISTINCT p.proname, ',' ORDER BY p.proname) FROM pg_proc AS p INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid WHERE n.nspname = 'rbac'",
-            "can,load,mine,unknown,whole",
+            "can,known_permissions,load,mine,reaches,unknown,whole",
         ],
         ["access-no-old-schemas", "SELECT to_regnamespace('admin') IS NULL AND to_regnamespace('authz') IS NULL", "t"],
         [

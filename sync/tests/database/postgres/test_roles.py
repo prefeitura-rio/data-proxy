@@ -335,7 +335,7 @@ class TestSchemaReaderTemplates:
 
 @pytest.mark.postgres
 class TestRbacTemplate:
-    """The load_rbac template: the rules in the file against the answers of rbac.can and rbac.mine."""
+    """The load_rbac template: the rules in the file against the answers of rbac.can and rbac.reaches."""
 
     @pytest.mark.parametrize(
         "role",
@@ -420,29 +420,29 @@ class TestRbacTemplate:
             ),
         ],
     )
-    async def test_mine_answers_whether_the_schema_is_in_the_claim(
+    async def test_reaches_answers_whether_the_schema_is_in_the_claim(
         self, rbac: Postgres, claim: str, schema: str, expected: bool
     ) -> None:
-        """A schema is mine only when the schemas claim names it exactly."""
+        """The token reaches a schema only when its schema claim names it exactly."""
         await set_setting(rbac, "app.claim_schemas", claim)
         await rbac.connection.execute(b"SELECT rbac.load()")
 
         assert (
             await scalar(
                 rbac,
-                "SELECT rbac.mine(%s)",
+                "SELECT rbac.reaches(%s)",
                 f"default__{schema}" if schema != "" else "",
             )
             is expected
         )
 
-    async def test_mine_denies_every_schema_without_a_schemas_claim(
+    async def test_reaches_denies_every_schema_without_a_schemas_claim(
         self, rbac: Postgres
     ) -> None:
         """A request without the claim reaches no schema."""
         await rbac.connection.execute(b"SELECT rbac.load()")
 
-        assert await scalar(rbac, "SELECT rbac.mine(%s)", "default__s1") is False
+        assert await scalar(rbac, "SELECT rbac.reaches(%s)", "default__s1") is False
 
     @pytest.mark.parametrize(
         ("role", "claim", "schema", "expected"),
@@ -461,7 +461,7 @@ class TestRbacTemplate:
             pytest.param("dp_api", "", "s1", False, id="api-needs-a-claim"),
         ],
     )
-    async def test_mine_follows_the_grant_all_permission_of_the_role(
+    async def test_reaches_follows_the_grant_all_permission_of_the_role(
         self, rbac: Postgres, role: str, claim: str, schema: str, expected: bool
     ) -> None:
         """Only the role with grant_all reaches a schema that its claims don't name."""
@@ -472,7 +472,7 @@ class TestRbacTemplate:
         assert (
             await scalar(
                 rbac,
-                "SELECT rbac.mine(%s)",
+                "SELECT rbac.reaches(%s)",
                 f"default__{schema}" if schema != "" else "",
             )
             is expected
@@ -486,7 +486,7 @@ class TestRbacTemplate:
             pytest.param("dp_console", "p1", True, id="console-bound-project-metadata"),
         ],
     )
-    async def test_mine_follows_grant_all_for_a_project_without_a_schema(
+    async def test_reaches_follows_grant_all_for_a_project_without_a_schema(
         self, rbac: Postgres, role: str, project: str, expected: bool
     ) -> None:
         """The check of a new row passes its project, and grant_all reaches that project too."""
@@ -494,7 +494,22 @@ class TestRbacTemplate:
         await set_setting(rbac, "app.claim_project", "p1")
         await rbac.connection.execute(b"SELECT rbac.load()")
 
-        assert await scalar(rbac, "SELECT rbac.mine(NULL, %s)", project) is expected
+        assert await scalar(rbac, "SELECT rbac.reaches(NULL, %s)", project) is expected
+
+    @pytest.mark.parametrize("claim", ["s1", "s2", "*", ""])
+    async def test_legacy_wrappers_match_reaches(
+        self, rbac: Postgres, claim: str
+    ) -> None:
+        """Legacy readers retain the same scope checks until cleanup removes them."""
+        await set_setting(rbac, "app.claim_schemas", claim)
+        await rbac.connection.execute("SELECT rbac.load()")
+        row = await (
+            await rbac.connection.execute(
+                "SELECT rbac.mine('default__s1') IS NOT DISTINCT FROM rbac.reaches('default__s1'), "
+                "rbac.mine('default__s1', 'default') IS NOT DISTINCT FROM rbac.reaches('default__s1', 'default')"
+            )
+        ).fetchone()
+        assert row == (True, True)
 
     async def test_grant_all_does_not_lift_the_row_filter(self, rbac: Postgres) -> None:
         """The access policy still decides the rows, also for the role with grant_all."""
@@ -694,7 +709,7 @@ class TestRbacTemplate:
             await scalar(rbac, "SELECT 'read_api' = ANY (config.permissions())") is True
         )
 
-    async def test_can_and_mine_are_inlined_into_the_query(
+    async def test_can_and_reaches_are_inlined_into_the_query(
         self, rbac: Postgres
     ) -> None:
         """The planner replaces both calls with their expression, so a check costs no function call."""
@@ -703,11 +718,11 @@ class TestRbacTemplate:
         )
         mine = await query_plan(
             rbac,
-            "SELECT 1 FROM generate_series(1, 3) AS g WHERE rbac.mine('default__s' || g)",
+            "SELECT 1 FROM generate_series(1, 3) AS g WHERE rbac.reaches('default__s' || g)",
         )
 
         assert ("rbac.can(" in can, "= ANY" in can) == (False, True)
-        assert ("rbac.mine(" in mine, "= ANY" in mine) == (False, True)
+        assert ("rbac.reaches(" in mine, "= ANY" in mine) == (False, True)
 
 
 @pytest.mark.postgres
@@ -964,7 +979,8 @@ class TestRbacProperties:
                 return
             rbac_connection.execute(b"SELECT postgrest.pre_request()")
             answer = rbac_connection.execute(
-                "SELECT rbac.mine(%s)", (f"default__{schema}" if schema != "" else "",)
+                "SELECT rbac.reaches(%s)",
+                (f"default__{schema}" if schema != "" else "",),
             ).fetchone()
         assert answer == (
             bool(schema)
