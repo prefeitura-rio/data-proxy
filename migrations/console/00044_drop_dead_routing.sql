@@ -1,26 +1,66 @@
 -- +goose Up
--- squawk-ignore-file prefer-robust-stmts, ban-drop-default, ban-drop-column, ban-drop-function
--- The migration drops dead routing objects. meta.column_names replaces the jsonb column.
--- noqa: disable=LT01,LT05,LT14,CP03,AL05
--- Drop what no served object calls any more: covered_by_fallback, and the flags in meta.columns.
--- Only the change feed reads the columns of a table, and it needs the names. meta.column_names keeps them.
--- The sync writes meta at each run, so the new column fills at the next run. Until then the feed reads no column.
+-- Replace obsolete column metadata with ordered change-feed column names.
 
+-- The release removes an obsolete private interface or replaces its signature.
+-- squawk-ignore ban-drop-function
 DROP FUNCTION IF EXISTS data_proxy.covered_by_fallback(text);
 
-ALTER TABLE data_proxy.meta ADD COLUMN column_names text[] NOT NULL DEFAULT '{}';
-UPDATE data_proxy.meta SET column_names = ARRAY(
-    SELECT c ->> 'name' FROM jsonb_array_elements(columns) WITH ORDINALITY AS item(c, n) ORDER BY n
-);
-ALTER TABLE data_proxy.meta ALTER COLUMN column_names DROP DEFAULT;
-ALTER TABLE data_proxy.meta DROP COLUMN columns;
+ALTER TABLE data_proxy.meta
+    -- Goose rolls back the entire migration if this statement fails.
+    -- squawk-ignore prefer-robust-stmts
+    ADD COLUMN column_names text[] NOT NULL DEFAULT '{}';
 
-COMMENT ON COLUMN data_proxy.meta.column_names IS 'The column names of the table, in order, for the change feed';
+UPDATE
+    data_proxy.meta AS metadata
+SET
+    column_names = ARRAY(
+        SELECT source_column.definition ->> 'name'
+        FROM JSONB_ARRAY_ELEMENTS(metadata.columns)
+        WITH ORDINALITY AS source_column (definition, position)
+        ORDER BY source_column.position
+    );
+
+ALTER TABLE data_proxy.meta
+    -- Publishers supply this value after the transition or rollback.
+    -- squawk-ignore ban-drop-default,prefer-robust-stmts
+    ALTER COLUMN column_names DROP DEFAULT;
+
+ALTER TABLE data_proxy.meta
+    -- The hard cut converts this metadata before removing its old representation.
+    -- squawk-ignore ban-drop-column,prefer-robust-stmts
+    DROP COLUMN columns;
+
+COMMENT ON COLUMN data_proxy.meta.column_names IS
+'Ordered column names for the change feed
+The column names of the table, in order, for the change feed';
 
 -- +goose Down
-ALTER TABLE data_proxy.meta ADD COLUMN columns jsonb NOT NULL DEFAULT '[]';
-UPDATE data_proxy.meta SET columns = coalesce((
-    SELECT jsonb_agg(jsonb_build_object('name', c) ORDER BY n) FROM unnest(column_names) WITH ORDINALITY AS item(c, n)
-), '[]');
-ALTER TABLE data_proxy.meta ALTER COLUMN columns DROP DEFAULT;
-ALTER TABLE data_proxy.meta DROP COLUMN column_names;
+ALTER TABLE data_proxy.meta
+    -- Goose rolls back the entire migration if this statement fails.
+    -- squawk-ignore prefer-robust-stmts
+    ADD COLUMN columns jsonb NOT NULL DEFAULT '[]';
+
+UPDATE
+    data_proxy.meta AS metadata
+SET
+    columns = COALESCE((
+        SELECT JSONB_AGG(
+            JSONB_BUILD_OBJECT('name', source_column.name)
+            ORDER BY source_column.position
+        )
+        FROM UNNEST(metadata.column_names)
+        WITH ORDINALITY AS source_column (name, position)
+    ), '[]');
+
+ALTER TABLE data_proxy.meta
+    -- Publishers supply this value after the transition or rollback.
+    -- squawk-ignore ban-drop-default,prefer-robust-stmts
+    ALTER COLUMN columns DROP DEFAULT;
+
+COMMENT ON COLUMN data_proxy.meta.columns IS
+'Legacy serving column metadata';
+
+ALTER TABLE data_proxy.meta
+    -- The hard cut converts this metadata before removing its old representation.
+    -- squawk-ignore ban-drop-column,prefer-robust-stmts
+    DROP COLUMN column_names;
