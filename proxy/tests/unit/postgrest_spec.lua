@@ -132,11 +132,6 @@ check("postgrest.forwarded_headers", function(case) return postgrest.forwarded_h
 		expected = { ["WWW-Authenticate"] = "Bearer, Basic" },
 	},
 	{
-		name = "refuses ambiguous upstream snapshots",
-		headers = { ["X-DuckLake-Snapshot"] = { "7", "8" } },
-		expected = helpers.NULL,
-	},
-	{
 		name = "keeps the allowlisted headers",
 		headers = { ["Content-Type"] = "application/json", ["X-Source"] = "ducklake", ["Location"] = "/a" },
 		expected = { ["Content-Type"] = "application/json", ["X-Source"] = "ducklake", ["Location"] = "/a" },

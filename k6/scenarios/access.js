@@ -17,7 +17,6 @@ import {
     safeJson,
     scenario,
     SCHEMA,
-    snapshotHeader,
     sourceHeader,
     userToken,
 } from "../lib/index.js";
@@ -34,7 +33,6 @@ function noAccess() {
     /** @type {unknown} */
     let body = null;
     let source = "";
-    let snapshot = "";
 
     for (let attempt = 0; attempt < 3; attempt++) {
         const response = http.get(`${DATA_URL}/${FULL_TABLE}?limit=1`, {
@@ -45,7 +43,6 @@ function noAccess() {
         status = response.status;
         body = safeJson(response);
         source = sourceHeader(response);
-        snapshot = snapshotHeader(response);
         if (status === 200) break;
         sleep(1);
     }
@@ -54,14 +51,12 @@ function noAccess() {
         "user without policy gets 200": () => status === 200,
         "no-access returns zero rows": () => Array.isArray(body) && body.length === 0,
         "no-access queries no source": () => source === "",
-        "no-access response omits the DuckLake snapshot": () => snapshot === "",
     });
 
     const partitioned = proxyGet(`/${PARTITIONED_TABLE}?limit=1`, token);
     expect("no-access partitioned request answers 200", partitioned.status === 200);
     expect("no-access partitioned request returns zero rows", readRows(partitioned).length === 0);
     expect("no-access partitioned request queries no source", sourceHeader(partitioned) === "");
-    expect("no-access partitioned response omits the DuckLake snapshot", snapshotHeader(partitioned) === "");
 }
 
 /**

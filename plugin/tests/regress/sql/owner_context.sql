@@ -19,21 +19,17 @@ ALTER FUNCTION attacker.jsonb_build_object(text, jsonb) OWNER TO "user";
 CREATE FUNCTION attacker.jsonb_build_object(text, text, text, text, text, text[]) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
 BEGIN RAISE EXCEPTION 'attacker composer function executed as %', current_user; END $$;
 ALTER FUNCTION attacker.jsonb_build_object(text, text, text, text, text, text[]) OWNER TO "user";
-CREATE FUNCTION plugin_test.owner_compose(regclass) RETURNS text
-AS '$libdir/pg_data_proxy', 'pg_data_proxy_compose_query' LANGUAGE c STABLE STRICT;
-REVOKE ALL ON FUNCTION plugin_test.owner_compose(regclass) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION plugin_test.owner_compose(regclass) TO "user";
 SELECT data_proxy.publish('default__plugin', 'owner_table', '{
   "source":"p.default__plugin.rows", "scope":"default.plugin.rows", "claim":"app.claim_sub",
-  "data_path":"s3://test-bucket/plugin/", "rls":[],
+  "settings":{"data_path":"s3://test-bucket/plugin/"}, "rls":[],
   "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"label","type":"text","source_type":"VARCHAR"}],
   "backends":[{"backend":"ownerprobe"}]
 }');
 SELECT data_proxy.publish('default__plugin', 'owner_composed', '{
   "source":"p.default__plugin.rows", "scope":"default.plugin.rows", "claim":"app.claim_sub",
-  "data_path":"s3://test-bucket/plugin/", "rls":[],
+  "settings":{"data_path":"s3://test-bucket/plugin/"}, "rls":[],
   "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"}],
-  "backends":[{"backend":"duckdb","source":"ducklake"}]
+  "backends":[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]
 }');
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
@@ -46,12 +42,15 @@ BEGIN
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'backend did not execute as owner'; END IF;
   SELECT label INTO actual FROM default__plugin.owner_table;
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'table scan did not execute as owner'; END IF;
-  IF plugin_test.owner_compose('default__plugin.owner_composed') IS NULL THEN
-    RAISE EXCEPTION 'composer produced no authorized query';
+  IF (SELECT count(*) FROM default__plugin.owner_composed) = 0 THEN
+    RAISE EXCEPTION 'DuckDB scan produced no authorized rows';
   END IF;
   IF current_user <> 'dp_api' OR current_setting('search_path') <> original THEN
     RAISE EXCEPTION 'backend retained the owner execution context';
   END IF;
+END $$;
+-- A separate statement keeps the expected-error subtransaction outside the DuckDB read.
+DO $$ DECLARE original text:=current_setting('search_path'); BEGIN
   BEGIN
     PERFORM * FROM plugin_test.owner_scan('missing_owner_probe', '{"version":1,"policy":{"all":true}}') t(id bigint, label text);
     RAISE EXCEPTION 'missing backend succeeded';
@@ -68,6 +67,6 @@ DROP SCHEMA attacker;
 DROP FOREIGN TABLE default__plugin.owner_table, default__plugin.owner_composed;
 DELETE FROM data_proxy.meta WHERE table_name IN ('owner_table','owner_composed');
 SELECT backends.unregister('ownerprobe');
-DROP FUNCTION backends.owner_probe(jsonb), plugin_test.owner_scan(text, jsonb), plugin_test.owner_compose(regclass);
+DROP FUNCTION backends.owner_probe(jsonb), plugin_test.owner_scan(text, jsonb);
 \o
 SELECT 'pg_data_proxy owner context passed';

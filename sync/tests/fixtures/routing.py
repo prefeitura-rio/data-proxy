@@ -8,13 +8,24 @@ from psycopg.sql import Identifier
 from sync.executor import Executor
 from sync.settings import settings
 from sync.types import PostgresParams
-from sync.views.reconcile import ROUTING_TEMPLATES
 from tests.constants import FULL, POSTGRES_URL, ROUTED_TABLE
 from tests.fixtures.types import Postgres
 from tests.helpers.core import execute_sql
 from tests.helpers.rbac import install_rbac
 from tests.helpers.routing import install_executor_stub
 from tests.helpers.state import put_state
+
+ROUTING_TEMPLATES = (
+    "quoting",
+    "snapshot",
+    "coverage",
+    "plan",
+    "response",
+    "scan",
+    "scan_aggregate",
+    "ranges",
+    "generic",
+)
 
 
 @pytest.fixture

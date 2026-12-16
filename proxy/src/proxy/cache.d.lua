@@ -3,7 +3,7 @@
 --- The answer that the cache stores: the body and the headers to keep.
 ---@class CachedEntry
 ---@field body string Response body that was stored.
----@field headers HeaderMap|nil The stored response headers (X-Source, X-DuckLake-Snapshot).
+---@field headers HeaderMap|nil The allowed response headers.
 
 --- A store that reads and writes cached answers. Tests use a fake store.
 ---@class CacheStore

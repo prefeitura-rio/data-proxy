@@ -4,32 +4,86 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "limit": { "type": "boolean" },
-    "snapshot": { "type": "boolean" },
+    "limit": {
+      "type": "boolean"
+    },
     "aggregates": {
       "type": "array",
-      "items": { "enum": ["count", "sum", "avg", "min", "max"] }
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      }
     },
     "predicates": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/type" },
+      "propertyNames": {
+        "$ref": "#/$defs/type"
+      },
       "additionalProperties": {
         "type": "array",
         "items": {
-          "enum": ["eq", "neq", "lt", "lte", "gt", "gte", "eq_any", "neq_all", "distinct", "is_null", "is_not_null", "like", "ilike", "is_true", "is_false", "is_unknown"]
+          "enum": [
+            "eq",
+            "neq",
+            "lt",
+            "lte",
+            "gt",
+            "gte",
+            "eq_any",
+            "neq_all",
+            "distinct",
+            "is_null",
+            "is_not_null",
+            "like",
+            "ilike",
+            "is_true",
+            "is_false",
+            "is_unknown"
+          ]
         }
       }
     },
     "order": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/type" },
+      "propertyNames": {
+        "$ref": "#/$defs/type"
+      },
       "additionalProperties": {
         "type": "array",
-        "items": { "enum": ["C", "POSIX"] }
+        "items": {
+          "enum": [
+            "C",
+            "POSIX"
+          ]
+        }
+      }
+    },
+    "source_types": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/type"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
   },
   "$defs": {
-    "type": { "enum": ["bigint", "boolean", "uuid", "date", "timestamp", "timestamptz", "text", "numeric"] }
+    "type": {
+      "enum": [
+        "bigint",
+        "boolean",
+        "uuid",
+        "date",
+        "timestamp",
+        "timestamptz",
+        "text",
+        "numeric"
+      ]
+    }
   }
 }

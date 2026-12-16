@@ -10,7 +10,6 @@ from sync.ducklake import data_path
 from sync.executor import Executor
 from sync.models import SyncConfig, TableConfig
 from sync.schema import schema as app_schema
-from sync.settings import settings
 from sync.types import PostgresParams
 from sync.utils import destination_name
 
@@ -25,9 +24,7 @@ if TYPE_CHECKING:
 
 
 SCHEMA_FUNCTIONS: Final = {
-    "snapshot": "()",
     "files": "(text)",
-    "changes": "(text, bigint, bigint)",
 }
 
 
@@ -128,34 +125,6 @@ async def drop_removed_views(pg_conn: Postgres, removed: set[tuple[str, str]]) -
             await drop_view_objects(pg_conn, schema_name, view_name)
 
 
-async def create_schema_rpc(pg_conn: Postgres, schema: str) -> None:
-    """Create the wrappers that call the generic functions of the routing schema for one data schema."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/create_schema_rpc",
-        mapping={
-            "schema": Identifier(schema),
-            "schema_literal": Literal(schema),
-            "app_schema": app_schema(),
-            "user_role": Identifier(settings.AUTH_USER_ROLE),
-        },
-    )
-
-
-async def create_snapshot(pg_conn: Postgres, schema: str) -> None:
-    """Create the schema-scoped current snapshot function."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/create_snapshot",
-        mapping={
-            "schema": Identifier(schema),
-            "schema_literal": Literal(schema),
-            "function_name": Identifier("snapshot"),
-            "metadata_schema": schema,
-            "data_path": data_path(schema),
-            "user_role": Identifier(settings.AUTH_USER_ROLE),
-        },
-    )
-
-
 async def create_table_files_function(pg_conn: Postgres, schema: str) -> None:
     """Create the schema-scoped function that lists the Parquet files of a table."""
     await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
@@ -220,9 +189,7 @@ async def reconcile_schema(
         changed = True
 
     if changed or not {(schema_name, name) for name in SCHEMA_FUNCTIONS} <= functions:
-        await create_snapshot(pg_conn, schema_name)
         await create_table_files_function(pg_conn, schema_name)
-        await create_schema_rpc(pg_conn, schema_name)
         changed = True
 
     return changed

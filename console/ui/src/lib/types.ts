@@ -140,7 +140,8 @@ export const TableRow = v.object({
 		v.object({
 			backend: v.string(),
 			source: v.optional(nullableString),
-			reference: v.optional(nullableString)
+			reference: v.optional(nullableString),
+			coverage: v.optional(v.literal('synced'))
 		})
 	),
 	cache_ttl: v.nullable(v.number()),

@@ -1,7 +1,7 @@
 -- +goose Up
 -- squawk-ignore-file ban-drop-schema, ban-drop-table, ban-drop-function, prefer-robust-stmts, prefer-bigint-over-int, constraint-missing-not-valid
 -- Goose runs this migration atomically. Conflicting objects must fail, not pass silently.
--- The new registry holds one initial row, and its protocol is constrained to version 1.
+-- The registry starts empty. Backend extensions register handlers through protocol 1.
 -- The registry owns backend identity and capabilities. Request roles cannot
 -- configure it.
 -- Registration uses caller privileges. The core later invokes each handler as the
@@ -12,39 +12,24 @@
 CREATE SCHEMA backends;
 COMMENT ON SCHEMA backends IS
 'Private backend handlers and their registration API. PostgREST does not serve this
-schema.';
+schema. Extension-owned helper names use the extension__object convention.';
 
 CREATE TABLE data_proxy.backends (
     name text PRIMARY KEY CHECK (
-        name ~ '^[a-z][a-z0-9_]{0,29}$' AND name NOT IN ('register', 'unregister')
+        name ~ '^[a-z][a-z0-9_]{0,29}$' AND name !~ '__'
+        AND name NOT IN ('register', 'unregister')
     ),
-    handler regprocedure,
+    handler regprocedure NOT NULL,
     protocol integer NOT NULL CHECK (protocol = 1),
     capabilities jsonb NOT NULL CHECK (jsonb_typeof(capabilities) = 'object'),
     enabled boolean NOT NULL DEFAULT TRUE,
-    options jsonb NOT NULL CHECK (jsonb_typeof(options) = 'object'),
-    CHECK (handler IS NOT NULL OR name = 'duckdb')
+    options jsonb NOT NULL CHECK (jsonb_typeof(options) = 'object')
 );
 COMMENT ON TABLE data_proxy.backends IS
 'Trusted backend handlers, their protocol version, declared capabilities and
 owner-supplied options.';
 COMMENT ON COLUMN data_proxy.backends.handler IS
-'SQL handler identity. NULL only for the baked DuckDB backend.';
-
-CREATE TABLE data_proxy.duckdb_sources (
-    name text PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9_]*$'),
-    load text NOT NULL,
-    scan_function text
-);
-COMMENT ON TABLE data_proxy.duckdb_sources IS
-'Owner-supplied DuckDB extension load statements and scan functions. These are
-sources, not independent backends.';
-COMMENT ON COLUMN data_proxy.duckdb_sources.scan_function IS
-'Scan function for the source reference. DuckLake uses its attached catalog instead.';
-INSERT INTO data_proxy.duckdb_sources VALUES
-('ducklake', 'LOAD ducklake', NULL),
-('bigquery', 'LOAD bigquery', 'bigquery_scan');
-INSERT INTO data_proxy.backends VALUES ('duckdb', NULL, 1, '{}', TRUE, '{}');
+'Required SQL handler identity. C-language handlers identify a library backend.';
 
 -- +goose StatementBegin
 CREATE FUNCTION backends.valid_capabilities(document jsonb) RETURNS boolean
@@ -54,14 +39,27 @@ BEGIN
     IF jsonb_typeof(document) IS DISTINCT FROM 'object' THEN RETURN FALSE; END IF;
     FOR category IN SELECT * FROM jsonb_each(document) LOOP
         CASE category.key
-            WHEN 'limit', 'snapshot' THEN
+            WHEN 'limit' THEN
                 IF jsonb_typeof(category.value) <> 'boolean' THEN RETURN FALSE; END IF;
             WHEN 'aggregates' THEN
                 IF jsonb_typeof(category.value) <> 'array' THEN RETURN FALSE; END IF;
                 FOR item IN SELECT * FROM jsonb_array_elements(category.value) LOOP
-                    IF jsonb_typeof(item) <> 'string' OR item #>> '{}' NOT IN ('count', 'sum', 'avg', 'min', 'max') THEN
+                    IF jsonb_typeof(item) <> 'string' OR item #>> '{}' !~ '^[a-z][a-z0-9_]*$' THEN
                         RETURN FALSE;
                     END IF;
+                END LOOP;
+            WHEN 'source_types' THEN
+                IF jsonb_typeof(category.value) <> 'object' THEN RETURN FALSE; END IF;
+                FOR kind IN SELECT * FROM jsonb_each(category.value) LOOP
+                    IF kind.key NOT IN ('bigint','boolean','uuid','date','timestamp','timestamptz','text','numeric')
+                        OR jsonb_typeof(kind.value) <> 'array' THEN RETURN FALSE; END IF;
+                    FOR item IN SELECT * FROM jsonb_array_elements(kind.value) LOOP
+                        IF jsonb_typeof(item) <> 'string' OR item #>> '{}' = '' THEN RETURN FALSE; END IF;
+                        IF item #>> '{}' ~ '[{}]' AND (kind.key <> 'numeric'
+                            OR length(item #>> '{}')-length(replace(item #>> '{}','{p}','')) <> 3
+                            OR length(item #>> '{}')-length(replace(item #>> '{}','{s}','')) <> 3
+                            OR replace(replace(item #>> '{}','{p}',''),'{s}','') ~ '[{}]') THEN RETURN FALSE; END IF;
+                    END LOOP;
                 END LOOP;
             WHEN 'predicates', 'order' THEN
                 IF jsonb_typeof(category.value) <> 'object' THEN RETURN FALSE; END IF;
@@ -99,7 +97,8 @@ DECLARE implementation pg_proc; extension_owner oid;
 BEGIN
     SELECT extowner INTO STRICT extension_owner FROM pg_extension WHERE extname = 'pg_data_proxy';
     SELECT * INTO implementation FROM pg_proc WHERE oid = handler;
-    IF name IS NULL OR name !~ '^[a-z][a-z0-9_]{0,29}$' OR name IN ('register', 'unregister', 'duckdb')
+    IF name IS NULL OR name !~ '^[a-z][a-z0-9_]{0,29}$' OR name ~ '__'
+        OR name IN ('register', 'unregister')
         OR protocol IS DISTINCT FROM 1
         OR NOT backends.valid_capabilities(capabilities)
         OR jsonb_typeof(options) IS DISTINCT FROM 'object'
@@ -156,11 +155,39 @@ FOR EACH STATEMENT EXECUTE FUNCTION data_proxy.invalidate_backends();
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA backends FROM public;
 REVOKE ALL ON FUNCTION data_proxy.invalidate_backends() FROM public;
 
+-- A registry row cannot own a pg_depend entry for a function OID. Remove it when its handler drops.
+-- +goose StatementBegin
+CREATE FUNCTION backends.handler_dropped() RETURNS event_trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE item record;
+BEGIN
+    FOR item IN SELECT DISTINCT b.name FROM data_proxy.backends b
+        JOIN pg_event_trigger_dropped_objects() d
+          ON d.classid='pg_proc'::regclass AND d.objid=b.handler::oid
+    LOOP
+        PERFORM backends.unregister(item.name);
+    END LOOP;
+END $$;
+-- +goose StatementEnd
+COMMENT ON FUNCTION backends.handler_dropped() IS
+'Remove dropped handler registrations through the same foreign-table dependency guard as explicit unregister.';
+REVOKE ALL ON FUNCTION backends.handler_dropped() FROM public;
+-- SQLFluff lacks event-trigger DDL. PostgreSQL executes these constants in Goose's transaction.
+-- +goose StatementBegin
+DO $$ BEGIN
+    EXECUTE 'CREATE EVENT TRIGGER data_proxy_handler_dropped ON sql_drop EXECUTE FUNCTION backends.handler_dropped()';
+    EXECUTE 'COMMENT ON EVENT TRIGGER data_proxy_handler_dropped IS ''Keep registry rows consistent with handler and backend extension removal.''';
+END $$;
+-- +goose StatementEnd
+
 -- +goose Down
+-- +goose StatementBegin
+DO $$ BEGIN EXECUTE 'DROP EVENT TRIGGER data_proxy_handler_dropped'; END $$;
+-- +goose StatementEnd
+DROP FUNCTION backends.handler_dropped();
 DROP TRIGGER invalidate_backends ON data_proxy.backends;
 DROP FUNCTION data_proxy.invalidate_backends();
 DROP TABLE data_proxy.backends;
-DROP TABLE data_proxy.duckdb_sources;
 DROP FUNCTION backends.register(text, regprocedure, integer, jsonb, jsonb);
 DROP FUNCTION backends.unregister(text);
 DROP FUNCTION backends.valid_capabilities(jsonb);

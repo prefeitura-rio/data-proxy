@@ -123,15 +123,14 @@ class BackendConfig(BaseModel):
 
     backend: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     source: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+    coverage: Literal["synced"] | None = None
     reference: NonEmptyString | None = None
 
     @model_validator(mode="after")
     def validate_source(self) -> Self:
-        """Require a source for DuckDB and forbid source suffixes on custom backends."""
+        """Require the configured DuckDB source. Other backends may define source names."""
         if self.backend == "duckdb" and self.source is None:
             raise ValueError("DuckDB backends require a source")
-        if self.backend != "duckdb" and self.source is not None:
-            raise ValueError("Only DuckDB backends accept a source")
         return self
 
 
@@ -142,7 +141,9 @@ class Table(BaseModel):
 
     name: NonEmptyString
     backends: list[BackendConfig] = Field(
-        default_factory=lambda: [BackendConfig(backend="duckdb", source="ducklake")],
+        default_factory=lambda: [
+            BackendConfig(backend="duckdb", source="ducklake", coverage="synced")
+        ],
         min_length=1,
     )
     rls: list[RlsRule] | None = None

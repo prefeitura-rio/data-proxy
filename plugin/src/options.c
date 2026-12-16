@@ -91,7 +91,7 @@ static void validate_unique_key(DefElem *option, SeenOptions *seen)
     }
 }
 
-/** Accept an ordered backend list. Source suffixes belong only to the baked DuckDB backend. */
+/** Accept an ordered backend list. Each backend validates its own source suffix. */
 static void validate_backends(DefElem *option, SeenOptions *seen)
 {
     const char *value = defGetString(option);
@@ -113,9 +113,8 @@ static void validate_backends(DefElem *option, SeenOptions *seen)
             start = cursor + 1;
             source = false;
         } else if (*cursor == ':') {
-            if (source || cursor - start != (ptrdiff_t)strlen("duckdb") ||
-                strncmp(start, "duckdb", strlen("duckdb")) != 0) {
-                invalid_parameter("only duckdb backends accept a source suffix");
+            if (source || cursor == start) {
+                invalid_parameter("a backend entry accepts one source suffix");
             }
             source = true;
         } else if (!((*cursor >= 'a' && *cursor <= 'z') || (*cursor >= '0' && *cursor <= '9') || *cursor == '_')) {

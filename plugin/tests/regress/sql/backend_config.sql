@@ -25,10 +25,14 @@ DO $$ DECLARE body jsonb; BEGIN
   EXCEPTION WHEN check_violation THEN NULL;
   END;
   BEGIN
-    UPDATE config.tables SET backends = '[{"backend":"crm","source":"orders"}]' WHERE name = 'p.d.orders';
-    RAISE EXCEPTION 'custom backend source accepted';
+    UPDATE config.tables SET backends = '[{"backend":"foo__bar"}]' WHERE name = 'p.d.orders';
+    RAISE EXCEPTION 'backend configuration accepted a helper namespace';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
+  UPDATE config.tables SET backends = '[{"backend":"crm","source":"orders"}]' WHERE name = 'p.d.orders';
+  IF (SELECT backends -> 0 ->> 'source' FROM config.tables WHERE name='p.d.orders') IS DISTINCT FROM 'orders' THEN
+    RAISE EXCEPTION 'generic backend source was discarded';
+  END IF;
 END $$;
 SELECT plugin_test.authenticate('all', 'dp_admin');
 DO $$ BEGIN
@@ -38,7 +42,7 @@ DO $$ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
 END $$;
-SELECT schemas.import('{"projects":{"default":{"schemas":{"backend_cfg":{"source":{"type":"bigquery"},"tables":[{"name":"p.d.orders","strategy":"partitioned","backends":[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"bigquery","reference":"p.d.orders"}]}]}}}}}');
+SELECT schemas.import('{"projects":{"default":{"schemas":{"backend_cfg":{"source":{"type":"bigquery"},"tables":[{"name":"p.d.orders","strategy":"partitioned","backends":[{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"duckdb","source":"bigquery","reference":"p.d.orders"}]}]}}}}}');
 DO $$ BEGIN
   IF (SELECT backends -> 1 ->> 'reference' FROM config.tables WHERE name = 'p.d.orders') <> 'p.d.orders' THEN
     RAISE EXCEPTION 'import discarded the backend reference';

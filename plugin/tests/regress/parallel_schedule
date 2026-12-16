@@ -19,3 +19,7 @@ test: text
 test: trees
 test: pagination
 test: rls_pushdown
+test: capabilities
+test: upper
+test: core_boundary
+test: core_api

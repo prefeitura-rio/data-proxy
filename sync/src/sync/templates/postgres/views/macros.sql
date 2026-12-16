@@ -12,7 +12,6 @@
 DECLARE
   v_subject text;
   v_where text;
-  v_pinned bigint;
   v_snapshot bigint;
   v_plan record;
   v_predicate text;
@@ -68,15 +67,13 @@ BEGIN
   END IF;
 
   v_where := {{ app_schema }}.and_where(v_where, v_predicate);
-  v_pinned := {{ app_schema }}.requested_snapshot();
 
   -- Append every selected source locally. PostgreSQL owns the global sort,
   -- aggregate and limit for fallback tables, so no source can truncate input.
   FOR v_plan IN
     SELECT * FROM {{ app_schema }}.plan_sources(
       {{ source_table }},
-      {{ name_array(fallback_sources | map(attribute='name')) }},
-      v_pinned IS NOT NULL
+      {{ name_array(fallback_sources | map(attribute='name')) }}
     )
   LOOP
     IF NOT v_plan.use THEN
@@ -84,9 +81,9 @@ BEGIN
     END IF;
 
     IF v_plan.name = 'ducklake' THEN
-      v_snapshot := coalesce(v_pinned, {{ schema }}.snapshot());
+      v_snapshot := {{ schema }}.snapshot();
       PERFORM {{ schema }}.{{ dl_function }}(
-        v_where, v_snapshot::text, v_pinned IS NOT NULL
+        v_where, v_snapshot::text, false
       );
 {% if aggregate %}
       FOR v_row IN EXECUTE format($aggregate_query$

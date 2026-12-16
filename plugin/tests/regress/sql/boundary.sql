@@ -14,10 +14,8 @@
 --   * Subject all sees every row. Subject restricted sees only id = 1. A denied subject,
 --     another project, a project wildcard and another schema scope see nothing.
 --   * A role without read permission fails on every path with 42501 and leaks no row.
---   * A pinned snapshot applies to every path. A forged filter header changes nothing.
 --   * A publication between a count and a page cannot change the rows of the same
 --     transaction. The next transaction reads the new snapshot.
---   * A pinned snapshot survives later publications on every path.
 --
 -- Needs:  the application fixture. The boundary_mirror table mirrors the reference table
 --         plus the row id 5 that the earlier tests published.
@@ -160,26 +158,6 @@ RESET ROLE;
 \echo ok - dp_policy gets 42501 on counts, groups, subqueries and private access
 
 
--- ==== Check: a pinned snapshot ================================================
--- A pinned snapshot applies to every path, and a forged filter header never widens or narrows a result.
-SELECT plugin_test.authenticate('all');
-SELECT set_config('request.headers', jsonb_build_object('x-ducklake-snapshot', (SELECT id::text FROM plugin_test.snapshots WHERE name = 'first'),
-  'x-ducklake-filter', '{"where":"FALSE","limit":1}')::text, false);
-SET ROLE dp_api;
-SELECT plugin_test.boundary('pinned first snapshot', 'id IN (1, 2, 3)');
-RESET ROLE;
-SELECT plugin_test.authenticate('restricted');
-SET ROLE dp_api;
-SELECT plugin_test.boundary('pinned snapshot with a unit grant', 'id = 1');
-RESET ROLE;
-SELECT plugin_test.authenticate('denied');
-SET ROLE dp_api;
-SELECT plugin_test.boundary('pinned snapshot for a denied subject', 'false');
-RESET ROLE;
-\echo ok - a pinned first snapshot gives rows 1 to 3 on every path, also with a forged filter header, a unit grant and a denied subject
-SET request.headers = '{}';
-
-
 -- ==== Check: a publication inside one transaction =============================
 -- A publication between a count and a page cannot change the rows of the same request transaction.
 -- The count, the page, the grouped aggregate and the whole-row count all read the transaction's snapshot.
@@ -224,24 +202,14 @@ RESET ROLE;
 \echo ok - the next transaction reads the published row
 
 
--- ==== Check: a pinned snapshot survives publications ==========================
--- A snapshot pinned by header survives later publications on every path, including count and page.
+-- Publish one more row and verify every current-read path includes it.
 SELECT plugin_test.authenticate('all');
-SELECT set_config('request.headers', jsonb_build_object('x-ducklake-snapshot', (SELECT id::text FROM plugin_test.snapshots WHERE name = 'first'))::text, false);
+SELECT dblink_exec('boundary_publisher','DO $publish$ BEGIN PERFORM plugin_test.publish_boundary_row(7); END $publish$');
+INSERT INTO plugin_test.boundary_mirror VALUES (6,true,'boundary'),(7,true,'boundary');
 SET ROLE dp_api;
-SELECT plugin_test.boundary('pinned before publication', 'id IN (1, 2, 3)');
+SELECT plugin_test.boundary('latest after publication','true');
 RESET ROLE;
-SELECT dblink_exec('boundary_publisher', 'DO $publish$ BEGIN PERFORM plugin_test.publish_boundary_row(7); END $publish$');
-INSERT INTO plugin_test.boundary_mirror VALUES (6, true, 'boundary'), (7, true, 'boundary');
-SET ROLE dp_api;
-SELECT plugin_test.boundary('pinned after publication', 'id IN (1, 2, 3)');
-RESET ROLE;
-SET request.headers = '{}';
-SELECT plugin_test.authenticate('all');
-SET ROLE dp_api;
-SELECT plugin_test.boundary('latest after publication', 'true');
-RESET ROLE;
-\echo ok - a pinned snapshot gives the same rows before and after a publication, and the latest read includes rows 6 and 7
+\echo ok - current reads include the next publication on every path
 
 -- ==== Cleanup =================================================================
 

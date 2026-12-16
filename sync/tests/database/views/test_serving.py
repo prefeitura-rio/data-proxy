@@ -104,17 +104,10 @@ class TestServingFunctions:
             )
             assert await cursor.fetchall() == [(20,)]
 
-    @pytest.mark.parametrize(
-        ("pinned", "expected"),
-        [
-            pytest.param(None, 20, id="latest"),
-            pytest.param("1", 10, id="pinned"),
-        ],
-    )
-    async def test_fresh_reader_opens_latest_and_pinned_snapshots(
-        self, ducklake_view: Postgres, pinned: str | None, expected: int
+    async def test_fresh_reader_opens_current_rows(
+        self, ducklake_view: Postgres
     ) -> None:
-        """A fresh backend serves either snapshot without automatic extension loading."""
+        """A fresh backend serves current rows without automatic extension loading."""
         async with await psycopg.AsyncConnection.connect(
             ducklake_view.dsn, autocommit=True
         ) as connection:
@@ -127,15 +120,14 @@ class TestServingFunctions:
             )
             cold = Postgres(connection, ducklake_view.dsn, ducklake_view.namespace)
             await act_as_token(cold, "dp_api", "*", project="default")
-            if pinned is not None:
-                await set_request_headers(cold, {"x-ducklake-snapshot": pinned})
+
             count = await scalar(
                 cold,
                 SQL("SELECT count(*) FROM {}.people")
                 .format(ducklake_view.namespace.identifier)
                 .as_string(None),
             )
-            assert count == expected
+            assert count == 20
 
     @pytest.mark.parametrize("role", ["dp_api", "dp_admin"])
     async def test_data_does_not_cross_the_token_project(
@@ -163,32 +155,24 @@ class TestServingFunctions:
     ) -> None:
         """Snapshot metadata remains project-scoped even through direct PostgREST schema selection."""
         await act_as_token(ducklake_view, "dp_admin", "*", project="other")
-        snapshot = await scalar(
-            ducklake_view,
-            f"SELECT {ducklake_view.namespace.schema}.snapshot()",
+        await set_request_headers(
+            ducklake_view, {"x-data-proxy-schema": ducklake_view.namespace.schema}
         )
-        assert snapshot is None
+        with pytest.raises(psycopg.Error) as error:
+            await scalar(ducklake_view, "SELECT api.current_snapshot()")
+        assert error.value.sqlstate == "PT403"
 
-    @pytest.mark.parametrize(
-        ("pinned", "rows", "snapshot"),
-        [
-            pytest.param(None, 20, "2", id="latest-snapshot"),
-            pytest.param("1", 10, "1", id="pinned-snapshot"),
-        ],
-    )
-    async def test_view_function_snapshot_reads_the_requested_snapshot(
-        self, ducklake_view: Postgres, pinned: str | None, rows: int, snapshot: str
+    async def test_foreign_table_reads_current_rows(
+        self, ducklake_view: Postgres
     ) -> None:
-        """Reads the requested snapshot."""
-        if pinned is not None:
-            await set_request_headers(ducklake_view, {"x-ducklake-snapshot": pinned})
+        """Read current rows without response metadata."""
 
         count = await scalar(
             ducklake_view,
             f'SELECT count(*) FROM "{ducklake_view.namespace.schema}".people',
         )
 
-        assert count == rows
+        assert count == 20
         assert await response_headers(ducklake_view) == {}
 
     async def test_foreign_table_ignores_legacy_filters(
@@ -230,32 +214,11 @@ class TestServingFunctions:
         )
         assert await cursor.fetchall() == [(25,), (26,), (27,)]
 
-    async def test_view_function_snapshot_rejects_a_pinned_snapshot_that_does_not_exist(
+    async def test_foreign_table_creates_no_duckdb_view(
         self, ducklake_view: Postgres
     ) -> None:
-        """Rejects a pinned snapshot that does not exist."""
-        await set_request_headers(ducklake_view, {"x-ducklake-snapshot": "99"})
+        """A table read never creates a view for another request to reuse."""
 
-        with pytest.raises(psycopg.Error) as error:
-            await ducklake_view.connection.execute(
-                f'SELECT * FROM "{ducklake_view.namespace.schema}".people'.encode()
-            )
-
-        assert error.value.sqlstate == "PT404"
-
-    @pytest.mark.parametrize(
-        "pinned",
-        [
-            pytest.param(None, id="latest-snapshot"),
-            pytest.param("1", id="pinned-snapshot"),
-        ],
-    )
-    async def test_snapshot_validation_creates_no_duckdb_view(
-        self, ducklake_view: Postgres, pinned: str | None
-    ) -> None:
-        """Snapshot validation never creates a view for another request to reuse."""
-        if pinned is not None:
-            await set_request_headers(ducklake_view, {"x-ducklake-snapshot": pinned})
         await scalar(
             ducklake_view,
             f'SELECT count(*) FROM "{ducklake_view.namespace.schema}".people',
@@ -283,6 +246,9 @@ class TestServingFunctions:
     ) -> None:
         """Returns the changed rows, to a token whose role holds read_ducklake."""
         await act_as_token(ducklake_view, "dp_admin", ducklake_view.namespace.schema)
+        await set_request_headers(
+            ducklake_view, {"x-data-proxy-schema": ducklake_view.namespace.schema}
+        )
         rows = await fetch_all(
             ducklake_view,
             "postgres/select_changes",
@@ -302,6 +268,9 @@ class TestServingFunctions:
         )
         await act_as_token(ducklake_view, "dp_admin", ducklake_view.namespace.schema)
 
+        await set_request_headers(
+            ducklake_view, {"x-data-proxy-schema": ducklake_view.namespace.schema}
+        )
         rows = await fetch_all(
             ducklake_view,
             "postgres/select_changes",
@@ -317,6 +286,9 @@ class TestServingFunctions:
         """The api role reads data but not the change feed of the catalog."""
         await act_as_token(ducklake_view, "dp_api", ducklake_view.namespace.schema)
 
+        await set_request_headers(
+            ducklake_view, {"x-data-proxy-schema": ducklake_view.namespace.schema}
+        )
         with pytest.raises(psycopg.Error) as error:
             await fetch_all(
                 ducklake_view,
@@ -367,7 +339,8 @@ class TestServingFunctions:
         """Snapshot function returns the latest snapshot."""
         schema = ducklake_view.namespace.schema
 
-        assert await scalar(ducklake_view, f'SELECT "{schema}".snapshot()') == 2
+        await set_request_headers(ducklake_view, {"x-data-proxy-schema": schema})
+        assert await scalar(ducklake_view, "SELECT api.current_snapshot()") == 2
 
     async def test_serving_functions_of_two_schemas_attach_one_catalog_each(
         self, ducklake_view: Postgres
@@ -393,7 +366,8 @@ class TestServingFunctions:
         )
 
         await act_as_token(ducklake_view, "dp_admin", "*", project="default")
-        await scalar(ducklake_view, f'SELECT "{schema}".snapshot()')
+        await set_request_headers(ducklake_view, {"x-data-proxy-schema": schema})
+        await scalar(ducklake_view, "SELECT api.current_snapshot()")
         await scalar(ducklake_view, f'SELECT "{schema}".snapshot_other()')
 
         cursor = await ducklake_view.connection.execute(
@@ -414,7 +388,8 @@ class TestServingFunctions:
         """A backend that serves for an hour returns its freed memory, so a heavy answer does not stay in its heap."""
         schema = ducklake_view.namespace.schema
 
-        await scalar(ducklake_view, f'SELECT "{schema}".snapshot()')
+        await set_request_headers(ducklake_view, {"x-data-proxy-schema": schema})
+        await scalar(ducklake_view, "SELECT api.current_snapshot()")
 
         cursor = await ducklake_view.connection.execute(
             b"""

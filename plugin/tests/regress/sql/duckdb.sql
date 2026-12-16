@@ -121,31 +121,6 @@ SET request.jwt.claims = '{"sub":"all"}';
 SELECT public.test_ok('the backend is usable after the conversion error', count(*) = 3) FROM public.fdw_runtime;
 
 
--- ==== Check: forced DuckDB execution is rejected ==============================
--- Forced DuckDB execution made the backend ignore cancellation and termination.
--- pg_duckdb plans first, so the FDW rejects the scan while DuckDB starts it and
--- pg_duckdb reports the failure as XX000. Each statement must fail at once.
-SET duckdb.force_execution = on;
-\set VERBOSITY sqlstate
-\set ON_ERROR_STOP off
-\echo expect SQLSTATE XX000 three times (count, group by, explain analyze):
-SELECT count(*) FROM public.fdw_runtime;
-SELECT id, count(*) FROM public.fdw_runtime GROUP BY id;
-EXPLAIN (ANALYZE, COSTS OFF) SELECT count(*) FROM public.fdw_runtime;
-\set ON_ERROR_STOP on
-\set VERBOSITY default
--- A helper function cannot run under forced execution, so psql tests the result.
-SELECT (SELECT count(*) FROM duckdb.query('SELECT 1 AS id') AS r) = 1 AS forced_query_works \gset
-\if :forced_query_works
-  \echo ok - an unrelated forced DuckDB query still works
-\else
-  \echo not ok - an unrelated forced DuckDB query failed
-  \quit 1
-\endif
-SET duckdb.force_execution = off;
-SELECT public.test_ok('the scan works again after forced execution is off', count(*) = 3) FROM public.fdw_runtime;
-
-
 -- ==== Check: EXPLAIN ANALYZE and prepared statements ==========================
 -- Nested DuckDB reads must execute under a SELECT portal, not the outer EXPLAIN.
 \o /dev/null

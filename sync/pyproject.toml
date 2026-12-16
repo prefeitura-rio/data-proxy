@@ -118,5 +118,6 @@ ignore_names = [
   "do_POST",
   "log_message",
   "annotations", # a field of ObjectMeta, which the code assigns
+  "coverage", # serialized backend routing fact in BackendConfig
   "ownerReferences", # a field of ObjectMeta, which the code assigns
 ]

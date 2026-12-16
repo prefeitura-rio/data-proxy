@@ -7,18 +7,18 @@
 -- requests: the private SQL rendering of scan predicates and ordering.
 --
 -- Proves:
---   * data_proxy.scan_predicates renders 27 predicate forms (comparisons, NULL values,
+--   * plugin_reference.scan_predicates renders 27 predicate forms (comparisons, NULL values,
 --     eq_any and neq_all with NULL, empty and int64 members) to DuckDB SQL whose
 --     three-valued result equals PostgreSQL's, over 7 rows with NULL and the int64 limits.
 --   * 25 malformed predicate packets raise 22023 before any SQL runs: wrong operation,
 --     unknown column or operator, injected text, a wrong type or shape, int64 overflow.
 --   * A source whose column type differs from the packet returns NULL, so PostgreSQL
 --     filters locally and no row is lost.
---   * data_proxy.scan_order raises 22023 for 12 invalid ordering packets and for a
+--   * plugin_reference.scan_order raises 22023 for 12 invalid ordering packets and for a
 --     capability that does not match exactly.
 --   * A quoted column name and the key order survive the trip to DuckDB.
 --
--- Needs:  the application fixture (functions data_proxy.scan_predicates and scan_order).
+-- Needs:  the application fixture (functions plugin_reference.scan_predicates and scan_order).
 -- Output: each `ok - ...` line in expected/requests.out is one passed group of checks.
 -- =============================================================================
 
@@ -31,7 +31,7 @@ SET client_min_messages = warning;
 CREATE FUNCTION plugin_test.truth(packet jsonb, expected_condition text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
-  condition text := data_proxy.scan_predicates(packet,'{"id":"bigint","flag":"boolean"}');
+  condition text := plugin_reference.scan_predicates(packet,'{"id":"bigint","flag":"boolean"}');
   source text := '(VALUES (''-9223372036854775808''::BIGINT,true),(''9223372036854775807''::BIGINT,false),(1::BIGINT,true),(2,false),(3,NULL),(NULL,true),(NULL,NULL)) AS rows(id,flag)';
   actual jsonb := '[]'::jsonb; expected jsonb; item record;
 BEGIN
@@ -89,7 +89,7 @@ $$;
 CREATE FUNCTION plugin_test.uuid_truth(packet jsonb, expected_condition text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
-  condition text := data_proxy.scan_predicates(packet,'{"id":"uuid"}');
+  condition text := plugin_reference.scan_predicates(packet,'{"id":"uuid"}');
   source text := '(VALUES (NULL::UUID),(''00000000-0000-0000-0000-000000000000''::UUID),(''00000000-0000-0000-0000-000000000001''::UUID),(''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''::UUID),(''ffffffff-ffff-ffff-ffff-ffffffffffff''::UUID)) AS rows(id)';
   actual text[]; expected text[];
 BEGIN
@@ -133,7 +133,7 @@ BEGIN
     {"operation":"scan","version":3,"predicates":[{"column":"id","type":"uuid","operator":"gt","value":"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"}]},
     {"operation":"scan","version":3,"predicates":[{"column":"id","type":"uuid","operator":"eq_any","value":["not-a-uuid"]}]}
   ]$json$::jsonb) LOOP
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,''{"id":"uuid"}'')',packet),'22023');
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_predicates(%L::jsonb,''{"id":"uuid"}'')',packet),'22023');
   END LOOP;
 END
 $$;
@@ -145,7 +145,7 @@ $$;
 CREATE FUNCTION plugin_test.temporal_truth(kind text, packet jsonb, expected_condition text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
-  condition text := data_proxy.scan_predicates(packet, jsonb_build_object('v', kind));
+  condition text := plugin_reference.scan_predicates(packet, jsonb_build_object('v', kind));
   source text := CASE kind
     WHEN 'date' THEN $s$(VALUES (NULL::DATE),('1970-01-01'::DATE),('2024-02-29'::DATE),('2026-03-08'::DATE),('9999-12-31'::DATE)) AS rows(v)$s$
     WHEN 'timestamp' THEN $s$(VALUES (NULL::TIMESTAMP),('1970-01-01 00:00:00'::TIMESTAMP),('2026-01-01 00:00:00.123456'::TIMESTAMP),('2026-03-08 02:30:00'::TIMESTAMP),('9999-12-31 23:59:59.999999'::TIMESTAMP)) AS rows(v)$s$
@@ -204,7 +204,7 @@ BEGIN
     ('timestamptz', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"timestamptz","operator":"eq_any","value":["not a time"]}]}')
   ) AS cases(kind, text) LOOP
     packet := spec.text::jsonb;
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb, jsonb_build_object(''v'', %L))', packet, spec.kind), '22023');
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_predicates(%L::jsonb, jsonb_build_object(''v'', %L))', packet, spec.kind), '22023');
   END LOOP;
 END
 $$;
@@ -234,13 +234,13 @@ BEGIN
       ('version null', ',"version":null', 'got null, expected 3 or 4'),
       ('version 3.5 as a decimal', ',"version":3.5', 'got 3.5, expected 3 or 4')
     ) AS specs(label, field, message) LOOP
-      PERFORM plugin_test.error(format('SELECT * FROM data_proxy.%I(%L::jsonb, %L::jsonb)', reader.name,
+      PERFORM plugin_test.error(format('SELECT * FROM plugin_reference.%I(%L::jsonb, %L::jsonb)', reader.name,
         '{"operation":"' || reader.operation || '"' || spec.field
           || CASE reader.operation WHEN 'aggregate' THEN ',"group_by":[],"aggregates":[{"function":"count"}]' ELSE '' END || '}',
         reader.columns), '22023', spec.message);
     END LOOP;
     FOREACH accepted IN ARRAY ARRAY[3, 4] LOOP
-      EXECUTE format('SELECT * FROM data_proxy.%I(%L::jsonb, %L::jsonb)', reader.name,
+      EXECUTE format('SELECT * FROM plugin_reference.%I(%L::jsonb, %L::jsonb)', reader.name,
         '{"operation":"' || reader.operation || '","version":' || accepted
           || CASE reader.operation WHEN 'aggregate' THEN ',"group_by":[],"aggregates":[{"function":"count"}]' ELSE '' END || '}',
         reader.columns);
@@ -276,7 +276,7 @@ BEGIN
     {"operation":"scan","version":3,"predicates":[{"column":"id","type":"bigint","operator":"neq_all","value":["2);SELECT 1"]}]},
     {"operation":"scan","version":3,"predicates":[{"column":"flag","type":"boolean","operator":"eq_any","value":["false"]}]}
   ]$json$::jsonb) LOOP
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,''{"id":"bigint","flag":"boolean"}'')',packet),'22023');
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_predicates(%L::jsonb,''{"id":"bigint","flag":"boolean"}'')',packet),'22023');
   END LOOP;
 END
 $$;
@@ -296,7 +296,7 @@ BEGIN
     ('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"eq","value":1}]}'),
     ('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"eq","value":" 1"}]}')
   ) AS t(kind, packet) LOOP
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,%L::jsonb)', item.packet::jsonb,
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_predicates(%L::jsonb,%L::jsonb)', item.packet::jsonb,
       jsonb_build_object('v', item.kind)), '22023');
     bad := bad + 1;
   END LOOP;
@@ -309,7 +309,7 @@ $$;
 CREATE FUNCTION plugin_test.text_truth(kind text, packet jsonb, expected_condition text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
-  condition text := data_proxy.scan_predicates(packet, jsonb_build_object('v', kind));
+  condition text := plugin_reference.scan_predicates(packet, jsonb_build_object('v', kind));
   source text := CASE kind
     WHEN 'text' THEN '(VALUES (NULL::VARCHAR),(''''),(''a''),(''a ''),(''it''''s''),(''back\slash''),(''é''),(''B'')) AS rows(v)'
     ELSE '(VALUES (NULL::DECIMAL(18,4)),(0::DECIMAL(18,4)),(1.5::DECIMAL(18,4)),(-12.0001::DECIMAL(18,4)),(99999999999999.9999::DECIMAL(18,4))) AS rows(v)' END;
@@ -351,7 +351,7 @@ BEGIN
     FOREACH operator IN ARRAY ARRAY['eq','eq_any','neq_all'] LOOP
       packet := jsonb_build_object('operation', 'scan', 'version', 3,'predicates',jsonb_build_array(jsonb_build_object(
         'column','id','type','bigint','operator',operator,'value',CASE WHEN operator='eq' THEN '"2"'::jsonb ELSE '["2"]'::jsonb END)));
-      IF data_proxy.scan_predicates(packet,jsonb_build_object('id',kind)) IS NOT NULL THEN
+      IF plugin_reference.scan_predicates(packet,jsonb_build_object('id',kind)) IS NOT NULL THEN
         RAISE EXCEPTION 'source mismatch did not retain local filtering';
       END IF;
     END LOOP;
@@ -396,13 +396,13 @@ DECLARE
   packet jsonb := '{"operation":"scan","version":3,"predicates":[
     {"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"column":"flag","operator":"is_null","type":"boolean"}]},
     {"column":"id","operator":"gt","type":"bigint","value":"1"}]}';
-  exact text := data_proxy.scan_predicates(packet, '{"id":"bigint","flag":"boolean"}');
-  dropped text := data_proxy.scan_predicates(packet, '{"id":"bigint","flag":"text"}');
+  exact text := plugin_reference.scan_predicates(packet, '{"id":"bigint","flag":"boolean"}');
+  dropped text := plugin_reference.scan_predicates(packet, '{"id":"bigint","flag":"text"}');
 BEGIN
   IF exact !~ ' OR ' OR exact !~ 'flag" IS NULL' THEN RAISE EXCEPTION 'an exact tree was not rendered whole: %', exact; END IF;
   IF dropped ~ 'OR' OR dropped ~ 'flag' THEN RAISE EXCEPTION 'a tree with a mismatched leaf kept a branch: %', dropped; END IF;
   IF dropped IS DISTINCT FROM '("id" > ''1''::BIGINT)' THEN RAISE EXCEPTION 'the exact term beside a dropped tree changed: %', dropped; END IF;
-  IF data_proxy.scan_predicates(packet, '{"id":"text","flag":"text"}') IS NOT NULL THEN
+  IF plugin_reference.scan_predicates(packet, '{"id":"text","flag":"text"}') IS NOT NULL THEN
     RAISE EXCEPTION 'every term dropped but a condition was rendered';
   END IF;
 END
@@ -458,7 +458,7 @@ $$;
 CREATE FUNCTION plugin_test.gen_truth(packet jsonb, expected_condition text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
-  condition text := data_proxy.scan_predicates(jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(packet)),
+  condition text := plugin_reference.scan_predicates(jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(packet)),
     '{"id":"bigint","flag":"boolean","label":"text"}');
   source text := '(VALUES (1::BIGINT,true,''a''),(2,false,''b''),(3,NULL,''c''),(NULL,true,''a''),(NULL,NULL,NULL),(1,NULL,''b''),(2,true,NULL),(3,false,''a''),(0,false,''''),(-1,NULL,''it''''s'')) AS rows(id,flag,label)';
   actual text; expected text;
@@ -498,9 +498,9 @@ DECLARE
   tail text := ',"group_by":[],"aggregates":[{"function":"count"}]}';
   exact jsonb := ('{"operation":"aggregate","version":3,"predicates":[{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"op":"not","args":[{"column":"flag","operator":"is_null","type":"boolean"}]}]}]' || tail)::jsonb;
 BEGIN
-  PERFORM * FROM data_proxy.scan_aggregate(exact, '{"id":"bigint","flag":"boolean"}');
-  PERFORM plugin_test.error(format('SELECT * FROM data_proxy.scan_aggregate(%L::jsonb, ''{"id":"bigint","flag":"text"}'')', exact), '22023');
-  PERFORM plugin_test.error(format('SELECT * FROM data_proxy.scan_aggregate(%L::jsonb, ''{"id":"bigint"}'')', exact), '22023');
+  PERFORM * FROM plugin_reference.scan_aggregate(exact, '{"id":"bigint","flag":"boolean"}');
+  PERFORM plugin_test.error(format('SELECT * FROM plugin_reference.scan_aggregate(%L::jsonb, ''{"id":"bigint","flag":"text"}'')', exact), '22023');
+  PERFORM plugin_test.error(format('SELECT * FROM plugin_reference.scan_aggregate(%L::jsonb, ''{"id":"bigint"}'')', exact), '22023');
 END
 $$;
 \echo ok - an aggregate over a tree needs an exact source type for every leaf
@@ -514,8 +514,8 @@ DECLARE
   request jsonb := jsonb_build_object('operation', 'scan', 'version', 3, 'order_by', order_by, 'limit', fetch_rows);
   columns jsonb := '{"id":"bigint","grp":"bigint","label":"text"}';
   source text := '(VALUES (1,1,''a''),(2,1,''b''),(3,1,''c''),(4,2,''d''),(5,2,''e''),(6,3,''f''),(7,NULL,''g''),(8,NULL,''h''),(9,4,''i''),(10,4,NULL)) AS rows(id,grp,label)';
-  duck_order text := data_proxy.scan_order(request, columns);
-  duck_limit text := data_proxy.scan_limit(request, columns);
+  duck_order text := plugin_reference.scan_order(request, columns);
+  duck_limit text := plugin_reference.scan_limit(request, columns);
   actual text; expected text;
 BEGIN
   IF duck_limit IS NULL THEN RAISE EXCEPTION 'a limit was dropped: %', request; END IF;
@@ -552,12 +552,12 @@ DO $$
 DECLARE
   packet jsonb := '{"operation":"scan","version":3,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"2"}],"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}],"limit":5}';
 BEGIN
-  IF data_proxy.scan_limit(packet, '{"id":"bigint"}') IS DISTINCT FROM 'LIMIT 5' THEN RAISE EXCEPTION 'an exact request lost its limit'; END IF;
-  IF data_proxy.scan_limit(packet, '{"id":"text"}') IS NOT NULL THEN RAISE EXCEPTION 'a dropped predicate kept the limit'; END IF;
-  IF data_proxy.scan_limit('{"operation":"scan","version":3,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}', '{"id":"bigint"}') IS NOT NULL THEN
+  IF plugin_reference.scan_limit(packet, '{"id":"bigint"}') IS DISTINCT FROM 'LIMIT 5' THEN RAISE EXCEPTION 'an exact request lost its limit'; END IF;
+  IF plugin_reference.scan_limit(packet, '{"id":"text"}') IS NOT NULL THEN RAISE EXCEPTION 'a dropped predicate kept the limit'; END IF;
+  IF plugin_reference.scan_limit('{"operation":"scan","version":3,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}', '{"id":"bigint"}') IS NOT NULL THEN
     RAISE EXCEPTION 'a request with no limit rendered one';
   END IF;
-  IF data_proxy.scan_limit('{"operation":"scan","version":3,"predicates":[{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"column":"flag","operator":"is_null","type":"boolean"}]}],"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}],"limit":2}',
+  IF plugin_reference.scan_limit('{"operation":"scan","version":3,"predicates":[{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"column":"flag","operator":"is_null","type":"boolean"}]}],"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}],"limit":2}',
       '{"id":"bigint","flag":"text"}') IS NOT NULL THEN
     RAISE EXCEPTION 'a dropped OR tree kept the limit';
   END IF;
@@ -577,7 +577,7 @@ BEGIN
     '{"operation":"scan","version":3,"limit":5}'::jsonb,
     '{"operation":"aggregate","version":3,"group_by":[],"aggregates":[{"function":"count"}],"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}],"limit":5}'::jsonb
   ]) LOOP
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_limit(%L::jsonb, ''{"id":"bigint"}'')', packet), '22023');
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_limit(%L::jsonb, ''{"id":"bigint"}'')', packet), '22023');
     count_ := count_ + 1;
   END LOOP;
   IF count_ <> 9 THEN RAISE EXCEPTION 'expected 9 packets, ran %', count_; END IF;
@@ -607,7 +607,7 @@ BEGIN
     {"column":"id","operator":"distinct","type":"bigint","value":["1"]},
     {"column":"flag","operator":"distinct","type":"boolean","value":"true"}
   ]$json$::jsonb) LOOP
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,''{"id":"bigint","flag":"boolean"}'')',
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_predicates(%L::jsonb,''{"id":"bigint","flag":"boolean"}'')',
       jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(packet))), '22023');
     count_ := count_ + 1;
   END LOOP;
@@ -626,10 +626,10 @@ BEGIN
       node := jsonb_build_object('op', 'not', 'args', jsonb_build_array(node));
     END LOOP;
     IF levels = 32 THEN
-      rendered := data_proxy.scan_predicates(jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(node)), '{"id":"bigint"}');
+      rendered := plugin_reference.scan_predicates(jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(node)), '{"id":"bigint"}');
       IF rendered IS NULL THEN RAISE EXCEPTION 'a tree of 32 levels was dropped'; END IF;
     ELSE
-      PERFORM plugin_test.error(format('SELECT data_proxy.scan_predicates(%L::jsonb,''{"id":"bigint"}'')',
+      PERFORM plugin_test.error(format('SELECT plugin_reference.scan_predicates(%L::jsonb,''{"id":"bigint"}'')',
         jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(node))), '22023');
     END IF;
   END LOOP;
@@ -656,7 +656,7 @@ BEGIN
     {"order_by":[{"column":"id","type":"bigint","direction":"asc;SELECT 1","nulls":"last"}]},
     {"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last;SELECT 1"}]}
   ]$json$::jsonb) LOOP
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_order(%L::jsonb,''{"id":"bigint"}'')',packet),'22023');
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_order(%L::jsonb,''{"id":"bigint"}'')',packet),'22023');
   END LOOP;
 END
 $$;
@@ -666,7 +666,7 @@ DO $$
 DECLARE capability jsonb; packet jsonb := '{"operation":"scan","version":3,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}';
 BEGIN
   FOREACH capability IN ARRAY ARRAY['null'::jsonb,'"boolean"'::jsonb,'"double precision"'::jsonb] LOOP
-    PERFORM plugin_test.error(format('SELECT data_proxy.scan_order(%L::jsonb,%L::jsonb)',packet,jsonb_build_object('id',capability)),'22023');
+    PERFORM plugin_test.error(format('SELECT plugin_reference.scan_order(%L::jsonb,%L::jsonb)',packet,jsonb_build_object('id',capability)),'22023');
   END LOOP;
 END
 $$;
@@ -678,7 +678,7 @@ $$;
 DO $$
 DECLARE tail text; item record; ids bigint[] := ARRAY[]::bigint[];
 BEGIN
-  tail := data_proxy.scan_order(
+  tail := plugin_reference.scan_order(
     '{"operation":"scan","version":3,"order_by":[{"column":"flag","type":"boolean","direction":"desc","nulls":"last"},{"column":"odd''name","type":"bigint","direction":"asc","nulls":"first"}]}',
     '{"flag":"boolean","odd''name":"bigint"}');
   FOR item IN EXECUTE format('SELECT r[''id'']::bigint AS id FROM duckdb.query(%L) r',

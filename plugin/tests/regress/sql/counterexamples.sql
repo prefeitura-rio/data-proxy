@@ -42,10 +42,10 @@ BEGIN
 END $$;
 
 -- ==== Control 1: the estimate never equals a private count ====================
-SELECT set_config('request.headers',jsonb_build_object('x-ducklake-snapshot',(SELECT id::text FROM plugin_test.snapshots WHERE name='second'))::text,false);
 SELECT plugin_test.authenticate('all');
+SELECT count(*) AS counter_all_count FROM default__plugin.counterexamples \gset
 SET ROLE dp_api;
-SELECT plugin_test.counterexample_estimate(7);
+SELECT plugin_test.counterexample_estimate(:counter_all_count);
 RESET ROLE;
 SELECT plugin_test.authenticate('restricted');
 SET ROLE dp_api;
@@ -55,22 +55,22 @@ SELECT plugin_test.authenticate('denied');
 SET ROLE dp_api;
 SELECT plugin_test.counterexample_estimate(0);
 RESET ROLE;
-\echo ok - subjects all, restricted and denied (7, 1 and 0 rows) plan 1000 rows
+\echo ok - all subjects share the public 1000-row estimate despite different authorized totals
 
 -- Negative control: the guard must reject an estimate equal to a private count.
 -- This simulates the bad estimate, not a historical plugin binary.
-ALTER FOREIGN TABLE default__plugin.counterexamples OPTIONS(SET rows '7');
+ALTER FOREIGN TABLE default__plugin.counterexamples OPTIONS(SET rows :'counter_all_count');
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 \set VERBOSITY sqlstate
 \set ON_ERROR_STOP off
-\echo expect SQLSTATE PZ001: with rows 7 the estimate equals the private count of 7:
-SELECT plugin_test.counterexample_estimate(7);
+\echo expect SQLSTATE PZ001: the configured estimate equals the private authorized count:
+SELECT plugin_test.counterexample_estimate(:counter_all_count);
 \set ON_ERROR_STOP on
 RESET ROLE;
 ALTER FOREIGN TABLE default__plugin.counterexamples OPTIONS(SET rows '1000');
 SET ROLE dp_api;
-SELECT plugin_test.counterexample_estimate(7);
+SELECT plugin_test.counterexample_estimate(:counter_all_count);
 RESET ROLE;
 \echo ok - with rows 1000 restored, the guard passes again
 SET request.headers='{}';
@@ -93,8 +93,8 @@ BEGIN
     RAISE EXCEPTION 'aggregate input truncated: % groups and % rows',n,total USING ERRCODE='PZ002';
   END IF;
   EXECUTE 'EXPLAIN (FORMAT JSON) SELECT flag,id,count(*) FROM default__plugin.counterexamples WHERE id BETWEEN 10001 AND 12100 GROUP BY flag,id' INTO plan;
-  IF NOT jsonb_path_exists(plan,'$.** ? (@."pg_data_proxy aggregation" == "PostgreSQL-local")') THEN
-    RAISE EXCEPTION 'counterexample did not exercise PostgreSQL aggregation';
+  IF NOT jsonb_path_exists(plan,'$.** ? (@."pg_data_proxy aggregation" == "backend exact")') THEN
+    RAISE EXCEPTION 'counterexample did not exercise backend aggregation';
   END IF;
 END $$;
 

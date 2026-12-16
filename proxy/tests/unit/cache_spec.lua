@@ -160,15 +160,14 @@ check("cache.is_cacheable", function(case) return cache.is_cacheable(case.respon
 
 check("cache.to_entry", function(case) return cache.to_entry(case.response) end, {
 	{
-		name = "keeps the body and the two stored headers",
+		name = "keeps the body and supported stored headers",
 		response = response_with({
 			headers = {
 				["X-Source"] = "ducklake",
-				["X-DuckLake-Snapshot"] = "7",
 				["Content-Type"] = "application/json",
 			},
 		}),
-		expected = { body = '[{"id":1}]', headers = { ["X-Source"] = "ducklake", ["X-DuckLake-Snapshot"] = "7" } },
+		expected = { body = '[{"id":1}]', headers = { ["X-Source"] = "ducklake" } },
 	},
 	{
 		name = "leaves out the headers that the answer does not have",

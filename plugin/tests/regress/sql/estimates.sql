@@ -28,10 +28,9 @@ SET client_min_messages=warning;
 SELECT plugin_test.publish('estimates');
 
 -- Establish genuinely different authorized row counts (7, 1, 0) before poisoning the readers.
-SELECT set_config('request.headers',jsonb_build_object('x-ducklake-snapshot',(SELECT id::text FROM plugin_test.snapshots WHERE name='second'))::text,false);
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.estimates)<>7 THEN RAISE EXCEPTION 'unrestricted fixture must expose seven rows'; END IF; END $$;
+DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.estimates)<2 THEN RAISE EXCEPTION 'unrestricted fixture must expose multiple rows'; END IF; END $$;
 RESET ROLE;
 SELECT plugin_test.authenticate('restricted');
 SET ROLE dp_api;
@@ -42,12 +41,12 @@ SET ROLE dp_api;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.estimates)<>0 THEN RAISE EXCEPTION 'denied fixture must expose no rows'; END IF; END $$;
 RESET ROLE;
 
-\echo ok - the fixture exposes 7 rows to all, 1 to restricted and 0 to denied
+\echo ok - the fixture exposes multiple rows to all, one to restricted and none to denied
 
 -- Planning must not resolve private caller access, even for an aggregate or a generic plan.
 ALTER FUNCTION data_proxy.access(regclass) RENAME TO estimate_real_access;
 CREATE FUNCTION data_proxy.access(regclass)
-RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint, backend text, reference text)
+RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, backend text, reference text)
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
 BEGIN RAISE EXCEPTION 'private access executed during planning'; END $$;
 REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM PUBLIC;
@@ -134,7 +133,6 @@ SET ROLE dp_api;
 SELECT plugin_test.assert_estimates();
 RESET ROLE;
 SELECT plugin_test.authenticate('all');
-SET request.headers='{"x-ducklake-snapshot":"not-a-number"}';
 SET ROLE dp_api;
 SELECT plugin_test.assert_estimates();
 RESET ROLE;

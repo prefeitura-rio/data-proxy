@@ -21,7 +21,6 @@ import {
     startRun,
     waitForRun,
     waitForJob,
-    snapshotHeader,
     snapshotValue,
     sourceHeader,
     TABLES,
@@ -52,7 +51,6 @@ export function publication(token) {
             sourceHeader(response) === expected[table],
         );
 
-        expect(`${table} reports the DuckLake snapshot it read`, /^[0-9]+$/.test(snapshotHeader(response)));
     });
 }
 
@@ -92,7 +90,10 @@ function instanceCatalogs(k8s, token) {
             `test "$(printf '%s' "$SQL_STATEMENT" | psql "${dsn}" -qAt -v ON_ERROR_STOP=1 -v claims="$REQUEST_CLAIMS")" = ${JSON.stringify(snapshot)}`,
             {
                 env: [
-                    { name: "REQUEST_CLAIMS", value: JSON.stringify(decodeClaims(token)).replace(/\$/g, () => "$$") },
+                    {
+                        name: "REQUEST_CLAIMS",
+                        value: JSON.stringify(decodeClaims(token)).replace(/\$/g, () => "$$"),
+                    },
                     {
                         name: "SQL_STATEMENT",
                         value: `BEGIN; SET LOCAL request.jwt.claims = :'claims'; DO 'BEGIN PERFORM postgrest.pre_request(); END;'; SELECT ${SCHEMA}.snapshot(); COMMIT;`,
@@ -119,7 +120,11 @@ function changeFeed(k8s) {
     const changeTypes = ["insert", "delete", "update_preimage", "update_postimage"];
 
     const feeds = [
-        {table: SNAPSHOT_TABLE, columns: "unit_id", permitted: /** @param {Record<string, unknown>} row */ row => row.unit_id === "unit_1"},
+        {
+            table: SNAPSHOT_TABLE,
+            columns: "unit_id",
+            permitted: /** @param {Record<string, unknown>} row */ (row) => row.unit_id === "unit_1",
+        },
         {
             table: FULL_TABLE,
             columns: "unit_id",

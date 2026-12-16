@@ -161,8 +161,8 @@ async def install_executor_stub(
     await pg.connection.execute(
         SQL(
             "INSERT INTO {app}.meta (schema_name, table_name, source_table, scope_path, claim_setting, "
-            "data_path, column_names, rls_mappings) "
-            "VALUES (%s, 't', %s, %s, 'app.claim_sub', 's3://unused', %s, %s) "
+            "settings, column_names, rls_mappings,backends) "
+            "VALUES (%s, 't', %s, %s, 'app.claim_sub', jsonb_build_object('data_path','s3://unused'), %s, %s, jsonb_build_array(jsonb_build_object('backend','reference'))) "
             "ON CONFLICT (schema_name, table_name) DO UPDATE SET "
             "column_names = excluded.column_names, rls_mappings = excluded.rls_mappings"
         ).format(app=Identifier(settings.DBOS_APP_SCHEMA)),

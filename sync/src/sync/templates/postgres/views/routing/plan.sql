@@ -8,7 +8,7 @@
 -- For DuckLake, arg is the snapshot version (or NULL).
 -- For fallback sources, arg is the covered condition (or 'FALSE').
 CREATE OR REPLACE FUNCTION {{ schema }}.plan_sources(
-  p_table text, p_fallbacks text[], p_pinned boolean
+  p_table text, p_fallbacks text[]
 )
 RETURNS TABLE (name text, use boolean, arg text)
 LANGUAGE plpgsql STABLE AS $$
@@ -18,11 +18,6 @@ DECLARE
   v_use_ducklake boolean;
   v_fallback_name text;
 BEGIN
-  IF p_pinned THEN
-    RETURN QUERY SELECT 'ducklake'::text, true, NULL::text;
-    RETURN;
-  END IF;
-
   v_ducklake := {{ schema }}.covered_by_dl(p_table);
   v_remaining := CASE
     WHEN v_ducklake IS NULL THEN 'TRUE'

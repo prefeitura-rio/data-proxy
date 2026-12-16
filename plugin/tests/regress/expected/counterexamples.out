@@ -1,6 +1,6 @@
 \set ECHO none
-ok - subjects all, restricted and denied (7, 1 and 0 rows) plan 1000 rows
-expect SQLSTATE PZ001: with rows 7 the estimate equals the private count of 7:
+ok - all subjects share the public 1000-row estimate despite different authorized totals
+expect SQLSTATE PZ001: the configured estimate equals the private authorized count:
 ERROR:  PZ001
 ok - with rows 1000 restored, the guard passes again
 expect SQLSTATE PZ002: an intermediate LIMIT 1000 truncates the 2100 groups:

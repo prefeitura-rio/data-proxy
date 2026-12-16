@@ -11,7 +11,6 @@ return {
 			"Range",
 			"Accept",
 			"Content-Type",
-			"X-DuckLake-Snapshot",
 		},
 		response = {
 			"Content-Type",
@@ -20,9 +19,8 @@ return {
 			"Preference-Applied",
 			"WWW-Authenticate",
 			"X-Source",
-			"X-DuckLake-Snapshot",
 		},
-		cached = { "X-Source", "X-DuckLake-Snapshot", "Content-Range", "Preference-Applied" },
+		cached = { "X-Source", "Content-Range", "Preference-Applied" },
 	},
 	http = {
 		read_methods = { GET = true, HEAD = true },

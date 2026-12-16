@@ -3,7 +3,7 @@
 This page explains what the proxy caches and how it builds the cache key. A token with another role never reads an answer that another token cached.
 
 - The proxy stores only non-empty `GET` answers with status 200. An empty answer can mean three things: access was denied, the data isn't published yet or the access policy changed. The proxy never stores it.
-- An entry stores the body with `X-Source` and `X-DuckLake-Snapshot`, so a cache hit reports what produced the answer. `X-Cache` tells a hit from a miss.
+- An entry stores the response body and allowed response headers. `X-Cache` tells a hit from a miss.
 - OpenResty doesn't cache ranged, write, oversized or non-JSON responses. A path in `noCachePaths` and its subpaths are never cached. The OpenAPI document at `/` isn't cached either, because it changes when PostgREST reloads the schema after a sync run.
 - The proxy reads and writes the cache through one Redis endpoint.
 - After a sync run, the sync service counts up the data generation of each schema that the run planned. The answers of the other schemas stay in the cache.
@@ -16,7 +16,6 @@ This page explains what the proxy caches and how it builds the cache key. A toke
 | --- | --- |
 | Method, path and query | They name the request. |
 | Schema profile and representation headers | The same path can answer in another schema or format. |
-| The pinned snapshot (`X-DuckLake-Snapshot`) | A pinned read must not share an entry with the latest data. |
 | The scope of the user, or the user, then the schemas and the role | A token with another identity never reads an answer that another token cached. Users with the same grants have the same scope and share their answers. |
 | The data generation of the schema | The sync service counts it up after a run that planned the schema. The proxy reads the counter of the schema in the path, so a run of one schema doesn't empty the cache of another. |
 | The settings revision | `config.current(query => '{"view":"proxy"}')` contains it in its document. A change of a grant or of the rules moves `rbac.revision`. |

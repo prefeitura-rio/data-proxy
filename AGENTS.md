@@ -41,7 +41,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | Path                                | Content                                          |
 | ----------------------------------- | ------------------------------------------------ |
 | `proxy/`                            | OpenResty and Lua, the request path              |
-| `plugin/`                           | C, the PostgreSQL plugin pg_data_proxy           |
+| `plugin/`                           | C, the pg_data_proxy core and its backend extensions |
 | `sync/`                             | Python, DBOS workflows, DuckLake sync            |
 | `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site          |
 | `chart/`                             | The chart, the job scripts and the SQL templates |
@@ -81,3 +81,6 @@ Preserve security, data integrity and compatibility. Verify the intended behavio
 - An autonomous agent commits and pushes to its own work branch, and opens a pull request. The approval applies to the merge into `main`.
 - Use Conventional Commits. The types are `feat`, `fix`, `refactor`, `test`, `docs` and `chore`. Never use `ci` or `perf`. See [Git](STYLEGUIDE.md#git).
 - Fix a flaky test at its cause, and add a test that reproduces it. Never add a retry.
+
+The core contains no engine names, source type spellings, engine-specific RPCs or engine setting checks. `plugin/extensions/duckdb/` implements the public backend ABI.
+Keep one internal header for each library. Backends include only their header, the public ABI and PostgreSQL headers.

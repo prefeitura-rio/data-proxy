@@ -7,7 +7,7 @@ const table = {
 	schema: 'default__sales',
 	strategy: 'full',
 	n: null,
-	backends: [{ backend: 'duckdb', source: 'ducklake' }],
+	backends: [{ backend: 'duckdb', source: 'ducklake', coverage: 'synced' }],
 	cache_ttl: null,
 	partitioning: null,
 	sort: null,

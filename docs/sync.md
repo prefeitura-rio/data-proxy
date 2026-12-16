@@ -104,7 +104,6 @@ Entries on the same backend share one request. Each entry receives disjoint incl
 ```
 
 The owner must register custom backends before a request uses them. A disabled or unavailable selected backend fails the whole request.
-A pinned snapshot selects DuckLake only. It never invokes another backend.
 The current DuckDB composer accepts DuckLake only. Other DuckDB sources fail until their composer support arrives.
 See the [backend guide](backends.md).
 

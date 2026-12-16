@@ -138,14 +138,14 @@ async def catalog(pg: Postgres) -> list[tuple[object, ...]]:
     return [tuple(row) for row in rows]
 
 
-async def test_every_wrapper_is_in_the_list_of_managed_functions(
+async def test_reference_wrappers_are_not_managed_serving_functions(
     wrappers: Postgres,
 ) -> None:
-    """A wrapper that the sync does not list is never dropped with its schema or found by the reconcile."""
+    """Reference SQL fixtures do not restore schema read RPCs to publication."""
     names = {str(row[0]) for row in await catalog(wrappers)}
 
     assert set(GENERATED) <= names
-    assert set(GENERATED) <= set(SCHEMA_FUNCTIONS)
+    assert set(GENERATED).isdisjoint(SCHEMA_FUNCTIONS)
 
 
 async def test_no_wrapper_takes_an_argument_that_postgrest_reads_as_a_filter(

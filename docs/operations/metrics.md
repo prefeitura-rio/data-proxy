@@ -70,7 +70,7 @@ The first rule fires when fewer than 5 free slots remain. The second rule fires 
 
 ## Load profile limits
 
-The load test gates a run on latency bounds for the cache and for bounded DuckLake reads. It reports the heavy, selective, pinned and fallback routes. The header of `k6/load.js` lists the bounds, the traffic mix and the flags. [Load tests](../dev/tests.md#end-to-end-and-load-tests) shows the commands.
+The load test gates a run on latency bounds for the cache and for bounded DuckLake reads. It reports the heavy, selective and fallback routes. The header of `k6/load.js` lists the bounds, the traffic mix and the flags. [Load tests](../dev/tests.md#end-to-end-and-load-tests) shows the commands.
 
 ## Capacity diagnosis
 

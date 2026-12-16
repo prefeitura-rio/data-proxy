@@ -32,8 +32,7 @@ const REMOVED_PARTITION = "19990101";
  * @param {Kubernetes} k8s
  */
 export function changes(k8s) {
-    const pinned = () => ({ "X-DuckLake-Snapshot": snapshotValue(userToken()) });
-    const baseline = rowsPerPartition(userToken(), pinned()).counts;
+    const baseline = rowsPerPartition(userToken()).counts;
 
     requirePrecondition("the partitioned table has a manifest to replay", baseline.size === SYNCED_PARTITIONS, {
         partitions: baseline.size,
@@ -78,7 +77,7 @@ export function changes(k8s) {
         checkSql(k8s, `check-${change.id}-edit`, change.query, change.broken, STATE_DATABASE);
         waitForJob(k8s, triggerSync(k8s));
         checkSql(k8s, `check-${change.id}-fix`, change.query, change.healthy, STATE_DATABASE);
-        const after = rowsPerPartition(userToken(), pinned()).counts;
+        const after = rowsPerPartition(userToken()).counts;
         expect(`${change.name}: the DuckLake partitions are the same`, after.size === baseline.size);
 
         expect(
@@ -99,12 +98,12 @@ export function changes(k8s) {
  */
 function fallbackRows(token, k8s) {
     clearProxyCache(k8s);
-    const pinned = { "X-DuckLake-Snapshot": snapshotValue(token) };
+    const headers = {};
 
     const localOldest = directPostgrest(
         `/${PARTITIONED_TABLE}?select=${PARTITION_COLUMN}&order=${PARTITION_COLUMN}.asc&limit=1`,
         token,
-        pinned,
+        headers,
     );
 
     const localRows = readRows(localOldest);
@@ -119,7 +118,7 @@ function fallbackRows(token, k8s) {
 
     const oldest = String(localRows[0][PARTITION_COLUMN] || "");
     const filter = `${PARTITION_COLUMN}=lt.${oldest}&select=id,${PARTITION_COLUMN},unit_id&limit=20`;
-    const local = directPostgrest(`/${PARTITIONED_TABLE}?${filter}`, token, pinned);
+    const local = directPostgrest(`/${PARTITIONED_TABLE}?${filter}`, token, headers);
 
     requirePrecondition("the older partitions can be read from DuckLake", local.status === 200, {
         status: local.status,
@@ -159,56 +158,30 @@ function fallbackRows(token, k8s) {
 function splitSources(token, k8s) {
     clearProxyCache(k8s);
     const all = rowsPerPartition(token);
-
-    const ducklake = rowsPerPartition(token, {
-        "X-DuckLake-Snapshot": snapshotValue(token),
-    });
-
-    const allDates = [...all.counts.keys()].sort();
-    const ducklakeDates = [...ducklake.counts.keys()].sort();
-    const fallbackDates = allDates.filter((date) => !ducklake.counts.has(date));
     expect("the split table answers 200", all.response.status === 200);
-
-    expect(
-        "the split table is served by DuckLake and its configured fallback",
-        sourceHeader(all.response).startsWith("ducklake+"),
-    );
-
-    expect("the pinned split table answers 200", ducklake.response.status === 200);
-    expect("the pinned split table is served by DuckLake only", sourceHeader(ducklake.response) === "ducklake");
-
-    requirePrecondition("the split table has partitions", allDates.length > 0, {
-        all: allDates.length,
-        ducklake: ducklakeDates.length,
+    requirePrecondition("the split table has partitions", all.counts.size > 0, {
+        partitions: all.counts.size,
     });
-
-    requirePrecondition("DuckLake holds partitions of the split table", ducklakeDates.length > 0, {
-        all: allDates.length,
-        ducklake: ducklakeDates.length,
-    });
-
-    expect("DuckLake holds half of the partitions", ducklakeDates.length * 2 === allDates.length);
-    expect("the fallback serves the other half of the partitions", fallbackDates.length === ducklakeDates.length);
-
+    const direct = directPostgrest(`/${PARTITIONED_TABLE}?select=date,total:count()&order=date`, token);
     expect(
-        "DuckLake holds the newest partitions",
-        fallbackDates.every((date) => date < ducklakeDates[0]),
-    );
-
-    expect(
-        "the combined answer keeps the DuckLake rows unchanged",
-        ducklakeDates.every((date) => all.counts.get(date) === ducklake.counts.get(date)),
-    );
-
-    expect(
-        "the fallback partitions have rows",
-        fallbackDates.every((date) => (all.counts.get(date) || 0) > 0),
+        "the proxy serves the same current partitions as PostgreSQL",
+        JSON.stringify(readRows(all.response)) === JSON.stringify(readRows(direct)),
     );
 }
 
 /** @type {Step[]} */
 export const steps = [
-    { scenario: "partitions", name: "fallbackRows", stage: 200, run: ({ k8s }) => fallbackRows(userToken(), k8s) },
-    { scenario: "partitions", name: "splitSources", stage: 210, run: ({ k8s }) => splitSources(userToken(), k8s) },
+    {
+        scenario: "partitions",
+        name: "fallbackRows",
+        stage: 200,
+        run: ({ k8s }) => fallbackRows(userToken(), k8s),
+    },
+    {
+        scenario: "partitions",
+        name: "splitSources",
+        stage: 210,
+        run: ({ k8s }) => splitSources(userToken(), k8s),
+    },
     { scenario: "partitions", name: "changes", stage: 230, run: ({ k8s }) => changes(k8s) },
 ];

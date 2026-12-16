@@ -1,5 +1,5 @@
 #include "postgres.h"
-#include "pg_data_proxy.h"
+#include "duckdb.h"
 #include "catalog/pg_type_d.h"
 #include "fmgr.h"
 #include "lib/stringinfo.h"
@@ -277,7 +277,7 @@ const char *pg_data_proxy_render_policy(Jsonb *policy)
     return sql.data;
 }
 
-/** Test binding: pg_regress creates the SQL function explicitly. The extension installs no SQL policy endpoint. */
+/** Owner-only SQL bridge for shared RPCs and explicit pg_regress bindings. Request roles cannot call it directly. */
 Datum pg_data_proxy_policy_filter(PG_FUNCTION_ARGS)
 {
     const char *sql = pg_data_proxy_render_policy(PG_ARGISNULL(0) ? NULL : PG_GETARG_JSONB_P(0));

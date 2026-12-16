@@ -15,6 +15,7 @@ let
       ./.clang-format
       ./.clang-tidy
       ./src
+      ./extensions
       ./include
       ./pg_data_proxy.control
       ./pg_data_proxy--1.0.0.sql
@@ -97,18 +98,21 @@ postgresql_18.pkgs.callPackage (
         '';
 
     passthru.checks = {
-      format = mkSourceCheck "format" [
-        clang-tools
-      ] "clang-format --dry-run --Werror src/*.c src/*.h include/*.h";
+      format =
+        mkSourceCheck "format"
+          [
+            clang-tools
+          ]
+          "clang-format --dry-run --Werror src/*.c src/*.h include/*.h extensions/duckdb/src/*.c extensions/duckdb/src/*.h";
       clang-warnings = mkSourceCheck "clang-warnings" [ clang ] ''
-        for source in src/*.c; do
+        for source in src/*.c extensions/duckdb/src/*.c; do
           clang -O2 -c -o /dev/null -Werror -Weverything \
           ${lib.concatMapStringsSep " " (name: "-Wno-${name}") clangDisabledWarnings} \
           $flags "$source"
         done
       '';
       gcc-warnings = mkSourceCheck "gcc-warnings" [ gcc ] ''
-        for source in src/*.c; do
+        for source in src/*.c extensions/duckdb/src/*.c; do
           gcc -O2 -c -o /dev/null -Werror -fanalyzer \
           -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wformat=2 -Wformat-signedness \
           -Wformat-overflow=2 -Wformat-truncation=2 -Wstrict-prototypes -Wmissing-prototypes \
@@ -124,12 +128,12 @@ postgresql_18.pkgs.callPackage (
       '';
       tidy = mkSourceCheck "tidy" [
         clang-tools
-      ] "clang-tidy --config-file=.clang-tidy src/*.c -- $flags";
+      ] "clang-tidy --config-file=.clang-tidy src/*.c extensions/duckdb/src/*.c -- $flags";
       cppcheck = mkSourceCheck "cppcheck" [ cppcheck ] ''
         cppcheck $includes '-DPG_MODULE_MAGIC_EXT(...)=' -D__GNUC__=4 -D__GNUC_MINOR__=2 \
           --enable=warning,style,performance,portability --inconclusive --check-level=exhaustive \
           --std=c11 --language=c --inline-suppr --suppress='*:/nix/store/*' \
-          --suppress=intToPointerCast --error-exitcode=1 src
+          --suppress=intToPointerCast --error-exitcode=1 src extensions/duckdb/src
       '';
     };
   })

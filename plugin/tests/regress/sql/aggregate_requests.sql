@@ -7,7 +7,7 @@
 -- aggregate_requests: the private rendering of aggregate requests and their finish step.
 --
 -- Proves:
---   * data_proxy.scan_aggregate gives an empty-result row of '0' for an ungrouped count.
+--   * plugin_reference.scan_aggregate gives an empty-result row of '0' for an ungrouped count.
 --   * 18 invalid aggregate packets raise 22023: wrong operation, no aggregate, an extra key,
 --     injected text, a wrong type, an unknown column, a text key whose source is not text, a wrong predicate.
 --   * A fallback-capable reader raises 22023 for an aggregate request ("single source").
@@ -16,7 +16,7 @@
 --   * finish_aggregate raises 42804 for a result of the wrong width, a negative count,
 --     a NULL count, and a zero count with a value.
 --
--- Needs:  the application fixture (data_proxy.scan_aggregate, agg_plugin_merged, finish_aggregate).
+-- Needs:  the application fixture (plugin_reference.scan_aggregate, agg_plugin_merged, finish_aggregate).
 -- Output: each `ok - ...` line in expected/aggregate_requests.out is one passed group of checks.
 -- =============================================================================
 
@@ -28,7 +28,7 @@ SET client_min_messages=warning;
 DO $$
 DECLARE spec record;
 BEGIN
-  SELECT * INTO spec FROM data_proxy.scan_aggregate('{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"count"}]}','{"id":"bigint"}');
+  SELECT * INTO spec FROM plugin_reference.scan_aggregate('{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"count"}]}','{"id":"bigint"}');
   IF spec.empty_result IS DISTINCT FROM ARRAY['0']::text[] OR spec.group_by<>'' THEN RAISE EXCEPTION 'incorrect ungrouped contract'; END IF;
 END
 $$;
@@ -58,7 +58,7 @@ BEGIN
     {"operation":"aggregate","version":4,"group_by":[{"column":"id","type":"bigint","sql":"TRUE"}],"aggregates":[{"function":"count"}]},
     {"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"count"}],"predicates":[{"column":"flag","type":"bigint","operator":"eq","value":"1"}]}
   ]$json$::jsonb) LOOP
-    PERFORM plugin_test.error(format('SELECT * FROM data_proxy.scan_aggregate(%L::jsonb,''{"id":"bigint","flag":"boolean","name":null}'')',packet),'22023');
+    PERFORM plugin_test.error(format('SELECT * FROM plugin_reference.scan_aggregate(%L::jsonb,''{"id":"bigint","flag":"boolean","name":null}'')',packet),'22023');
   END LOOP;
 END
 $$;
@@ -73,7 +73,7 @@ CREATE FUNCTION plugin_test.aggregate_truth(kind text, request jsonb, duck_sourc
 LANGUAGE plpgsql AS $$
 DECLARE spec record; actual text[]; expected text[];
 BEGIN
-  SELECT * INTO spec FROM data_proxy.scan_aggregate(request, jsonb_build_object('v', kind, 'k', kind));
+  SELECT * INTO spec FROM plugin_reference.scan_aggregate(request, jsonb_build_object('v', kind, 'k', kind));
   EXECUTE format('SELECT ARRAY[%s] FROM duckdb.query(%L) AS r',
     (SELECT string_agg(format('r[%L]::text', carrier), ',' ORDER BY ord) FROM unnest(carriers) WITH ORDINALITY AS c(carrier, ord)),
     'SELECT ' || spec.select_list || ' FROM ' || duck_source || spec.group_by) INTO actual;
@@ -108,7 +108,7 @@ BEGIN
     ('uuid', 'min'), ('uuid', 'max'), ('uuid', 'sum'), ('uuid', 'avg'), ('boolean', 'min'), ('boolean', 'max'), ('boolean', 'sum'),
     ('date', 'sum'), ('date', 'avg'), ('timestamp', 'sum'), ('timestamptz', 'avg'), ('text', 'sum'), ('text', 'avg')
   ) AS t(kind, fn) LOOP
-    PERFORM plugin_test.error(format('SELECT * FROM data_proxy.scan_aggregate(%L::jsonb, %L::jsonb)',
+    PERFORM plugin_test.error(format('SELECT * FROM plugin_reference.scan_aggregate(%L::jsonb, %L::jsonb)',
       jsonb_build_object('operation', 'aggregate', 'version', 4, 'group_by', '[]'::jsonb,
         'aggregates', jsonb_build_array(jsonb_build_object('function', pair.fn, 'column', 'v', 'type', pair.kind))),
       jsonb_build_object('v', pair.kind)), '22023');
@@ -122,7 +122,7 @@ $$;
 -- ==== Check: a fallback-capable reader ========================================
 -- A fallback-capable reader cannot return partially aggregated source results.
 SELECT plugin_test.authenticate('all');
-SELECT plugin_test.publish('aggregate_contract', '[{"backend":"duckdb","source":"ducklake"},{"backend":"reference"}]');
+SELECT plugin_test.publish('aggregate_contract', '[{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"reference"}]');
 UPDATE data_proxy.state SET state = '{"partitions":{"p":{"selection":{"type":"range","column":"id","lower":1,"upper":4}}}}'
 WHERE table_name = 'p.default__plugin.rows';
 DO $$ DECLARE actual jsonb; expected jsonb; BEGIN
@@ -143,21 +143,21 @@ DECLARE request jsonb := '{"operation":"aggregate","version":4,"group_by":[],"ag
   result text[];
   expected text;
 BEGIN
-  result := data_proxy.finish_aggregate(request,ARRAY['18446744073709551614','2']);
+  result := plugin_reference.finish_aggregate(request,ARRAY['18446744073709551614','2']);
   SELECT avg(n)::text INTO expected FROM (VALUES ('9223372036854775807'::bigint),('9223372036854775807'::bigint)) rows(n);
   IF result[1] IS DISTINCT FROM expected THEN RAISE EXCEPTION 'average lost PostgreSQL digits or scale: % versus %',result[1],expected; END IF;
-  result := data_proxy.finish_aggregate(request,ARRAY['-3','2']);
+  result := plugin_reference.finish_aggregate(request,ARRAY['-3','2']);
   SELECT avg(n)::text INTO expected FROM (VALUES (-1::bigint),(-2::bigint)) rows(n);
   IF result[1] IS DISTINCT FROM expected THEN RAISE EXCEPTION 'negative average digits changed'; END IF;
-  result := data_proxy.finish_aggregate(request,ARRAY[NULL,'0']);
+  result := plugin_reference.finish_aggregate(request,ARRAY[NULL,'0']);
   IF result[1] IS NOT NULL THEN RAISE EXCEPTION 'empty average is not NULL'; END IF;
 END
 $$;
 \echo ok - an average of two int64 maxima keeps every digit, a negative average keeps its sign, an empty average is NULL
-SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1'])$q$,'42804');
-SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1','-1'])$q$,'42804');
-SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY[NULL,'1'])$q$,'42804');
-SELECT plugin_test.error($q$SELECT data_proxy.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1','0'])$q$,'42804');
+SELECT plugin_test.error($q$SELECT plugin_reference.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1'])$q$,'42804');
+SELECT plugin_test.error($q$SELECT plugin_reference.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1','-1'])$q$,'42804');
+SELECT plugin_test.error($q$SELECT plugin_reference.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY[NULL,'1'])$q$,'42804');
+SELECT plugin_test.error($q$SELECT plugin_reference.finish_aggregate('{"group_by":[],"aggregates":[{"function":"avg"}]}',ARRAY['1','0'])$q$,'42804');
 \echo ok - a result of the wrong width, a negative count, a NULL count and a zero count with a value raise 42804
 \o
 SELECT 'pg_data_proxy aggregate request contracts passed';

@@ -63,12 +63,7 @@ class TestMissingPublication:
         create = AsyncMock()
         monkeypatch.setattr(stages, "column_types_from_duckdb", columns)
         monkeypatch.setattr(stages, "create_table_views", create)
-        for name in (
-            "create_snapshot",
-            "create_table_files_function",
-            "create_schema_rpc",
-        ):
-            monkeypatch.setattr(stages, name, AsyncMock())
+        monkeypatch.setattr(stages, "create_table_files_function", AsyncMock())
         config = SyncConfig(
             schemas={"app": SchemaConfig(tables=[FullTable(name="p.d.people")])}
         )
@@ -82,6 +77,21 @@ class TestMissingPublication:
         )
         assert changed is True
         create.assert_awaited_once()
+
+
+class TestSharedRpcPublication:
+    async def test_does_not_render_schema_read_rpcs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Shared RPCs come from migrations, never from a sync reconciliation."""
+        executor = AsyncMock()
+        factory = MagicMock()
+        factory.__getitem__.return_value.return_value = executor
+        monkeypatch.setattr(stages, "Executor", factory)
+        monkeypatch.setattr(stages, "create_table_files_function", AsyncMock())
+        config = SyncConfig(schemas={"app": SchemaConfig(tables=[])})
+        await stages.reconcile_schema(AsyncMock(), "app", config, {}, set(), None)
+        executor.execute.assert_not_called()
 
 
 class TestColumnTypesFromDuckdb:

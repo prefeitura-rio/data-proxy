@@ -3,7 +3,7 @@ import re
 import pytest
 
 from tests.fixtures.pipeline import Pipeline, read_signature, served
-from tests.helpers.core import scalar
+from tests.helpers.core import scalar, set_request_headers
 from tests.helpers.routing import act_as_token, grant_everything
 
 pytestmark = pytest.mark.postgres
@@ -143,16 +143,17 @@ async def test_a_table_with_json_columns_serves_jsonb_that_a_json_path_can_read(
     assert after == [(29, "2026-01-01 00:00:31", "2026-01-01 00:00:59")]
 
 
-async def test_a_synced_table_serves_its_generic_functions_and_loses_them_with_the_table(
+async def test_a_synced_table_publishes_metadata_for_the_shared_change_feed(
     pipeline: Pipeline,
 ) -> None:
-    """The sync writes the row of meta with the view, the wrappers read the table by its name, and the row goes with the table."""
+    """The shared change feed uses metadata from the published foreign table."""
     pipeline.only_the_documents_table()
     await pipeline.run()
     await pipeline.pg.connection.rollback()
     await act_as_token(pipeline.pg, "dp_admin", pipeline.schema)
     await grant_everything(pipeline.pg)
     schema = pipeline.schema
+    await set_request_headers(pipeline.pg, {"x-data-proxy-schema": schema})
 
     meta = await _read(
         pipeline,
@@ -160,7 +161,7 @@ async def test_a_synced_table_serves_its_generic_functions_and_loses_them_with_t
     )
     feed = await _read(
         pipeline,
-        f"SELECT change_type, data ->> 'amount', jsonb_typeof(data -> 'payload'), jsonb_typeof(data -> 'tags') FROM \"{schema}\".changes('documents', 0) ORDER BY change_row_id LIMIT 1",
+        "SELECT change_type, data ->> 'amount', jsonb_typeof(data -> 'payload'), jsonb_typeof(data -> 'tags') FROM api.changes('documents', api.current_snapshot()) ORDER BY change_row_id LIMIT 1",
     )
     unknown = await scalar(
         pipeline.pg,

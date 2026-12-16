@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from sync.settings import settings
 from sync.templates import render_template
-from sync.views.reconcile import ROUTING_TEMPLATES
+from tests.fixtures.routing import ROUTING_TEMPLATES
 from tests.fixtures.types import Postgres
 from tests.helpers.core import scalar
 

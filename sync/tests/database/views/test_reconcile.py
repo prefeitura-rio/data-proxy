@@ -70,6 +70,9 @@ class TestInstalledObjects:
         self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Publication creates a foreign table without private table readers."""
+        prior_reference_helper = await function_exists(
+            postgres, settings.DBOS_APP_SCHEMA, "plan_sources(text, text[])"
+        )
         await reconcile_one_table(postgres, monkeypatch, [("cpf", "BIGINT")])
         schema = postgres.namespace.schema
 
@@ -84,10 +87,10 @@ class TestInstalledObjects:
             await function_exists(
                 postgres,
                 settings.DBOS_APP_SCHEMA,
-                "plan_sources(text, text[], boolean)",
+                "plan_sources(text, text[])",
             ),
             await function_exists(postgres, schema, "people_bq_fn(text, text)"),
-        ] == [True, False, False, True, True, True, False]
+        ] == [True, False, False, False, False, prior_reference_helper, False]
         assert (
             await scalar(
                 postgres,
@@ -345,7 +348,7 @@ class TestInstalledObjects:
                 f"SELECT count(*) FROM {settings.DBOS_APP_SCHEMA}.meta WHERE schema_name = %s",
                 schema,
             ),
-        ] == [False, False, False, True, 0]
+        ] == [False, False, False, False, 0]
 
 
 pytestmark = pytest.mark.postgres

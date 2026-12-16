@@ -9,7 +9,7 @@ let
   inherit (data.credentials) postgres;
   container = utils.container "pg";
   containerfile = ../../Containerfile.postgres;
-  # The plugin tarball that Nix builds from the branch. CI points the same build argument to a GitHub release.
+  # The core and backend extension tarball that Nix builds from the branch. CI points the same build argument to a GitHub release.
   pluginTarball =
     (inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.callPackage
       ../../plugin/package.nix

@@ -48,8 +48,7 @@ DECLARE mode text; expected text; actual text;
 BEGIN
   FOR mode, expected IN SELECT * FROM (VALUES
     ('version', '22023'), ('size', '22023'), ('callback', '22023'), ('null_api', '22023'),
-    ('null_result', '42804'), ('no_rows', '42804'), ('name', '42804'),
-    ('type', '42804'), ('count', '42804'), ('error', 'HV000')
+    ('error', 'HV000')
   ) cases(mode, expected) LOOP
     PERFORM plugin_test.library_mode(mode);
     EXECUTE 'SET LOCAL ROLE dp_api';
@@ -65,7 +64,24 @@ BEGIN
   END LOOP;
 END $$;
 SELECT plugin_test.library_mode('normal');
-\echo ok - the core refuses incompatible library APIs and wrong row shapes and preserves backend errors
+\echo ok - the core refuses incompatible library APIs and preserves backend errors
+
+SELECT plugin_test.authenticate('all');
+SELECT data_proxy.publish('default__plugin','library_append','{
+  "source":"p.default__plugin.rows","scope":"default.plugin.rows","claim":"app.claim_sub",
+  "settings":{"data_path":"s3://test-bucket/plugin/"},"rls":[],
+  "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"label","type":"text","source_type":"VARCHAR"}],
+  "backends":[{"backend":"testlib"}]}'::jsonb);
+DO $$ DECLARE plan jsonb; BEGIN
+  EXECUTE 'EXPLAIN (ANALYZE,FORMAT JSON) SELECT * FROM default__plugin.library_append' INTO plan;
+  IF NOT jsonb_path_exists(plan,'$.** ? (@."pg_data_proxy backend testlib rows" == 3)')
+    OR (SELECT count(*) FROM default__plugin.library_append) <> 3 THEN
+    RAISE EXCEPTION 'direct library appends did not reach the scan and ANALYZE: %',plan;
+  END IF;
+END $$;
+DROP FOREIGN TABLE default__plugin.library_append;
+DELETE FROM data_proxy.meta WHERE table_name='library_append';
+\echo ok - directly appended library rows reach the scan and ANALYZE reports three rows
 
 SELECT plugin_test.library_mode('error');
 SET ROLE dp_api;
@@ -76,6 +92,19 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 SELECT plugin_test.library_mode('normal');
+SELECT plugin_test.library_mode('cancel');
+SET ROLE dp_api;
+SET statement_timeout='100ms';
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT * FROM plugin_test.library_scan('testlib','{"version":1,"policy":{"all":true}}') t(id bigint,label text);
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+RESET statement_timeout;
+DO $$ BEGIN IF current_user <> 'dp_api' THEN RAISE EXCEPTION 'cancel retained owner privileges'; END IF; END $$;
+RESET ROLE;
+SELECT plugin_test.library_mode('normal');
+\echo ok - cancellation crosses the library ABI and restores the caller
 SELECT backends.unregister('testlib');
 DROP FUNCTION backends.library_test(jsonb);
 DROP FUNCTION plugin_test.library_mode(text), plugin_test.library_scan(text,jsonb), plugin_test.library_reference(jsonb);

@@ -29,12 +29,12 @@ $$;
 
 
 -- Publish the fixture's canonical foreign tables without per-table readers.
-CREATE FUNCTION plugin_test.publish(p_table text, p_backends jsonb DEFAULT '[{"backend":"duckdb","source":"ducklake"}]') RETURNS void
+CREATE FUNCTION plugin_test.publish(p_table text, p_backends jsonb DEFAULT '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]') RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM data_proxy.publish('default__plugin', p_table, jsonb_build_object(
     'source','p.default__plugin.rows', 'scope','default.plugin.rows', 'claim','app.claim_sub',
-    'data_path', {{ sql_literal(data_path) }},
+    'settings', jsonb_build_object('data_path', {{ sql_literal(data_path) }}),
     'rls','[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]'::jsonb,
     'columns','[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"flag","type":"boolean","source_type":"BOOLEAN"},{"name":"name","type":"text","source_type":"VARCHAR"},{"name":"amount","type":"numeric","source_type":"DECIMAL(18,2)"},{"name":"payload","type":"jsonb","source_type":"VARIANT"},{"name":"stamp","type":"timestamp","source_type":"TIMESTAMP"}]'::jsonb,
     'backends',p_backends));

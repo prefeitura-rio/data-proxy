@@ -8,7 +8,7 @@
  *   cluster k6 load --capacity                     wider thresholds, more headroom, larger shares
  *
  * Terms: a selective lookup filters `big_table` on one `id` or `unit_id`. A heavy query reads a route that the suite
- * marks as heavy, with a random limit of 1000 to 2000 rows. A pinned read uses the header `X-DuckLake-Snapshot`. A
+ * marks as heavy, with a random limit of 1000 to 2000 rows. Table reads always use the latest committed data. A
  * bottleneck case is one of these three.
  *
  * Traffic of one iteration, with real Keycloak tokens and no write: 92% data reads of the roles `dp_api` (84% in
@@ -18,9 +18,9 @@
  * failure. The console reads go to `POSTGREST_URL`, as the web app does.
  *
  * Gates: `checks`, the HTTP failure rate, `dropped_iterations == 0`, and the latency of the cache, bounded DuckLake
- * reads, fallback, and heavy, selective and pinned reads. The trends of the cache and of bounded reads also bound
+ * reads, fallback, and heavy and selective reads. The trends of the cache and of bounded reads also bound
  * `p(99)`. Bounds: cache p95 50 ms and p99 100 ms, bounded DuckLake reads p95 300 ms and p99 600 ms. These gate a run. The
- * client-risk routes only report with `--report-only`: configured fallback p95 6000 ms, and heavy, selective and pinned
+ * client-risk routes only report with `--report-only`: configured fallback p95 6000 ms, and heavy and selective
  * reads p95 2000 ms and p99 5000 ms. `--report-only` sets `K6_GATE_CLIENT_RISK=false`. The gates `console_duration_ms` (p95 under 1 s) and
  * `policy_duration_ms` (p95 under 500 ms) are first guesses. Measure a run, then set them.
  *
@@ -63,7 +63,6 @@ import {
     POSTGREST_URL,
     randomItem,
     filterRecords,
-    readableSnapshots,
     safeJson,
     scalingReplicaCounts,
     SCHEMA,
@@ -175,7 +174,6 @@ const consoleDuration = new Trend("console_duration_ms");
 const policyDuration = new Trend("policy_duration_ms");
 const ducklakeHeavyDuration = new Trend("ducklake_heavy_duration_ms");
 const ducklakeSelectiveDuration = new Trend("ducklake_selective_duration_ms");
-const ducklakePinnedDuration = new Trend("ducklake_pinned_duration_ms");
 
 /** @type {Record<string, string[]>} */
 const stackThresholds = {
@@ -193,7 +191,6 @@ const clientRiskThresholds = {
     fallback_duration_ms: ["p(95)<6000"],
     ducklake_heavy_duration_ms: ["p(95)<2000", "p(99)<5000"],
     ducklake_selective_duration_ms: ["p(95)<2000", "p(99)<5000"],
-    ducklake_pinned_duration_ms: ["p(95)<2000", "p(99)<5000"],
 };
 
 const gateClientRisk = (__ENV.K6_GATE_CLIENT_RISK || "false") === "true";
@@ -372,7 +369,6 @@ function verifyNoAccess() {
         "user without policy gets 200": /** @param {K6Response} item */ (item) => item.status === 200,
         "no-access returns zero rows": () => Array.isArray(body) && body.length === 0,
         "no-access queries no source": () => readHeader(response, "X-Source") === "",
-        "no-access response omits snapshot": () => readHeader(response, "X-DuckLake-Snapshot") === "",
     });
 }
 
@@ -387,7 +383,10 @@ function verifyConsole(tokens) {
     for (const route of CONSOLE_ROUTES) {
         for (const clientId of route.clients) {
             const response = setupGet(`${POSTGREST_URL}${route.path}`, {
-                headers: { Authorization: `Bearer ${tokens[clientId].token}`, "Accept-Profile": consoleProfile(route.path) },
+                headers: {
+                    Authorization: `Bearer ${tokens[clientId].token}`,
+                    "Accept-Profile": consoleProfile(route.path),
+                },
                 tags: { name: `load_setup:console:${route.name}` },
             });
 
@@ -410,7 +409,11 @@ export function setup() {
  * @returns {SetupData}
  */
 function prepare() {
-    info("load_started", { profile: K6_PROFILE, executor: profile.executor, duration: profile.duration });
+    info("load_started", {
+        profile: K6_PROFILE,
+        executor: profile.executor,
+        duration: profile.duration,
+    });
     const k8s = new Kubernetes();
     seedAccessPolicy(ACCESS_POLICY_ROWS);
     const tokens = CLIENT_IDS.map((id) => tokenWithExpiry(id));
@@ -438,7 +441,6 @@ function prepare() {
         tokens,
         fallbackDates: fallbackDates(tokens[0].token),
         idsByClient,
-        snapshots: readableSnapshots(tokens[0].token),
         otherTokens,
         replicaBaseline: scalingReplicaCounts(k8s),
     };
@@ -491,7 +493,10 @@ let failuresLogged = 0;
 function recordLoadCheckFailure(route, reason, response) {
     if (failuresLogged === FAILURE_LOG_LIMIT) {
         failuresLogged += 1;
-        warn("load_check_failures_suppressed", { limit: FAILURE_LOG_LIMIT, note: "the metrics keep counting" });
+        warn("load_check_failures_suppressed", {
+            limit: FAILURE_LOG_LIMIT,
+            note: "the metrics keep counting",
+        });
     }
 
     if (failuresLogged < FAILURE_LOG_LIMIT) {
@@ -657,7 +662,11 @@ function observe(data) {
                 ) {
                     observed[name] = true;
                     scalingEvents.add(1, { deployment: name });
-                    info("autoscaling_observed", { deployment: name, from: data.replicaBaseline[name], to: replicas });
+                    info("autoscaling_observed", {
+                        deployment: name,
+                        from: data.replicaBaseline[name],
+                        to: replicas,
+                    });
                 }
             } catch {
                 continue;
@@ -701,46 +710,7 @@ function selectiveLookup(token, ids, expectedUnit) {
     });
 }
 
-/**
- * Reads big_table at the latest and at older pinned snapshots.
- * @param {string} token
- * @param {string[]} snapshots
- * @param {string} expectedUnit
- */
-function pinnedSnapshot(token, snapshots, expectedUnit) {
-    const snapshot = randomItem(snapshots);
-
-    const response = http.get(`${DATA_URL}/big_table?unit_id=eq.${expectedUnit}&limit=${uniqueLimit()}`, {
-        headers: { ...authHeaders(token), "X-DuckLake-Snapshot": snapshot },
-        tags: { name: "pinned_snapshot" },
-    });
-
-    recordSourceDuration(response, ducklakePinnedDuration);
-    loadRequestFailed.add(response.status !== 200);
-    const body = safeJson(response);
-    const statusOk = response.status === 200;
-    const bodyOk = authorizedRows("unit_id", [expectedUnit])(body);
-    const sourceOk = readHeader(response, "X-Source") === "ducklake";
-    const snapshotOk = readHeader(response, "X-DuckLake-Snapshot") === snapshot;
-    if (!statusOk) recordLoadCheckFailure("pinned_snapshot", "status", response);
-    if (!bodyOk) recordLoadCheckFailure("pinned_snapshot", "body", response);
-    if (!sourceOk) recordLoadCheckFailure("pinned_snapshot", "source", response);
-    if (!snapshotOk) recordLoadCheckFailure("pinned_snapshot", "snapshot", response);
-
-    check(response, {
-        "pinned snapshot returned 200": () => statusOk,
-        "pinned snapshot returned authorized rows": () => bodyOk,
-        "pinned snapshot reads DuckLake only": () => sourceOk,
-        "pinned snapshot reports the requested snapshot": () => snapshotOk,
-    });
-}
-
-/**
- * Sends one bottleneck case: half heavy queries, a quarter each of lookups and pinned reads.
- * @param {string} clientId
- * @param {string} token
- * @param {SetupData} data
- */
+/** Send either a heavy query or a selective current-data lookup. */
 function bottleneckCase(clientId, token, data) {
     const expectedUnit = clientId === OIDC_NO_POLICY_CLIENT_ID ? "unit_2" : "unit_1";
     const pick = Math.random();
@@ -748,10 +718,8 @@ function bottleneckCase(clientId, token, data) {
 
     if (pick < 0.5 && heavyRoutes.length > 0) {
         request(randomItem(heavyRoutes), token);
-    } else if (pick < 0.75) {
-        selectiveLookup(token, data.idsByClient[clientId], expectedUnit);
     } else {
-        pinnedSnapshot(token, data.snapshots, expectedUnit);
+        selectiveLookup(token, data.idsByClient[clientId], expectedUnit);
     }
 }
 
@@ -769,7 +737,12 @@ const CONSOLE_ROUTES = [
         nonEmpty: true,
         checkRows: (rows) => rows.some((row) => row.name === SCHEMA),
     },
-    { name: "runs", path: "/rpc/run?order=created_at.desc&limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+    {
+        name: "runs",
+        path: "/rpc/run?order=created_at.desc&limit=20",
+        clients: BOTH_CONSOLE_CLIENTS,
+        nonEmpty: true,
+    },
     { name: "tasks", path: "/tasks?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
     { name: "logs", path: "/logs?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },
     { name: "errors", path: "/errors?limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },
@@ -784,7 +757,12 @@ const CONSOLE_ROUTES = [
         nonEmpty: true,
         checkRows: (rows) => rows.some((row) => row.name === SCHEMA),
     },
-    { name: "tables", path: "/tables?select=name,schema&limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+    {
+        name: "tables",
+        path: "/tables?select=name,schema&limit=50",
+        clients: BOTH_CONSOLE_CLIENTS,
+        nonEmpty: true,
+    },
     {
         name: "table_files",
         path: `/rpc/files?schema=${SCHEMA}&table=${FULL_SOURCE}`,

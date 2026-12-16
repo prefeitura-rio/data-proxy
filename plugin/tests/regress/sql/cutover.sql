@@ -42,8 +42,8 @@ BEGIN
     RAISE EXCEPTION 'JSON boundary changed';
   END IF;
   EXECUTE 'EXPLAIN (FORMAT JSON) SELECT count(*) FROM default__plugin.cutover' INTO plan;
-  IF NOT jsonb_path_exists(plan, '$.** ? (@."pg_data_proxy aggregation" == "PostgreSQL-local")') THEN
-    RAISE EXCEPTION 'single-source aggregation left PostgreSQL';
+  IF NOT jsonb_path_exists(plan, '$.** ? (@."pg_data_proxy aggregation" == "backend exact")') THEN
+    RAISE EXCEPTION 'single-source aggregation did not reach DuckDB';
   END IF;
 END $$;
 \echo ok - a single source returns 8 rows, keeps JSONB and computes filters, order, limits and counts in PostgreSQL

@@ -48,11 +48,6 @@ check("request.normalize_headers", function(case) return request.normalize_heade
 		value = { ["Accept-Profile"] = { "default__test", "console" } },
 		expected = helpers.NULL,
 	},
-	{
-		name = "refuses repeated snapshots",
-		value = { ["X-DuckLake-Snapshot"] = { "1", "2" } },
-		expected = helpers.NULL,
-	},
 	{ name = "refuses repeated ranges", value = { Range = { "0-1", "2-3" } }, expected = helpers.NULL },
 	{ name = "ignores unforwarded headers", value = { Other = { "one", "two" } }, expected = {} },
 	{ name = "reads lowercase header names", value = { accept = "text/csv" }, expected = { Accept = "text/csv" } },
@@ -310,8 +305,7 @@ describe("request.cache_identity", function()
 
 	it("lists the values in the order of the key format", function()
 		local parts = key_parts()
-		parts.headers =
-			{ Range = "items=0-1", Prefer = "count=exact", Accept = "text/csv", ["X-DuckLake-Snapshot"] = "7" }
+		parts.headers = { Range = "items=0-1", Prefer = "count=exact", Accept = "text/csv" }
 		assert.same({
 			"GET",
 			"/t",
@@ -323,7 +317,6 @@ describe("request.cache_identity", function()
 			"items=0-1",
 			"count=exact",
 			"text/csv",
-			"7",
 			"0",
 			"dp_api",
 			"0",
@@ -345,7 +338,6 @@ describe("request.cache_identity", function()
 				"",
 				"",
 				"application/json",
-				"",
 				"0",
 				"dp_api",
 				"0",
@@ -432,11 +424,6 @@ describe("request.cache_identity", function()
 		{
 			name = "the Accept media type",
 			change = function(parts) parts.headers.Accept = "text/csv" end,
-			not_expected = base,
-		},
-		{
-			name = "the snapshot header",
-			change = function(parts) parts.headers["X-DuckLake-Snapshot"] = "7" end,
 			not_expected = base,
 		},
 	})

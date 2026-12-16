@@ -9,12 +9,13 @@ CREATE TABLE IF NOT EXISTS data_proxy.backends (
 );
 CREATE TABLE IF NOT EXISTS data_proxy.meta (
   schema_name text NOT NULL, table_name text NOT NULL, source_table text NOT NULL,
+  settings jsonb NOT NULL DEFAULT '{}',
   PRIMARY KEY (schema_name, table_name)
 );
 REVOKE ALL ON data_proxy.backends, data_proxy.meta FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION data_proxy.access(target regclass)
-RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint, backend text, reference text)
+RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, backend text, reference text)
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE subject text; entry text;
 BEGIN
@@ -23,7 +24,7 @@ BEGIN
   SELECT o.option_value INTO STRICT entry FROM pg_foreign_table t,
     LATERAL pg_options_to_table(t.ftoptions) o WHERE t.ftrelid = target AND o.option_name = 'backends';
   RETURN QUERY SELECT entry, '[{"type":"all"}]'::jsonb, '[]'::jsonb,
-    '{"all":true}'::jsonb, NULL::bigint, entry, target::text;
+    '{"all":true}'::jsonb, entry, target::text;
 END $$;
 REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM PUBLIC;
 
@@ -35,7 +36,7 @@ BEGIN
     LATERAL pg_options_to_table(t.ftoptions) o WHERE t.ftrelid = target AND o.option_name = 'backends';
   INSERT INTO data_proxy.backends(name, handler) VALUES (entry, implementation)
     ON CONFLICT (name) DO UPDATE SET handler = excluded.handler, enabled = true;
-  INSERT INTO data_proxy.meta SELECT n.nspname, c.relname, target::text
+  INSERT INTO data_proxy.meta(schema_name,table_name,source_table) SELECT n.nspname, c.relname, target::text
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = target
     ON CONFLICT (schema_name, table_name) DO UPDATE SET source_table = excluded.source_table;
 END $$;

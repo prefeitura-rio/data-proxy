@@ -17,3 +17,7 @@ test: owner_context
 test: backend_config
 test: publish
 test: read_path
+test: backend_compose
+test: approx
+test: shared_rpc
+test: extension_boundary

@@ -14,7 +14,7 @@ from tests.constants import (
     ROUTED_TABLE,
 )
 from tests.fixtures.types import Postgres
-from tests.helpers.core import scalar, set_request_headers, set_setting
+from tests.helpers.core import scalar, set_setting
 from tests.helpers.routing import (
     act_as_token,
     call_table_function,
@@ -115,40 +115,19 @@ class TestTableFunction:
         )
 
     @pytest.mark.parametrize(
-        ("state", "fallbacks", "pinned", "sources", "snapshot"),
+        ("state", "fallbacks", "sources", "snapshot"),
         [
-            pytest.param(FULL, ["bigquery"], None, ["ducklake"], "7", id="full-table"),
-            pytest.param(
-                None,
-                ["bigquery"],
-                None,
-                ["bigquery"],
-                None,
-                id="unpublished",
-            ),
+            pytest.param(FULL, ["bigquery"], ["ducklake"], "7", id="full-table"),
+            pytest.param(None, ["bigquery"], ["bigquery"], None, id="unpublished"),
             pytest.param(
                 partitioned(23, 25),
                 ["bigquery"],
-                None,
                 ["bigquery", "ducklake"],
                 "7",
                 id="partitioned-with-fallback",
             ),
             pytest.param(
-                partitioned(23, 25),
-                [],
-                None,
-                ["ducklake"],
-                "7",
-                id="fallback-disabled",
-            ),
-            pytest.param(
-                partitioned(23, 25),
-                ["bigquery"],
-                "5",
-                ["ducklake"],
-                "5",
-                id="pinned-version",
+                partitioned(23, 25), [], ["ducklake"], "7", id="fallback-disabled"
             ),
         ],
     )
@@ -157,7 +136,6 @@ class TestTableFunction:
         table_function: Postgres,
         state: TableState | None,
         fallbacks: list[str],
-        pinned: str | None,
         sources: list[str],
         snapshot: str | None,
     ) -> None:
@@ -165,8 +143,6 @@ class TestTableFunction:
         await install_table_function(table_function, has_rls=True, fallbacks=fallbacks)
         await put_state(table_function, ROUTED_TABLE, state)
         await grant_unit(table_function, "u")
-        if pinned is not None:
-            await set_request_headers(table_function, {"x-ducklake-snapshot": pinned})
 
         rows = await call_table_function(table_function)
 

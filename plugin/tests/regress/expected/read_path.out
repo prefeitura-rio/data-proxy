@@ -1,2 +1,11 @@
 \set ECHO none
+expect SQLSTATE XX000 three times (count, group by, explain analyze):
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ok - an unrelated forced DuckDB query still works
+ERROR:  55000
+ERROR:  55000
+ok - a DuckLake request requires its published data path
+ok - a self-contained DuckLake request needs no core metadata row
 pg_data_proxy backend read path passed

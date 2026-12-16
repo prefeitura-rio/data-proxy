@@ -7,8 +7,8 @@
 -- ranges: the C renderer of a range grant keeps the rows that the old range_predicate keeps.
 --
 -- Proves:
---   * For each grant, DuckDB keeps the same rows with data_proxy.pg_data_proxy_range_filter and with
---     data_proxy.range_predicate. The text of a timestamp may differ. The rows are the contract.
+--   * For each grant, DuckDB keeps the same rows with backends.duckdb__range_filter and with
+--     plugin_reference.range_predicate. The text of a timestamp may differ. The rows are the contract.
 --   * Those rows are the expected rows: the four bound flags, a decimal that
 --     must not round, integers above 2^53, a date, an open timestamp and a timestamptz with an offset.
 --   * A grant that the column cannot hold fails with 22023: a text column, a date range on a number
@@ -42,8 +42,8 @@ CREATE FUNCTION plugin_test.range_case(p_label text, p_range jsonb, p_type text,
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE kept text; old text;
 BEGIN
-  kept := plugin_test.range_ids(p_type, p_values, data_proxy.pg_data_proxy_range_filter(p_range, p_type, 'Mixed Case'));
-  old := plugin_test.range_ids(p_type, p_values, data_proxy.range_predicate(p_range, p_type, 'Mixed Case'));
+  kept := plugin_test.range_ids(p_type, p_values, backends.duckdb__range_filter(p_range, p_type, 'Mixed Case'));
+  old := plugin_test.range_ids(p_type, p_values, plugin_reference.range_predicate(p_range, p_type, 'Mixed Case'));
   IF old IS DISTINCT FROM p_expected THEN
     RAISE EXCEPTION 'range %: the old condition keeps % and not %', p_label, old, p_expected;
   END IF;
@@ -57,7 +57,7 @@ CREATE FUNCTION plugin_test.range_refused(p_label text, p_range jsonb, p_type te
 LANGUAGE plpgsql AS $$
 BEGIN
   BEGIN
-    PERFORM data_proxy.pg_data_proxy_range_filter(p_range, p_type, 'Mixed Case');
+    PERFORM backends.duckdb__range_filter(p_range, p_type, 'Mixed Case');
   EXCEPTION WHEN invalid_parameter_value THEN
     RETURN;
   END;
@@ -167,7 +167,7 @@ SELECT plugin_test.range_refused('a range with no bounds flags', '{"type":"numbe
 -- ==== Check: the function is private ============================================
 -- The migration owner is a superuser, so has_function_privilege would say yes. Read the ACL, as the install test does.
 DO $$
-DECLARE entry regprocedure := 'data_proxy.pg_data_proxy_range_filter(jsonb, text, text)'::regprocedure;
+DECLARE entry regprocedure := 'backends.duckdb__range_filter(jsonb, text, text)'::regprocedure;
 DECLARE extra text;
 BEGIN
   SELECT string_agg(a.grantee::regrole::text || ':' || a.privilege_type, ',') INTO extra

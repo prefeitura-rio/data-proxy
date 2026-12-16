@@ -346,7 +346,6 @@ DECLARE
   v_meta data_proxy.meta;
   v_subject text;
   v_policy jsonb;
-  v_pinned bigint;
   v_state jsonb;
   v_unpublished boolean;
   v_held jsonb := '[]';
@@ -366,7 +365,6 @@ BEGIN
     RAISE EXCEPTION 'The token has no access to this table' USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  v_pinned := data_proxy.requested_snapshot();
   v_subject := current_setting(v_meta.claim_setting, true);
 
   -- The row policy. {"all": true} reads every row. NULL reads none, so no backend runs.
@@ -410,11 +408,6 @@ BEGIN
     RETURN;
   END IF;
 
-  -- A pinned snapshot reads DuckLake whole, with no fallback and no slice.
-  IF v_pinned IS NOT NULL THEN
-    RETURN QUERY SELECT 'ducklake'::text, c_all, '[]'::jsonb, v_policy, v_pinned;
-    RETURN;
-  END IF;
 
   -- What DuckLake holds: nothing, every row, or the selections of the published partitions.
   SELECT s.state INTO v_state FROM data_proxy.state s WHERE s.table_name = v_meta.source_table;
@@ -765,7 +758,6 @@ DECLARE
   v_meta data_proxy.meta;
   v_subject text;
   v_policy jsonb;
-  v_pinned bigint;
   v_state jsonb;
   v_unpublished boolean;
   v_held jsonb := '[]';
@@ -785,7 +777,6 @@ BEGIN
     RAISE EXCEPTION 'The token has no access to this table' USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  v_pinned := data_proxy.requested_snapshot();
   v_subject := current_setting(v_meta.claim_setting, true);
 
   -- The row policy. {"all": true} reads every row. NULL reads none, so no backend runs.
@@ -829,11 +820,6 @@ BEGIN
     RETURN;
   END IF;
 
-  -- A pinned snapshot reads DuckLake whole, with no fallback and no slice.
-  IF v_pinned IS NOT NULL THEN
-    RETURN QUERY SELECT 'ducklake'::text, c_all, '[]'::jsonb, v_policy, v_pinned;
-    RETURN;
-  END IF;
 
   -- What DuckLake holds: nothing, every row, or the selections of the published partitions.
   SELECT s.state INTO v_state FROM data_proxy.state s WHERE s.table_name = v_meta.source_table;

@@ -280,7 +280,7 @@ def publication_definition(
         "source": table.name,
         "scope": scope_path(schema, table.table_name),
         "claim": f"app.claim_{claim if claim is not None and len(claim) > 0 else 'sub'}",
-        "data_path": data_path(schema),
+        "settings": {"data_path": data_path(schema)},
         "columns": [
             {
                 "name": name,

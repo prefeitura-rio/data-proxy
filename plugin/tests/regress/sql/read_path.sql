@@ -26,13 +26,13 @@ CREATE TABLE plugin_test.read_reference(id bigint, label text);
 INSERT INTO plugin_test.read_reference VALUES (1, 'one'), (2, 'two'), (2, 'two'), (3, 'three'), (NULL, 'empty');
 REVOKE ALL ON plugin_test.read_reference FROM PUBLIC, "user";
 INSERT INTO data_proxy.meta
-(schema_name, table_name, source_table, scope_path, claim_setting, data_path, column_names, rls_mappings, backends)
+(schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings, backends)
 SELECT 'default__plugin', name, 'p.default__plugin.read_rows', 'default.plugin.rows', 'app.claim_sub',
-  's3://test-bucket/plugin/', ARRAY['id','label'],
+  '{"data_path":"s3://test-bucket/plugin/"}'::jsonb, ARRAY['id','label'],
   '[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]'::jsonb,
   CASE name WHEN 'read_sql' THEN '[{"backend":"readsql"}]'::jsonb
     WHEN 'read_lib' THEN '[{"backend":"readlib"}]'::jsonb
-    ELSE '[{"backend":"duckdb","source":"ducklake"}]'::jsonb END
+    ELSE '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'::jsonb END
 FROM unnest(ARRAY['read_duckdb','read_sql','read_lib']) name;
 INSERT INTO data_proxy.state VALUES ('p.default__plugin.read_rows', '{"strategy":"full","signature":"read-path"}');
 
@@ -80,10 +80,10 @@ INSERT INTO data_proxy.state VALUES ('p.default__plugin.wide_rows', '{"strategy"
 CREATE FOREIGN TABLE default__plugin.read_wide(id bigint, flag boolean, name text, amount numeric(18,2), payload jsonb, stamp timestamp, f32 double precision OPTIONS (source_type 'FLOAT'))
 SERVER read_path_api OPTIONS (backends 'duckdb:ducklake');
 INSERT INTO data_proxy.meta
-(schema_name, table_name, source_table, scope_path, claim_setting, data_path, column_names, rls_mappings, backends)
+(schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings, backends)
 VALUES ('default__plugin', 'read_wide', 'p.default__plugin.wide_rows', 'default.plugin.rows', 'app.claim_sub',
-  's3://test-bucket/plugin/', ARRAY['id','flag','name','amount','payload','stamp','f32'],
-  '[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]', '[{"backend":"duckdb","source":"ducklake"}]');
+  '{"data_path":"s3://test-bucket/plugin/"}'::jsonb, ARRAY['id','flag','name','amount','payload','stamp','f32'],
+  '[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]', '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]');
 SELECT plugin_test.authenticate('all');
 DO $$ BEGIN
   IF EXISTS (SELECT * FROM default__plugin.read_wide EXCEPT ALL SELECT * FROM plugin_test.read_wide_reference)
@@ -91,6 +91,31 @@ DO $$ BEGIN
     RAISE EXCEPTION 'typed DuckDB rows differ from the native reference';
   END IF;
 END $$;
+-- ==== Check: forced DuckDB execution is rejected ==============================
+-- Forced DuckDB execution made the backend ignore cancellation and termination.
+-- pg_duckdb plans first, so the FDW rejects the scan while DuckDB starts it and
+-- pg_duckdb reports the failure as XX000. Each statement must fail at once.
+SET duckdb.force_execution = on;
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+\echo expect SQLSTATE XX000 three times (count, group by, explain analyze):
+SELECT count(*) FROM default__plugin.read_duckdb;
+SELECT id, count(*) FROM default__plugin.read_duckdb GROUP BY id;
+EXPLAIN (ANALYZE, COSTS OFF) SELECT count(*) FROM default__plugin.read_duckdb;
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+-- A helper function cannot run under forced execution, so psql tests the result.
+SELECT (SELECT count(*) FROM duckdb.query('SELECT 1 AS id') AS r) = 1 AS forced_query_works \gset
+\if :forced_query_works
+  \echo ok - an unrelated forced DuckDB query still works
+\else
+  \echo not ok - an unrelated forced DuckDB query failed
+  \quit 1
+\endif
+SET duckdb.force_execution = off;
+SELECT count(*) FROM default__plugin.read_duckdb;
+
+
 DROP FOREIGN TABLE default__plugin.read_wide;
 DELETE FROM data_proxy.meta WHERE table_name = 'read_wide';
 DELETE FROM data_proxy.state WHERE table_name = 'p.default__plugin.wide_rows';
@@ -131,7 +156,7 @@ RESET plan_cache_mode;
 RESET ROLE;
 
 ALTER FOREIGN TABLE default__plugin.read_duckdb OPTIONS (SET backends 'duckdb:ducklake,duckdb:ducklake,readsql');
-UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"ducklake"},{"backend":"readsql"}]'
+UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"readsql"}]'
 WHERE table_name = 'read_duckdb';
 UPDATE data_proxy.state SET state = '{"strategy":"partitioned","signature":"s","partitions":{"p":{"selection":{"type":"range","column":"id","lower":1,"upper":3}}}}'
 WHERE table_name = 'p.default__plugin.read_rows';
@@ -144,16 +169,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 RESET ROLE;
-SELECT set_config('request.headers', jsonb_build_object('x-ducklake-snapshot', (SELECT id::text FROM plugin_test.read_snapshot))::text, false);
 UPDATE data_proxy.backends SET enabled = false WHERE name = 'readsql';
-SET ROLE dp_api;
-DO $$ DECLARE ids text; BEGIN
-  SELECT string_agg(id::text, ',' ORDER BY id) INTO ids FROM default__plugin.read_duckdb;
-  IF ids IS DISTINCT FROM '1,2,2' THEN RAISE EXCEPTION 'snapshot used a fallback: %', ids; END IF;
-  IF current_user <> 'dp_api' THEN RAISE EXCEPTION 'owner leaked after success'; END IF;
-END $$;
-RESET ROLE;
-SET request.headers = '{}';
 SET ROLE dp_api;
 DO $$ BEGIN
   BEGIN
@@ -186,7 +202,7 @@ DO $$ BEGIN
 END $$;
 
 ALTER FOREIGN TABLE default__plugin.read_duckdb OPTIONS (SET backends 'duckdb:ducklake');
-UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake"}]' WHERE table_name = 'read_duckdb';
+UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]' WHERE table_name = 'read_duckdb';
 UPDATE data_proxy.state SET state = '{"strategy":"full","signature":"read-spill"}'
 WHERE table_name = 'p.default__plugin.read_rows';
 SELECT duckdb.raw_query($q$INSERT INTO writer_read_path.read_rows
@@ -201,6 +217,37 @@ DO $$ BEGIN
 END $$;
 RESET work_mem;
 
+CREATE FUNCTION plugin_test.request_scan(text,jsonb) RETURNS SETOF record
+AS '$libdir/pg_data_proxy','pg_data_proxy_backend_scan_rows' LANGUAGE c STABLE;
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT count(*) FROM plugin_test.request_scan('duckdb','{
+  "version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"read_duckdb"},
+  "columns":[{"name":"id","type":"BIGINT"},{"name":"label","type":"VARCHAR"}],
+  "sources":[{"name":"ducklake","reference":"read_rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb
+) t(id bigint,label text);
+SELECT count(*) FROM plugin_test.request_scan('duckdb','{
+  "version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"read_duckdb","settings":{"data_path":""}},
+  "columns":[{"name":"id","type":"BIGINT"},{"name":"label","type":"VARCHAR"}],
+  "sources":[{"name":"ducklake","reference":"read_rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb
+) t(id bigint,label text);
+\set ON_ERROR_STOP on
+\set VERBOSITY default
+\echo ok - a DuckLake request requires its published data path
+CREATE TEMP TABLE request_boundary_meta AS SELECT * FROM data_proxy.meta WHERE table_name='read_duckdb';
+DELETE FROM data_proxy.meta WHERE table_name='read_duckdb';
+DO $$ DECLARE n bigint; BEGIN
+  SELECT count(*) INTO n FROM plugin_test.request_scan('duckdb','{
+    "version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"read_duckdb","settings":{"data_path":"s3://test-bucket/plugin/"}},
+    "columns":[{"name":"id","type":"BIGINT"},{"name":"label","type":"VARCHAR"}],
+    "sources":[{"name":"ducklake","reference":"read_rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb
+  ) t(id bigint,label text);
+  IF n=0 THEN RAISE EXCEPTION 'a self-contained request lost its rows'; END IF;
+END $$;
+INSERT INTO data_proxy.meta SELECT * FROM request_boundary_meta;
+DROP TABLE request_boundary_meta;
+DROP FUNCTION plugin_test.request_scan(text,jsonb);
+\echo ok - a self-contained DuckLake request needs no core metadata row
 DROP FOREIGN TABLE default__plugin.read_duckdb, default__plugin.read_sql, default__plugin.read_lib;
 DROP SERVER read_path_api;
 SELECT backends.unregister('readsql');

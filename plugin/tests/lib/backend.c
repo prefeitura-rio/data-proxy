@@ -2,6 +2,7 @@
 #include "pg_data_proxy_backend.h"
 #include "catalog/pg_type_d.h"
 #include "executor/spi.h"
+#include "funcapi.h"
 #include "fmgr.h"
 #include "miscadmin.h"
 #include "utils/builtins.h"
@@ -11,6 +12,7 @@
 PG_MODULE_MAGIC;
 PG_FUNCTION_INFO_V1(pg_data_proxy_test_handler);
 PG_FUNCTION_INFO_V1(pg_data_proxy_test_mode);
+PG_FUNCTION_INFO_V1(pg_data_proxy_test_core_api);
 
 typedef enum TestMode {
     TEST_NORMAL,
@@ -18,66 +20,45 @@ typedef enum TestMode {
     TEST_BAD_SIZE,
     TEST_NO_CALLBACK,
     TEST_NULL_API,
-    TEST_NULL_RESULT,
-    TEST_NO_ROWS,
-    TEST_WRONG_NAME,
-    TEST_WRONG_TYPE,
-    TEST_WRONG_COUNT,
+    TEST_CANCEL,
     TEST_ERROR
 } TestMode;
 
 static TestMode mode = TEST_NORMAL;
 
 /** Use the test's native PostgreSQL reference function as the library's data source. */
-static ProxyBackendResult test_scan(Jsonb *request)
+static void test_scan(const PgDataProxyBackendScan *scan)
 {
-    ProxyBackendResult result = {.descriptor = NULL, .rows = NULL};
-    const MemoryContext caller_context = CurrentMemoryContext;
-    MemoryContext spi_context;
     Oid type = JSONBOID;
-    Datum value = JsonbPGetDatum(request);
+    Datum value = JsonbPGetDatum(scan->request);
     const char *query = "SELECT id, label FROM plugin_test.library_reference($1)";
 
-    if (mode == TEST_NULL_RESULT) {
-        return result;
+    if (mode == TEST_CANCEL) {
+        query = "SELECT id, label FROM plugin_test.library_reference($1), pg_sleep(60)";
     }
     if (mode == TEST_ERROR) {
         ereport(ERROR, (errcode(ERRCODE_FDW_ERROR), errmsg("test library failure")));
-    }
-    if (mode == TEST_WRONG_NAME) {
-        query = "SELECT id AS other_id, label FROM plugin_test.library_reference($1) WHERE false";
-    } else if (mode == TEST_WRONG_TYPE) {
-        query = "SELECT id::text, label FROM plugin_test.library_reference($1) WHERE false";
-    } else if (mode == TEST_WRONG_COUNT) {
-        query = "SELECT id FROM plugin_test.library_reference($1) WHERE false";
     }
     if (SPI_connect() != SPI_OK_CONNECT ||
         SPI_execute_with_args(query, 1, &type, &value, NULL, true, 0) != SPI_OK_SELECT) {
         elog(ERROR, "test library SPI operation failed");
     }
-    spi_context = MemoryContextSwitchTo(caller_context);
-    result.descriptor = CreateTupleDescCopy(SPI_tuptable->tupdesc);
-    result.rows = tuplestore_begin_heap(true, false, work_mem);
     for (uint64 index = 0; index < SPI_processed; index++) {
-        tuplestore_puttuple(result.rows, SPI_tuptable->vals[index]);
+        tuplestore_puttuple(scan->rows, SPI_tuptable->vals[index]);
     }
-    if (mode == TEST_NO_ROWS) {
-        tuplestore_end(result.rows);
-        result.rows = NULL;
-    }
-    MemoryContextSwitchTo(spi_context);
     SPI_finish();
-    return result;
 }
 
 /** Returning a fixed API makes loader validation observable without another library artifact. */
-const ProxyBackendApi *data_proxy_backend(void)
+const PgDataProxyBackendApi *pg_data_proxy_backend(void)
 {
-    static const ProxyBackendApi api = {PROXY_BACKEND_ABI_VERSION, (uint32)sizeof(ProxyBackendApi), test_scan};
-    static const ProxyBackendApi bad_version = {PROXY_BACKEND_ABI_VERSION + 1, (uint32)sizeof(ProxyBackendApi),
-                                                test_scan};
-    static const ProxyBackendApi bad_size = {PROXY_BACKEND_ABI_VERSION, 0, test_scan};
-    static const ProxyBackendApi no_callback = {PROXY_BACKEND_ABI_VERSION, (uint32)sizeof(ProxyBackendApi), NULL};
+    static const PgDataProxyBackendApi api = {PG_DATA_PROXY_BACKEND_ABI_VERSION, (uint32)sizeof(PgDataProxyBackendApi),
+                                              test_scan};
+    static const PgDataProxyBackendApi bad_version = {PG_DATA_PROXY_BACKEND_ABI_VERSION + 1,
+                                                      (uint32)sizeof(PgDataProxyBackendApi), test_scan};
+    static const PgDataProxyBackendApi bad_size = {PG_DATA_PROXY_BACKEND_ABI_VERSION, 0, test_scan};
+    static const PgDataProxyBackendApi no_callback = {PG_DATA_PROXY_BACKEND_ABI_VERSION,
+                                                      (uint32)sizeof(PgDataProxyBackendApi), NULL};
 
     if (mode == TEST_BAD_VERSION) {
         return &bad_version;
@@ -91,7 +72,7 @@ const ProxyBackendApi *data_proxy_backend(void)
     return mode == TEST_NULL_API ? NULL : &api;
 }
 
-/** PostgreSQL validates this SQL symbol at CREATE FUNCTION. The core must use data_proxy_backend instead. */
+/** PostgreSQL validates this SQL symbol at CREATE FUNCTION. The core must use pg_data_proxy_backend instead. */
 Datum pg_data_proxy_test_handler(PG_FUNCTION_ARGS)
 {
     (void)fcinfo;
@@ -107,9 +88,8 @@ Datum pg_data_proxy_test_mode(PG_FUNCTION_ARGS)
         const char *name;
         TestMode mode;
     } modes[] = {{"normal", TEST_NORMAL},        {"version", TEST_BAD_VERSION}, {"size", TEST_BAD_SIZE},
-                 {"callback", TEST_NO_CALLBACK}, {"null_api", TEST_NULL_API},   {"null_result", TEST_NULL_RESULT},
-                 {"no_rows", TEST_NO_ROWS},      {"name", TEST_WRONG_NAME},     {"type", TEST_WRONG_TYPE},
-                 {"count", TEST_WRONG_COUNT},    {"error", TEST_ERROR}};
+                 {"callback", TEST_NO_CALLBACK}, {"null_api", TEST_NULL_API},   {"error", TEST_ERROR},
+                 {"cancel", TEST_CANCEL}};
 
     for (size_t index = 0; index < sizeof(modes) / sizeof(modes[0]); index++) {
         if (strcmp(name, modes[index].name) == 0) {
@@ -119,4 +99,33 @@ Datum pg_data_proxy_test_mode(PG_FUNCTION_ARGS)
     }
     ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("unknown test library mode")));
     PG_RETURN_VOID();
+}
+
+/** Exercise every core service through the public entry point, not private linked symbols. */
+Datum pg_data_proxy_test_core_api(PG_FUNCTION_ARGS)
+{
+    union {
+        void *symbol;
+        PgDataProxyCoreEntrypoint core;
+    } entry;
+    const PgDataProxyCoreApi *api;
+    ReturnSetInfo *result = castNode(ReturnSetInfo, fcinfo->resultinfo);
+    const Oid table = PG_GETARG_OID(0);
+    const char *type;
+    const char *bound;
+
+    entry.symbol = load_external_function("$libdir/pg_data_proxy", "pg_data_proxy_core", true, NULL);
+    api = entry.core();
+    if (api == NULL || api->abi_version != (uint32)PG_GETARG_INT32(2) ||
+        api->struct_size != sizeof(PgDataProxyCoreApi)) {
+        ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED), errmsg("incompatible core services API")));
+    }
+    type = api->column_type(table, 1);
+    bound = api->bound_text(INT8OID, Int64GetDatum(PG_INT64_MAX));
+    if (type == NULL || strcmp(type, "bigint") != 0 || strcmp(bound, "9223372036854775807") != 0) {
+        ereport(ERROR, (errmsg("core type or bound service returned the wrong value")));
+    }
+    InitMaterializedSRF(fcinfo, MAT_SRF_USE_EXPECTED_DESC);
+    (void)api->scan(table, result->setDesc, result->setResult, PG_ARGISNULL(1) ? NULL : PG_GETARG_JSONB_P(1));
+    PG_RETURN_NULL();
 }

@@ -15,9 +15,7 @@ CONFIGURED_VIEWS: Final = frozenset({("app", "people")})
 
 CONFIGURED_FUNCTIONS: Final = frozenset(
     {
-        ("app", "snapshot"),
         ("app", "files"),
-        ("app", "changes"),
     }
 )
 

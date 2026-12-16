@@ -40,9 +40,7 @@ $$;
 REVOKE ALL ON FOREIGN DATA WRAPPER pg_data_proxy FROM public;
 REVOKE ALL ON FUNCTION data_proxy.pg_data_proxy_handler() FROM public;
 REVOKE ALL ON FUNCTION data_proxy.pg_data_proxy_validator(text[], oid) FROM public;
-REVOKE ALL ON FUNCTION data_proxy.pg_data_proxy_range_filter(
-    jsonb, text, text
-) FROM public;
+
 
 -- +goose Down
 -- No CASCADE: the drop fails while a server or foreign table still depends on it.

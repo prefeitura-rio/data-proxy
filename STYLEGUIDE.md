@@ -110,7 +110,12 @@ The [development guide](docs/dev/index.md) owns dependency and type-library setu
 
 Apply this section to the C code of the PostgreSQL plugin.
 
-Keep one internal header, `plugin/src/pg_data_proxy.h`. Keep the public backend API in `plugin/include/pg_data_proxy_backend.h`.
+Keep one internal header per library: `plugin/src/pg_data_proxy.h` for the core and `plugin/extensions/duckdb/src/duckdb.h` for DuckDB.
+Keep the public backend and core-service ABIs in `plugin/include/pg_data_proxy_backend.h`. Backend libraries must not include core internal headers.
+Name public ABI types with the PgDataProxy prefix and entry points with the pg_data_proxy_ prefix.
+Keep backend extension helpers in `backends` as `<extension>__<object>`. Reserve `__` for helpers, not backend registry names.
+The core contains no engine names, source type spellings, engine-specific RPCs or engine setting checks.
+Backend capabilities declare exact source representations. The core forwards opaque backend settings without interpretation.
 
 Use PostgreSQL facilities before writing a helper. Memory contexts, `List`, `Bitmapset`, `StringInfo`, the node macros and the built-in conversion functions already cover most needs. Define no macro of our own.
 

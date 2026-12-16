@@ -43,7 +43,7 @@ RUN --mount=type=bind,from=plugin-local,target=/plugin \
   printf '%s  /tmp/pg_data_proxy.tar.gz\n' "${PG_DATA_PROXY_SHA256}" | sha256sum --check --strict && \
   mkdir /tmp/pg_data_proxy && \
   tar -xzf /tmp/pg_data_proxy.tar.gz --strip-components=1 -C /tmp/pg_data_proxy && \
-  install -m 755 /tmp/pg_data_proxy/lib/pg_data_proxy.so "$(pg_config --pkglibdir)/pg_data_proxy.so" && \
+  install -m 755 /tmp/pg_data_proxy/lib/*.so "$(pg_config --pkglibdir)/" && \
   install -d "$(pg_config --pkglibdir)/bitcode" && \
   cp -r /tmp/pg_data_proxy/lib/bitcode/. "$(pg_config --pkglibdir)/bitcode/" && \
   install -m 644 /tmp/pg_data_proxy/share/postgresql/extension/* "$(pg_config --sharedir)/extension/" && \

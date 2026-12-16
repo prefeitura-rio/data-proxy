@@ -24,6 +24,7 @@ Constraints replace a validation step:
 - A table name is unique in the whole configuration, and unique in its schema by its last part.
 - `n` needs the `partitioned` strategy and a positive value.
 - `backends` selects read sources independently of the schema ingestion `source`. The configuration rejects `fallback`.
+- A backend entry with `coverage: "synced"` uses published synced coverage. The remaining entries serve uncovered selections.
 - A table needs a schema that exists, and an `rls` rule needs a schema with a `claim`.
 - A schema can't lose its `claim` while one of its tables has a rule.
 

@@ -37,8 +37,8 @@ class TestMaintenanceTemplates:
         try:
             psql.run(
                 psql_script(
-                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, data_path, column_names, rls_mappings) "
-                    f"SELECT '{schema}', t, t, t, 'c', 'p', '{{}}', '[]' FROM unnest(ARRAY['stale', 'kept']) AS t",
+                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings, backends) "
+                    f"SELECT '{schema}', t, t, t, 'c', '{{}}', '{{}}', '[]', jsonb_build_array(jsonb_build_object('backend','test')) FROM unnest(ARRAY['stale', 'kept']) AS t",
                     "CREATE SERVER IF NOT EXISTS data_proxy FOREIGN DATA WRAPPER pg_data_proxy",
                     SQL(
                         "CREATE FOREIGN TABLE {}.kept(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake')"
@@ -163,7 +163,7 @@ class TestMaintenanceTemplates:
                 .as_string()
             )
             statements.append(
-                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,data_path,column_names,rls_mappings) SELECT '{schema}',t,t,t,'c','p','{{}}','[]' FROM unnest(ARRAY['stale','kept']) t"
+                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,settings,column_names,rls_mappings,backends) SELECT '{schema}',t,t,t,'c','{{}}','{{}}','[]',jsonb_build_array(jsonb_build_object('backend','test')) FROM unnest(ARRAY['stale','kept']) t"
             )
         command = helm_sql(
             "call_cleanup_stale_objects",

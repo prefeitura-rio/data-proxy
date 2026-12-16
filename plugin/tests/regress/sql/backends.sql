@@ -29,6 +29,7 @@ BEGIN
     $q$SELECT backends.register('bad', 'backends.registry_wrong_owner(jsonb)', 1, '{}', '{}')$q$,
     $q$SELECT backends.register('register', 'backends.registry_test(jsonb)', 1, '{}', '{}')$q$,
     $q$SELECT backends.register('unregister', 'backends.registry_test(jsonb)', 1, '{}', '{}')$q$,
+    $q$SELECT backends.register('foo__bar', 'backends.registry_test(jsonb)', 1, '{}', '{}')$q$,
     $q$SELECT backends.register('bad', 'backends.registry_test(jsonb)', 2, '{}', '{}')$q$,
     $q$SELECT backends.register('bad', 'backends.registry_test(jsonb)', 1, '{"sql":true}', '{}')$q$,
     $q$SELECT backends.register('bad', 'backends.registry_test(jsonb)', 1, '{"limit":"yes"}', '{}')$q$,
@@ -41,6 +42,14 @@ BEGIN
     END;
     IF NOT refused THEN RAISE EXCEPTION 'registry accepted %', command; END IF;
   END LOOP;
+END $$;
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO data_proxy.backends(name,handler,protocol,capabilities,options)
+    VALUES ('foo__bar','backends.registry_test(jsonb)',1,'{}','{}');
+    RAISE EXCEPTION 'direct registry insert accepted a helper namespace';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
 END $$;
 \echo ok - registration checks schema, owner, signature, volatility, protocol and capabilities
 
@@ -73,7 +82,7 @@ DO $$
 DECLARE backend_list text; refused boolean;
 BEGIN
   FOREACH backend_list IN ARRAY ARRAY['', ',registry_test', 'registry_test,', 'registry_test,,duckdb',
-    'registry_test:other', 'duckdb:', 'duckdb::ducklake', 'bad;SELECT 1'] LOOP
+    ':other', 'duckdb:', 'duckdb::ducklake', 'bad;SELECT 1'] LOOP
     refused := false;
     BEGIN
       EXECUTE format('CREATE FOREIGN TABLE default__plugin.bad_backend_list(id bigint) SERVER registry_api '

@@ -54,10 +54,8 @@ curl \
   --data-urlencode "order=city"
 ```
 
-The old `agg`, `hll` and per-table backing RPCs no longer exist. There is no replacement approximate distinct-count RPC.
+The old `agg`, `hll` and per-table backing RPCs no longer exist. Use the shared `approx_count_distinct` RPC for approximate counts.
 Use `Prefer: count=exact` for an exact total and read `Content-Range`. Planned and estimated counts follow native PostgREST approximation semantics.
-Table responses no longer synthesize `X-Source` or `X-DuckLake-Snapshot`.
-Call the scoped `snapshot` RPC before the first page when you need a stable cursor, then send `X-DuckLake-Snapshot` on every page.
 See the [breaking-change table](proxy/pushdown.md#breaking-changes).
 
 ## DuckLake change feed
@@ -131,34 +129,12 @@ See the [RPC reference](rpc.md) for resource names, commands and arguments.
 
 ## Response source and cache
 
-Read responses include:
-
-| Header                | Values                                           |
-| --------------------- | ------------------------------------------------ |
-| `X-Source`            | `ducklake`, `<adapter>`, `ducklake+<adapter>`    |
-| `X-DuckLake-Snapshot` | The DuckLake snapshot the response was read from |
-| `X-Cache`             | `HIT`, `MISS`                                    |
-
-`X-Source` lists the sources the request queried, not the sources that returned rows. `<adapter>` is the name of the source adapter, such as `bigquery`. A response that access control stopped has neither `X-Source` nor `X-DuckLake-Snapshot`. `X-DuckLake-Snapshot` is absent when only the source was queried. Rows from the source are always current, so they carry no snapshot.
-
-A cache hit returns the headers of the answer it stored. Use `X-Cache` to tell a hit from a miss.
+Read responses include `X-Cache: HIT` or `X-Cache: MISS`.
+Table reads do not synthesize source or snapshot response headers.
 
 The proxy compresses a JSON answer with gzip when the request has `Accept-Encoding: gzip`. Browsers and the usual HTTP libraries send this header and decode the answer without a setting. A client that doesn't send it, such as `curl` without `--compressed`, gets the plain body. A partial answer with the status `206` isn't compressed.
 
-### Pin a snapshot
-
-Send `X-DuckLake-Snapshot` to read DuckLake as of one snapshot. A pinned request reads DuckLake only and never the source:
-
-```bash
-curl \
-  --header "Authorization: Bearer ${TOKEN}" \
-  --header "X-DuckLake-Snapshot: 42" \
-  "${BASE_URL}/myproject/my_schema/my_table?limit=20"
-```
-
-An unknown or expired snapshot returns `404`, and a value that's not a whole number returns `400`. The default retention keeps at most five snapshots per schema catalog, with a seven-day age limit. A table that has no published data and no fallback also returns `404`.
-
-Use these headers for troubleshooting, not authorization.
+Use the `snapshot` and `changes` RPCs for the change feed, not historical table reads.
 
 See [Security](security/index.md) for token and access-policy setup.
 

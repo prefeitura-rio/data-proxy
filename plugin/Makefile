@@ -9,3 +9,15 @@ PG_LDFLAGS = -Wl,-z,relro,-z,now,-z,noexecstack
 PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
 include $(PGXS)
+
+.PHONY: duckdb-all duckdb-install duckdb-clean
+all: duckdb-all
+install: duckdb-install
+clean: duckdb-clean
+
+duckdb-all:
+	$(MAKE) -C extensions/duckdb all PG_CONFIG="$(PG_CONFIG)"
+duckdb-install:
+	$(MAKE) -C extensions/duckdb install PG_CONFIG="$(PG_CONFIG)"
+duckdb-clean:
+	$(MAKE) -C extensions/duckdb clean PG_CONFIG="$(PG_CONFIG)"

@@ -6,12 +6,6 @@ ok - a local predicate on jsonb filters after the scan
 expect SQLSTATE 22P02 (invalid_text_representation) for the invalid JSON:
 ERROR:  22P02
 ok - the backend is usable after the conversion error
-expect SQLSTATE XX000 three times (count, group by, explain analyze):
-ERROR:  XX000
-ERROR:  XX000
-ERROR:  XX000
-ok - an unrelated forced DuckDB query still works
-ok - the scan works again after forced execution is off
 ok - EXPLAIN ANALYZE runs the nested DuckDB read
 generic plan, id > 1 counts 2 rows
 2

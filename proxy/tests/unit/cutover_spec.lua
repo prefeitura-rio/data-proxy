@@ -3,6 +3,21 @@ local helpers = require("tests.unit.helpers")
 local postgrest = require("proxy.postgrest")
 local request = require("proxy.request")
 
+describe("shared serving RPCs", function()
+	for _, endpoint in ipairs({ "approx_count_distinct", "changes", "snapshot" }) do
+		it("routes " .. endpoint .. " with authoritative schema context", function()
+			local forwarded = request.make_headers({
+				method = "GET",
+				uri = "/rpc/" .. endpoint,
+				headers_in = { ["Accept-Profile"] = "sales__orders", ["X-Data-Proxy-Schema"] = "forged__schema" },
+			})
+			assert.equal("api", forwarded["Accept-Profile"])
+			assert.equal("api", forwarded["Content-Profile"])
+			assert.equal("sales__orders", forwarded["X-Data-Proxy-Schema"])
+		end)
+	end
+end)
+
 describe("foreign-table request forwarding", function()
 	for _, mode in ipairs({ "exact", "planned", "estimated" }) do
 		it("preserves " .. mode .. " counts and query syntax", function()

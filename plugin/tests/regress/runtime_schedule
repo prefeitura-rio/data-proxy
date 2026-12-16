@@ -21,3 +21,6 @@ test: ordering
 test: aggregates
 test: estimates_standalone
 test: generated
+test: capabilities
+test: upper
+test: core_api

@@ -7,7 +7,7 @@ SET client_min_messages = warning;
 
 -- This binding belongs to the test, not to the installed extension SQL.
 CREATE FUNCTION plugin_test.policy_filter(jsonb) RETURNS text
-AS '$libdir/pg_data_proxy', 'pg_data_proxy_policy_filter' LANGUAGE C STABLE;
+AS '$libdir/pg_data_proxy_duckdb', 'pg_data_proxy_policy_filter' LANGUAGE C STABLE;
 
 CREATE FUNCTION plugin_test.policy_case(label text, policy jsonb, expected text) RETURNS void
 LANGUAGE plpgsql AS $$

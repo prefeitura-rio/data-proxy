@@ -1,13 +1,7 @@
 """Source view reconciliation pipeline."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
-
-from psycopg.rows import TupleRow
-
-from sync.executor import Executor
-from sync.schema import schema as app_schema
-from sync.types import PostgresParams
+from typing import TYPE_CHECKING
 
 from .stages import (
     desired_functions,
@@ -23,18 +17,6 @@ from .stages import (
 if TYPE_CHECKING:
     from sync.models import SyncConfig
     from sync.postgres import Postgres
-
-ROUTING_TEMPLATES: Final = (
-    "quoting",
-    "snapshot",
-    "coverage",
-    "plan",
-    "response",
-    "scan",
-    "scan_aggregate",
-    "ranges",
-    "generic",
-)
 
 
 @dataclass
@@ -80,15 +62,6 @@ class ReconciliationContext:
             self.existing_functions - desired_rpc,
         )
 
-    async def install_routing(self) -> None:
-        """Install the orchestration functions that route requests to sources."""
-        executor = Executor[PostgresParams, list[TupleRow]](conn=self.pg_conn)
-        for template in ROUTING_TEMPLATES:
-            await executor.execute(
-                f"postgres/views/routing/{template}",
-                mapping={"schema": app_schema()},
-            )
-
     async def reconcile(self) -> None:
         """Reconcile changed generated serving objects in planned schemas."""
         for schema_name in self.schema_names:
@@ -132,6 +105,5 @@ async def reconcile_views(
 
     await ctx.detect()
     await ctx.cleanup()
-    await ctx.install_routing()
     await ctx.reconcile()
     return await ctx.commit()

@@ -127,8 +127,11 @@ def prepare []: nothing -> string {
     $'CREATE EXTENSION pg_duckdb; ALTER DATABASE ($DATABASE) SET duckdb.unsafe_allow_execution_inside_functions = on; ALTER DATABASE ($DATABASE) SET duckdb.unsafe_allow_mixed_transactions = on;' | run-sql $url
 
     migrate $url $catalog $macros $output
+    'CREATE EXTENSION IF NOT EXISTS pg_data_proxy_duckdb;' | run-sql $url
 
     checked 'Installing the test backend library' podman cp $env.PLUGIN_TEST_BACKEND $'($env.TEST_POSTGRES_CONTAINER):/tmp/pg_data_proxy_test_backend.so' | ignore
+
+    "CREATE SCHEMA plugin_reference; CREATE VIEW plugin_reference.meta AS SELECT m.*, m.settings->>'data_path' AS data_path FROM data_proxy.meta m; CREATE VIEW plugin_reference.state AS SELECT * FROM data_proxy.state;" | run-sql $url
 
     for name in [
         quoting
@@ -144,7 +147,7 @@ def prepare []: nothing -> string {
         (render
             $macros
             ($views | path join routing $'($name).sql')
-            {schema: data_proxy}
+            {schema: plugin_reference}
         ) | run-sql $url
     }
 
@@ -488,7 +491,7 @@ def "main regress" []: nothing -> nothing {
     let result = try {
         let output = prepare
 
-        with-env {PLUGIN_FIXTURES: $output, PGPASSWORD: test} {
+        with-env {PLUGIN_FIXTURES: $output, PGPASSWORD: test, PLUGIN_TEST_BACKEND: /tmp/pg_data_proxy_test_backend.so} {
             let core = pg-regress $CORE_DATABASE runtime_schedule ($output | path join results core) --load-extension=pg_duckdb
 
             if $core.exit_code != 0 {

@@ -13,7 +13,6 @@ import {
     readRows,
     safeJson,
     scenario,
-    snapshotValue,
     stable,
     userToken,
     warn,
@@ -56,12 +55,8 @@ function jsonb() {
  */
 function filterPushdown(token, k8s) {
     clearProxyCache(k8s);
-    const snapshot = snapshotValue(token);
     /** @type {Record<string, string>} */
-    const snapshotHeaders = {
-        "X-DuckLake-Snapshot": snapshot,
-    };
-    const baseline = directPostgrest(`/${FULL_TABLE}?select=id&order=id.asc&limit=3`, token, snapshotHeaders);
+    const baseline = directPostgrest(`/${FULL_TABLE}?select=id&order=id.asc&limit=3`, token);
     const baselineRows = readRows(baseline);
 
     const ids = baselineRows
@@ -123,7 +118,7 @@ function filterPushdown(token, k8s) {
     ];
 
     cases.forEach(({ name, query, headers, statuses = [200], sameHeaders = [] }) => {
-        const caseHeaders = { ...snapshotHeaders, ...headers };
+        const caseHeaders = headers;
         const direct = directPostgrest(`/${FULL_TABLE}?${query}`, token, caseHeaders);
         const proxy = proxyGet(`/${FULL_TABLE}?${query}`, token, caseHeaders);
         expect(`${name}: direct request succeeds`, statuses.includes(direct.status));
@@ -134,8 +129,14 @@ function filterPushdown(token, k8s) {
         });
         if (sameHeaders.length > 0) expect(`${name}: proxy status matches direct`, proxy.status === direct.status);
         if (headers?.Prefer) {
-            expect(`${name}: direct count preference stays unchanged`, direct.headers["Preference-Applied"] === headers.Prefer);
-            expect(`${name}: proxy count preference stays unchanged`, proxy.headers["Preference-Applied"] === headers.Prefer);
+            expect(
+                `${name}: direct count preference stays unchanged`,
+                direct.headers["Preference-Applied"] === headers.Prefer,
+            );
+            expect(
+                `${name}: proxy count preference stays unchanged`,
+                proxy.headers["Preference-Applied"] === headers.Prefer,
+            );
         }
         const directRows = readRows(direct);
         const proxyRows = readRows(proxy);
@@ -157,6 +158,11 @@ function filterPushdown(token, k8s) {
 
 /** @type {Step[]} */
 export const steps = [
-    { scenario: "queries", name: "filterPushdown", stage: 10, run: ({ k8s }) => filterPushdown(userToken(), k8s) },
+    {
+        scenario: "queries",
+        name: "filterPushdown",
+        stage: 10,
+        run: ({ k8s }) => filterPushdown(userToken(), k8s),
+    },
     { scenario: "queries", name: "jsonb", stage: 80, run: () => jsonb() },
 ];

@@ -84,7 +84,7 @@ class TestResourceRPCs:
         ).fetchall()
         assert rows == [
             ("access", ["reaches", "validate_range"]),
-            ("api", ["files"]),
+            ("api", ["approx_count_distinct", "changes", "current_snapshot", "files"]),
             ("config", ["current", "permissions", "rules"]),
             ("console", ["permissions"]),
             ("syncs", ["run", "schedule", "schedule_schema", "sees", "username"]),

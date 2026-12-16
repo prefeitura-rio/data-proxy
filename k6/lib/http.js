@@ -109,15 +109,6 @@ export function sourceHeader(r) {
 }
 
 /**
- * Reads the DuckLake snapshot a response was read from.
- * @param {K6Response} r
- * @returns {string}
- */
-export function snapshotHeader(r) {
-    return readHeader(r, "X-DuckLake-Snapshot");
-}
-
-/**
  * Serializes a value with sorted object keys: k6 does not keep the key order of parsed JSON.
  * @param {unknown} value
  * @returns {string}

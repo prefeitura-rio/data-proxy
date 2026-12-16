@@ -41,7 +41,7 @@ SET standard_conforming_strings = on;
 CREATE EXTENSION dblink;
 SELECT plugin_test.publish('rows');
 SELECT plugin_test.publish('unordered');
-SELECT plugin_test.publish('merged', '[{"backend":"duckdb","source":"ducklake"},{"backend":"reference"}]');
+SELECT plugin_test.publish('merged', '[{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"reference"}]');
 
 -- ==== Helpers ================================================================
 
@@ -83,7 +83,7 @@ END
 $$;
 
 -- Check sort placement and public estimates without executing an ordinary plan.
-CREATE FUNCTION plugin_test.plan(query text) RETURNS void
+CREATE FUNCTION plugin_test.plan(query text, expected_candidates integer DEFAULT 0) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE plan jsonb; scan jsonb;
 BEGIN
@@ -95,7 +95,7 @@ BEGIN
   IF scan IS NULL OR (scan ->> 'Plan Rows')::int <> 1000 THEN
     RAISE EXCEPTION 'missing scan or private estimate: %', plan;
   END IF;
-  IF (scan ->> 'pg_data_proxy predicate candidates')::int <> 0 THEN
+  IF (scan ->> 'pg_data_proxy predicate candidates')::int <> expected_candidates THEN
     RAISE EXCEPTION 'unexpected candidate classification: %', scan;
   END IF;
 END
@@ -167,14 +167,14 @@ BEGIN
   PERFORM plugin_test.equal_rows('*','ORDER BY flag DESC NULLS FIRST,id ASC NULLS LAST');
 END
 $$;
-\echo ok - id and flag, both directions and both NULL placements, equal the native order and send no local Sort
-SELECT plugin_test.plan('SELECT id FROM default__plugin.rows WHERE id>1 AND length(name)>0 ORDER BY id');
+\echo ok - id and flag, both directions and both NULL placements, equal the native order and retain a PostgreSQL sort
+SELECT plugin_test.plan('SELECT id FROM default__plugin.rows WHERE id>1 AND length(name)>0 ORDER BY id', 1);
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY name COLLATE "C"');
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id::numeric');
 SELECT plugin_test.plan('SELECT id FROM default__plugin.rows ORDER BY id,name COLLATE "C"');
 SELECT plugin_test.plan('SELECT id FROM default__plugin.unordered ORDER BY id');
 SELECT plugin_test.equal_rows('*','WHERE name LIKE ''%a%'' ORDER BY id DESC NULLS LAST LIMIT 2 OFFSET 1');
-\echo ok - a filtered ordered scan has no local Sort. A collated, cast, mixed or unordered key keeps one
+\echo ok - filtered, collated, cast and mixed orderings retain the PostgreSQL sort
 
 
 -- ==== Check: EXPLAIN ANALYZE ==================================================
@@ -186,13 +186,13 @@ BEGIN
   DECLARE scan jsonb := jsonb_path_query_first(plan, '$.** ? (@."Node Type" == "Foreign Scan")');
   BEGIN
     IF plan -> 0 -> 'Plan' ->> 'Node Type' <> 'Sort'
-      OR (scan ->> 'Rows Removed by Filter')::numeric <> 3 OR (scan ->> 'Actual Rows')::numeric <> 4 THEN
+      OR (scan ->> 'Rows Removed by Filter')::numeric <> 0 OR (scan ->> 'Actual Rows')::numeric <> 4 THEN
       RAISE EXCEPTION 'PostgreSQL filter or ordering changed: %', plan;
     END IF;
   END;
 END
 $$;
-\echo ok - EXPLAIN ANALYZE keeps PostgreSQL filtering and sorting with 4 authorized results
+\echo ok - EXPLAIN ANALYZE reports backend filtering and PostgreSQL sorting with 4 authorized results
 
 
 -- ==== Check: generic plans rebind parameters and subject ======================
@@ -271,35 +271,16 @@ RESET ROLE;
 \echo ok - a request role cannot call duckdb.raw_query
 
 
--- ==== Check: snapshot and filter headers ======================================
--- Snapshot headers are validated only after authorization, and filter headers are ignored.
-SELECT set_config('request.headers',jsonb_build_object('x-ducklake-snapshot',(SELECT id::text FROM plugin_test.snapshots WHERE name='first'),'x-ducklake-filter','{"where":"FALSE","limit":1}')::text,false);
-SET ROLE dp_api;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 3 THEN RAISE EXCEPTION 'snapshot or forged header changed the rowset'; END IF; END $$;
-RESET ROLE;
-\echo ok - a pinned snapshot returns its 3 rows, and a forged filter header changes nothing
-SET request.headers = '{"x-ducklake-snapshot":"not-a-number"}';
-SET ROLE dp_api;
-SELECT plugin_test.error('SELECT count(*) FROM default__plugin.rows','PT400');
-RESET ROLE;
-\echo ok - a non-numeric snapshot header raises PT400
-SET request.headers = '{"x-ducklake-snapshot":"999999"}';
-SET ROLE dp_api;
-\set VERBOSITY sqlstate
-\set ON_ERROR_STOP off
-\echo expect SQLSTATE PT404 (unknown snapshot) for an authorized subject:
-SELECT count(*) FROM default__plugin.rows;
-\set ON_ERROR_STOP on
-\set VERBOSITY default
-RESET ROLE;
-SELECT plugin_test.authenticate('denied');
-SET ROLE dp_api;
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.rows) <> 0 THEN RAISE EXCEPTION 'denied snapshot request returned rows'; END IF; END $$;
-RESET ROLE;
-\echo ok - a denied subject gets 0 rows and no error for an unknown snapshot, because authorization comes first
-SET request.headers = '{}';
+-- The database layer ignores the removed pin. The proxy rejects it before forwarding.
+SELECT set_config('request.headers','{"x-ducklake-filter":"{\"where\":\"FALSE\"}"}',false);
 SELECT plugin_test.authenticate('all');
-
+SET ROLE dp_api;
+DO $$ BEGIN
+  IF (SELECT count(*) FROM default__plugin.rows) <> 7 THEN RAISE EXCEPTION 'removed pin changed a current read'; END IF;
+END $$;
+RESET ROLE;
+SET request.headers='{}';
+\echo ok - removed snapshot and forged filter headers cannot change current rows
 
 SET ROLE dp_api;
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.access('default__plugin.rows')$q$,'42501');

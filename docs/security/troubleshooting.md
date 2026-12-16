@@ -11,7 +11,7 @@ Use this page when a request fails or returns no rows. [Request outcomes](permis
 | `200 []` for every table                      | Check `schemas`, the project and the schema in the path, the configured subject claim, and the rows of `access.policies`.    |
 | `404` with `the schema is not known`          | Check that the path is `/project/schema/table`, and check that the provision job ran for the schema.                              |
 | Access policy write fails                     | Check that the token has `edit_policy` and `read_policy`, that its claims reach the scope of the grant, and that the request uses the profile `access`. |
-| Results differ between requests               | Check `X-Source`, `X-DuckLake-Snapshot`, and `X-Cache`. Every source uses the same JWT and row-level security (RLS) rules. |
+| Results differ between requests               | Check `X-Cache` and the current publication. Every source uses the same JWT and row-level security (RLS) rules. |
 
 See [Using the API](../using.md), [Database Schema](../database.md) and [Proxy](../proxy/index.md) for related details.
 

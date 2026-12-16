@@ -14,7 +14,7 @@ from sync.sources.partitions import RangeSelection, RemainderSelection
 from sync.views.mappings import scope_path
 from tests.constants import ROUTED_TABLE
 from tests.fixtures.types import Postgres
-from tests.helpers.core import scalar, set_request_headers, set_setting
+from tests.helpers.core import scalar, set_setting
 from tests.helpers.routing import act_as_token
 from tests.helpers.state import partition, partitioned, put_state
 
@@ -51,8 +51,8 @@ async def seed_table(
     )
     await pg.connection.execute(
         "INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, "
-        "data_path, column_names, rls_mappings, backends) "
-        "VALUES (%s, 't', %s, %s, 'app.claim_sub', 's3://unused', %s, %s, %s)",
+        "settings, column_names, rls_mappings, backends) "
+        "VALUES (%s, 't', %s, %s, 'app.claim_sub', jsonb_build_object('data_path','s3://unused'), %s, %s, %s)",
         (
             schema,
             ROUTED_TABLE,
@@ -60,7 +60,7 @@ async def seed_table(
             ["unit_id", "qty"],
             Jsonb(UNIT if rules is None else rules),
             Jsonb(
-                [{"backend": "duckdb", "source": "ducklake"}]
+                [{"backend": "duckdb", "source": "ducklake", "coverage": "synced"}]
                 + [{"backend": name} for name in fallbacks]
             ),
         ),
@@ -100,11 +100,9 @@ async def become(
     )
 
 
-async def entries(
-    pg: Postgres, table: str
-) -> list[tuple[str, object, object, object, int | None]]:
+async def entries(pg: Postgres, table: str) -> list[tuple[str, object, object, object]]:
     cursor = await pg.connection.execute(
-        "SELECT source, include, exclude, policy, snapshot FROM data_proxy.access(%s::regclass)",
+        "SELECT source, include, exclude, policy FROM data_proxy.access(%s::regclass)",
         (table,),
     )
     return await cursor.fetchall()
@@ -550,7 +548,9 @@ class TestSources:
 
         rows = await entries(routing, table)
 
-        assert [(row[0], row[1], row[2], row[4]) for row in rows] == expected
+        assert [(row[0], row[1], row[2]) for row in rows] == [
+            item[:3] for item in expected
+        ]
         assert {json.dumps(row[3]) for row in rows} <= {'{"all": true}'}
 
     async def test_a_table_without_data_and_without_fallback_is_not_found(
@@ -564,68 +564,62 @@ class TestSources:
 
         assert await refusal(routing, table) == "PT404"
 
-    @pytest.mark.parametrize(
-        "state",
-        [None, FULL, ranges((10, 20))],
-        ids=["unpublished", "full", "partitioned"],
-    )
-    async def test_a_pinned_snapshot_reads_ducklake_whole(
-        self, routing: Postgres, rbac: Postgres, state: TableState | None
-    ) -> None:
-        """The header x-ducklake-snapshot pins one version of DuckLake, with no fallback and no slice."""
-        table = await seed_table(routing, fallbacks=("bigquery",))
-        await put_state(routing, ROUTED_TABLE, state)
-        await grant(routing, unit_type="*", unit_id="*")
-        await become(routing)
-        await set_request_headers(routing, {"x-ducklake-snapshot": "42"})
-
-        rows = await entries(routing, table)
-
-        assert [(row[0], row[1], row[2], row[4]) for row in rows] == [
-            ("ducklake", ALL, [], 42)
-        ]
-
     async def test_a_policy_that_returns_no_row_hides_the_sources(
         self, routing: Postgres, rbac: Postgres
     ) -> None:
-        """A subject without grants gets no entry, so no backend is called, also with a pinned snapshot."""
+        """A subject without grants gets no entry, so no backend is called."""
         table = await seed_table(routing, fallbacks=("bigquery",))
         await put_state(routing, ROUTED_TABLE, FULL)
         await become(routing)
-        await set_request_headers(routing, {"x-ducklake-snapshot": "42"})
 
         assert await entries(routing, table) == []
 
-    async def test_a_bad_snapshot_header_is_refused(
+
+class TestGenericCoverage:
+    async def test_synced_coverage_does_not_depend_on_backend_or_source_names(
         self, routing: Postgres, rbac: Postgres
     ) -> None:
-        """The header must hold a whole number."""
-        table = await seed_table(routing)
-        await put_state(routing, ROUTED_TABLE, FULL)
+        table = await seed_table(routing, fallbacks=("crm",))
+        await routing.connection.execute(
+            SQL(
+                "ALTER FOREIGN TABLE {}.t OPTIONS (SET backends 'lake:archive,crm')"
+            ).format(routing.namespace.identifier)
+        )
+        await routing.connection.execute(
+            "UPDATE data_proxy.meta SET backends=%s WHERE schema_name=%s AND table_name='t'",
+            (
+                Jsonb(
+                    [
+                        {"backend": "lake", "source": "archive", "coverage": "synced"},
+                        {"backend": "crm"},
+                    ]
+                ),
+                routing.namespace.schema,
+            ),
+        )
+        await put_state(routing, ROUTED_TABLE, ranges((10, 20)))
         await grant(routing, unit_type="*", unit_id="*")
         await become(routing)
-        await set_request_headers(routing, {"x-ducklake-snapshot": "latest"})
-
-        assert await refusal(routing, table) == "PT400"
+        result = await entries(routing, table)
+        assert [row[0] for row in result] == ["archive", "crm"]
+        assert result[0][1] == result[1][2]
+        assert result[0][2] == []
+        assert result[1][1] == ALL
 
 
 class TestEquivalence:
     """The new sources give the answer of the old routing functions."""
 
     @pytest.mark.parametrize(
-        ("state", "fallbacks", "pinned"),
+        ("state", "fallbacks"),
         [
-            pytest.param(FULL, (), False, id="full"),
-            pytest.param(FULL, ("bigquery",), False, id="full-with-fallback"),
-            pytest.param(None, ("bigquery",), False, id="unpublished-with-fallback"),
+            pytest.param(FULL, (), id="full"),
+            pytest.param(FULL, ("bigquery",), id="full-with-fallback"),
+            pytest.param(None, ("bigquery",), id="unpublished-with-fallback"),
             pytest.param(
-                partitioned(23, 25),
-                ("bigquery",),
-                False,
-                id="partitioned-with-fallback",
+                partitioned(23, 25), ("bigquery",), id="partitioned-with-fallback"
             ),
-            pytest.param(partitioned(23, 25), (), False, id="partitioned"),
-            pytest.param(partitioned(23, 25), ("bigquery",), True, id="pinned"),
+            pytest.param(partitioned(23, 25), (), id="partitioned"),
         ],
     )
     async def test_the_same_sources_run_as_in_plan_sources(
@@ -634,18 +628,15 @@ class TestEquivalence:
         rbac: Postgres,
         state: TableState | None,
         fallbacks: tuple[str, ...],
-        pinned: bool,
     ) -> None:
         """A source runs in the new function if and only if plan_sources marks it as used."""
         table = await seed_table(routing, fallbacks=fallbacks)
         await put_state(routing, ROUTED_TABLE, state)
         await grant(routing, unit_type="*", unit_id="*")
         await become(routing)
-        if pinned:
-            await set_request_headers(routing, {"x-ducklake-snapshot": "5"})
         old = await routing.connection.execute(
-            "SELECT name FROM data_proxy.plan_sources(%s, %s, %s) WHERE use",
-            (ROUTED_TABLE, list(fallbacks), pinned),
+            "SELECT name FROM data_proxy.plan_sources(%s, %s) WHERE use",
+            (ROUTED_TABLE, list(fallbacks)),
         )
 
         assert {row[0] for row in await old.fetchall()} == {

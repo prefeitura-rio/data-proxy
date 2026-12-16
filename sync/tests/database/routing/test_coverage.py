@@ -1,6 +1,5 @@
 from typing import Final
 
-import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier
 
@@ -30,7 +29,7 @@ from tests.constants import (
     ROUTED_TABLE,
 )
 from tests.fixtures.types import Postgres
-from tests.helpers.core import scalar, set_request_headers
+from tests.helpers.core import scalar
 from tests.helpers.state import partitioned, put_state
 
 FULL: Final = TableState(strategy=Strategy.FULL, signature="s")
@@ -48,38 +47,6 @@ RLS_WHERE: Final = "WHERE (unit_id IN ('u1'))"
 @pytest.mark.postgres
 class TestRoutingCoverage:
     """The routing functions that read the snapshot and the coverage of a table."""
-
-    @pytest.mark.parametrize(
-        ("headers", "expected"),
-        [
-            pytest.param(None, None, id="no-header-setting"),
-            pytest.param({}, None, id="no-headers"),
-            pytest.param({"x-ducklake-snapshot": "42"}, 42, id="numeric"),
-            pytest.param({"X-DuckLake-Snapshot": "42"}, 42, id="mixed-case-name"),
-        ],
-    )
-    async def test_requested_snapshot_reads_the_pinned_version(
-        self, routing: Postgres, headers: dict[str, str] | None, expected: int | None
-    ) -> None:
-        """Reads the pinned version."""
-        if headers is not None:
-            await set_request_headers(routing, headers)
-
-        assert (
-            await scalar(routing, "SELECT data_proxy.requested_snapshot()") == expected
-        )
-
-    @pytest.mark.parametrize("value", ["abc", "-1", "1.5", "", "1" * 19])
-    async def test_requested_snapshot_rejects_a_version_that_is_not_a_whole_number(
-        self, routing: Postgres, value: str
-    ) -> None:
-        """Rejects a version that is not a whole number."""
-        await set_request_headers(routing, {"x-ducklake-snapshot": value})
-
-        with pytest.raises(psycopg.Error) as error:
-            await routing.connection.execute("SELECT data_proxy.requested_snapshot()")
-
-        assert error.value.sqlstate == "PT400"
 
     @pytest.mark.parametrize(
         "selection",

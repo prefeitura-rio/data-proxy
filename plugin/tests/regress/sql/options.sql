@@ -27,7 +27,7 @@ DO $$ DECLARE name text; value text; BEGIN
   FOREACH name IN ARRAY ARRAY['read_function','aggregate_function','ordering','aggregation','pushdown'] LOOP
     PERFORM data_proxy.test_error(format('CREATE FOREIGN TABLE bad(id bigint) SERVER pg_data_proxy_test OPTIONS (backends ''options_test'', %I ''x'')', name), 'HV00D');
   END LOOP;
-  FOREACH value IN ARRAY ARRAY['', ',options_test', 'options_test,', 'options_test,,duckdb', 'options_test:other', 'duckdb:', 'duckdb::ducklake', 'bad;SELECT 1'] LOOP
+  FOREACH value IN ARRAY ARRAY['', ',options_test', 'options_test,', 'options_test,,duckdb', ':other', 'duckdb:', 'duckdb::ducklake', 'bad;SELECT 1'] LOOP
     PERFORM data_proxy.test_error(format('CREATE FOREIGN TABLE bad(id bigint) SERVER pg_data_proxy_test OPTIONS (backends %L)', value), '22023');
   END LOOP;
 END $$;

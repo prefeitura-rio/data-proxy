@@ -1,10 +1,9 @@
-# The first read is a miss and stores the answer. The second read is a hit, keeps the source and the
-# snapshot, and does not call PostgREST.
+# The first read stores the answer. The second read uses the cached answer and its source header.
+# The cache hit does not call PostgREST.
 GET http://{{host}}/default/test/people?case=hit
 
 HTTP 200
 X-Cache: MISS
-X-DuckLake-Snapshot: 7
 [Asserts]
 jsonpath "$.n" == 1
 
@@ -13,7 +12,6 @@ GET http://{{host}}/default/test/people?case=hit
 HTTP 200
 X-Cache: HIT
 X-Source: ducklake
-X-DuckLake-Snapshot: 7
 [Asserts]
 jsonpath "$.n" == 1
 

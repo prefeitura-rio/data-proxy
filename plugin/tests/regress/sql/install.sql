@@ -149,9 +149,11 @@ DROP SCHEMA plugin_install_untrusted;
 
 -- ==== Check: Down, then Up ====================================================
 -- The exact Down and Up statements work once dependent serving objects are absent.
+DROP EXTENSION pg_data_proxy_duckdb;
 \ir :fixtures/install_down.sql
 DO $$ BEGIN IF EXISTS(SELECT FROM pg_extension WHERE extname='pg_data_proxy') THEN RAISE EXCEPTION 'Down retained the extension'; END IF; END $$;
 \ir :fixtures/install_up.sql
+CREATE EXTENSION pg_data_proxy_duckdb;
 DO $$ BEGIN
   IF NOT EXISTS(SELECT FROM pg_extension WHERE extname='pg_data_proxy' AND extversion='1.0.0') THEN RAISE EXCEPTION 'Up did not reinstall the extension'; END IF;
   IF (SELECT count(*) FROM plugin_install.marker)<>1 THEN RAISE EXCEPTION 'rollback deleted unrelated data'; END IF;

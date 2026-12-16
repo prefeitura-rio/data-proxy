@@ -13,7 +13,6 @@
 --     FILTER, HAVING, min and max of text under the default collation, a key
 --     with a COLLATE clause and WHERE on name stay local.
 --   * A denied subject gets the native empty-input row (count 0, NULL sums) and no group.
---   * A pinned snapshot gives the historical result, and a forged filter header changes nothing.
 --   * A generic plan rebinds its value, and the unit grant, the project, the schema scope
 --     and the read permission apply to aggregates.
 --   * 2100 groups arrive complete before ORDER BY and OFFSET. Two int64 maxima sum to
@@ -34,7 +33,7 @@ SET client_min_messages=warning;
 SELECT plugin_test.publish('aggregate_rows');
 
 -- Helper: compare actual DuckLake aggregates with native PostgreSQL rows and plans.
-CREATE FUNCTION plugin_test.aggregate_rows(projection text,suffix text DEFAULT '') RETURNS void
+CREATE FUNCTION plugin_test.aggregate_rows(projection text,suffix text DEFAULT '', remote boolean DEFAULT true) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE query text; actual jsonb; expected jsonb; plan jsonb;
 BEGIN
@@ -44,7 +43,7 @@ BEGIN
   EXECUTE 'SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM (' || replace(replace(query,'default__plugin.aggregate_rows','plugin_test.reference'),'aggregate_rows.*','reference.*') || ') r' INTO expected;
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'DuckLake aggregate differs for %: % versus %',query,actual,expected; END IF;
   EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
-  IF jsonb_path_exists(plan,'$.** ? (@."pg_data_proxy aggregation" != "PostgreSQL-local")') THEN
+  IF jsonb_path_exists(plan,'$.** ? (@."pg_data_proxy aggregation" == "backend exact")') IS DISTINCT FROM remote THEN
     RAISE EXCEPTION 'wrong aggregate placement: %',plan;
   END IF;
 END
@@ -54,41 +53,41 @@ $$;
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 SELECT plugin_test.aggregate_rows('count(*),count(id),count(flag),sum(id),avg(id),min(id),max(id)');
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)');
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*),count(*),sum(id)');
-SELECT plugin_test.aggregate_rows('flag,count(aggregate_rows.*),sum(id)','GROUP BY flag ORDER BY flag NULLS LAST');
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE id>0');
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE id=42');
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*),count(id)','WHERE id IS NULL');
-SELECT plugin_test.aggregate_rows('count(DISTINCT aggregate_rows.*)','');
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*) FILTER(WHERE flag)','');
-SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE length(name)>0');
-SELECT plugin_test.aggregate_rows('count(ROW(id,flag))','');
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','',false);
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*),count(*),sum(id)','',false);
+SELECT plugin_test.aggregate_rows('flag,count(aggregate_rows.*),sum(id)','GROUP BY flag ORDER BY flag NULLS LAST',false);
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE id>0',false);
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE id=42',false);
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*),count(id)','WHERE id IS NULL',false);
+SELECT plugin_test.aggregate_rows('count(DISTINCT aggregate_rows.*)','',false);
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*) FILTER(WHERE flag)','',false);
+SELECT plugin_test.aggregate_rows('count(aggregate_rows.*)','WHERE length(name)>0',false);
+SELECT plugin_test.aggregate_rows('count(ROW(id,flag))','',false);
 SELECT plugin_test.aggregate_rows('flag,count(*),count(id),sum(id),avg(id),min(id),max(id)','GROUP BY flag ORDER BY flag NULLS LAST');
 SELECT plugin_test.aggregate_rows('count(*),sum(id),avg(id)','WHERE id>0');
 SELECT plugin_test.aggregate_rows('count(*),sum(id),avg(id),min(id),max(id)','WHERE id=42');
 SELECT plugin_test.aggregate_rows('count(*),count(id),sum(id),avg(id)','WHERE id IS NULL');
 SELECT plugin_test.aggregate_rows('flag,id,count(*)','GROUP BY flag,id ORDER BY flag NULLS LAST,id NULLS LAST');
 SELECT plugin_test.aggregate_rows('flag,count(*)','GROUP BY flag ORDER BY count(*) DESC,flag NULLS LAST LIMIT 1 OFFSET 1');
-SELECT plugin_test.aggregate_rows('sum(id)','WHERE length(name)>0');
-SELECT plugin_test.aggregate_rows('count(DISTINCT id)','');
-SELECT plugin_test.aggregate_rows('count(*) FILTER(WHERE flag)','');
-SELECT plugin_test.aggregate_rows('flag,count(*)','GROUP BY flag HAVING count(*)>1 ORDER BY flag NULLS LAST');
-SELECT plugin_test.aggregate_rows('sum(amount),avg(amount),min(amount),max(amount),count(amount)');
+SELECT plugin_test.aggregate_rows('sum(id)','WHERE length(name)>0',false);
+SELECT plugin_test.aggregate_rows('count(DISTINCT id)','',false);
+SELECT plugin_test.aggregate_rows('count(*) FILTER(WHERE flag)','',false);
+SELECT plugin_test.aggregate_rows('flag,count(*)','GROUP BY flag HAVING count(*)>1 ORDER BY flag NULLS LAST',false);
+SELECT plugin_test.aggregate_rows('sum(amount),avg(amount),min(amount),max(amount),count(amount)','');
 SELECT plugin_test.aggregate_rows('amount,count(*)','GROUP BY amount');
 SELECT plugin_test.aggregate_rows('flag,sum(amount),avg(amount)','GROUP BY flag');
 SELECT plugin_test.aggregate_rows('sum(amount),min(amount)','WHERE id=-1');
 SELECT plugin_test.aggregate_rows('sum(amount),avg(amount),min(amount),max(amount)','WHERE id=2');
 SELECT plugin_test.aggregate_rows('min(stamp),max(stamp)');
-SELECT plugin_test.aggregate_rows('count(stamp),count(name)');
+SELECT plugin_test.aggregate_rows('count(stamp),count(name)','',false);
 SELECT plugin_test.aggregate_rows('min(stamp),max(stamp),count(*)','WHERE id>1');
 SELECT plugin_test.aggregate_rows('flag,min(stamp),max(stamp)','GROUP BY flag ORDER BY flag NULLS LAST');
 SELECT plugin_test.aggregate_rows('min(stamp)','WHERE id=-1');
-SELECT plugin_test.aggregate_rows('name,count(*)','GROUP BY name ORDER BY name COLLATE "C"');
-SELECT plugin_test.aggregate_rows('name,count(*),min(id)','GROUP BY name');
+SELECT plugin_test.aggregate_rows('name,count(*)','GROUP BY name ORDER BY name COLLATE "C"',false);
+SELECT plugin_test.aggregate_rows('name,count(*),min(id)','GROUP BY name',false);
 SELECT plugin_test.aggregate_rows('stamp,count(*)','GROUP BY stamp');
-SELECT plugin_test.aggregate_rows('name,flag,count(*)','GROUP BY name,flag');
-SELECT plugin_test.aggregate_rows('min(name),max(name)','');
+SELECT plugin_test.aggregate_rows('name,flag,count(*)','GROUP BY name,flag',false);
+SELECT plugin_test.aggregate_rows('min(name),max(name)','',false);
 \echo ok - 36 aggregate queries equal native PostgreSQL over authorized DuckLake rows
 
 
@@ -110,22 +109,6 @@ $$;
 \echo ok - a denied subject gets count 0 and NULL sums, and no group
 RESET ROLE;
 SELECT plugin_test.authenticate('all');
-
--- ==== Check: a pinned snapshot ================================================
--- Pinned aggregates use the approved historical snapshot and retain exact types.
-SELECT set_config('request.headers',jsonb_build_object('x-ducklake-snapshot',(SELECT id::text FROM plugin_test.snapshots WHERE name='first'),'x-ducklake-filter','{"where":"FALSE","limit":1}')::text,false);
-SET ROLE dp_api;
-DO $$
-DECLARE n bigint; total numeric; mean numeric;
-BEGIN
-  SELECT count(*),sum(id),avg(id) INTO n,total,mean FROM default__plugin.aggregate_rows;
-  IF n<>3 OR total<>6 OR mean<>2.0000000000000000 THEN RAISE EXCEPTION 'pinned aggregate or forged header changed: %,%,%',n,total,mean; END IF;
-END
-$$;
-\echo ok - a pinned snapshot gives count 3, sum 6 and average 2, and a forged filter header changes nothing
-RESET ROLE;
-SET request.headers='{}';
-
 
 -- ==== Check: generic plans, grants and scope ==================================
 -- Generic aggregate plans rebind input values and the current unit grant.

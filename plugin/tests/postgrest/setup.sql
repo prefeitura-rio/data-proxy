@@ -8,14 +8,14 @@
 
 -- HTTP response fixtures intentionally allow anonymous access to their synthetic sources.
 CREATE OR REPLACE FUNCTION data_proxy.access(target regclass)
-RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, snapshot bigint, backend text, reference text)
+RETURNS TABLE(source text, include jsonb, exclude jsonb, policy jsonb, backend text, reference text)
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE entry text;
 BEGIN
   SELECT o.option_value INTO STRICT entry FROM pg_foreign_table t,
     LATERAL pg_options_to_table(t.ftoptions) o WHERE t.ftrelid = target AND o.option_name = 'backends';
   RETURN QUERY SELECT entry, '[{"type":"all"}]'::jsonb, '[]'::jsonb,
-    '{"all":true}'::jsonb, NULL::bigint, entry, target::text;
+    '{"all":true}'::jsonb, entry, target::text;
 END $$;
 REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM PUBLIC;
 

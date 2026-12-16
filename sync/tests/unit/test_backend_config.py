@@ -15,7 +15,7 @@ from sync.models import (
 def test_defaults_to_ducklake() -> None:
     table = FullTable(name="p.d.orders")
     assert [entry.model_dump(exclude_none=True) for entry in table.backends] == [
-        {"backend": "duckdb", "source": "ducklake"}
+        {"backend": "duckdb", "source": "ducklake", "coverage": "synced"}
     ]
 
 
@@ -42,9 +42,6 @@ def test_keeps_ingestion_source_separate_from_read_backends() -> None:
     [
         pytest.param([], id="empty-list"),
         pytest.param([{"backend": "duckdb"}], id="duckdb-without-source"),
-        pytest.param(
-            [{"backend": "crm", "source": "orders"}], id="custom-source-suffix"
-        ),
         pytest.param([{"backend": "bad;sql"}], id="invalid-backend-name"),
         pytest.param(
             [{"backend": "duckdb", "source": "bad;sql"}], id="invalid-source-name"
@@ -64,3 +61,10 @@ def test_rejects_the_removed_fallback_flag(
 ) -> None:
     with pytest.raises(ValidationError, match="fallback"):
         model.model_validate({"name": "p.d.orders", "fallback": True})
+
+
+def test_custom_backend_can_declare_a_source() -> None:
+    table = FullTable.model_validate(
+        {"name": "p.d.orders", "backends": [{"backend": "crm", "source": "orders"}]}
+    )
+    assert table.backends[0].source == "orders"

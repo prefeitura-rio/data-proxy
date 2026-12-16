@@ -48,6 +48,7 @@
           );
           pluginRegress = stablePkgs.runCommand "pg_data_proxy-regress" { } ''
             mkdir -p "$out"
+            export PLUGIN_TEST_BACKEND=${plugin.passthru.testBackend}/pg_data_proxy_test_backend.so
             ${stablePkgs.postgresql_18.dev}/lib/pgxs/src/test/regress/pg_regress \
               --temp-instance="$TMPDIR/postgres" \
               --bindir=${pluginPostgres}/bin \
@@ -61,7 +62,7 @@
         git-hooks.hooks.plugin-lint-c = utils.mkHook {
           profile = "plugin";
           task = "plugin:lint:c";
-          files = "^plugin/(src/.*|include/.*|tests/lib/.*|Makefile|package\\.nix|\\.clang-(format|tidy))$";
+          files = "^plugin/(src/.*|extensions/.*|include/.*|tests/lib/.*|Makefile|package\\.nix|\\.clang-(format|tidy))$";
         };
 
         enterTest = ''
@@ -78,6 +79,7 @@
             before = [ "devenv:enterTest" ];
             execIfModified = [
               "plugin/src/**"
+              "plugin/extensions/**"
               "plugin/Makefile"
               "plugin/package.nix"
               "plugin/.clang-format"

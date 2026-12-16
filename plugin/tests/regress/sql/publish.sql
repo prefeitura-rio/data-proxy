@@ -15,7 +15,7 @@ SELECT backends.register('publishtest', 'backends.publish_test(jsonb)', 1, '{}',
 CREATE TABLE plugin_test.publication(definition jsonb);
 INSERT INTO plugin_test.publication VALUES ('{
   "source":"p.default__plugin.rows", "scope":"default.plugin.rows", "claim":"app.claim_sub",
-  "data_path":"s3://test-bucket/plugin/", "rls":[],
+  "settings":{"data_path":"s3://test-bucket/plugin/"}, "rls":[],
   "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"label","type":"text","source_type":"VARCHAR"}],
   "backends":[{"backend":"publishtest","reference":"orders''; SELECT 1"}]
 }');

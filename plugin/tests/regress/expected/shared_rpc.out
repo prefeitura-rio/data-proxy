@@ -1,0 +1,5 @@
+\set ECHO none
+ok - the shared snapshot resolves the routed schema
+ok - shared changes filter each historical row through the current policy
+ok - a forged routing header cannot expand token reach
+pg_data_proxy shared RPCs passed

@@ -39,14 +39,6 @@ HTTP 400
 [Asserts]
 jsonpath "$.error" == "Repeated singleton header"
 
-GET http://{{host}}/default/test/people?case=repeated-snapshot
-X-DuckLake-Snapshot: 1
-X-DuckLake-Snapshot: 2
-
-HTTP 400
-[Asserts]
-jsonpath "$.error" == "Repeated singleton header"
-
 # A refused authorization array must not change either user's cached answer.
 GET http://{{host}}/default/test/people?case=repeated-auth-isolation
 Authorization: Bearer h.eyJzdWIiOiJoZWFkZXItYWxpY2UiLCJwcm9qZWN0IjoiZGVmYXVsdCIsInNjaGVtYXMiOltdfQ.s

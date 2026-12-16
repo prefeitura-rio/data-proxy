@@ -16,9 +16,15 @@ local utils = require("proxy.utils")
 ---@class Request
 local request = {}
 
+local shared_rpcs = {
+	["/rpc/approx_count_distinct"] = "/rpc/approx_count_distinct",
+	["/rpc/changes"] = "/rpc/changes",
+	["/rpc/snapshot"] = "/rpc/current_snapshot",
+}
+
 --- Normalize forwarded headers before routing and cache-key construction.
 ---@param headers RawHeaderMap
----@return HeaderMap|nil normalized nil for ambiguous singleton headers.
+---@return HeaderMap|nil normalized nil for rejected or ambiguous headers.
 function request.normalize_headers(headers)
 	---@type HeaderMap
 	local normalized = {}
@@ -78,10 +84,19 @@ function request.normalize_accept(value)
 end
 
 --- Copy allowlisted request headers without interpreting PostgREST syntax.
----@param input {method: string, args: string|nil, headers_in: HeaderMap}
+---@param input {method: string, uri: string|nil, args: string|nil, headers_in: HeaderMap}
 ---@return HeaderMap headers
 function request.make_headers(input)
-	return tablex.pairmap(function(_, name) return input.headers_in[name], name end, constants.headers.forwarded)
+	local headers = tablex.pairmap(
+		function(_, name) return input.headers_in[name], name end,
+		constants.headers.forwarded
+	)
+	if shared_rpcs[input.uri or ""] then
+		headers["X-Data-Proxy-Schema"] = input.headers_in["Accept-Profile"]
+		headers["Accept-Profile"] = "api"
+		headers["Content-Profile"] = "api"
+	end
+	return headers
 end
 
 --- Tell whether a request asks for an internal profile, which only the cluster may use.
@@ -181,7 +196,6 @@ function request.cache_identity(parts)
 		parts.headers.Range or "",
 		parts.headers.Prefer or "",
 		request.normalize_accept(parts.headers.Accept or ""),
-		parts.headers["X-DuckLake-Snapshot"] or "",
 		counter(parts.generation),
 		parts.role or "",
 		counter(parts.revision),
@@ -227,7 +241,7 @@ function request.make_context(input, deps)
 
 	return {
 		method = input.method,
-		uri = input.uri,
+		uri = shared_rpcs[input.uri] or input.uri,
 		args = input.args or "",
 		sub = identity.sub,
 		scope = find_scope(deps.config, identity.sub),

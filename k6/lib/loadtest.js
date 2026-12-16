@@ -153,49 +153,23 @@ export function waitForLocalTables(token) {
 }
 
 /**
- * Returns the two days immediately before the oldest DuckLake partition, read from a pinned snapshot.
+ * Return the two oldest populated partitions for fallback load requests.
+ * The fixture retains only the newest partitions in synced coverage.
  * @param {string} token
  * @returns {string[]}
  */
 export function fallbackDates(token) {
-    const headers = { Authorization: `Bearer ${token}`, "Accept-Profile": "default__test" };
-
-    const snapshot = setupGet(`${POSTGREST_URL}/rpc/snapshot`, {
-        headers,
-        tags: { name: "load_setup:snapshot" },
-    });
-
-    if (snapshot.status !== 200) {
-        throw new Error(`Could not read the latest DuckLake snapshot: ${snapshot.body}`);
-    }
-
     const response = setupGet(
-        `${POSTGREST_URL}/partitioned_table?select=${PARTITION_COLUMN}&order=${PARTITION_COLUMN}.asc&limit=1`,
+        `${POSTGREST_URL}/partitioned_table?select=${PARTITION_COLUMN},total:count()&order=${PARTITION_COLUMN}.asc&limit=2`,
         {
-            headers: { ...headers, "X-DuckLake-Snapshot": String(safeJson(snapshot) ?? "") },
+            headers: { Authorization: `Bearer ${token}`, "Accept-Profile": "default__test" },
             tags: { name: "load_setup:fallback_dates" },
         },
     );
-
-    const body = safeJson(response);
-    const rows = filterRecords(body);
-    const partition = String(rows[0]?.[PARTITION_COLUMN] || "");
-
-    if (response.status !== 200 || !/^\d{4}-\d{2}-\d{2}$/.test(partition)) {
-        throw new Error(`Could not discover the oldest DuckLake partition: ${response.body}`);
+    const dates = filterRecords(safeJson(response)).map((row) => String(row[PARTITION_COLUMN] || ""));
+    if (response.status !== 200 || dates.length !== 2 || dates.some((day) => !/^\d{4}-\d{2}-\d{2}$/.test(day))) {
+        throw new Error(`Could not discover the oldest populated partitions: ${response.body}`);
     }
-
-    const date = new Date(`${partition}T00:00:00Z`);
-
-    /** @type {string[]} */
-    const dates = [];
-
-    for (let days = 1; days <= 2; days++) {
-        const older = new Date(date.getTime());
-        older.setUTCDate(older.getUTCDate() - days);
-        dates.push(older.toISOString().slice(0, 10));
-    }
-
     return dates;
 }
 
@@ -218,45 +192,6 @@ export function visibleIds(token) {
     }
 
     return ids;
-}
-
-/**
- * Returns the latest snapshot and the older snapshots that big_table can still be read at.
- * @param {string} token
- * @returns {string[]}
- */
-export function readableSnapshots(token) {
-    const headers = { Authorization: `Bearer ${token}`, "Accept-Profile": "default__test" };
-
-    const latest = setupGet(`${POSTGREST_URL}/rpc/snapshot`, {
-        headers,
-        tags: { name: "load_setup:snapshot" },
-    });
-
-    const parsed = safeJson(latest);
-    const current = Number(parsed);
-
-    if (latest.status !== 200 || parsed === null || !Number.isInteger(current)) {
-        throw new Error(`Could not read the latest DuckLake snapshot: ${latest.body}`);
-    }
-
-    // A cluster that is younger than an age has no such snapshot, and the probe of it would be a request that must fail.
-    return [0, 1, 5, 20, 50]
-        .map((age) => current - age)
-        .filter((snapshot) => snapshot >= 0)
-        .map(String)
-        .filter((snapshot) => {
-            const response = setupGet(`${POSTGREST_URL}/big_table?select=id&limit=1`, {
-                headers: { ...headers, "X-DuckLake-Snapshot": snapshot },
-                tags: { name: "load_setup:snapshot_probe" },
-                // Retention can remove older snapshots. A 404 is an expected discovery result.
-                responseCallback: http.expectedStatuses(200, 404),
-            });
-
-            const body = safeJson(response);
-
-            return response.status === 200 && Array.isArray(body) && body.length > 0;
-        });
 }
 
 /** @type {Record<string, TokenData>} */

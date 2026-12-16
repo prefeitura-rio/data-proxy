@@ -3,7 +3,7 @@
 -- Goose runs this hard cut atomically. The migration converts stored routing intent before it removes the flag.
 -- The read backend list replaces the fallback flag. Ingestion source settings keep their current meaning.
 ALTER TABLE config.tables ADD COLUMN backends jsonb NOT NULL
-DEFAULT '[{"backend":"duckdb","source":"ducklake"}]'
+DEFAULT '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'
 CHECK (data_proxy.valid_backends(backends));
 COMMENT ON COLUMN config.tables.backends IS
 'Ordered read backends. Source selection on config.schemas controls ingestion only.';
@@ -13,7 +13,7 @@ GRANT INSERT (backends), UPDATE (backends) ON config.tables TO "${AUTH_USER_ROLE
 
 -- Preserve the routing intent of stored rows once, rather than accept the old input shape at runtime.
 UPDATE config.tables AS t SET backends = jsonb_build_array(
-    jsonb_build_object('backend', 'duckdb', 'source', 'ducklake'),
+    jsonb_build_object('backend', 'duckdb', 'source', 'ducklake', 'coverage', 'synced'),
     jsonb_build_object('backend', 'duckdb', 'source', s.source)
 )
 FROM config.schemas AS s
@@ -53,7 +53,7 @@ AS $function$
                     'name', t.name,
                     'strategy', t.strategy,
                     'n', t.n,
-                    'backends', nullif(t.backends, '[{"backend":"duckdb","source":"ducklake"}]'::jsonb),
+                    'backends', nullif(t.backends, '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'::jsonb),
                     'cache_ttl', t.cache_ttl,
                     'rls', r.rls,
                     'ducklake', nullif(
@@ -177,7 +177,7 @@ BEGIN
         s.name,
         coalesce(t.strategy, 'full'),
         t.n,
-        coalesce(t.backends, '[{"backend":"duckdb","source":"ducklake"}]'::jsonb),
+        coalesce(t.backends, '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'::jsonb),
         t.cache_ttl,
         t.ducklake -> 'partitioning',
         nullif(ARRAY(SELECT jsonb_array_elements_text(t.ducklake -> 'sort')), '{}')
@@ -206,9 +206,9 @@ $function$;
 DO $$ BEGIN
     IF EXISTS (
         SELECT FROM config.tables t JOIN config.schemas s ON s.name = t.schema
-        WHERE t.backends <> '[{"backend":"duckdb","source":"ducklake"}]'::jsonb
+        WHERE t.backends <> '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'::jsonb
         AND (t.strategy <> 'partitioned' OR t.backends <> jsonb_build_array(
-            jsonb_build_object('backend', 'duckdb', 'source', 'ducklake'),
+            jsonb_build_object('backend', 'duckdb', 'source', 'ducklake', 'coverage', 'synced'),
             jsonb_build_object('backend', 'duckdb', 'source', s.source)))
     ) THEN
         RAISE EXCEPTION 'Cannot downgrade custom read backend configurations'

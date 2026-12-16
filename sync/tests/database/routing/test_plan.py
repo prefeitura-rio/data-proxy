@@ -29,59 +29,32 @@ class TestRoutingPlan:
     """The routing functions that plan the sources of a request and set its response headers."""
 
     @pytest.mark.parametrize(
-        (
-            "state",
-            "fallbacks",
-            "pinned",
-            "expected",
-        ),
+        ("state", "fallbacks", "expected"),
         [
             pytest.param(
-                partitioned(23),
-                ["bigquery"],
-                True,
-                [("ducklake", True, None)],
-                id="pinned-version",
-            ),
-            pytest.param(
                 None,
                 ["bigquery"],
-                True,
-                [("ducklake", True, None)],
-                id="pinned-beats-unpublished",
-            ),
-            pytest.param(
-                None,
-                ["bigquery"],
-                False,
                 [("ducklake", False, None), ("bigquery", True, "TRUE")],
                 id="unpublished-with-fallback",
             ),
             pytest.param(
                 FULL,
                 ["bigquery"],
-                False,
                 [("ducklake", True, None), ("bigquery", False, "FALSE")],
                 id="full-table-local",
             ),
             pytest.param(
-                FULL,
-                [],
-                False,
-                [("ducklake", True, None)],
-                id="full-table-no-fallback",
+                FULL, [], [("ducklake", True, None)], id="full-table-no-fallback"
             ),
             pytest.param(
                 partitioned(23, 25),
                 ["bigquery"],
-                False,
                 [("ducklake", True, None), ("bigquery", True, f"NOT ({TWO_DAYS})")],
                 id="partitioned-with-fallback",
             ),
             pytest.param(
                 partitioned(23, 25),
                 [],
-                False,
                 [("ducklake", True, None)],
                 id="partitioned-no-fallback",
             ),
@@ -92,7 +65,6 @@ class TestRoutingPlan:
         routing: Postgres,
         state: TableState | None,
         fallbacks: list[str],
-        pinned: bool,
         expected: list[tuple[str, bool, str | None]],
     ) -> None:
         """Applies the first matching rule."""
@@ -105,7 +77,6 @@ class TestRoutingPlan:
             params={
                 "table_name": ROUTED_TABLE,
                 "fallbacks": fallbacks,
-                "pinned": pinned,
             },
         )
 
@@ -125,7 +96,6 @@ class TestRoutingPlan:
                 params={
                     "table_name": ROUTED_TABLE,
                     "fallbacks": [],
-                    "pinned": False,
                 },
             )
 

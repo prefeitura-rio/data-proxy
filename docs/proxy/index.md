@@ -12,12 +12,11 @@ The proxy checks Redis first, calls PostgREST on a miss and stores the answer. [
 
 Each foreign table calls a private reader that applies these rules in order:
 
-1. PostgreSQL reads a request that pins a snapshot from DuckLake only.
+1. PostgreSQL resolves authorized source selections from published synced coverage.
 2. A partitioned table that's not in `data_proxy.state` reads its configured source when `fallback` is true. Without fallback, the request receives a `404`.
 3. A table in `data_proxy.state` reads DuckLake. A partitioned table with `fallback: true` also reads uncovered partitions from its configured source.
 
 Row-level security runs before source reads. A policy denial returns no rows.
-Private readers do not synthesize `X-Source` or `X-DuckLake-Snapshot` response headers. Use the scoped `snapshot` RPC for an explicit cursor.
 
 An empty DuckLake result never triggers fallback. With `fallback: true`, the planner includes uncovered partitions from the configured source. Supported request filters can reduce the scan, but a request can still query the source. Keep fallback disabled when that cost is unacceptable. See [Query pushdown](pushdown.md).
 
