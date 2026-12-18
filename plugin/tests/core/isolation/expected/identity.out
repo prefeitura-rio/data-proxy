@@ -1,0 +1,51 @@
+Parsed test spec with 2 sessions
+
+starting permutation: begin_a read_a read_b change read_a read_b commit_a read_a
+sdk_bind
+--------
+        
+(1 row)
+
+set_config  
+------------
+{"sub": "a"}
+(1 row)
+
+set_config  
+------------
+{"sub": "b"}
+(1 row)
+
+step begin_a: BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+step read_a: SELECT * FROM isolation_rows;
+id|value
+--+-----
+ 1|   10
+(1 row)
+
+step read_b: SELECT * FROM isolation_rows;
+id|value
+--+-----
+ 2|   20
+(1 row)
+
+step change: UPDATE isolation_source SET value = 11 WHERE id = 1;
+step read_a: SELECT * FROM isolation_rows;
+id|value
+--+-----
+ 1|   10
+(1 row)
+
+step read_b: SELECT * FROM isolation_rows;
+id|value
+--+-----
+ 2|   20
+(1 row)
+
+step commit_a: COMMIT;
+step read_a: SELECT * FROM isolation_rows;
+id|value
+--+-----
+ 1|   11
+(1 row)
+

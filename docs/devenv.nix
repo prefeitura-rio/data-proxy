@@ -37,7 +37,7 @@
         git-hooks.hooks.docs-lint = utils.mkHook {
           profile = "docs";
           task = "docs:lint";
-          files = "^(docs/.*|plugin/tests/regress/rollout/drop-foreign-tables\\.sql|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json|chart/files/config/rbac\\.toml)$";
+          files = "^(docs/.*|plugin/tests/core/regress/rollout/drop-foreign-tables\\.sql|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json|chart/files/config/rbac\\.toml)$";
         };
 
         processes.docs =

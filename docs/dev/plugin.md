@@ -98,7 +98,7 @@ Backend authors must propagate cancellation and set timeouts on external calls.
 | File | Responsibility |
 | --- | --- |
 | `plugin/src/pg_data_proxy.h` | The core internal header. |
-| `plugin/extensions/duckdb/src/duckdb.h` | The DuckDB library internal header. |
+| `plugin/extensions/duckdb/src/pg_data_proxy_duckdb.h` | The DuckDB library internal header. |
 | `plugin/include/pg_data_proxy_backend.h` | The public library-backend ABI. |
 | `plugin/src/fdw.c` | Planner callbacks, EXPLAIN and public estimates. |
 | `plugin/src/plan.c` | Capabilities, exact predicates, bound values and safe top-N requests. |
@@ -115,58 +115,111 @@ Backend authors must propagate cancellation and set timeouts on external calls.
 
 ## Test layout
 
-Plugin tests use native PostgreSQL regressions and Hurl requests under `plugin/tests/`.
-Application cases use real migrations, RBAC, DuckLake snapshots and object storage.
-Test-only C bindings expose request-based operations for pg_regress. The library exports no regclass-to-query diagnostic. The extension installs no direct backend-scan or query-text SQL endpoint.
+Each component owns its pg_regress schedules, SQL files, expected output and PostgREST/Hurl files:
 
-`read_path.sql` compares DuckLake, SQL handlers and library handlers for restricted, unrestricted and denied subjects.
-It also checks typed values, duplicate rows, current reads, disjoint selections, prepared plans, caller restoration and spilled cursor batches.
-The library test compiles against the public header without the internal header.
+```text
+plugin/tests/
+  core/
+    regress/       SDK, SQL/library handlers, publication and rollout
+    isolation/     concurrent identities, cancellation, timeouts and DDL locks
+    postgrest/     native SQL backend HTTP contracts
+  pg_data_proxy_duckdb/
+    regress/       real DuckDB reads, DuckLake, policy and RPCs
+    isolation/     real engine cancellation and timeout forwarding
+    postgrest/     DuckLake HTTP reads, filters, aggregates and authorization
+  shared/
+    fixtures/      SDK metadata and fixture authentication
+    lib/           public-ABI test backend
+    postgrest/     portable native-twin HTTP contracts and SQL JWT signing
+```
+
+Place a test in the DuckDB stack when execution requires the DuckDB handler or engine.
+Place engine-independent behavior in core. Share only fixtures that both stacks use.
+
+Core tests start native PostgreSQL with only the core extension installed.
+The SDK schedule runs without platform migrations. Core platform cases use production migrations 2 through 61.
+Their native bootstrap replaces only migration 1, which installs engine dependencies that the core does not need.
+The DuckDB stack tests the complete production migration chain, including migration 1 and backend installation in migration 62.
+
+The DuckDB HTTP suite compares actual foreign-table results with native twin tables under production authorization.
+The library test compiles against the public header, not either internal header.
+
+### Test tools and coverage
+
+Only PostgreSQL regression tools and PostgREST/Hurl contain test assertions. Nushell prepares fixtures and runs those tools.
+Both stacks run the shared HTTP cases against their own foreign tables and native twins.
+Core retains its type-specific HTTP cases. The shared cases add portable filters, paging, computed relationships, profiles, JWT failures and error translation.
+PostgreSQL's pgcrypto signs disposable JWTs. The test stack needs no Python JWT helper.
+
+The core SQL cases compare windows, CTEs, set operations, inheritance, transactions and additional types against native tables.
+Maintenance cases check ANALYZE, VACUUM, COPY, TABLESAMPLE and unsupported schema import.
+The rollout regression applies migration 38 and restores views, rows, owners and grant options on one server.
+It checks dependency refusal, atomic rollback, unrelated objects and repeated removal. It does not test replication or failover.
+
+PostgreSQL bundles postgres_fdw. Loopback connections test separate identities, cursor batches, rescans, remote EXPLAIN and reconnects.
+Its planner is not an oracle for our planner. It supports writes and remote joins that our read-only wrapper does not offer.
+Native tables remain the result oracle.
+
+The isolation specifications coordinate independent sessions through locks and named steps.
+Core checks cancellation, timeouts, claim isolation, repeatable-read visibility and DDL against open cursors.
+The engine specification waits for a remote FETCH before cancelling the outer postgres_fdw scan.
+That cancellation reaches a real DuckDB workload. A fast scan must still work afterward.
+No test uses a fixed delay to guess when execution starts. PostgreSQL's isolation runner imposes the watchdog deadline.
 
 ## Build and test
 
-Run the database-free checks:
+Exactly four outputs expose the two packages and their validated archives:
 
 ```bash
-devenv --profile plugin build outputs.pluginChecks
+devenv --profile plugin build outputs.pgDataProxyCore outputs.pgDataProxyDuckDB
+devenv --profile plugin build outputs.pgDataProxyCoreTarball outputs.pgDataProxyDuckDBTarball
 ```
 
-Run the standalone PostgreSQL SDK regressions:
+Each archive depends on its component's format, compiler-warning, clang-tidy and Cppcheck results.
+The core archive also depends on the native PostgreSQL SDK, SQL rollout and isolation regressions.
+These checks remain internal build dependencies, not additional devenv outputs.
 
-```bash
-devenv --profile plugin build outputs.pluginRegress
-```
-
-Run the complete plugin gate: C checks, application-backed regressions, Hurl and the native SQL rollout rehearsal. The regression stage starts disposable PostgreSQL and object-storage services.
+Run both complete test stacks:
 
 ```bash
 devenv --profile plugin test
 ```
 
-`scripts/plugin.nu` is one script with four commands: `prepare` builds the application fixture, `regress` runs `pg_regress`, `http` runs Hurl and `rollout` rehearses the cutover. The fixture uses minijinja for production SQL templates and native `pg_regress` for assertions. Existing migration tools prepare DBOS and application objects.
-
-For inspection, start the plugin services in one terminal:
+Run core without starting an engine or object storage:
 
 ```bash
-devenv --profile plugin up
+devenv --profile plugin tasks run plugin:test:core
 ```
 
-Then prepare or test the disposable fixture:
+For DuckDB, start disposable services and run its stack:
 
 ```bash
-devenv --profile plugin shell -- nu scripts/plugin.nu prepare
-devenv --profile plugin tasks run plugin:test:runtime
+devenv --profile plugin up -d
+devenv --profile plugin tasks run plugin:test:duckdb
+devenv --profile plugin down
 ```
 
-The application fixture commands own only `pg_data_proxy_core`, `pg_data_proxy_regress` and `pg_data_proxy_catalog`. The `prepare` command retains application fixtures for inspection. The `regress` command removes all three databases after execution, including failed regressions.
+The shared runner also accepts individual commands:
 
-Synthetic extension-lifecycle cases use the core database. Application cases use the installation from the real migrations. They never remove that installation during ordinary scan or aggregate tests.
+```bash
+devenv --profile plugin shell -- nu scripts/plugin.nu regress core
+devenv --profile plugin shell -- nu scripts/plugin.nu http core
+devenv --profile plugin shell -- nu scripts/plugin.nu regress duckdb
+devenv --profile plugin shell -- nu scripts/plugin.nu http duckdb
+```
 
-Results and diffs remain under `$DEVENV_STATE/plugin/fixtures/results/core/` and `results/application/`. Run service-backed suites sequentially. Never direct these commands at an application or production database.
+The DuckDB commands need the disposable services. `prepare duckdb` retains their application fixture for inspection.
+Core commands create and stop native servers automatically.
+DuckDB commands own `pg_data_proxy_core`, `pg_data_proxy_regress`, `pg_data_proxy_catalog` and the temporary `pg_data_proxy_isolation` database.
+Regression and HTTP commands remove their fixture databases even after failures.
+
+Core logs and diffs use `$DEVENV_STATE/plugin-core.*/`. Core HTTP logs use `$DEVENV_STATE/plugin-core-http.*/`.
+DuckDB diffs use `$DEVENV_STATE/plugin/fixtures/results/`, with separate `runtime` and `application` directories.
+Run service-backed suites sequentially. Never direct these commands at an application or production database.
 
 ## Build hardening
 
-Both libraries build with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `package.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
+Both libraries build with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `nix/plugins.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
 ## Planned and estimated counts
 
@@ -179,51 +232,50 @@ It returns the exact count when the result fits within M. Above M, it returns th
 Without a cap, estimated mode counts the complete result and returns the larger of that count and the estimate.
 Use `count=exact` for an exact authorized total.
 
-## Extension boundary
+## Independent packages
 
-The root Makefile builds both libraries from one source tree. Each library has one internal header.
-The release tarball contains both shared libraries, both control files and both extension scripts.
-The container installs every shared library and extension file from that tarball.
-Core-only PostgreSQL regressions run without `pg_duckdb`; the DuckDB extension has its own install/drop boundary regression.
-A backend handler drop invokes the core registry dependency guard before it removes that registration.
+`plugin/package.nix` builds the core. `plugin/extensions/duckdb/package.nix` builds only DuckDB and consumes the public headers.
+`nix/plugins.nix` supplies their common builder, hardening, C checks and reproducible archive creation.
+Each library has one internal header and its own standalone PGXS Makefile.
+The root Makefile never builds an extension.
+
+The core archive contains its library, extension files, LLVM bitcode and public header.
+The DuckDB archive contains only its library, extension files and LLVM bitcode.
+The PostgreSQL image installs both archives independently. It does not compile them.
+The image loads both libraries. Migration 62 creates the DuckDB extension after its platform schemas and registry exist.
 
 ## CI and release
 
-A plugin change reaches production in one CI run on `main`. The run tests the plugin, releases its binary, builds the image from that release and releases the chart.
+A GitHub Actions matrix builds and tests the two packages independently.
+Each entry uses one command:
 
-```
-plugin/** change
-      │
-      ▼
-test-plugin (amd64)
-  C checks, outputs.pluginRegress, devenv --profile plugin test
-  (Hurl + PostgREST, pg_regress, rollout)
-      │ all green
-      ▼
-  build outputs.pluginTarball ─ sha256 ─ attest provenance
-  GitHub Release plugin-<short sha>: pg_data_proxy-<short sha>-amd64.tar.gz + SHA256SUMS   (main only)
-      │ outputs: url, sha256
-      ▼
-push-images (matrix, postgres row)
-  Containerfile.postgres --build-arg PG_DATA_PROXY_URL=<release url> --build-arg PG_DATA_PROXY_SHA256=<sha256>
-  download ─ sha256sum --check ─ install ─ CREATE EXTENSION pg_data_proxy ─ push ─ sign
-      ▼
-plan-chart ─ release-chart: write the image digest in chart values, bump the chart version, publish
+```bash
+devenv --profile plugin build outputs.pgDataProxyCoreTarball
+# The DuckDB matrix entry selects outputs.pgDataProxyDuckDBTarball.
 ```
 
-`Containerfile.postgres` gets the plugin the same way it gets `pg_duckdb`: it downloads a tarball from a URL and checks a sha256. Only the values differ.
+The core entry runs pg_regress, pg_isolation_regress and Hurl/PostgREST without pg_duckdb.
+The DuckDB entry starts native PostgreSQL and object storage, then runs pg_regress, pg_isolation_regress and Hurl/PostgREST.
+Both entries upload their archive and checksum. On main, they also attest provenance.
 
-| Build | `PG_DATA_PROXY_URL` | `PG_DATA_PROXY_SHA256` |
-|---|---|---|
-| CI | the release of the tested commit | the sha256 of the test job |
-| Local test image | the file `/plugin/pg_data_proxy.tar.gz` of the `plugin-local` build context, as a `file` URL | computed from the Nix tarball |
+The release job verifies both archives and publishes one immutable `plugin-<short sha>` release:
 
-1. **Test.** The `test-plugin` job runs for `plugin/**`, the runner, shared helpers and the workflow. It checks the release inputs and builds `outputs.pluginChecks` and `outputs.pluginRegress`. Then it runs `devenv --profile plugin test`. That profile starts the PostgreSQL test image and runs Hurl and PostgREST, `pg_regress` and the rollout.
-2. **Release.** Only after the tests pass, the job builds `outputs.pluginTarball`, a reproducible tarball of `outputs.plugin`. On `main` it attests the provenance and creates the GitHub Release `plugin-<short commit sha>` with the tarball and `SHA256SUMS`. A rerun of the same commit keeps the release and fails if the checksum differs.
-3. **Image.** The `push-images` job runs on `main`, and it builds the PostgreSQL image from the release URL and the checksum of the test job. A tarball that differs from the tested one fails the build. The image compiles nothing, and the final layer runs `CREATE EXTENSION pg_data_proxy`.
-4. **Chart.** `plan-chart` selects the PostgreSQL image when `plugin/src/`, `plugin/Makefile`, the control file or the SQL files change, as well as `Containerfile.postgres` and `.dockerignore`. `release-chart` writes the image digest into the chart values and bumps the chart version with `cog`.
+- `pg_data_proxy-<short sha>-amd64.tar.gz`
+- `pg_data_proxy_duckdb-<short sha>-amd64.tar.gz`
+- `SHA256SUMS`, with both checksums
 
-The extension version is the SQL contract: `default_version` in `pg_data_proxy.control` and the name of `pg_data_proxy--<version>.sql`. A C-only change leaves it as it is.
+A repeated release must match the existing checksums. The workflow does not replace an incompatible asset.
+No packaging script duplicates Nix's archive construction.
+
+`Containerfile.postgres` receives independent URL and checksum pairs:
+
+| Artifact | URL argument | Checksum argument |
+| --- | --- | --- |
+| Core | `PG_DATA_PROXY_URL` | `PG_DATA_PROXY_SHA256` |
+| DuckDB | `PG_DATA_PROXY_DUCKDB_URL` | `PG_DATA_PROXY_DUCKDB_SHA256` |
+
+CI supplies tested release URLs. The production image keeps its pinned pgduckdb base.
+Local tests use native Nix packages instead of this image.
 
 ### Compatibility
 
@@ -233,9 +285,18 @@ The library links against the PostgreSQL 18.7 headers. It loads in PostgreSQL 18
 
 Redeploy an older image. Each image digest holds the plugin of its commit, and the Release `plugin-<short sha>` keeps the same binary. Never delete a release or move a tag, because the image build of that commit reads its URL.
 
-### Local test image
+### Native test PostgreSQL
 
-The test image builds the same `Containerfile.postgres`. `nix/services/postgres.nix` builds `outputs.pluginTarball` from the branch and passes its directory as the `plugin-local` build context, with a `file://` URL and the computed sha256. Tests always run against the source of the branch, and nothing needs the network or a release.
+`nix/services/postgres.nix` composes PostgreSQL 18, PostGIS, pg_duckdb and both plugin builds through `withPackages`.
+The same file fetches and patches the pinned pg_duckdb release binary. It does not compile DuckDB or build an image.
+A cold Nix cache can require a PostGIS dependency build. Later starts reuse those outputs.
+The package files only describe builds. `plugin/tests/default.nix` owns the test library, sandbox regression and core archive test gate.
+
+The service initializes a fresh cluster in the profile state directory at each start.
+It binds only to localhost, uses UTC and keeps DuckDB secrets inside the disposable cluster.
+DuckDB extensions use a separate versioned cache. The first start downloads them. Later starts reuse them.
+The fixtures exercise actual extension installation through the production migrations.
+PostgreSQL needs no container runtime.
 
 ### ARM
 

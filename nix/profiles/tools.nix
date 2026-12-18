@@ -51,7 +51,6 @@ in
               "tools:lint:nu"
               "tools:lint:ctr"
               "tools:lint:commits"
-              "tools:lint:images"
             ];
           };
           "tools:lint:secrets" = {
@@ -80,10 +79,6 @@ in
               "scripts/**/*.nu"
               ".nu-lint.toml"
             ];
-          };
-          "tools:lint:images" = {
-            description = "Test release image inputs and paired build-tool pins.";
-            exec = "nu .github/workflows/scripts/test-release-scripts.nu";
           };
           "tools:lint:ctr" = {
             description = "Lint the Containerfiles.";

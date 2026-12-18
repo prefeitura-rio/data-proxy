@@ -8,8 +8,6 @@ inputs:
         follows: nixpkgs
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
-  nixpkgs-stable:
-    url: github:NixOS/nixpkgs/nixos-26.11
   postgrest:
     url: github:PostgREST/postgrest/v16.7
   penlight-types:

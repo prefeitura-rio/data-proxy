@@ -51,28 +51,33 @@ The `lua` profile in `nix/profiles/lua.nix` supplies LuaJIT, LuaLS, StyLua and S
 
 The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks.
 
-The `nixpkgs-stable` input selects NixOS 26.11 for the plugin package, and its PostgreSQL SDK. Other components retain the rolling input.
+Plugin builds and native PostgreSQL use the same rolling nixpkgs input as the other components.
 
 The extension name is `pg_data_proxy`. It serves API foreign tables through trusted private readers. See [pg_data_proxy development](plugin.md) for its executor contract and backend regression gate.
 
-Nix owns the plugin build and every C check. The `plugin/Makefile` holds only the PGXS facts: the module name, the objects, the extension files and the visibility flag. PGXS makes the library, the bitcode and the install layout, and `postgresqlBuildExtension` runs it. The image does not compile the plugin. It downloads the tarball that CI tested and released, see [plugin CI and release](plugin.md#ci-and-release).
-
-Build the plugin and run the C checks from the repository root:
+Nix builds each library independently. Each PGXS Makefile describes only its own extension.
+The core package lives in `plugin/package.nix`, and DuckDB lives in `plugin/extensions/duckdb/package.nix`.
+`nix/plugins.nix` supplies their common build, hardening and checks.
+The image installs tested tarballs rather than compiling C. See [plugin release](plugin.md#ci-and-release).
 
 ```bash
-devenv --profile plugin build outputs.plugin
-devenv --profile plugin build outputs.pluginChecks
+devenv --profile plugin build outputs.pgDataProxyCore outputs.pgDataProxyDuckDB
+devenv --profile plugin build outputs.pgDataProxyCoreTarball outputs.pgDataProxyDuckDBTarball
 ```
 
-`outputs.plugin` builds the library, the LLVM bitcode, the thinlto index and the extension files through PGXS. The build fails when the output refers to any Nix store path, so the library also loads in the Debian image. `outputs.pluginChecks` holds five derivations: `format` (clang-format), `clang-warnings` (`-Weverything` as errors), `gcc-warnings` (an extended GCC set plus `-fanalyzer`, as errors), `tidy` (clang-tidy) and `cppcheck`. Each flag that the build disables has a reason: it fires in PostgreSQL macros, or it names a style that PostgreSQL itself does not follow. Each one runs on a copy of the sources with the compile flags of `pg_config`. Nix caches each result, so a check reruns only when `plugin/src/`, the Makefile or a tool configuration changes. `devenv --profile plugin tasks run plugin:lint:c` runs the same command, and the `plugin-lint-c` hook and the CI job call it too.
+These are the only four plugin outputs. Every tarball depends on its component's five C checks.
+The core tarball also depends on its native pg_regress suite.
+Checks run on source copies and retain PostgreSQL warning exceptions with documented reasons.
+Builds reject references to Nix store paths, so the libraries also load in the PostgreSQL image.
+`plugin:lint:c` builds both validated tarballs. Git hooks and the CI matrix use the same build definitions.
 
 The C code uses the Kernighan and Ritchie style with four-space indentation, braces on their own line for functions only, and a limit of 120 columns. For explicit formatting, run `clang-format -i` with the source filenames you want to change. The formatter reads `plugin/.clang-format`. `.clang-tidy` defines the analysis policy.
 
-Editors need a compilation database. Write it with `devenv --profile plugin tasks run plugin:compdb`. The task runs `bear -- make -B` in `plugin/` and cleans the objects. No check reads `plugin/compile_commands.json`, and Git ignores it.
+Editors need a compilation database. Write it with `devenv --profile plugin tasks run plugin:compdb`. The task records both standalone Makefile builds and cleans their objects. No check reads `plugin/compile_commands.json`, and Git ignores it.
 
 Missing tools fail the build and nothing downloads them. Nix supplies the PostgreSQL SDK, Clang tools and Cppcheck.
 
-The default profile exposes the same package output. The services live in `nix/services/`, and component profiles remain in their own folders.
+The plugin profile exposes only the two packages and their archives. The services live in `nix/services/`, and component profiles remain in their own folders.
 
 Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` groups. Keep caller references consistent when changing a task name. Native dependency resolution checks whether referenced tasks exist.
 
@@ -109,7 +114,7 @@ Product CI runs chart, plugin, sync, proxy and console checks. The plugin job al
 Docs-only and provider-only changes use their independent workflows.
 Plugin runner and shared helper changes, CI workflow changes and its release-input test also trigger product CI.
 The same applies to `.dockerignore` and `renovate.json`. Other script and action paths retain their existing triggers.
-The plugin job calls `tools:lint:images` explicitly. Other tools checks remain available through their profile and commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
+The plugin job builds and tests the extension artifacts. Other tools checks remain available through their profile and commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
 
 | Task                                                               | Checks                                                                                                                                           |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |

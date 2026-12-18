@@ -93,7 +93,7 @@ CREATE FUNCTION backends.crm(jsonb) RETURNS SETOF record
 AS '$libdir/pg_data_proxy_crm', 'crm_handler' LANGUAGE c STABLE;
 ```
 
-The test-only implementation in `plugin/tests/lib/backend.c` demonstrates the SQL symbol, library entry point, callback and PostgreSQL memory-context ownership.
+The test-only implementation in `plugin/tests/shared/lib/backend.c` demonstrates the SQL symbol, library entry point, callback and PostgreSQL memory-context ownership.
 Its pg_regress cases exercise incompatible APIs, direct appends, backend row reports and callback errors.
 
 Artifact download, installation and `dynamic_library_path` configuration remain outside this sprint. Supply the library in the server image.

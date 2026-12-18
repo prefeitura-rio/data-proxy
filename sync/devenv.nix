@@ -34,7 +34,6 @@
 
         env = lib.mapAttrs (_: lib.mkDefault) {
           TEST_POSTGRES_PORT = toString serverPort;
-          TEST_POSTGRES_CONTAINER = utils.container "pg";
           TEST_S3_ENDPOINT = "127.0.0.1:${toString storagePort}";
           TEST_S3_ACCESS_KEY = data.credentials.storage.admin.accessKey;
           TEST_S3_SECRET_KEY = data.credentials.storage.admin.secretKey;

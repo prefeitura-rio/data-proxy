@@ -4,7 +4,7 @@
 
 | Component | Checks without a service | Service-backed tests |
 | --- | --- | --- |
-| `plugin` | C format, clang-tidy and Cppcheck through `outputs.pluginChecks` | Native `pg_regress`, Hurl against PostgreSQL/PostgREST, then a primary/streaming-standby SQL rollout rehearsal. See [plugin tests](plugin.md#build-and-test). |
+| `plugin` | Per-component C checks through the two tarball outputs | Native `pg_regress`, `pg_isolation_regress` and Hurl against PostgreSQL/PostgREST. See [plugin tests](plugin.md#build-and-test). |
 | `db` | Checksums and squawk on the new migrations | tbls, the comment query and the comment-only diff of migration 40, with PostgreSQL |
 | `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
@@ -31,17 +31,24 @@ Console and provider tests share the `backend` profile. Its sequential task, `ba
 
 | Profile | Processes |
 | --- | --- |
-| `plugin` | PostgreSQL and pg_duckdb in Podman for regressions. A separate native PostgreSQL cluster and PostgREST serve Hurl tests. Two native servers rehearse SQL rollout and rollback. |
-| `sync` | PostgreSQL in Podman (the image of `Containerfile.postgres`), SeaweedFS |
+| `plugin` | Native PostgreSQL with pg_duckdb and SeaweedFS serve DuckDB regressions and Hurl. Core tests use isolated native PostgreSQL and PostgREST. A pg_regress case checks single-server cutover and rollback. |
+| `sync` | Native PostgreSQL with pg_duckdb and PostGIS, SeaweedFS |
 | `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another. Each `lx exec` uses the shared Lux installation tree. |
 | `console` | The `sync` processes, Keycloak (the test image of `Containerfile.kc`), PostgREST, the console with its gateway, and a worker for the `control` queue |
 
-The focused `devenv --profile plugin tasks run plugin:test:http` task selects free local ports and manages its two processes directly. It needs no container runtime.
+The focused `devenv --profile plugin shell -- nu scripts/plugin.nu http core` command selects free local ports and manages its processes directly.
+It needs no container runtime. The DuckDB HTTP suite uses the disposable engine and object-storage services.
 Other processes ask devenv for their ports with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
 
 `scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 
-Install Podman, or install Docker and set `CONTAINER_RUNTIME=docker`. The first PostgreSQL build is slow, and the engine keeps the layers. Test images use content-derived tags, and their tasks check image presence each time. Removing an image therefore triggers a rebuild even when task state remains cached. The image installs the `ducklake` extension while it builds, and an old layer fails the DuckLake tests. Refresh it with `podman build --no-cache`. To add a test container, declare a process with `utils.mkProcess { command = utils.podmanRun { ... }; }`, as `nix/services/postgres.nix` does.
+`nix/services/postgres.nix` fetches the pinned pg_duckdb binary and composes native PostgreSQL 18, PostGIS and both plugins.
+PostgreSQL needs no container runtime. Its versioned DuckDB extension cache survives cluster resets.
+Only the first start downloads the DuckDB extensions. The database itself starts empty each time.
+`pg:init` preserves an already-running cluster. Stop the profile before restarting it.
+
+Keycloak still needs Podman for its test image. Its build task checks image presence before startup.
+To add a test container, use `utils.mkProcess` with `utils.podmanRun`, as `nix/services/keycloak.nix` does.
 
 ## Sync tests
 

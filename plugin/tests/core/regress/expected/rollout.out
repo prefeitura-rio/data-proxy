@@ -1,0 +1,12 @@
+\set ECHO none
+1|{"city": "Rio"}
+2|[1, null]
+3|
+1|{"city": "Rio"}
+2|[1, null]
+3|
+psql:drop-foreign-tables.sql:34: ERROR:  2BP01
+1|{"city": "Rio"}
+2|[1, null]
+3|
+ok - migration cutover and rollback preserve serving, owners and grant options atomically

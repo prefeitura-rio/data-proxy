@@ -1,5 +1,5 @@
 #include "postgres.h"
-#include "duckdb.h"
+#include "pg_data_proxy_duckdb.h"
 #include "catalog/pg_type_d.h"
 #include "executor/spi.h"
 #include "fmgr.h"

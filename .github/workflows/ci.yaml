@@ -10,6 +10,7 @@ on:
       - console/**
       - migrations/**
       - plugin/**
+      - nix/**
       - proxy/**
       - sync/**
   pull_request:
@@ -43,16 +44,23 @@ jobs:
         run: devenv --profile chart test
 
   test-plugin:
-    name: Plugin tests
+    name: Test ${{ matrix.package }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
-    outputs:
-      sha256: ${{ steps.pack.outputs.sha256 }}
-      url: ${{ steps.pack.outputs.url }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: pgDataProxyCore
+            extension: pg_data_proxy
+            component: core
+          - package: pgDataProxyDuckDB
+            extension: pg_data_proxy_duckdb
+            component: duckdb
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -62,36 +70,90 @@ jobs:
         with:
           cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
-      - name: Check release image inputs and build-tool pins
-        run: devenv --profile tools tasks run tools:lint:images
+      - name: Build the validated extension tarball
+        id: build
+        run: |
+          directory=$(devenv --profile plugin build outputs.${{ matrix.package }}Tarball | jq -r '."outputs.${{ matrix.package }}Tarball"')
+          echo "tarball=$directory/${{ matrix.extension }}.tar.gz" >> "$GITHUB_OUTPUT"
 
-      - name: Check C formatting and analysis
-        run: devenv --profile plugin build outputs.pluginChecks
+      - name: Start DuckDB services
+        if: matrix.component == 'duckdb'
+        run: devenv --profile plugin up -d
 
-      - name: Check the Nix package and PostgreSQL SDK
-        run: devenv --profile plugin build outputs.pluginRegress
+      - name: Run the component test stack
+        run: devenv --profile plugin tasks run plugin:test:${{ matrix.component }}
 
-      - name: Check regressions, HTTP requests and SQL rollout
-        run: devenv --profile plugin test
+      - name: Stop DuckDB services
+        if: always() && matrix.component == 'duckdb'
+        run: devenv --profile plugin down
 
-      - name: Build and pack the plugin tarball
-        id: pack
+      - name: Name the release asset and checksum
         env:
-          PLUGIN_ACTION: pack
-        run: devenv --profile ci shell -- nu --no-config-file .github/workflows/scripts/pack-plugin.nu
+          EXTENSION: ${{ matrix.extension }}
+          TARBALL: ${{ steps.build.outputs.tarball }}
+        run: |
+          mkdir -p dist
+          name="${EXTENSION}-${GITHUB_SHA:0:7}-amd64.tar.gz"
+          cp "$TARBALL" "dist/$name"
+          (cd dist && sha256sum "$name" > "$EXTENSION.sha256")
 
       - name: Attest the build provenance
         if: github.ref == 'refs/heads/main'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.0
         with:
           subject-path: dist/*.tar.gz
 
-      - name: Release the plugin tarball of this commit
-        if: github.ref == 'refs/heads/main'
+      - name: Collect the extension artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.package }}
+          path: dist/*
+          if-no-files-found: error
+
+  release-plugin:
+    name: Release extension artifacts
+    needs: [test-plugin]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      core_url: ${{ steps.release.outputs.core_url }}
+      core_sha256: ${{ steps.release.outputs.core_sha256 }}
+      duckdb_url: ${{ steps.release.outputs.duckdb_url }}
+      duckdb_sha256: ${{ steps.release.outputs.duckdb_sha256 }}
+    steps:
+      - name: Download tested extension artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: pgDataProxy*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify and publish the release
+        id: release
         env:
-          PLUGIN_ACTION: release
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: devenv --profile ci shell -- nu --no-config-file .github/workflows/scripts/pack-plugin.nu
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat dist/*.sha256 | LC_ALL=C sort -k2 > dist/SHA256SUMS
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          short="${GITHUB_SHA:0:7}"
+          tag="plugin-$short"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release download "$tag" --pattern SHA256SUMS --output published-sums
+            cmp dist/SHA256SUMS published-sums
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "pg_data_proxy ($short)" \
+              --notes "Core and backend binaries of commit $GITHUB_SHA." dist/*.tar.gz dist/SHA256SUMS
+          fi
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          {
+            echo "core_url=$base/pg_data_proxy-$short-amd64.tar.gz"
+            echo "core_sha256=$(cut -d' ' -f1 dist/pg_data_proxy.sha256)"
+            echo "duckdb_url=$base/pg_data_proxy_duckdb-$short-amd64.tar.gz"
+            echo "duckdb_sha256=$(cut -d' ' -f1 dist/pg_data_proxy_duckdb.sha256)"
+          } >> "$GITHUB_OUTPUT"
 
   test-db:
     name: Migration checks
@@ -166,7 +228,7 @@ jobs:
   push-images:
     name: Push ${{ matrix.name }} image
     needs:
-      [test-chart, test-plugin, test-db, test-sync, test-proxy, test-console]
+      [test-chart, release-plugin, test-db, test-sync, test-proxy, test-console]
     strategy:
       fail-fast: false
       matrix:
@@ -217,7 +279,7 @@ jobs:
         id: build
         with:
           file: Containerfile.${{ matrix.id }}
-          build-args: ${{ matrix.id == 'postgres' && format('PG_DATA_PROXY_URL={0}\nPG_DATA_PROXY_SHA256={1}', needs.test-plugin.outputs.url, needs.test-plugin.outputs.sha256) || '' }}
+          build-args: ${{ matrix.id == 'postgres' && format('PG_DATA_PROXY_URL={0}\nPG_DATA_PROXY_SHA256={1}\nPG_DATA_PROXY_DUCKDB_URL={2}\nPG_DATA_PROXY_DUCKDB_SHA256={3}', needs.release-plugin.outputs.core_url, needs.release-plugin.outputs.core_sha256, needs.release-plugin.outputs.duckdb_url, needs.release-plugin.outputs.duckdb_sha256) || '' }}
           push: true
           provenance: mode=max
           sbom: true

@@ -5,7 +5,7 @@ The cutover does not change the DuckLake catalog format or rewrite Parquet files
 Keep the existing engine, catalog, signed-extension and native asynchronous I/O settings.
 
 **Do not promote this release until the remaining S14 checks and an application-backed CNPG rehearsal pass.**
-The local rehearsal below proves native PostgreSQL replication and SQL restoration. It does not prove CNPG, Parquet or old-image compatibility.
+The local regression below proves single-server cutover and SQL restoration. It does not prove CNPG, Parquet or old-image compatibility.
 
 ## Identify the active path
 
@@ -25,8 +25,8 @@ EXPLAIN (FORMAT JSON) SELECT * FROM sales__orders.people;
 ```
 
 `relkind = 'f'` identifies a foreign table. `relkind = 'v'` identifies a legacy view.
-A foreign scan reports `pg_data_proxy execution: private SPI executor`.
-Compatible aggregate paths report `pg_data_proxy aggregation: DuckDB; complete groups`. Unsupported shapes retain PostgreSQL execution.
+A foreign scan reports `pg_data_proxy execution: owner backend SPI`.
+Compatible aggregate paths report `pg_data_proxy aggregation: backend exact`. Unsupported shapes retain PostgreSQL execution.
 Ordinary EXPLAIN does not execute source readers. EXPLAIN ANALYZE does execute them.
 
 Compare actual serving reads under request roles and their approved claim context, not only under an administrator.
@@ -126,7 +126,7 @@ It leaves ordinary tables, views, other foreign wrappers and nonselected schemas
 A dependency failure aborts the whole transaction. In an interactive session, issue `ROLLBACK` after an error before further work.
 
 ```sql
-{{#include ../../plugin/tests/regress/rollout/drop-foreign-tables.sql}}
+{{#include ../../plugin/tests/core/regress/rollout/drop-foreign-tables.sql}}
 ```
 
 ## Troubleshooting
@@ -145,16 +145,16 @@ Do not disable extension signatures or change asynchronous I/O settings to work 
 ## Local rehearsal and release evidence
 
 ```bash
-devenv --profile plugin tasks run plugin:test:rollout
+devenv --profile plugin shell -- nu scripts/plugin.nu regress core
 ```
 
-The full plugin gate also runs this rehearsal after HTTP tests.
-It creates two disposable native PostgreSQL servers and a physical streaming replica with `pg_basebackup`.
-It applies the real extension-install migration, checks FDW reads and restart order, then restores a curated archive of legacy views and grants.
-It verifies dependency refusal, transactional rollback, unrelated-object preservation and idempotent removal.
-No production address is an input to this command. Logs and the archive remain under `$DEVENV_STATE/plugin-rollout.*/`.
+The full plugin gate includes this pg_regress case in the core SQL schedule.
+It applies the real extension-install migration, reads under serving roles and restores legacy views, functions, owners and grants.
+It verifies dependency refusal, transactional rollback, unrelated-object preservation and repeated removal.
+No production address is an input. Logs and diffs remain under `$DEVENV_STATE/plugin-core.*/`.
 
 The fixture uses ordinary PostgreSQL application tables, not DuckLake or Parquet.
-Its report explicitly marks CNPG, Parquet, old-image and promotion/failover verification false. It does not replace an actual old container image.
+It does not verify streaming replication, restart order, promotion, failover or compatibility with an older image.
+
 Production approval still requires CNPG, pg_duckdb, signed-extension, object-store, old-image and complete HTTP evidence from an approved staging rehearsal.
 ARM and GitHub runner execution require separate evidence. No command here authorizes a deployment, commit or release.
