@@ -444,7 +444,7 @@ GRANT SELECT ON api.child_reference TO plugin_http;
 
 -- PostgreSQL applies a role setting only at login, and PostgREST switches roles with SET LOCAL ROLE.
 -- So the timeout goes on the login role that PostgREST connects as. The fixture uses 2 s.
-ALTER ROLE plugin_test SET statement_timeout = '2s';
+ALTER ROLE plugin_http SET statement_timeout = '2s';
 
 CREATE TABLE api.slow_reference (
     id bigint

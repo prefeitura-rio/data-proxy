@@ -1,5 +1,9 @@
+-- The HTTP authenticator cannot assume fixture-loader or control roles.
+SELECT 'CREATE ROLE http_authenticator LOGIN NOINHERIT' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='http_authenticator') \gexec
+SELECT 'CREATE ROLE http_ungranted NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='http_ungranted') \gexec
 SELECT 'CREATE ROLE http_authenticated NOLOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='http_authenticated') \gexec
 SELECT format('GRANT %I TO http_authenticated',:'http_role') \gexec
+SELECT format('GRANT %I, http_authenticated TO http_authenticator',:'http_role') \gexec
 -- Shared HTTP contracts use each component's real foreign and native relations.
 CREATE SCHEMA http_alternate;
 COMMENT ON SCHEMA http_alternate IS 'Alternate schema for HTTP profile tests';
@@ -32,3 +36,20 @@ SELECT format('COMMENT ON FUNCTION %1$I.fixture_parent(%1$I.%2$I) IS %3$L',:'htt
 SELECT format('COMMENT ON FUNCTION %1$I.fixture_parent(%1$I.%2$I) IS %3$L',:'http_schema',:'http_native','Parent of a native HTTP row') \gexec
 SELECT format('GRANT SELECT ON %I.fixture_parents TO %I',:'http_schema',:'http_role') \gexec
 SELECT format('GRANT EXECUTE ON FUNCTION %1$I.fixture_marker(), %1$I.fixture_role(), %1$I.fixture_error(text), %1$I.fixture_parent(%1$I.%3$I), %1$I.fixture_parent(%1$I.%4$I) TO %2$I',:'http_schema',:'http_role',:'http_foreign',:'http_native') \gexec
+
+CREATE SCHEMA http_control;
+REVOKE ALL ON SCHEMA http_control FROM PUBLIC;
+COMMENT ON SCHEMA http_control IS 'Private HTTP fixture control functions';
+CREATE FUNCTION http_control.pre_request() RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+  IF nullif(current_setting('request.jwt.claims',true),'')::jsonb ->> 'sub' = 'disabled' THEN
+    RAISE EXCEPTION 'disabled fixture subject' USING ERRCODE = '42501';
+  END IF;
+  IF to_regprocedure('postgrest.pre_request()') IS NOT NULL THEN
+    PERFORM postgrest.pre_request();
+  END IF;
+END $$;
+COMMENT ON FUNCTION http_control.pre_request() IS 'Reject disabled fixture identities before production hook';
+REVOKE ALL ON FUNCTION http_control.pre_request() FROM PUBLIC;
+SELECT format('GRANT USAGE ON SCHEMA http_control TO %I',:'http_role') \gexec
+SELECT format('GRANT EXECUTE ON FUNCTION http_control.pre_request() TO %I',:'http_role') \gexec

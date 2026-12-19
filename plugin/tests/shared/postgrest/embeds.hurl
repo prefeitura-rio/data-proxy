@@ -89,3 +89,79 @@ Authorization: Bearer {{token_all}}
 HTTP 200
 [Asserts]
 body == {{reference}}
+
+GET http://{{host}}/fixture_parents?select=id,...fixture_children_native(value:fixture_nullable)&order=id&fixture_children_native.order=id
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Captures]
+reference: body
+[Asserts]
+jsonpath "$[0].value" count == 2
+jsonpath "$[1].value" count == 1
+jsonpath "$[1].value[0]" == null
+jsonpath "$[2].value" count == 0
+
+GET http://{{host}}/fixture_parents?select=id,...fixture_children(value:fixture_nullable)&order=id&fixture_children.order=id
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Asserts]
+body == {{reference}}
+jsonpath "$[0].value" count == 2
+jsonpath "$[1].value" count == 1
+jsonpath "$[1].value[0]" == null
+jsonpath "$[2].value" count == 0
+
+GET http://{{host}}/fixture_parents?select=id,children:fixture_children_native!inner(id)&order=id&children.order=id
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Captures]
+reference: body
+[Asserts]
+jsonpath "$" count == 2
+
+GET http://{{host}}/fixture_parents?select=id,children:fixture_children!inner(id)&order=id&children.order=id
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Asserts]
+body == {{reference}}
+jsonpath "$" count == 2
+
+GET http://{{host}}/fixture_parents?select=id,children:fixture_children_native()&children=is.null&order=id
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Captures]
+reference: body
+[Asserts]
+jsonpath "$" count == 2
+jsonpath "$[0].id" == 99
+jsonpath "$[1].id" == 100
+
+GET http://{{host}}/fixture_parents?select=id,children:fixture_children()&children=is.null&order=id
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Asserts]
+body == {{reference}}
+jsonpath "$" count == 2
+jsonpath "$[0].id" == 99
+jsonpath "$[1].id" == 100
+
+GET http://{{host}}/{{native}}?select=id,ancestor:fixture_parent(label,children:fixture_children_native(id))&id=eq.1
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Captures]
+reference: body
+
+GET http://{{host}}/{{foreign}}?select=id,ancestor:fixture_parent(label,children:fixture_children(id))&id=eq.1
+Authorization: Bearer {{token_all}}
+
+HTTP 200
+[Asserts]
+body == {{reference}}
+jsonpath "$[0].ancestor.children" count == 2

@@ -45,7 +45,8 @@ The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`,
 
 The `backend` profile in `nix/profiles/backend.nix` supplies shared database, storage, authentication and API test services to `console` and `provider`. It contains no frontend tasks or processes.
 
-The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `backend`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell, Podman and SQLite.
+The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `backend`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell and SQLite. Keycloak and PostgreSQL run as native Nix processes.
+Only the k3d development cluster and image publishing need a container runtime.
 
 The `lua` profile in `nix/profiles/lua.nix` supplies LuaJIT, LuaLS, StyLua and Selene to the proxy. Each component retains its runtime-specific analysis configuration. Proxy retains Lux and OpenResty types.
 

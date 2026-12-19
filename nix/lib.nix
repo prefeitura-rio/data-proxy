@@ -44,31 +44,6 @@ in
     };
 
   /**
-    Build arguments for a disposable host-networked Podman container.
-  */
-  podmanRun =
-    {
-      name,
-      image,
-      env ? { },
-      args ? [ ],
-      command ? [ ],
-    }:
-    [
-      "podman"
-      "run"
-      "--rm"
-      "--replace"
-      "--network=host"
-      "--name"
-      name
-    ]
-    ++ lib.mapAttrsToList (key: value: "--env=${key}=${toString value}") env
-    ++ args
-    ++ [ image ]
-    ++ command;
-
-  /**
     Name the devenv task of a process.
   */
   processTask = name: "devenv:processes:${name}";
@@ -103,15 +78,6 @@ in
       */
       command = command: mkProbe { exec = lib.escapeShellArgs command; };
     };
-
-  /**
-    Isolate test container names by profile state path.
-  */
-  container =
-    name:
-    "data-proxy-test-${name}-${
-      builtins.substring 0 8 (builtins.hashString "sha256" config.devenv.state)
-    }";
 
   /**
     Declare a managed file in the profile state directory.

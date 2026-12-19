@@ -23,7 +23,7 @@ const SCHEMA = 'default__plugin'
 def test-path [component: string, ...parts: string]: nothing -> string {
     let directory = match $component {
         core => 'core'
-        duckdb => 'pg_data_proxy_duckdb'
+        duckdb => 'duckdb'
         shared => 'shared'
         _ => { fail $'Unknown plugin component: ($component)' }
     }
@@ -339,7 +339,7 @@ def init-server [server: record]: nothing -> nothing {
 
 # Start a disposable PostgreSQL instance.
 def start-server [server: record]: nothing -> nothing {
-    checked 'Starting a server' ($env.PLUGIN_POSTGRES_BIN | path join pg_ctl) --pgdata $server.data --log $server.log --options $"-p ($server.port) -h 127.0.0.1 -k ''" --wait start | ignore
+    checked 'Starting a server' ($env.PLUGIN_POSTGRES_BIN | path join pg_ctl) --pgdata $server.data --log $server.log --options $"-p ($server.port) -h 127.0.0.1 -k '' -c timezone=UTC -c log_timezone=UTC" --wait start | ignore
 }
 
 # Stop a server quickly. Return the record of the command, so a caller may ignore a server that is not running.
@@ -381,10 +381,9 @@ def "main regress" [component: string]: nothing -> nothing {
     isolation-tests duckdb {port: $env.TEST_POSTGRES_PORT, user: test} ($env.DEVENV_STATE | path join plugin isolation)
 }
 
-# Run the component contracts and shared protocol cases through one PostgREST pool.
-def postgrest-tests [component: string, url: string, output: path]: nothing -> record {
+# Run component contracts, configuration boundaries and an idempotence pass.
+def postgrest-tests [component: string, url: string, output: path, selection: string]: nothing -> record {
     let tests = test-path $component postgrest
-    let http_port = port
     let role = if $component == duckdb { 'dp_api' } else { 'plugin_http' }
     let schema = if $component == duckdb { $SCHEMA } else { 'api' }
     let native = if $component == duckdb { 'http_reference' } else { 'reference' }
@@ -392,57 +391,152 @@ def postgrest-tests [component: string, url: string, output: path]: nothing -> r
     read-text (test-path shared postgrest setup.sql)
     | psql-run $url --set $'http_role=($role)' --set $'http_schema=($schema)' --set $'http_foreign=($foreign)' --set $'http_native=($native)'
     | check-result 'Prepare shared HTTP contracts' | ignore
+    read-text (test-path shared postgrest contracts.sql)
+    | psql-run $url --set $'http_role=($role)' --set $'http_schema=($schema)' --set $'http_foreign=($foreign)' --set $'http_native=($native)'
+    | check-result 'Prepare extended HTTP contracts' | ignore
+    read-text (test-path shared postgrest control.sql)
+    | psql-run $url --set $'http_role=($role)' --set $'http_schema=($schema)'
+    | check-result 'Prepare owned HTTP controls' | ignore
+    let baseline_timeout = sql-result $url 'SELECT timeout_before FROM http_control.settings'
     let tokens = try {
         read-text (test-path shared postgrest sign.sql)
         | psql-run $url --set $'http_role=($role)' --tuples-only --no-align | check-result 'Sign HTTP identities' | from json
-    } catch {|err|
-        fail $'Invalid fixture token response: ($err.msg)'
-    }
-    let variables = $tokens | items {|subject, token| [--variable $'token_($subject)=($token)'] } | flatten
-    let postgrest = job spawn {
-        with-env {
-            PGRST_DB_URI: $url
+    } catch {|err| fail $'Invalid fixture token response: ($err.msg)' }
+    let token_variables = $tokens | items {|subject, token| [--variable $'token_($subject)=($token)'] } | flatten
+    let authenticator_url = $url | url parse | update username http_authenticator | update password '' | url join
+    let variants = [
+        {name: default, settings: {}}
+        {name: prepared, settings: {PGRST_DB_PREPARED_STATEMENTS: 'true'}}
+        {name: noagg, settings: {PGRST_DB_AGGREGATES_ENABLED: 'false'}}
+        {name: noplan, settings: {PGRST_DB_PLAN_ENABLED: 'false'}}
+        {name: tx, settings: {PGRST_DB_TX_END: rollback-allow-override}}
+        {name: txfixed, settings: {PGRST_DB_TX_END: commit}}
+        {name: ignorepriv, settings: {PGRST_OPENAPI_MODE: ignore-privileges}}
+        {name: noopenapi, settings: {PGRST_OPENAPI_MODE: disabled}}
+        {name: lifecycle, settings: {PGRST_INTERNAL_SCHEMA_CACHE_QUERY_SLEEP: '250'}}
+        {name: pool, settings: {PGRST_DB_POOL_ACQUISITION_TIMEOUT: '1'}}
+    ] | where {|item| $selection == all or $item.name == $selection }
+    if ($variants | is-empty) { fail $'Unknown HTTP variant: ($selection)' }
+    for variant in $variants {
+        let http_port = port
+        let admin_port = port
+        let control_port = port
+        let control_url = $url | url parse | update username http_control_authenticator | update password '' | url join
+        let control_job = if $variant.name in [lifecycle pool] {
+            job spawn {
+                with-env {
+                    PGRST_DB_URI: $control_url
+                    PGRST_SERVER_HOST: 127.0.0.1
+                    PGRST_SERVER_PORT: ($control_port | into string)
+                    PGRST_DB_SCHEMAS: http_control
+                    PGRST_DB_ANON_ROLE: http_controller
+                    PGRST_DB_PRE_REQUEST: ''
+                    PGRST_DB_POOL: '1'
+                    PGRST_DB_CONFIG: 'false'
+                    PGRST_DB_TX_END: commit
+                    PGRST_JWT_SECRET: plugin-http-test-secret-32-bytes!!
+                } { postgrest out+err> ($output | path join $'control-($variant.name).log') }
+            }
+        } else { null }
+        let settings = {
+            PGRST_DB_URI: $authenticator_url
             PGRST_SERVER_HOST: 127.0.0.1
             PGRST_SERVER_PORT: ($http_port | into string)
+            PGRST_ADMIN_SERVER_HOST: 127.0.0.1
+            PGRST_ADMIN_SERVER_PORT: ($admin_port | into string)
             PGRST_DB_SCHEMAS: (if $component == duckdb { $'($SCHEMA),api,http_alternate' } else { 'api,http_alternate' })
             PGRST_DB_ANON_ROLE: $role
-            PGRST_DB_PRE_REQUEST: (if $component == duckdb { 'postgrest.pre_request' } else { '' })
+            PGRST_DB_PRE_REQUEST: http_control.pre_request
             PGRST_DB_POOL: '1'
             PGRST_DB_PREPARED_STATEMENTS: 'false'
             PGRST_DB_MAX_ROWS: '1000'
             PGRST_DB_AGGREGATES_ENABLED: 'true'
             PGRST_DB_PLAN_ENABLED: 'true'
+            PGRST_DB_CHANNEL_ENABLED: 'true'
+            PGRST_DB_CHANNEL: pgrst
+            PGRST_DB_CONFIG: 'true'
+            PGRST_DB_TX_END: commit
+            PGRST_OPENAPI_MODE: follow-privileges
             PGRST_JWT_AUD: plugin-tests
             PGRST_JWT_SECRET: plugin-http-test-secret-32-bytes!!
-        } {
-            postgrest out+err> ($output | path join postgrest.log)
+        } | merge $variant.settings
+        let postgrest = job spawn {
+            with-env $settings { postgrest out+err> ($output | path join $'postgrest-($variant.name).log') }
+        }
+        try {
+            let ready = poll {|| try { http get $'http://127.0.0.1:($admin_port)/ready' | ignore; true } catch { false } } {interval: 100ms, max_attempts: 200}
+            if not $ready { fail $'PostgREST ($variant.name) did not become ready. See ($output)' }
+            if $control_job != null {
+                let control_ready = poll {|| try { http get $'http://127.0.0.1:($control_port)/' | ignore; true } catch { false } } {interval: 100ms, max_attempts: 100}
+                if not $control_ready { fail 'HTTP control server did not become ready' }
+            }
+            let variables = [
+                --variable $'host=127.0.0.1:($http_port)'
+                --variable $'admin=127.0.0.1:($admin_port)'
+                --variable $'native=($native)' --variable $'foreign=($foreign)'
+                --variable $'schema=($schema)' --variable $'role=($role)'
+                --variable $'control=127.0.0.1:($control_port)' --variable $'baseline_timeout=($baseline_timeout)'
+                ...$token_variables
+            ]
+            let full = $variant.name in [default prepared]
+            let files = if $full {
+                glob ($tests | path join '*.hurl') | append (glob (test-path shared postgrest '*.hurl')) | sort
+            } else { [ (test-path shared postgrest config $'($variant.name).hurl') ] }
+            if $variant.name == pool {
+                let held = hurl --test --max-time 30 ...$variables (test-path shared postgrest config pool-hold.hurl) | complete
+                if $held.exit_code != 0 { return $held }
+                job spawn {
+                    hurl --test --max-time 30 ...$variables (test-path shared postgrest config pool-blocked.hurl) | complete | job send 0
+                } | ignore
+                try {
+                    let exhausted = hurl --test --max-time 30 ...$variables ...$files | complete
+                    print --no-newline $exhausted.stdout
+                    print --stderr --no-newline $exhausted.stderr
+                    if $exhausted.exit_code != 0 { return $exhausted }
+                } finally {
+                    let released = hurl --test --max-time 30 ...$variables (test-path shared postgrest config pool-release.hurl) | complete
+                    if $released.exit_code != 0 { fail $released.stderr }
+                }
+                let resumed = job recv --timeout 15sec
+                print --no-newline $resumed.stdout
+                print --stderr --no-newline $resumed.stderr
+                if $resumed.exit_code != 0 { return $resumed }
+                continue
+            }
+            let passes = if $full or $variant.name == lifecycle { 2 } else { 1 }
+            for pass in 1..$passes {
+                print $'HTTP ($component) / ($variant.name) / pass ($pass)'
+                let result = hurl --test --max-time 30 ...$variables ...$files | complete
+                print --no-newline $result.stdout
+                print --stderr --no-newline $result.stderr
+                if $result.exit_code != 0 { return $result }
+            }
+            if $variant.name == prepared {
+                let result = hurl --test --max-time 30 ...$variables (test-path shared postgrest config prepared.hurl) | complete
+                print --no-newline $result.stdout
+                print --stderr --no-newline $result.stderr
+                if $result.exit_code != 0 { return $result }
+            }
+        } finally {
+            job kill $postgrest
+            if $control_job != null {
+                job kill $control_job
+                "SELECT http_control.change('reset'); SELECT http_control.change('repair_cache');" | run-sql $url
+            }
         }
     }
-    try {
-        let headers = if $component == duckdb { {Authorization: $'Bearer ($tokens.all)'} } else { {} }
-        let ready = poll {|| try { http get --headers $headers $'http://127.0.0.1:($http_port)/' | ignore; true } catch { false } } {interval: 100ms, max_attempts: 200}
-        if not $ready { fail $'PostgREST did not become ready. See ($output)' }
-        let original = hurl --test --max-time 30 --variable $'host=127.0.0.1:($http_port)' ...$variables ...(glob ($tests | path join '*.hurl') | sort) | complete
-        if $original.exit_code != 0 { return $original }
-        print --no-newline $original.stdout
-        print --stderr --no-newline $original.stderr
-        (hurl --test --max-time 30 --variable $'host=127.0.0.1:($http_port)' ...$variables
-          --variable $'native=($native)' --variable $'foreign=($foreign)' --variable $'schema=($schema)' --variable $'role=($role)'
-          ...(glob (test-path shared postgrest '*.hurl') | sort)) | complete
-    } finally {
-        job kill $postgrest
-    }
+    {exit_code: 0, stdout: '', stderr: ''}
 }
 
 # Test each component through PostgREST without sharing a database between suites.
-def "main http" [component: string]: nothing -> nothing {
+def "main http" [component: string, --variant: string = all]: nothing -> nothing {
     test-path $component | ignore
     let result = if $component == duckdb {
         let output = prepare
         try {
             let url = test-url $DATABASE $env.TEST_POSTGRES_PORT
             read-text (test-path duckdb postgrest setup.sql) | run-sql $url
-            postgrest-tests duckdb $url $output
+            postgrest-tests duckdb $url $output $variant
         } finally { cleanup }
     } else {
         let output = mktemp --directory --tmpdir-path $env.DEVENV_STATE plugin-core-http.XXXXXX
@@ -453,7 +547,7 @@ def "main http" [component: string]: nothing -> nothing {
             'CREATE EXTENSION pg_data_proxy;' | run-sql $server.url
             read-text (test-path shared fixtures sdk.sql) | run-sql $server.url
             read-text (test-path core postgrest setup.sql) | run-sql $server.url
-            postgrest-tests core $server.url $output
+            postgrest-tests core $server.url $output $variant
         } finally {
             stop-server $server | ignore
             rm --recursive --force $server.data

@@ -34,7 +34,7 @@ Console and provider tests share the `backend` profile. Its sequential task, `ba
 | `plugin` | Native PostgreSQL with pg_duckdb and SeaweedFS serve DuckDB regressions and Hurl. Core tests use isolated native PostgreSQL and PostgREST. A pg_regress case checks single-server cutover and rollback. |
 | `sync` | Native PostgreSQL with pg_duckdb and PostGIS, SeaweedFS |
 | `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another. Each `lx exec` uses the shared Lux installation tree. |
-| `console` | The `sync` processes, Keycloak (the test image of `Containerfile.kc`), PostgREST, the console with its gateway, and a worker for the `control` queue |
+| `console` | The `sync` processes, native Keycloak, PostgREST, the console with its gateway, and a worker for the `control` queue |
 
 The focused `devenv --profile plugin shell -- nu scripts/plugin.nu http core` command selects free local ports and manages its processes directly.
 It needs no container runtime. The DuckDB HTTP suite uses the disposable engine and object-storage services.
@@ -47,8 +47,20 @@ PostgreSQL needs no container runtime. Its versioned DuckDB extension cache surv
 Only the first start downloads the DuckDB extensions. The database itself starts empty each time.
 `pg:init` preserves an already-running cluster. Stop the profile before restarting it.
 
-Keycloak still needs Podman for its test image. Its build task checks image presence before startup.
-To add a test container, use `utils.mkProcess` with `utils.podmanRun`, as `nix/services/keycloak.nix` does.
+`nix/services/keycloak.nix` runs the optimized nixpkgs Keycloak package with a writable home in the profile state directory.
+Each stopped-profile restart creates a fresh H2 database and imports the rendered test realm.
+`kc:init` preserves a running realm. The readiness probe waits for its OpenID configuration before PostgREST downloads JWKS.
+The `backend`, `console` and `provider` test stacks need no container runtime.
+Podman remains necessary for the k3d development cluster and image publishing.
+
+### Plugin HTTP configuration matrix
+
+The plugin HTTP suites use a restricted authenticator and run their read contracts twice with prepared statements both disabled and enabled.
+Additional configurations check disabled features, OpenAPI privileges, transaction preferences, schema reloads, role timeouts and connection-pool exhaustion.
+Each component uses its own native reference data. The DuckDB component keeps its production request hook.
+The private fixture controller owns asynchronous DDL and timeout changes. It does not share the exhausted serving connection.
+Hurl owns the response assertions and bounds state-observation polls. Nushell only creates fixtures, starts processes and invokes tools.
+See the [HTTP configuration table](plugin.md#http-configurations-and-lifecycle-checks) for focused commands.
 
 ## Sync tests
 

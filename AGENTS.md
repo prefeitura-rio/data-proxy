@@ -22,7 +22,7 @@ devenv --profile tools test
 
 ### Without devenv
 
-When `devenv` or Podman is missing, run the lint and the unit tests of each component that you changed.
+When `devenv` is missing, run the lint and the unit tests of each component that you changed.
 
 ```bash
 cd sync && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pyrefly check

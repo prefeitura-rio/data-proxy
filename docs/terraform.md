@@ -270,7 +270,7 @@ An acceptance test runs the provider through Terraform against a real API. It's 
 devenv --profile provider test
 ```
 
-That profile starts the console stack: PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console. It sets `TF_ACC=1` and the `DATA_PROXY_*` variables. The provider calls the local PostgREST. It gets its token from the local Keycloak with the test client `terraform`. That client has `role: "dp_admin"`, `project: "default"` and `schemas: ["*"]`. The stack needs Podman, as the [tests page](dev/tests.md#the-test-stack) says.
+That profile starts the console stack: PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console. It sets `TF_ACC=1` and the `DATA_PROXY_*` variables. The provider calls the local PostgREST. It gets its token from the local Keycloak with the test client `terraform`. That client has `role: "dp_admin"`, `project: "default"` and `schemas: ["*"]`. The stack uses native Nix processes and needs no container runtime. See the [test stack](dev/tests.md#the-test-stack).
 
 To run one test, start the console stack and set the variables yourself. PostgREST listens on port 13000 and Keycloak on port 18180 when the ports are free. Run `go test` in the `provider` shell, because the tests call OpenTofu.
 

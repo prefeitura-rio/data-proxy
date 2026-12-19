@@ -123,7 +123,7 @@ plugin/tests/
     regress/       SDK, SQL/library handlers, publication and rollout
     isolation/     concurrent identities, cancellation, timeouts and DDL locks
     postgrest/     native SQL backend HTTP contracts
-  pg_data_proxy_duckdb/
+  duckdb/
     regress/       real DuckDB reads, DuckLake, policy and RPCs
     isolation/     real engine cancellation and timeout forwarding
     postgrest/     DuckLake HTTP reads, filters, aggregates and authorization
@@ -165,6 +165,53 @@ Core checks cancellation, timeouts, claim isolation, repeatable-read visibility 
 The engine specification waits for a remote FETCH before cancelling the outer postgres_fdw scan.
 That cancellation reaches a real DuckDB workload. A fast scan must still work afterward.
 No test uses a fixed delay to guess when execution starts. PostgreSQL's isolation runner imposes the watchdog deadline.
+
+### HTTP configurations and lifecycle checks
+
+The fixture loader remains privileged. PostgREST connects as `http_authenticator`, a LOGIN NOINHERIT role with only the required request-role memberships.
+JWTs cannot select the loader, an ungranted role or the separate controller role.
+The core timeout fixture now configures the serving role, not the loader.
+
+The HTTP runner uses one serving connection in every configuration:
+
+| Variant | Contract |
+| --- | --- |
+| `default` | Component-specific and shared HTTP cases, twice against one initialized database |
+| `prepared` | The same two passes with prepared statements, plus a server-side prepared-statement observation |
+| `noagg` | Disabled aggregate rejection |
+| `noplan` | Disabled plan output and a successful ordinary read |
+| `tx` | Read requests accept explicit transaction rollback preferences |
+| `txfixed` | Transaction preferences cannot override fixed commit behavior |
+| `ignorepriv` | OpenAPI includes private metadata without granting table access |
+| `noopenapi` | Root metadata is disabled while table reads still work |
+| `lifecycle` | Publication, relationship changes, NOTIFY, timeout settings and readiness recovery, twice |
+| `pool` | A controlled advisory lock exhausts the serving pool while admin health remains available |
+
+Focused commands select one configuration:
+
+```bash
+devenv --profile plugin shell -- nu scripts/plugin.nu http core --variant prepared
+devenv --profile plugin shell -- nu scripts/plugin.nu http duckdb --variant lifecycle
+```
+
+Shared cases include quantified filters, singular and null-stripped responses, Unicode identifiers, views, computed fields, nested relationships and aggregate casts.
+OpenAPI assertions check foreign-table comments, types, filters and read-only operations.
+Header checks distinguish exact counts, estimates, response caps, preferences, query cancellation and pool acquisition failures.
+
+Lifecycle and pool checks use a separate localhost control server with its own non-superuser authenticator.
+Only its controller role can execute the fixed SECURITY DEFINER fixture actions.
+The serving authenticator cannot assume that role. These controls never enter a production schema or image.
+The lifecycle test publishes an actual foreign table. The DuckDB stack uses the production publisher.
+It checks changed rows, relationships and OpenAPI after NOTIFY, then verifies removal.
+A separate control connection changes role settings and restores them after the test.
+Cache failure checks deliberately interrupt serving connections, observe readiness failure and verify recovery.
+
+Only asynchronous observation requests use bounded Hurl retry options, such as waiting for a new schema generation or an advisory-lock wait.
+Functional cases and mutation requests never use a global retry. No fixed delay guesses when a reload finishes.
+Polling requests add variable wire traffic, so lifecycle request totals are not fixed coverage counts.
+
+PostgreSQL signs the additional future-claim, unknown-role, ungranted-role, disabled-subject and audience-array JWT fixtures.
+Positive write semantics, pg-safeupdate, alternate test frameworks and production control endpoints remain outside this stack.
 
 ## Build and test
 
