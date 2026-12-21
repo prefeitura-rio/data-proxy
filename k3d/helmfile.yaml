@@ -23,7 +23,7 @@ releases:
   - name: cnpg
     namespace: cnpg-system
     chart: cnpg/cloudnative-pg
-    version: 0.29.2
+    version: 0.30.0
 
   - name: manifests
     namespace: data-proxy
@@ -44,7 +44,7 @@ releases:
   - name: valkey
     namespace: data-proxy
     chart: oci://registry-1.docker.io/cloudpirates/valkey
-    version: 0.26.1
+    version: 0.27.0
     needs:
       - data-proxy/manifests
     values:
@@ -53,12 +53,12 @@ releases:
   - name: keda
     namespace: keda
     chart: keda/keda
-    version: 2.21.1
+    version: 2.21.2
 
   - name: k6-operator
     namespace: k6-operator-system
     chart: grafana/k6-operator
-    version: 4.7.0
+    version: 4.8.0
 
   - name: istio-base
     namespace: istio-system
@@ -103,7 +103,7 @@ releases:
   - name: keycloak
     namespace: keycloak
     chart: cloudpirates/keycloak
-    version: 0.22.4
+    version: 0.24.2
     values:
       - values/keycloak.yaml
 
