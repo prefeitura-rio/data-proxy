@@ -1,6 +1,6 @@
 """Data models for the sync service."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Annotated, ClassVar, Literal, Self, cast, override
 
@@ -288,7 +288,7 @@ class SyncConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def read_projects(cls, data: object) -> object:
-        """Resolve the project-grouped export at the sync boundary, retaining legacy flat inputs."""
+        """Flatten project-grouped exports. Also accept schemas keyed by physical name."""
         if not isinstance(data, dict) or "projects" not in data:
             return data
         projects = cast(dict[str, object], data)["projects"]
@@ -518,6 +518,7 @@ class SyncWork:
 
     plans: list[SyncPlan]
     tasks: list[DumpTask]
+    failed_tables: set[str] = field(default_factory=set)
 
 
 class LoadedConfig(BaseModel):

@@ -6,7 +6,7 @@ Use this page when a request fails or returns no rows. [Request outcomes](permis
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `401 Unauthorized`                            | Check the JSON Web Token (JWT) signature, issuer, audience, expiry, and `role` claim.                                    |
 | `403` with the body `RBAC: access denied`     | Istio refused a request without a token. Send the header `Authorization: Bearer <token>`. Only `GET` and `HEAD` on `/health`, and on `/` with the Swagger UI, need no token. |
-| `403` with `permission denied to set role`    | Check that `configure-db` completed: the `auth.servingRole` login must be a member of `anon` and of every `dp_*` role. |
+| `403` with `permission denied to set role`    | Check that CNPG created the role and migration 64 completed: the `auth.servingRole` login must be a member of `anon` and of every `dp_*` role. |
 | `403` with `permission denied for schema data_proxy` | Check `GRANT USAGE ON SCHEMA data_proxy TO anon/user`.                                             |
 | `200 []` for every table                      | Check `schemas`, the project and the schema in the path, the configured subject claim, and the rows of `access.policies`.    |
 | `404` with `the schema is not known`          | Check that the path is `/project/schema/table`, and check that the provision job ran for the schema.                              |

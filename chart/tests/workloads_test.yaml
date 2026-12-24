@@ -17,7 +17,7 @@ tests:
         template: jobs.yaml
       - equal:
           path: spec.template.spec.containers[0].command
-          value: [nu, /s3-bootstrap/ensure-s3-bucket.nu, --create]
+          value: [nu, /s3-bootstrap/create-s3-bucket.nu]
         documentSelector:
           path: metadata.name
           value: data-proxy-s3-bootstrap-0
@@ -39,22 +39,13 @@ tests:
           value: data-proxy-s3-bootstrap-0
         template: jobs.yaml
 
-  - it: creates configure-db as a revision-specific Job
-    asserts:
-      - isKind:
-          of: Job
-        documentSelector:
-          path: metadata.name
-          value: data-proxy-configure-db-0
-        template: jobs.yaml
-
   - it: keeps the Jobs that Helm waits for until the next upgrade removes them
     asserts:
       - notExists:
           path: spec.ttlSecondsAfterFinished
         documentSelector:
           path: metadata.name
-          value: data-proxy-configure-db-0
+          value: data-proxy-provision-0
         template: jobs.yaml
       - notExists:
           path: spec.ttlSecondsAfterFinished
@@ -172,7 +163,7 @@ tests:
         template: deployment-recovery.yaml
       - equal:
           path: spec.template.spec.initContainers[0].command
-          value: [nu, /scripts/wait-for-postgres.nu]
+          value: [nu, /scripts/wait.nu, postgres]
         template: deployment-recovery.yaml
       - equal:
           path: spec.template.spec.containers[0].command
@@ -185,16 +176,10 @@ tests:
             value: "120"
         template: deployment-recovery.yaml
       - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: SQL_TEMPLATE_DIR
-            value: /scripts
-        template: deployment-recovery.yaml
-      - contains:
           path: spec.template.spec.volumes[0].configMap.items
           content:
-            key: wait-for-postgres.nu
-            path: wait-for-postgres.nu
+            key: wait.nu
+            path: wait.nu
         template: deployment-recovery.yaml
 
 

@@ -11,10 +11,8 @@ from tests.fixtures.console import (
 from tests.fixtures.types import Postgres
 from tests.helpers.console import add_schedule, set_status
 from tests.helpers.core import scalar, values
-from tests.helpers.routing import add_files_function
 
 
-@pytest.mark.postgres
 class TestResourceRPCs:
     """The resource RPCs validate commands and preserve scope and import isolation."""
 
@@ -91,7 +89,6 @@ class TestResourceRPCs:
         ]
 
 
-@pytest.mark.postgres
 class TestSyncsTables:
     """The sync engine writes scope and error_log in syncs. No request role reads them, and the views do."""
 
@@ -148,12 +145,13 @@ class TestSyncsTables:
         assert rows == [("probe_mine",)]
 
 
-@pytest.mark.postgres
 class TestSyncsHelpers:
     """The helpers of the sync commands live in syncs, a schema that PostgREST serves. They are not routes."""
 
     HELPERS = (
         "syncs.start_sync(text[], text[])",
+        "syncs.record_error(text,jsonb)",
+        "syncs.record_scope(jsonb)",
         "syncs.start_scope(text[], text[])",
         "syncs.retry_run(text)",
         "syncs.control_run(text, text)",
@@ -207,7 +205,8 @@ class TestSyncsHelpers:
         rows = await (
             await console_api.connection.execute(
                 "SELECT p.oid::regprocedure::text FROM pg_proc p "
-                "WHERE p.pronamespace = 'syncs'::regnamespace AND p.proname NOT IN ('run', 'schedule', 'refuse_write')"
+                "WHERE p.pronamespace = 'syncs'::regnamespace AND p.proname NOT IN ('run', 'schedule', 'refuse_write', "
+                "'read_state', 'write_state', 'delete_removed_state', 'prune_workflows', 'recover_orphaned_workflows')"
             )
         ).fetchall()
 
@@ -330,7 +329,6 @@ CONFLICT = "PT409"
 BAD_REQUEST = "PT400"
 
 
-@pytest.mark.postgres
 class TestPermissions:
     """config.permissions() gives the permissions of the role of the token."""
 
@@ -393,7 +391,6 @@ class TestPermissions:
         assert await scalar(console_api, "SELECT config.permissions()") == []
 
 
-@pytest.mark.postgres
 class TestViewsAreScopedBySchema:
     """The views and the tables of the console show a token only its schemas."""
 
@@ -567,7 +564,6 @@ class TestViewsAreScopedBySchema:
         ]
 
 
-@pytest.mark.postgres
 class TestConsoleWrappers:
     """The schema console keeps three one-line wrappers for one release. An older provider calls them."""
 
@@ -668,7 +664,6 @@ class TestConsoleWrappers:
         )
 
 
-@pytest.mark.postgres
 class TestStartSync:
     """syncs.start_sync() and syncs.start_scope() check the token, and then queue the run."""
 
@@ -807,7 +802,6 @@ class TestStartSync:
         assert state == BAD_REQUEST
 
 
-@pytest.mark.postgres
 class TestRunControl:
     """Cancel, resume and run again follow the status of the run and the schemas of the token."""
 
@@ -967,7 +961,6 @@ class TestRunControl:
         assert await refusal(console_api, "SELECT syncs.retry_run(%s)", run) == CONFLICT
 
 
-@pytest.mark.postgres
 class TestScheduleControl:
     """A schedule serves one schema, so a token needs that schema to see and control it."""
 
@@ -1106,24 +1099,27 @@ class TestScheduleControl:
         )
 
 
-@pytest.mark.postgres
 class TestTableFiles:
     """api.files() lists the files of one table for a token that may read them."""
 
-    async def test_lists_the_files_of_a_table_by_its_short_name(
-        self, console_api: Postgres
+    async def test_lists_published_files_without_a_per_schema_function(
+        self, ducklake_view: Postgres
     ) -> None:
-        """Pass the part of the table name after the last dot to the function of the schema."""
-        await two_schemas(console_api)
-        await add_files_function(console_api, "default__sales")
-        await as_token(console_api, "dp_admin", ["default__sales"])
-
-        paths = await values(
-            console_api,
-            "SELECT path FROM api.files('default__sales', 'p.d.orders')",
+        schema = ducklake_view.namespace.schema
+        await as_token(ducklake_view, "dp_admin", [schema])
+        rows = await (
+            await ducklake_view.connection.execute(
+                "SELECT path FROM api.files(%s,%s)", (schema, "people")
+            )
+        ).fetchall()
+        assert len(rows) > 0
+        assert all(path.endswith(".parquet") for (path,) in rows)
+        assert (
+            await scalar(
+                ducklake_view, "SELECT to_regprocedure(%s)", f'"{schema}".files(text)'
+            )
+            is None
         )
-
-        assert paths == ["orders.parquet"]
 
     @pytest.mark.parametrize(
         ("role", "schemas", "schema", "table"),
@@ -1161,7 +1157,7 @@ class TestTableFiles:
     ) -> None:
         """Answer insufficient privilege, with one answer for a table that is not there and one that is forbidden."""
         await two_schemas(console_api)
-        await add_files_function(console_api, "default__sales")
+
         await as_token(console_api, role, schemas)
 
         state = await refusal(
@@ -1175,7 +1171,7 @@ class TestTableFiles:
     ) -> None:
         """Say that the files of an encrypted schema cannot be read in a notebook."""
         await two_schemas(console_api)
-        await add_files_function(console_api, "default__sales")
+
         await console_api.connection.execute(
             "UPDATE config.schemas SET encrypted = TRUE WHERE name = 'default__sales'"
         )
@@ -1189,10 +1185,6 @@ class TestTableFiles:
         assert state == CONFLICT
 
 
-pytestmark = pytest.mark.postgres
-
-
-@pytest.mark.postgres
 class TestBoundProjectConsole:
     @pytest.mark.parametrize("role", ["dp_api", "dp_policy", "dp_console", "dp_admin"])
     async def test_same_schema_and_subject_do_not_cross_projects(
@@ -1205,7 +1197,7 @@ class TestBoundProjectConsole:
         await add_schema(console_api, "other__sales", claim="cpf")
         run = await start(console_api, ["default__sales"])
         await add_schedule(console_api, "sync-default__sales")
-        await add_files_function(console_api, "default__sales")
+
         await console_api.connection.execute(
             'INSERT INTO dbos.streams(workflow_uuid,key,"offset",value,serialization) '
             "VALUES (%s,'logs',0,%s,'portable_json')",

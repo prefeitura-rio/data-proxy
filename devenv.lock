@@ -17,6 +17,54 @@
         "type": "github"
       }
     },
+    "duckdb-bigquery": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-jQUCd+1HvHnSiOBK4McHY7qNFGXUFT3MPAPEvYfID+c=",
+        "type": "file",
+        "url": "https://community-extensions.duckdb.org/v2.0.1/linux_amd64/bigquery.duckdb_extension.gz"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://community-extensions.duckdb.org/v2.0.1/linux_amd64/bigquery.duckdb_extension.gz"
+      }
+    },
+    "duckdb-datasketches": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-hTvwumfm7sLpL+EmRRT+AD/eCkkHNWOYBVn+EDbCO+c=",
+        "type": "file",
+        "url": "https://duckdb-extensions.query.farm/v2.0.1/linux_amd64/datasketches.duckdb_extension.gz"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://duckdb-extensions.query.farm/v2.0.1/linux_amd64/datasketches.duckdb_extension.gz"
+      }
+    },
+    "duckdb-ducklake": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-BM9iIUkQVLikclexIIIAFJED1DJ5C6wbiQNa/aoOCoA=",
+        "type": "file",
+        "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/ducklake.duckdb_extension.gz"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/ducklake.duckdb_extension.gz"
+      }
+    },
+    "duckdb-postgres": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-PBfFy5sFPA2QtyqKZvy3UGodSeMs97XLKfZ9Ox1F2bM=",
+        "type": "file",
+        "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/postgres_scanner.duckdb_extension.gz"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/postgres_scanner.duckdb_extension.gz"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -122,6 +170,19 @@
         "type": "github"
       }
     },
+    "pg-duckdb": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795440784,
+        "narHash": "sha256-EUhIldSa5S8iCP5/cp2/29tALwjX0/OeThGxY+30gqo=",
+        "type": "tarball",
+        "url": "https://github.com/duckdb/pg_duckdb/releases/download/v1.2.2/pg_duckdb-pg18-linux-x86_64.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://github.com/duckdb/pg_duckdb/releases/download/v1.2.2/pg_duckdb-pg18-linux-x86_64.tar.gz"
+      }
+    },
     "postgrest": {
       "inputs": {
         "nixpkgs": "nixpkgs_2",
@@ -145,10 +206,33 @@
     "root": {
       "inputs": {
         "devenv": "devenv",
+        "duckdb-bigquery": "duckdb-bigquery",
+        "duckdb-datasketches": "duckdb-datasketches",
+        "duckdb-ducklake": "duckdb-ducklake",
+        "duckdb-postgres": "duckdb-postgres",
         "git-hooks": "git-hooks",
         "nixpkgs": "nixpkgs",
         "penlight-types": "penlight-types",
-        "postgrest": "postgrest"
+        "pg-duckdb": "pg-duckdb",
+        "postgrest": "postgrest",
+        "tableshape": "tableshape"
+      }
+    },
+    "tableshape": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791607637,
+        "narHash": "sha256-pQ0PpGX6cMl9TpkvcpALGKP2kkEjbJlU6FEOs4aYEvE=",
+        "owner": "leafo",
+        "repo": "tableshape",
+        "rev": "9d35917b9cf78c570ce21f2e01c026fb631409bc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "leafo",
+        "ref": "v2.8.0",
+        "repo": "tableshape",
+        "type": "github"
       }
     },
     "treefmt-nix": {

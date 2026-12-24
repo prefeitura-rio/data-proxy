@@ -40,11 +40,11 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^Containerfile\\.postgres$/"],
+      "managerFilePatterns": ["/^devenv\\.yaml$/"],
       "matchStrings": [
-        "ARG PG_DUCKDB_(?:AMD64|ARM64)=(?<currentValue>[^@\\s]+)@(?<currentDigest>[a-f0-9]{64})"
+        "https://github\\.com/duckdb/pg_duckdb/releases/download/(?<currentValue>v[^/\\s]+)/"
       ],
-      "datasourceTemplate": "github-release-attachments",
+      "datasourceTemplate": "github-releases",
       "depNameTemplate": "duckdb/pg_duckdb",
       "versioningTemplate": "semver-coerced"
     }

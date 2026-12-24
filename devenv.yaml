@@ -8,8 +8,26 @@ inputs:
         follows: nixpkgs
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+  pg-duckdb:
+    url: https://github.com/duckdb/pg_duckdb/releases/download/v1.2.2/pg_duckdb-pg18-linux-x86_64.tar.gz
+    flake: false
+  duckdb-ducklake:
+    url: file+https://extensions.duckdb.org/v2.0.1/linux_amd64/ducklake.duckdb_extension.gz
+    flake: false
+  duckdb-postgres:
+    url: file+https://extensions.duckdb.org/v2.0.1/linux_amd64/postgres_scanner.duckdb_extension.gz
+    flake: false
+  duckdb-bigquery:
+    url: file+https://community-extensions.duckdb.org/v2.0.1/linux_amd64/bigquery.duckdb_extension.gz
+    flake: false
+  duckdb-datasketches:
+    url: file+https://duckdb-extensions.query.farm/v2.0.1/linux_amd64/datasketches.duckdb_extension.gz
+    flake: false
   postgrest:
     url: github:PostgREST/postgrest/v16.7
+  tableshape:
+    url: github:leafo/tableshape/v2.8.0
+    flake: false
   penlight-types:
     url: github:goldenstein64/pl-definitions
     flake: false
@@ -21,5 +39,6 @@ imports:
   - ./chart
   - ./docs
   - ./provider
+  - ./k6
   - ./plugin
   - ./migrations

@@ -32,6 +32,8 @@ tests:
             ensure: present
             login: true
             superuser: true
+            inRoles:
+              - rbac
             passwordSecret:
               name: data-proxy-cnpg-ops
         template: cluster-cnpg.yaml
@@ -85,10 +87,10 @@ tests:
             value: postgresql://ops:$(PASSWORD)@data-proxy-rw:5432/ducklake # pragma: allowlist secret
         template: deployment-sync.yaml
 
-  - it: gives the configure-db Job the duckdb password and the catalog address
+  - it: gives the provision Job the duckdb password and the catalog address
     documentSelector:
-      path: metadata.name
-      value: data-proxy-configure-db-0
+      path: metadata.labels["app.kubernetes.io/component"]
+      value: provision
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -104,19 +106,4 @@ tests:
           content:
             name: DUCKLAKE_ADMIN_URL
             value: postgresql://ops@data-proxy-rw:5432/ducklake
-        template: jobs.yaml
-
-  - it: gives the configure-db Job the serving login password
-    documentSelector:
-      path: metadata.name
-      value: data-proxy-configure-db-0
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: SERVING_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: data-proxy-cnpg-serving
-                key: password
         template: jobs.yaml

@@ -64,7 +64,8 @@
 
 {{- /* Return the S3 variables of the main bucket. */ -}}
 {{- define "data-proxy.s3Env" -}}
-{{- include "data-proxy.s3CredentialsEnv" (dict
+{{ include "data-proxy.trustedCaEnv" . }}
+{{ include "data-proxy.s3CredentialsEnv" (dict
   "bucket" .Values.s3.bucket
   "endpoint" (include "data-proxy.s3Endpoint" .)
   "useSsl" .Values.s3.useSsl
@@ -103,7 +104,7 @@
 - name: {{ .name }}
   image: {{ .root.Values.jobs.image | quote }}
   {{- include "data-proxy.containerSecurity" (dict "root" .root "component" "jobs") | nindent 2 }}
-  command: [nu, /s3-bootstrap/ensure-s3-bucket.nu, --wait]
+  command: [nu, /s3-bootstrap/wait.nu, s3]
   env:
     {{- .env | nindent 4 }}
   volumeMounts:
@@ -111,6 +112,7 @@
       mountPath: /s3-bootstrap
       readOnly: true
     {{- include "data-proxy.gcpVolumeMount" .root | nindent 4 }}
+    {{- include "data-proxy.trustedCaMount" .root | nindent 4 }}
 {{- end }}
 
 {{- /* Return the init container that waits for the main bucket. */ -}}
@@ -134,6 +136,6 @@
 {{- include "data-proxy.s3WaitContainer" (dict
   "name" "wait-for-backup-s3"
   "root" .
-  "env" (print $credentials "\n" (include "data-proxy.s3BootstrapSettingsEnv" .))
+  "env" (print $credentials "\n" (include "data-proxy.s3BootstrapSettingsEnv" .) "\n" (include "data-proxy.trustedCaEnv" .))
 ) }}
 {{- end }}

@@ -26,7 +26,7 @@ Both use the image `console.image`, and the notebooks Deployment starts it with 
 | `console.storage.perSchemaIdentities`, `console.storage.adminSecret`, `console.storage.iamEndpoint` | One storage identity for each schema, made by the console with the admin credential of `adminSecret` or of the S3 secret of the chart. SeaweedFS needs the flag `-s3.iam.readOnly=false` (`seaweedfs.allInOne.extraArgs`). |
 | `auth.signerRole` | The login that the console uses to read the catalog. |
 
-The chart makes a read-only identity next to the admin identity of the S3 secret, in the keys `S3_READER_ACCESS_KEY` and `S3_READER_SECRET_KEY`, and in `seaweedfs_s3_config`. `configure-db` creates the signer login, and its password is in the Secret `<release>-signer`.
+The chart makes a read-only identity next to the admin identity of the S3 secret, in the keys `S3_READER_ACCESS_KEY` and `S3_READER_SECRET_KEY`, and in `seaweedfs_s3_config`. The bootstrap migration creates the signer login, and its password is in the Secret `<release>-signer`.
 
 When per-schema identities are enabled, the console creates them through the storage IAM endpoint and seals their secrets in `signer.keys`. Without IAM credentials, signing uses the fallback credential. Its storage policy determines access. No `schemaCredentials` Secret field configures per-schema isolation.
 

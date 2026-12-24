@@ -14,11 +14,9 @@ from sync.sources.partitions import RangeSelection, RemainderSelection
 from sync.views.mappings import scope_path
 from tests.constants import ROUTED_TABLE
 from tests.fixtures.types import Postgres
+from tests.helpers.access import act_as_token
 from tests.helpers.core import scalar, set_setting
-from tests.helpers.routing import act_as_token
 from tests.helpers.state import partition, partitioned, put_state
-
-pytestmark = pytest.mark.postgres
 
 INSUFFICIENT: Final = "42501"
 UNIT: Final = [{"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": None}]
@@ -119,36 +117,37 @@ class TestToken:
     """The first step: the token and the schema."""
 
     async def test_a_token_without_read_api_is_refused(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """A role that does not hold read_api reads no table."""
-        table = await seed_table(routing)
-        await set_setting(routing, "app.claim_sub", "u")
-        await act_as_token(routing, "dp_nobody", routing.namespace.schema)
+        table = await seed_table(postgres)
+        await set_setting(postgres, "app.claim_sub", "u")
+        await act_as_token(postgres, "dp_nobody", postgres.namespace.schema)
 
-        assert await refusal(routing, table) == INSUFFICIENT
+        assert await refusal(postgres, table) == INSUFFICIENT
 
     async def test_a_token_for_another_schema_is_refused(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """A schema outside the claim of the token raises an error and does not return an empty answer."""
-        table = await seed_table(routing)
-        await grant(routing, unit_id="u1")
-        await become(routing, schemas="default__elsewhere")
+        table = await seed_table(postgres)
+        await grant(postgres, unit_id="u1")
+        await become(postgres, schemas="default__elsewhere")
 
-        assert await refusal(routing, table) == INSUFFICIENT
+        assert await refusal(postgres, table) == INSUFFICIENT
 
     async def test_a_table_without_meta_looks_like_a_refused_one(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """An unknown table and a refused table give the same error, so the error tells nothing."""
-        await routing.connection.execute(
-            f'CREATE TABLE "{routing.namespace.schema}".bare (id int)'.encode()
+        await postgres.connection.execute(
+            f'CREATE TABLE "{postgres.namespace.schema}".bare (id int)'.encode()
         )
-        await become(routing)
+        await become(postgres)
 
         assert (
-            await refusal(routing, f'"{routing.namespace.schema}".bare') == INSUFFICIENT
+            await refusal(postgres, f'"{postgres.namespace.schema}".bare')
+            == INSUFFICIENT
         )
 
 
@@ -282,35 +281,35 @@ class TestPolicy:
     )
     async def test_the_policy_of_a_subject(
         self,
-        routing: Postgres,
+        postgres: Postgres,
         rbac: Postgres,
         grants: list[dict[str, object]],
         rules: Sequence[Mapping[str, str | int | None]] | None,
         expected: dict[str, object] | None,
     ) -> None:
         """No policy gives no row. A policy is data and never SQL text."""
-        table = await seed_table(routing, rules=rules)
-        await put_state(routing, ROUTED_TABLE, FULL)
+        table = await seed_table(postgres, rules=rules)
+        await put_state(postgres, ROUTED_TABLE, FULL)
         for item in grants:
-            await grant(routing, **item)  # type: ignore[arg-type]
-        await become(routing)
+            await grant(postgres, **item)  # type: ignore[arg-type]
+        await become(postgres)
 
-        rows = await entries(routing, table)
+        rows = await entries(postgres, table)
 
         assert [row[3] for row in rows] == ([] if expected is None else [expected])
 
     async def test_a_token_for_the_whole_schema_reads_every_row(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """A token with the schema claim * needs no grant."""
-        table = await seed_table(routing)
-        await put_state(routing, ROUTED_TABLE, FULL)
-        await become(routing, schemas="*")
+        table = await seed_table(postgres)
+        await put_state(postgres, ROUTED_TABLE, FULL)
+        await become(postgres, schemas="*")
 
-        assert [row[3] for row in await entries(routing, table)] == [{"all": True}]
+        assert [row[3] for row in await entries(postgres, table)] == [{"all": True}]
 
     async def test_a_group_needs_a_grant_on_every_rule(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """Rules of one group are ANDed, so one missing grant drops the group. Groups are ORed."""
         rules = [
@@ -318,15 +317,15 @@ class TestPolicy:
             {"col": "qty", "ut": "quantity", "ty": "BIGINT", "grp": 1},
             {"col": "unit_id", "ut": "owner", "ty": "VARCHAR", "grp": 2},
         ]
-        table = await seed_table(routing, rules=rules)
-        await put_state(routing, ROUTED_TABLE, FULL)
-        await grant(routing, unit_id="u1")
-        await grant(routing, unit_type="owner", unit_id="o1")
-        await become(routing)
+        table = await seed_table(postgres, rules=rules)
+        await put_state(postgres, ROUTED_TABLE, FULL)
+        await grant(postgres, unit_id="u1")
+        await grant(postgres, unit_type="owner", unit_id="o1")
+        await become(postgres)
 
-        only_one_rule = await entries(routing, table)
-        await grant(routing, unit_type="quantity", unit_id="7")
-        both_rules = await entries(routing, table)
+        only_one_rule = await entries(postgres, table)
+        await grant(postgres, unit_type="quantity", unit_id="7")
+        both_rules = await entries(postgres, table)
 
         assert [row[3] for row in only_one_rule] == [
             {
@@ -358,18 +357,18 @@ class TestPolicy:
         ]
 
     async def test_the_policy_is_read_for_each_call(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """Two subjects on one connection get two policies. Nothing stays between calls."""
-        table = await seed_table(routing)
-        await put_state(routing, ROUTED_TABLE, FULL)
-        await grant(routing, subject="a", unit_id="ua")
-        await grant(routing, subject="b", unit_id="ub")
+        table = await seed_table(postgres)
+        await put_state(postgres, ROUTED_TABLE, FULL)
+        await grant(postgres, subject="a", unit_id="ua")
+        await grant(postgres, subject="b", unit_id="ub")
 
-        await become(routing, subject="a")
-        first = [row[3] for row in await entries(routing, table)]
-        await become(routing, subject="b")
-        second = [row[3] for row in await entries(routing, table)]
+        await become(postgres, subject="a")
+        first = [row[3] for row in await entries(postgres, table)]
+        await become(postgres, subject="b")
+        second = [row[3] for row in await entries(postgres, table)]
 
         assert first[0]["any_of"][0]["all_of"][0]["values"] == ["ua"]  # type: ignore[index]
         assert second[0]["any_of"][0]["all_of"][0]["values"] == ["ub"]  # type: ignore[index]
@@ -534,19 +533,19 @@ class TestSources:
     )
     async def test_the_sources_of_a_table(
         self,
-        routing: Postgres,
+        postgres: Postgres,
         rbac: Postgres,
         state: TableState | None,
         fallbacks: tuple[str, ...],
         expected: list[tuple[str, object, object, int | None]],
     ) -> None:
         """DuckLake first, then the first fallback with the rows that DuckLake lacks."""
-        table = await seed_table(routing, fallbacks=fallbacks)
-        await put_state(routing, ROUTED_TABLE, state)
-        await grant(routing, subject="u", unit_type="*", unit_id="*")
-        await become(routing)
+        table = await seed_table(postgres, fallbacks=fallbacks)
+        await put_state(postgres, ROUTED_TABLE, state)
+        await grant(postgres, subject="u", unit_type="*", unit_id="*")
+        await become(postgres)
 
-        rows = await entries(routing, table)
+        rows = await entries(postgres, table)
 
         assert [(row[0], row[1], row[2]) for row in rows] == [
             item[:3] for item in expected
@@ -554,38 +553,38 @@ class TestSources:
         assert {json.dumps(row[3]) for row in rows} <= {'{"all": true}'}
 
     async def test_a_table_without_data_and_without_fallback_is_not_found(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """Nothing holds the rows, so the answer is PT404."""
-        table = await seed_table(routing)
-        await put_state(routing, ROUTED_TABLE, None)
-        await grant(routing, unit_type="*", unit_id="*")
-        await become(routing)
+        table = await seed_table(postgres)
+        await put_state(postgres, ROUTED_TABLE, None)
+        await grant(postgres, unit_type="*", unit_id="*")
+        await become(postgres)
 
-        assert await refusal(routing, table) == "PT404"
+        assert await refusal(postgres, table) == "PT404"
 
     async def test_a_policy_that_returns_no_row_hides_the_sources(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
         """A subject without grants gets no entry, so no backend is called."""
-        table = await seed_table(routing, fallbacks=("bigquery",))
-        await put_state(routing, ROUTED_TABLE, FULL)
-        await become(routing)
+        table = await seed_table(postgres, fallbacks=("bigquery",))
+        await put_state(postgres, ROUTED_TABLE, FULL)
+        await become(postgres)
 
-        assert await entries(routing, table) == []
+        assert await entries(postgres, table) == []
 
 
 class TestGenericCoverage:
     async def test_synced_coverage_does_not_depend_on_backend_or_source_names(
-        self, routing: Postgres, rbac: Postgres
+        self, postgres: Postgres, rbac: Postgres
     ) -> None:
-        table = await seed_table(routing, fallbacks=("crm",))
-        await routing.connection.execute(
+        table = await seed_table(postgres, fallbacks=("crm",))
+        await postgres.connection.execute(
             SQL(
                 "ALTER FOREIGN TABLE {}.t OPTIONS (SET backends 'lake:archive,crm')"
-            ).format(routing.namespace.identifier)
+            ).format(postgres.namespace.identifier)
         )
-        await routing.connection.execute(
+        await postgres.connection.execute(
             "UPDATE data_proxy.meta SET backends=%s WHERE schema_name=%s AND table_name='t'",
             (
                 Jsonb(
@@ -594,112 +593,28 @@ class TestGenericCoverage:
                         {"backend": "crm"},
                     ]
                 ),
-                routing.namespace.schema,
+                postgres.namespace.schema,
             ),
         )
-        await put_state(routing, ROUTED_TABLE, ranges((10, 20)))
-        await grant(routing, unit_type="*", unit_id="*")
-        await become(routing)
-        result = await entries(routing, table)
+        await put_state(postgres, ROUTED_TABLE, ranges((10, 20)))
+        await grant(postgres, unit_type="*", unit_id="*")
+        await become(postgres)
+        result = await entries(postgres, table)
         assert [row[0] for row in result] == ["archive", "crm"]
         assert result[0][1] == result[1][2]
         assert result[0][2] == []
         assert result[1][1] == ALL
 
 
-class TestEquivalence:
-    """The new sources give the answer of the old routing functions."""
-
-    @pytest.mark.parametrize(
-        ("state", "fallbacks"),
-        [
-            pytest.param(FULL, (), id="full"),
-            pytest.param(FULL, ("bigquery",), id="full-with-fallback"),
-            pytest.param(None, ("bigquery",), id="unpublished-with-fallback"),
-            pytest.param(
-                partitioned(23, 25), ("bigquery",), id="partitioned-with-fallback"
-            ),
-            pytest.param(partitioned(23, 25), (), id="partitioned"),
-        ],
-    )
-    async def test_the_same_sources_run_as_in_plan_sources(
-        self,
-        routing: Postgres,
-        rbac: Postgres,
-        state: TableState | None,
-        fallbacks: tuple[str, ...],
-    ) -> None:
-        """A source runs in the new function if and only if plan_sources marks it as used."""
-        table = await seed_table(routing, fallbacks=fallbacks)
-        await put_state(routing, ROUTED_TABLE, state)
-        await grant(routing, unit_type="*", unit_id="*")
-        await become(routing)
-        old = await routing.connection.execute(
-            "SELECT name FROM data_proxy.plan_sources(%s, %s) WHERE use",
-            (ROUTED_TABLE, list(fallbacks)),
-        )
-
-        assert {row[0] for row in await old.fetchall()} == {
-            row[0] for row in await entries(routing, table)
-        }
-
-    async def test_the_selections_cover_the_rows_that_covered_by_dl_covers(
-        self, routing: Postgres, rbac: Postgres
-    ) -> None:
-        """Rendered with the old selection_condition, the include selects the rows of covered_by_dl."""
-        table = await seed_table(routing, fallbacks=("bigquery",))
-        state = ranges((10, 20), (30, 40))
-        await put_state(routing, ROUTED_TABLE, state)
-        await grant(routing, unit_type="*", unit_id="*")
-        await become(routing)
-        rows = await entries(routing, table)
-        include = json.dumps(rows[0][1])
-        old = await scalar(routing, "SELECT data_proxy.covered_by_dl(%s)", ROUTED_TABLE)
-        new = await scalar(
-            routing,
-            "SELECT string_agg(data_proxy.selection_condition(s), ' OR ') FROM jsonb_array_elements(%s::jsonb) s",
-            include,
-        )
-
-        probe = "SELECT array_agg(cpf ORDER BY cpf) FROM generate_series(0, 50) AS cpf WHERE "
-        cursor_old = await routing.connection.execute(
-            probe.encode() + str(old).encode()
-        )
-        cursor_new = await routing.connection.execute(
-            probe.encode() + str(new).encode()
-        )
-        assert await cursor_new.fetchone() == await cursor_old.fetchone()
-
-    async def test_the_time_selections_render_to_the_text_of_covered_by_dl(
-        self, routing: Postgres, rbac: Postgres
-    ) -> None:
-        """For time partitions the rendered text is the same."""
-        table = await seed_table(routing)
-        await put_state(routing, ROUTED_TABLE, partitioned(23, 25))
-        await grant(routing, unit_type="*", unit_id="*")
-        await become(routing)
-        include = json.dumps((await entries(routing, table))[0][1])
-
-        rendered = await scalar(
-            routing,
-            "SELECT string_agg(data_proxy.selection_condition(s), ' OR ') FROM jsonb_array_elements(%s::jsonb) s",
-            include,
-        )
-
-        assert rendered == await scalar(
-            routing, "SELECT data_proxy.covered_by_dl(%s)", ROUTED_TABLE
-        )
-
-
 class TestGrants:
     """The function is for the extension owner only."""
 
     @pytest.mark.parametrize("role", ["dp_api", "anon", "public"])
-    async def test_no_request_role_runs_it(self, routing: Postgres, role: str) -> None:
+    async def test_no_request_role_runs_it(self, postgres: Postgres, role: str) -> None:
         """The core calls it as the owner. A request role sees every policy through it, so it holds no EXECUTE."""
         assert (
             await scalar(
-                routing,
+                postgres,
                 "SELECT has_function_privilege(%s, 'data_proxy.access(regclass)', 'EXECUTE')",
                 role,
             )

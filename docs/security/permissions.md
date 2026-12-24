@@ -1,8 +1,8 @@
 # Permissions
 
-A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `chart/files/config/rbac.toml`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
+A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `migrations/rbac.json`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
 
-The `configure-db` job loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.reaches('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file doesn't list raises an error, so a typo in the code fails loudly.
+Migration 64 loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.reaches('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file doesn't list raises an error, so a typo in the code fails loudly.
 
 | Permission | What it opens |
 | --- | --- |
@@ -23,7 +23,7 @@ The `configure-db` job loads the file into the `rbac` schema. The pre-request fu
 
 `POST /rpc/rules` replaces all rules of one table and requires both `create_config` and `delete_config`. It does not use `edit_config` alone.
 
-A role that edits needs the matching read permission, because an update reads the row first. The roles in `rbac.toml` include it.
+A role that edits needs the matching read permission, because an update reads the row first. The roles in `rbac.json` include it.
 
 The database checks a permission with a row policy or with a check at the start of the function. A role without a permission gets:
 

@@ -1,7 +1,6 @@
 from asyncio import timeout
 from time import perf_counter
 
-import pytest
 from psycopg import AsyncConnection
 from psycopg.sql import SQL, Identifier, Literal
 
@@ -11,12 +10,10 @@ from sync.settings import settings
 from tests.fixtures.types import Postgres
 from tests.helpers.console import names_of_scopes, role_setting
 from tests.helpers.core import (
-    helm_sql,
     scalar,
 )
 
 
-@pytest.mark.postgres
 class TestReloadAndTriggers:
     """The reload and the console triggers."""
 
@@ -41,7 +38,6 @@ class TestReloadAndTriggers:
             assert perf_counter() - started < 1
 
 
-@pytest.mark.postgres
 class TestSchemaLifecycle:
     """The templates that create and remove the schemas and the state tables."""
 
@@ -50,13 +46,9 @@ class TestSchemaLifecycle:
     ) -> None:
         """Create a schema and give the request role usage of it, and run it again without an error."""
         name = f"{postgres.namespace.schema}_new"
-        statement = helm_sql(
-            "create_schema",
-            {
-                "schema": Identifier(name),
-                "user_role": Identifier(settings.AUTH_USER_ROLE),
-            },
-        ).encode()
+        statement = SQL("SELECT schemas.add({}, {})").format(
+            Literal(name), Literal(settings.AUTH_USER_ROLE)
+        )
 
         await postgres.connection.execute(statement)
         await postgres.connection.execute(statement)
@@ -82,7 +74,7 @@ class TestSchemaLifecycle:
     ) -> None:
         """The state, the scope and the errors of a removed schema go with it, and the other schemas keep theirs."""
         name = f"{postgres.namespace.schema}_gone"
-        app = Identifier(settings.DBOS_APP_SCHEMA)
+        app = Identifier("data_proxy")
         await postgres.connection.execute(
             SQL(
                 """
@@ -109,14 +101,12 @@ class TestSchemaLifecycle:
                 kept=Literal(f"{name.replace('__', '.', 1)}_other"),
             )
         )
-        statement = helm_sql(
-            "remove_schema",
-            {
-                "schema": Identifier(name),
-                "schema_name": Literal(name),
-                "app_schema": app,
-            },
-        ).encode()
+        statement = (
+            SQL("SELECT schemas.remove({schema_name})")
+            .format(schema_name=Literal(name))
+            .as_string(None)
+            .encode()
+        )
 
         await postgres.connection.execute(statement)
         await postgres.connection.execute(statement)
@@ -146,18 +136,22 @@ class TestSchemaLifecycle:
         ]
 
     async def test_drop_catalog_schema_drops_the_metadata_schema_and_is_repeatable(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """The catalog database keeps one metadata schema for each application schema."""
+        postgres = catalog_postgres
         name = f"{postgres.namespace.schema}_catalog"
         await postgres.connection.execute(
             SQL(
                 "CREATE SCHEMA {}; CREATE TABLE {}.ducklake_snapshot (id integer)"
             ).format(Identifier(name), Identifier(name))
         )
-        statement = helm_sql(
-            "drop_catalog_schema", {"schema": Identifier(name)}
-        ).encode()
+        statement = (
+            SQL("SELECT provision.drop_schema({schema})")
+            .format(schema=Literal(name))
+            .as_string(None)
+            .encode()
+        )
 
         await postgres.connection.execute(statement)
         await postgres.connection.execute(statement)
@@ -170,7 +164,6 @@ class TestSchemaLifecycle:
         )
 
 
-@pytest.mark.postgres
 class TestDbSchemasSetting:
     """set_db_schemas and reset_db_schemas keep the list of schemas that PostgREST serves."""
 
@@ -182,13 +175,12 @@ class TestDbSchemasSetting:
         assert await role_setting(postgres, "serving_t") is None
 
         await postgres.connection.execute(
-            helm_sql(
-                "set_db_schemas",
-                {
-                    "serving_role": Identifier("serving_t"),
-                    "db_schemas": Literal("a,b,console"),
-                },
-            ).encode()
+            SQL("SELECT postgrest.serve({serving_role}, {db_schemas})")
+            .format(
+                serving_role=Literal("serving_t"), db_schemas=Literal("a,b,console")
+            )
+            .as_string(None)
+            .encode()
         )
 
         assert (
@@ -196,9 +188,10 @@ class TestDbSchemasSetting:
         )
 
         await postgres.connection.execute(
-            helm_sql(
-                "reset_db_schemas", {"serving_role": Identifier("serving_t")}
-            ).encode()
+            SQL("SELECT postgrest.serve({serving_role}, NULL)")
+            .format(serving_role=Literal("serving_t"))
+            .as_string(None)
+            .encode()
         )
 
         assert await role_setting(postgres, "serving_t") is None
@@ -209,18 +202,12 @@ class TestDbSchemasSetting:
 
         for schemas in ("a,console", "a,b,console"):
             await postgres.connection.execute(
-                helm_sql(
-                    "set_db_schemas",
-                    {
-                        "serving_role": Identifier("serving_t"),
-                        "db_schemas": Literal(schemas),
-                    },
-                ).encode()
+                SQL("SELECT postgrest.serve({serving_role}, {db_schemas})")
+                .format(serving_role=Literal("serving_t"), db_schemas=Literal(schemas))
+                .as_string(None)
+                .encode()
             )
 
         assert (
             await role_setting(postgres, "serving_t") == "pgrst.db_schemas=a,b,console"
         )
-
-
-pytestmark = pytest.mark.postgres

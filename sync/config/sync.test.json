@@ -7,7 +7,7 @@
       "claim": "preferred_username",
       "tables": [
         {
-          "name": "rj-ia-desenvolvimento.dev.full_table",
+          "name": "test.datasets.full_table",
           "strategy": "full",
           "rls": [
             {
@@ -17,7 +17,7 @@
           ]
         },
         {
-          "name": "rj-ia-desenvolvimento.dev.snapshot_table",
+          "name": "test.datasets.snapshot_table",
           "strategy": "full",
           "rls": [
             {
@@ -27,7 +27,7 @@
           ]
         },
         {
-          "name": "rj-ia-desenvolvimento.dev.failing_table",
+          "name": "test.datasets.failing_table",
           "strategy": "full",
           "rls": [
             {
@@ -37,7 +37,7 @@
           ]
         },
         {
-          "name": "rj-ia-desenvolvimento.dev.partitioned_table",
+          "name": "test.datasets.partitioned_table",
           "strategy": "partitioned",
           "fallback": true,
           "n": 4,
@@ -49,7 +49,7 @@
           ]
         },
         {
-          "name": "rj-ia-desenvolvimento.dev.big_table",
+          "name": "test.datasets.big_table",
           "strategy": "partitioned",
           "n": 30,
           "rls": [
@@ -60,7 +60,7 @@
           ]
         },
         {
-          "name": "rj-ia-desenvolvimento.dev.multi_rls_table",
+          "name": "test.datasets.multi_rls_table",
           "strategy": "full",
           "rls": [
             {
@@ -74,7 +74,7 @@
           ]
         },
         {
-          "name": "rj-ia-desenvolvimento.dev.new_schema_table",
+          "name": "test.datasets.new_schema_table",
           "strategy": "full",
           "rls": [
             {

@@ -38,7 +38,6 @@ Ordinary EXPLAIN shows a foreign scan with `pg_data_proxy execution: private SPI
 Compatible aggregate paths report complete DuckDB groups. PostgreSQL handles unsupported shapes and global fallback aggregation.
 
 The cutover does not change the DuckLake catalog format.
-See the [operator runbook](../operations/plugin-rollout.md) before migrations, reader restarts or rollback.
 Restoring an old image without restoring its SQL relations cannot restore the old API contract.
 
 ## What PgDog does
@@ -71,6 +70,6 @@ A catalog reaches the readers in this order:
 
 A backend that attached earlier sees a new snapshot at the start of its next query. Nothing refreshes the readers, and nothing restarts PgDog.
 
-The DuckDB secrets `ducklake_catalog_pg` (the PostgreSQL login of the catalog) and `ducklake_catalog` (the catalog itself) contain the address and the credentials. The `configure-db` Job writes them as persistent secrets to the shared volume. The same Job sets default privileges, so `duckdb` can read every metadata schema that `ops` creates later.
+The DuckDB secrets `ducklake_catalog_pg` (the PostgreSQL login of the catalog) and `ducklake_catalog` (the catalog itself) contain the address and the credentials. The `configure-ducklake` step of the `provision` Job writes them as persistent secrets to the shared volume. The same Job sets default privileges, so `duckdb` can read every metadata schema that `ops` creates later.
 
 The writer writes the Parquet files before it commits the snapshot, so a catalog never points at a missing file. A standby can be a few seconds behind the primary. Snapshot expiration keeps the files that an older snapshot uses. See [Sync layer](sync.md#ducklake-write-path).

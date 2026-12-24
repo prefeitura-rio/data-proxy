@@ -134,6 +134,22 @@ class TestRunSyncReloadsPostgrest:
 class TestRunSyncRecordsItsScope:
     """The run tells the database which schemas it covers, so the console can scope it."""
 
+    async def test_records_an_unchanged_scheduled_schema(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stub_sync_run(monkeypatch, postgrest_reload_required=False, snapshot_id=None)
+        monkeypatch.setattr(
+            workflows,
+            "build_sync_work",
+            AsyncMock(return_value=SyncWork(plans=[], tasks=[])),
+        )
+        record = AsyncMock()
+        monkeypatch.setattr(workflows, "record_scope", record)
+
+        await run_sync({"schemas": ["app"]})
+
+        record.assert_awaited_once_with("run", ["app"], [])
+
     @pytest.mark.asyncio
     async def test_records_the_schemas_of_the_plans_and_each_dump_task(
         self, monkeypatch: pytest.MonkeyPatch
@@ -151,7 +167,13 @@ class TestRunSyncRecordsItsScope:
 
         await run_sync()
 
-        record.assert_awaited_once_with(
+        assert record.await_count == 2
+        assert record.await_args_list[0].args == (
+            "run",
+            ["app", "one", "other", "two"],
+            [],
+        )
+        record.assert_awaited_with(
             "run",
             ["app", "other"],
             [
@@ -617,7 +639,7 @@ class TestScheduleWorkflows:
             )
         ]
 
-    async def test_reconcile_removes_the_old_global_schedule_and_that_of_a_removed_schema(
+    async def test_reconcile_removes_only_the_schedule_of_a_removed_schema(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Delete what no schema needs, and keep the schedule that matches."""
@@ -633,7 +655,7 @@ class TestScheduleWorkflows:
 
         await workflow_body(workflows.reconcile_schedules)()
 
-        assert calls == [("delete", "sync"), ("delete", "sync-gone")]
+        assert calls == [("delete", "sync-gone")]
 
     async def test_reconcile_changes_nothing_when_the_schedules_match(
         self, monkeypatch: pytest.MonkeyPatch

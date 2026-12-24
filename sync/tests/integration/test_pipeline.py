@@ -1,12 +1,8 @@
 import re
 
-import pytest
-
 from tests.fixtures.pipeline import Pipeline, read_signature, served
+from tests.helpers.access import act_as_token, grant_everything
 from tests.helpers.core import scalar, set_request_headers
-from tests.helpers.routing import act_as_token, grant_everything
-
-pytestmark = pytest.mark.postgres
 
 
 async def test_a_run_dumps_publishes_and_serves_the_table_that_works(

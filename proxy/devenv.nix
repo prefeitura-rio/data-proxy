@@ -13,232 +13,177 @@
         ...
       }:
       let
-        luaTypes = "${pkgs.lua-language-server}/share/lua-language-server/meta/3rd";
-        instances = {
-          proxy = {
-            ports = {
-              main = 18080;
-              postgrest = 18081;
-              admin = 18083;
-            };
-            maxInflight = 0;
-            console = false;
-          };
-          proxy-redis-down = {
-            ports = {
-              main = 18090;
-              postgrest = 18091;
-              admin = 18093;
-              redis = 18399;
-            };
-            maxInflight = 0;
-            console = false;
-            startAfter = "proxy";
-          };
-          proxy-limited = {
-            ports = {
-              main = 18100;
-              postgrest = 18101;
-              admin = 18103;
-            };
-            maxInflight = 1;
-            console = false;
-            startAfter = "proxy-redis-down";
-          };
-          proxy-reload = {
-            ports = {
-              main = 18110;
-              postgrest = 18111;
-              admin = 18113;
-            };
-            maxInflight = 0;
-            console = true;
-            startAfter = "proxy-limited";
-          };
+        proxyDir = "${config.devenv.root}/proxy";
+
+        proxy = import ./package.nix {
+          inherit lib pkgs utils;
+          tableshapeSource = inputs.tableshape;
         };
 
-        host = name: key: "127.0.0.1:${toString (data.port name key)}";
+        inherit (proxy) runtime;
 
-        renderConf =
-          name: instance:
-          let
-            replacements = {
-              "__RUN_DIR__" = utils.stateFile name;
-              "__ROOT__" = config.devenv.root;
-              "__LUALIB__" = "${pkgs.openresty}/lualib";
-              "__SYNC_JSON__" = "${config.devenv.root}/proxy/tests/integration/fixtures/sync.json";
-              "__PROXY_PORT__" = toString (data.port name "main");
-              "__POSTGREST_PORT__" = toString (data.port name "postgrest");
-              "__REDIS_PORT__" = toString (
-                if instance.ports ? redis then data.port name "redis" else data.port "redis" "main"
-              );
-              "__MAX_INFLIGHT__" = toString instance.maxInflight;
-              "__ADMIN_PORT__" = toString (data.port name "admin");
-              "__CONFIG_URL__" = lib.optionalString instance.console "http://${host name "postgrest"}/rpc/current";
+        testLua = pkgs.luajit.withPackages (
+          lua:
+          proxy.runtimePackages
+          ++ [
+            lua.busted
+            lua.luassert
+            lua.lua-cjson
+          ]
+        );
+
+        luaTypes = "${pkgs.lua-language-server}/share/lua-language-server/meta/3rd";
+
+        instanceDefaults = {
+          maxInflight = 0;
+          console = false;
+        };
+
+        instances =
+          lib.mapAttrs
+            (
+              name: instance:
+              let
+                settings = instanceDefaults // instance;
+              in
+              settings
+              // {
+                allocations = lib.mapAttrs (_: port: { allocate = port; }) (
+                  {
+                    main = settings.base;
+                    postgrest = settings.base + 1;
+                    admin = settings.base + 3;
+                  }
+                  // lib.optionalAttrs (settings ? redisPort) { redis = settings.redisPort; }
+                );
+                port = key: toString (data.port name key);
+                host = key: "127.0.0.1:${toString (data.port name key)}";
+              }
+            )
+            {
+              proxy.base = 18080;
+              proxy-redis-down = {
+                base = 18090;
+                redisPort = 18399;
+              };
+              proxy-limited = {
+                base = 18100;
+                maxInflight = 1;
+              };
+              proxy-reload = {
+                base = 18110;
+                console = true;
+              };
             };
-          in
-          lib.replaceStrings (lib.attrNames replacements) (lib.attrValues replacements) (
-            builtins.readFile ./tests/integration/fixtures/nginx.conf
-          );
+
+        nginxConf =
+          instance:
+          pkgs.replaceVars ./tests/integration/fixtures/nginx.conf {
+            sync_json = "${proxyDir}/tests/integration/fixtures/sync.json";
+            proxy_port = instance.port "main";
+            postgrest_port = instance.port "postgrest";
+            redis_port =
+              if instance ? redisPort then instance.port "redis" else toString (data.port "redis" "main");
+            max_inflight = toString instance.maxInflight;
+            admin_port = instance.port "admin";
+            config_url = lib.optionalString instance.console "http://${instance.host "postgrest"}/rpc/current";
+          };
 
         mkNginx =
           name: instance:
           utils.mkProcess {
             command = [
-              "lx"
-              "--no-luarc"
-              "--lua-version"
-              "jit"
-              "exec"
-              "--no-loader"
-              "--"
               (lib.getExe' pkgs.openresty "nginx")
               "-p"
               (utils.stateFile name)
               "-c"
-              (utils.stateFile "${name}.conf")
+              (utils.stateFile "${name}/nginx.conf")
               "-g"
               "daemon off;"
             ];
           }
           // {
-            cwd = "${config.devenv.root}/proxy";
-            ports = lib.mapAttrs (_: base: { allocate = base; }) instance.ports;
-            after = [
-              (utils.processTask "redis")
-              "proxy:install:rocks"
-            ]
-            ++ lib.optional (instance ? startAfter) (utils.processTask instance.startAfter);
+            cwd = proxyDir;
+            ports = instance.allocations;
+            after = [ (utils.processTask "redis") ];
             ready = utils.probes.http {
               port = data.port name "main";
               path = "/health";
             };
           };
 
-        setupTasks = lib.mapAttrs' (
-          name: _:
-          lib.nameValuePair "proxy:setup:${name}" {
-            exec = lib.escapeShellArgs [
-              "mkdir"
-              "--parents"
-              (utils.stateFile name)
-            ];
-            description = "Create the run folder of ${name}.";
-            before = [ (utils.processTask name) ];
+        hurlVariables = lib.concatMapAttrs (
+          name: instance:
+          let
+            suffix = lib.replaceStrings [ "-" ] [ "_" ] (lib.removePrefix "proxy" name);
+          in
+          {
+            "HURL_VARIABLE_host${suffix}" = instance.host "main";
+            "HURL_VARIABLE_admin${suffix}" = instance.host "admin";
+            "HURL_VARIABLE_upstream${suffix}" = instance.host "postgrest";
           }
         ) instances;
+
+        checks = utils.mkChecks {
+          profile = "proxy";
+          files = "^proxy/";
+          checks = {
+            fmt = {
+              description = "Check Lua formatting with StyLua.";
+              exec = "stylua --check src tests";
+              cwd = proxyDir;
+            };
+            lua = {
+              description = "Lint Lua with Selene.";
+              exec = "selene src tests";
+              cwd = proxyDir;
+            };
+            types = {
+              description = "Check Lua types with LuaLS.";
+              exec = ''
+                export LLS_LOG_PATH="${utils.stateFile "luals/proxy/log"}"
+                export LLS_META_PATH="${utils.stateFile "luals/proxy/meta"}"
+                exec lua-language-server --check=.
+              '';
+              cwd = proxyDir;
+            };
+          };
+        };
       in
       {
-        key = "data-proxy-proxy";
         imports = [ ../nix/services/redis.nix ];
 
-        stdenv = lib.mkOverride 900 pkgs.stdenv;
+        packages = with pkgs; [ go-containerregistry ];
+        languages.lua.package = lib.mkForce testLua;
 
-        env = {
-          HURL_VARIABLE_admin = host "proxy" "admin";
-          HURL_VARIABLE_admin_reload = host "proxy-reload" "admin";
-          HURL_VARIABLE_console_reload = host "proxy-reload" "postgrest";
-          HURL_VARIABLE_host = host "proxy" "main";
-          HURL_VARIABLE_host_limited = host "proxy-limited" "main";
-          HURL_VARIABLE_host_redis_down = host "proxy-redis-down" "main";
-          HURL_VARIABLE_host_reload = host "proxy-reload" "main";
-          HURL_VARIABLE_upstream = host "proxy" "postgrest";
+        env = hurlVariables // {
+          LUA_PATH = "${proxyDir}/src/?.lua;${runtime.luaPath};;";
+          LUA_CPATH = "${runtime.luaCpath};;";
           BUSTED_TYPES = "${luaTypes}/busted/library";
           LUASSERT_TYPES = "${luaTypes}/luassert/library";
           OPENRESTY_TYPES = "${luaTypes}/OpenResty/library";
           PENLIGHT_TYPES = "${inputs.penlight-types}/library";
         };
 
-        packages = [ pkgs.lux-cli ];
-
-        git-hooks.hooks = {
-          proxy-lint-lua = utils.mkHook {
-            profile = "proxy";
-            task = "proxy:lint:lua";
-            files = "^proxy/.*\\.(lua|toml|yaml)$";
-          };
-          proxy-lint-fmt = utils.mkHook {
-            profile = "proxy";
-            task = "proxy:lint:fmt";
-            files = "^proxy/.*\\.lua$";
-          };
-          proxy-typecheck = utils.mkHook {
-            profile = "proxy";
-            task = "proxy:lint:types";
-            files = "^proxy/(.*\\.(lua|nix)|\\.luarc\\.json)$|^devenv\\.(yaml|lock)$|^nix/profiles/lua\\.nix$";
-          };
-        };
-
-        tasks = setupTasks // {
-          "proxy:install:rocks" = {
-            exec = "lx --no-luarc --no-prompt true --lua-version jit sync";
-            description = "Synchronize the Lua dependencies of the proxy.";
-            cwd = "${config.devenv.root}/proxy";
-            before = [ "devenv:enterShell" ];
-            execIfModified = [
-              "proxy/lux.toml"
-              "proxy/lux.lock"
-              "proxy/devenv.nix"
-            ];
-          };
-          "proxy:lint:fmt" = {
-            exec = "stylua --check src tests";
-            description = "Check Lua formatting with StyLua.";
-            before = [ "devenv:enterTest" ];
-            cwd = "${config.devenv.root}/proxy";
-            execIfModified = [
-              "proxy/**/*.lua"
-              "proxy/.stylua.toml"
-              "nix/profiles/lua.nix"
-            ];
-          };
-          "proxy:lint:lua" = {
-            exec = "selene src tests";
-            description = "Lint Lua with Selene.";
-            before = [ "devenv:enterTest" ];
-            cwd = "${config.devenv.root}/proxy";
-            execIfModified = [
-              "proxy/src/**/*.lua"
-              "proxy/tests/**/*.lua"
-              "proxy/selene.toml"
-              "proxy/openresty.yaml"
-              "nix/profiles/lua.nix"
-            ];
-          };
-          "proxy:lint:types" = {
-            exec = ''
-              export LLS_LOG_PATH="${utils.stateFile "luals/proxy/log"}"
-              export LLS_META_PATH="${utils.stateFile "luals/proxy/meta"}"
-              exec lua-language-server --check=.
-            '';
-            description = "Check Lua types with LuaLS.";
-            before = [ "devenv:enterTest" ];
-            after = [ "proxy:install:rocks" ];
-            cwd = "${config.devenv.root}/proxy";
-            execIfModified = [
-              "proxy/**/*.lua"
-              "proxy/.luarc.json"
-              "proxy/devenv.nix"
-              "nix/profiles/lua.nix"
-              "devenv.yaml"
-              "devenv.lock"
-            ];
-          };
-        };
-
-        files = lib.mergeAttrsList (
-          lib.mapAttrsToList (
-            name: instance: utils.fileEntry "${name}.conf" { text = renderConf name instance; }
-          ) instances
-        );
+        images.proxy = proxy.image;
 
         processes = lib.mapAttrs mkNginx instances;
 
+        files = lib.mergeAttrsList (
+          lib.mapAttrsToList (
+            name: instance: utils.fileEntry "${name}/nginx.conf" { source = nginxConf instance; }
+          ) instances
+        );
+
+        inherit (checks) git-hooks;
+
+        tasks = checks.tasks // {
+          "proxy:push:proxy" = utils.mkPushTask { image = "proxy"; };
+        };
+
         enterTest = ''
-          (
-            cd proxy
-            lx --no-luarc --lua-version jit test
-          )
+          set -e
+          (cd proxy && busted --helper=tests.unit.helpers --lpath='?.lua;?/init.lua' tests/unit)
           ${lib.getExe pkgs.hurl} --test --max-time 30 proxy/tests/integration/*.hurl
         '';
       };

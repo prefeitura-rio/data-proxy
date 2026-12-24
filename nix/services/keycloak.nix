@@ -9,15 +9,23 @@
 let
   stateDir = utils.stateFile "kc";
   browserOrigin = if config.processes ? gateway then data.urls.console else "http://data-proxy.local";
-  realm =
-    pkgs.runCommand "realm" { }
-      "${pkgs.writers.writeNu "realm" ''
-        mkdir $env.out
-        open ${../../k3d/values/keycloak.yaml}
-        | get realm.configFile
-        | str replace --all 'http://data-proxy.local' '${browserOrigin}'
-        | save $"($env.out)/dev-realm.json"
-      ''}";
+  realm = pkgs.runCommandWith {
+    name = "realm";
+    derivationArgs = {
+      realBuilder = lib.getExe pkgs.nushell;
+      args = [
+        "--no-config-file"
+        "--commands"
+        ''
+          mkdir $env.out
+          open ${../../k3d/values/keycloak.yaml}
+          | get realm.configFile
+          | str replace --all 'http://data-proxy.local' '${browserOrigin}'
+          | save $"($env.out)/dev-realm.json"
+        ''
+      ];
+    };
+  } "";
 in
 {
   tasks."kc:init" = {
@@ -28,9 +36,7 @@ in
       umask 077
 
       rm -rf -- ${lib.escapeShellArg stateDir}
-
       mkdir -p ${lib.escapeShellArg "${stateDir}/data/import"}
-
       cp -r --no-preserve=mode ${pkgs.keycloak}/conf ${lib.escapeShellArg "${stateDir}/conf"}
 
       for directory in lib providers themes; do

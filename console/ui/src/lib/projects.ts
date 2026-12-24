@@ -3,10 +3,10 @@ import { optional, text } from '#lib/forms.js';
 export const DEFAULT_PROJECT = 'default';
 
 /** The longest physical name of a schema: `<project>__<short name>`, with `default` as the project name. */
-export const MAX_NAME_BYTES = 56;
+const MAX_NAME_BYTES = 56;
 
 /** Project names that a URL or a PostgreSQL schema of the system uses. The pattern of a project name has no underscore, so `data_proxy`, `information_schema` and `pg_*` can't match it. */
-export const RESERVED_PROJECTS = [
+const RESERVED_PROJECTS = [
 	'access',
 	'config',
 	'console',

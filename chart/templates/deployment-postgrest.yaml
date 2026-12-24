@@ -33,7 +33,7 @@ spec:
         - name: fetch-jwks
           image: {{ .Values.jobs.image }}
           {{- include "data-proxy.containerSecurity" (dict "root" $ "component" "jobs") | nindent 10 }}
-          command: ["/usr/local/bin/nu", "/scripts/fetch-jwks.nu"]
+          command: ["nu", "/scripts/fetch-jwks.nu"]
           workingDir: /scripts
           env:
             - name: JWKS_URI
@@ -41,7 +41,7 @@ spec:
           volumeMounts:
             - name: jwks
               mountPath: /etc/postgrest
-            - name: configure-db-script
+            - name: scripts
               mountPath: /scripts
               readOnly: true
         {{- end }}
@@ -49,7 +49,7 @@ spec:
           image: {{ .Values.jobs.image | quote }}
           {{- include "data-proxy.containerSecurity" (dict "root" $ "component" "jobs") | nindent 10 }}
           imagePullPolicy: {{ .Values.sync.imagePullPolicy }}
-          command: ["/usr/local/bin/nu", "/scripts/wait-for-postgres.nu"]
+          command: ["nu", "/scripts/wait.nu", "postgres"]
           env:
             - name: PGHOST
               value: {{ printf "%s-rw" (include "data-proxy.fullname" .) | quote }}
@@ -67,13 +67,13 @@ spec:
                   name: {{ include "data-proxy.servingSecretName" . }}
                   key: password
           volumeMounts:
-            - name: configure-db-script
+            - name: scripts
               mountPath: /scripts
               readOnly: true
       volumes:
-        - name: configure-db-script
+        - name: scripts
           configMap:
-            name: {{ include "data-proxy.fullname" . }}-configure-db-script
+            name: {{ include "data-proxy.fullname" . }}-db-scripts
             defaultMode: 0555
         {{- if not .Values.postgrest.jwtSecret }}
         - name: jwks
@@ -136,7 +136,7 @@ spec:
               value: "true"
             {{- if .Values.swaggerUi.enabled }}
             - name: PGRST_OPENAPI_MODE
-              value: ignore-privileges
+              value: follow-privileges
             {{- end }}
           volumeMounts:
             {{- if not .Values.postgrest.jwtSecret }}

@@ -35,8 +35,6 @@ SCHEDULES_QUEUE = "schedules"
 # Keep this prefix aligned with syncs.guard_schedule.
 # SQL cannot read the pickled DBOS context.
 SCHEDULE_PREFIX: Final = "sync-"
-# The global schedule of the old design. Remove it after every deployment has run one reconcile.
-LEGACY_SCHEDULE: Final = "sync"
 MAINTENANCE_SCHEDULE: Final = "ducklake-maintenance"
 
 PROJECT_PATH: Final = "/data_proxy/"

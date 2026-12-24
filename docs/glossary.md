@@ -13,7 +13,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Claim         | A field in the JSON Web Token. The `role` claim names the role, and the `schemas` claim lists the schemas that the user may use.                    |
 | Fallback      | A table setting. With `fallback: true`, the private reader reads the partitions that DuckLake doesn't store from the source.                        |
 | Job           | A Kubernetes Job. The chart runs jobs such as `provision`, and the sync worker creates one from a suspended CronJob on demand.                      |
-| Permission    | One right in `rbac.toml`, such as `read_sync`. A role has permissions.                                                                              |
+| Permission    | One right in `rbac.json`, such as `read_sync`. A role has permissions.                                                                              |
 | Provision     | The Kubernetes Job that creates or removes configured PostgreSQL schemas and catalog readers, then updates the served schema list.                                 |
 | Queue         | A DBOS queue that stores workflows until a worker takes them, such as `sync`, `dump`, `publish` and `control`.                                      |
 | Resume        | Put a cancelled sync run back in its queue. Use POST `/rpc/run` with `action: "resume"`.                                                                     |

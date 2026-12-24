@@ -51,7 +51,7 @@ The core preserves the handler's SQLSTATE.
 ## Library handlers
 
 Compile a library against the same PostgreSQL major version as the server. Include `pg_data_proxy_backend.h` from `plugin/include` or the installed extension headers.
-The plugin tarball includes the public header. The production tarball contains no test backend.
+The core image includes the public header in `/include`.
 
 The library exports this entry point:
 
@@ -93,8 +93,6 @@ CREATE FUNCTION backends.crm(jsonb) RETURNS SETOF record
 AS '$libdir/pg_data_proxy_crm', 'crm_handler' LANGUAGE c STABLE;
 ```
 
-The test-only implementation in `plugin/tests/shared/lib/backend.c` demonstrates the SQL symbol, library entry point, callback and PostgreSQL memory-context ownership.
-Its pg_regress cases exercise incompatible APIs, direct appends, backend row reports and callback errors.
 
 Artifact download, installation and `dynamic_library_path` configuration remain outside this sprint. Supply the library in the server image.
 
@@ -109,7 +107,7 @@ Extension RPCs never create a second authorization path.
 
 ## Declare capabilities
 
-The [capability schema](backend.schema.json) defines the closed vocabulary. `backends.valid_capabilities` enforces that vocabulary during registration and direct registry writes.
+`backends.valid_capabilities` enforces a closed vocabulary of capabilities during registration and direct registry writes.
 
 - `predicates` maps a supported type to exact predicate operators.
 - `order` maps a supported type to supported collations.
@@ -127,7 +125,7 @@ Options form an owner-supplied JSON object. This sprint defines no backend-secre
 
 ## Request and execution contract
 
-The [request schema](request.schema.json) defines protocol 1, including predicate trees and aggregate output aliases.
+Protocol 1 requests include predicate trees and aggregate output aliases.
 The core groups same-backend sources before dispatch and preserves disjoint include/exclude selections.
 It forwards owner-published `table.settings` unchanged in each request. The DuckDB scan reads no core metadata table.
 DuckLake attachment requires a nonempty path in the request, never a fallback lookup.

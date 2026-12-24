@@ -6,7 +6,6 @@ from typing import ClassVar, Self, final
 from unittest.mock import AsyncMock
 
 from dbos import error as dbos_error
-from google.cloud.bigquery import Row
 from minio import Minio
 from psycopg import AsyncConnection
 from psycopg.sql import SQL, Identifier
@@ -54,20 +53,6 @@ class PostgresTestNamespace:
     def table(self, name: str) -> Identifier:
         """Return a safely quoted table identifier in this namespace."""
         return Identifier(self.schema, name)
-
-
-@dataclass(frozen=True, slots=True)
-class BigQueryQueryResult:
-    """Concrete query job result for the BigQuery fixture."""
-
-    rows: list[dict[str, str | int | None]]
-
-    def result(self) -> list[Row]:
-        """Return fixture rows as the BigQuery query job does, as driver rows."""
-        return [
-            Row(tuple(row.values()), {name: index for index, name in enumerate(row)})
-            for row in self.rows
-        ]
 
 
 @final

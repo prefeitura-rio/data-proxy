@@ -4,9 +4,9 @@
 
 | Component | Checks without a service | Service-backed tests |
 | --- | --- | --- |
-| `plugin` | Per-component C checks through the two tarball outputs | Native `pg_regress`, `pg_isolation_regress` and Hurl against PostgreSQL/PostgREST. See [plugin tests](plugin.md#build-and-test). |
+| `plugin` | Per-component C checks through the two image outputs | Native `pg_regress`, `pg_isolation_regress` and Hurl against PostgreSQL/PostgREST. See [plugin tests](plugin.md#build-and-test). |
 | `db` | Checksums and squawk on the new migrations | tbls, the comment query and the comment-only diff of migration 40, with PostgreSQL |
-| `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL and SeaweedFS |
+| `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL, SeaweedFS and the BigQuery emulator |
 | `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
 | `console` | Notebook HTTP server tests with `node --test`, then Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
 | `chart` | The Helm chart tests | None |
@@ -21,7 +21,7 @@ devenv --profile sync test
 
 Run one suite at a time on one machine. The suites share `.devenv/test-state`, and two runs can pick the same port. CI runs each suite on its own runner.
 
-devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in `sync/src` runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use `devenv --profile <profile> tasks run --refresh-task-cache <task>` to force cached checks. Use file paths or file globs in `execIfModified`. Update the input patterns when new file types affect a check.
+devenv skips a task when none of its input files changed since the last green run, and a skipped task takes under a second. A failed run leaves no state, so the task runs again. A change in `sync/src` runs the sync suite and the console suite, because the console tests seed their data with the sync code. Use `devenv --profile <profile> tasks run --refresh-task-cache <task>` to force cached checks. Only slow checks use `execIfModified`. Use file paths or file globs there, and update the input patterns when new file types affect a check.
 
 ## The test stack
 
@@ -31,20 +31,19 @@ Console and provider tests share the `backend` profile. Its sequential task, `ba
 
 | Profile | Processes |
 | --- | --- |
-| `plugin` | Native PostgreSQL with pg_duckdb and SeaweedFS serve DuckDB regressions and Hurl. Core tests use isolated native PostgreSQL and PostgREST. A pg_regress case checks single-server cutover and rollback. |
-| `sync` | Native PostgreSQL with pg_duckdb and PostGIS, SeaweedFS |
-| `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start one after another. Each `lx exec` uses the shared Lux installation tree. |
-| `console` | The `sync` processes, native Keycloak, PostgREST, the console with its gateway, and a worker for the `control` queue |
+| `plugin` | Native PostgreSQL with the core, every plugin and pg_duckdb, plus SeaweedFS, serve the DuckDB regressions and the one PostgREST/Hurl suite. Core regressions use isolated native PostgreSQL. |
+| `sync` | Native PostgreSQL with pg_duckdb and PostGIS, SeaweedFS and the BigQuery emulator |
+| `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start together, and devenv waits for each readiness probe. Each instance uses the same Nix Lua dependency environment. |
+| `console` | Native PostgreSQL, SeaweedFS, Keycloak, PostgREST, the console with its gateway, and a worker for the `control` queue |
 
-The focused `devenv --profile plugin shell -- nu scripts/plugin.nu http core` command selects free local ports and manages its processes directly.
-It needs no container runtime. The DuckDB HTTP suite uses the disposable engine and object-storage services.
+The focused `devenv --profile plugin shell -- nu scripts/plugin.nu postgrest` command selects free local ports and manages its PostgREST processes directly.
+It needs no container runtime. It uses the disposable engine and object-storage services.
 Other processes ask devenv for their ports with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
 
 `scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 
-`nix/services/postgres.nix` fetches the pinned pg_duckdb binary and composes native PostgreSQL 18, PostGIS and both plugins.
-PostgreSQL needs no container runtime. Its versioned DuckDB extension cache survives cluster resets.
-Only the first start downloads the DuckDB extensions. The database itself starts empty each time.
+`nix/services/postgres.nix` runs the server of `plugin/package.nix` with every plugin added.
+PostgreSQL needs no container runtime. It uses the DuckDB extensions that `plugin/pg_duckdb/default.nix` bakes, so no start downloads anything. The database starts empty each time.
 `pg:init` preserves an already-running cluster. Stop the profile before restarting it.
 
 `nix/services/keycloak.nix` runs the optimized nixpkgs Keycloak package with a writable home in the profile state directory.
@@ -68,7 +67,9 @@ The suite runs with `pytest-xdist` on up to four workers. Each worker clones its
 
 - **Unit tests** mirror Python owners under `sync/tests/unit/`. For example, `dbos/test_workflows.py` owns workflow decisions and `views/test_mappings.py` owns view mappings. They connect to no service.
 - **Database tests** live under `sync/tests/database/`. They exercise owned SQL behavior with PostgreSQL or DuckDB. Subdirectories follow SQL owners, including `routing`, `postgres`, `duckdb` and `views`. Configuration and access behavior have named owner modules. RBAC property tests use 300 examples by default (`RBAC_EXAMPLES` changes the count).
-- **Integration tests** live under `sync/tests/integration/`. They exercise cross-component pipeline, catalog, storage, worker shutdown and PostgreSQL/DuckDB aggregate compatibility.
+- **Integration tests** live under `sync/tests/integration/`. They exercise the BigQuery connector, cross-component pipeline, catalog, storage, worker shutdown and PostgreSQL/DuckDB aggregate compatibility.
+
+`test_bigquery.py` uses the real Google client against `nix/services/bigquery/default.nix` over local TLS. Each case owns and removes its dataset. The fixture configures the local endpoint and bounds SDK retries. It does not fabricate API responses or require Google credentials.
 
 `devenv --profile sync test` runs unit, database and integration suites in that order. Run a focused case with `uv run --directory sync --frozen pytest tests/<level>/<owner>/test_<module>.py`. Database and integration cases need the relevant test services.
 
@@ -90,14 +91,55 @@ The notebook site needs a Chromium for the export of marimo. The notebooks pin t
 
 Proxy checks use Selene for linting, StyLua for formatting and LuaLS for typechecking. Run their direct commands from `proxy/`, as [Development](index.md#lua-dependencies-and-types) describes.
 
-From `proxy/` in the proxy shell, run `lx --no-luarc --lua-version jit test` for the unit specs. The Hurl files in `proxy/tests/integration/` run through `devenv --profile proxy test` against the four proxies.
+`devenv --profile proxy test` is the only entrypoint of the proxy tests. After the lint tasks, `enterTest` runs the Lua unit specs. When they pass, it runs the Hurl files in `proxy/tests/integration/` against the four proxies. A failing spec stops the run before Hurl starts.
 
 ## End-to-end and load tests
 
-The k6 suites need the k3d cluster, so CI doesn't run them. Run `cluster k6 e2e` before you merge a change to a permission, a role, an access policy or a view. The headers of `k6/e2e.js` and `k6/load.js` describe the scenarios, the log events, the traffic and the gates.
+The k6 suites use JavaScript with JSDoc. k6 loads the source files directly, without a transpilation or bundling step.
+`devenv --profile k6 test` runs two checks with the tools of `console/ui`: `k6:lint:code` (oxlint) and `k6:lint:fmt` (oxfmt).
+
+The k6 suites need the k3d cluster and the native host BigQuery emulator. CI does not run these suites. Run `cluster k6 e2e` before you merge a change to a permission, a role, an access policy or a view. The headers of `k6/e2e.js` and `k6/load.js` describe the scenarios, the log events, the traffic and the gates.
 
 | Command | Work |
 | --- | --- |
 | `cluster k6 e2e` | Validates the deployed release. `--build` builds fresh images first, and `--scenarios a,b` runs a subset. |
 | `cluster k6 smoke` | One virtual user for 40 seconds. |
-| `cluster k6 load` | Ramps to `K6_PEAK_RATE` and has it. `--capacity` widens the gates. |
+| `cluster k6 load` | Runs the 33-minute load profile. `--capacity` widens the gates. |
+| `cluster k6 load --short --peak-rate 25 --shares bottleneck=0.1` | Runs ten minutes at a 25-request/s target, with 10% heavy and selective traffic. |
+| `cluster k6 load --short --peak-rate 100 --shares bottleneck=0.1` | Runs the same profile at a 100-request/s target. |
+
+
+### User journeys
+
+Start `devenv up bigquery` before `cluster up` or `cluster sync`.
+Every BigQuery request uses the shared host service from `nix/services/bigquery/default.nix`. No emulator runs inside Kubernetes.
+The sync worker, PostgreSQL backend and k6 client use normal Google hostnames, dummy credentials and verified TLS.
+
+| Journey | Behavior |
+| --- | --- |
+| `onboarding` | Project, schema and table configuration, rules, import preview and apply, permissions, audit and file authorization. |
+| `serving` | Gateway queries, filters, ordering, pagination, counts, aggregates, response formats and shared serving RPCs. |
+| `access` | Role permissions, grants, revocation, date ranges, cache isolation and rejected tokens or scopes. |
+| `source_change` | Row publication, unchanged runs, fallback reads, new partitions and schema changes. |
+| `failure` | A failed source refresh preserves published data while another table advances, followed by recovery. |
+| `operations` | Scoped run controls, schedules, history, logs, status views and read-only resources. |
+| `lifecycle` | Provisioning, publication, cached reads and removal of data, catalog metadata and storage identities. |
+
+The suite retains cache-store, standby, failover, backup, maintenance, topology and metrics checks.
+Use `cluster k6 e2e --scenarios serving,access` to select journeys. Setup still prepares the fixture.
+
+Checks observe results through HTTP reads, audit history and subsequent runs. Infrastructure checks also inspect Kubernetes and storage.
+Console browser interactions remain in Playwright.
+
+### Plugin and DuckLake load measurements
+
+The load command seeds `test.datasets.load_table` with 1,000,000 rows through the host emulator in 10,000-row SQL batches.
+The load setup registers this table through the configuration API and synchronizes it normally.
+Teardown removes its configuration. The e2e fixtures do not register it.
+
+Heavy and selective reads target the million-row table through PostgREST directly, without the proxy cache.
+Other reads retain the gateway path and cache measurements. The report separates these groups.
+Both latency gates remain active unless the command specifies `--report-only`. Fallback traffic does not form part of this profile.
+
+The short profile ramps for one minute, holds its target for eight minutes and reduces the load for one minute.
+The generator shares the local host with the application. These measurements do not establish production capacity.

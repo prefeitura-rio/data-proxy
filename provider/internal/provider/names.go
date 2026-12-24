@@ -50,24 +50,3 @@ func physicalSchemaName(project, shortName string) string {
 
 	return project + "__" + shortName
 }
-
-// legacySchemaName returns the name of a schema without the double underscore: the short name in the project
-// `default`, and `<project>_<schema>` in another project. A name without the form is its own legacy name.
-func legacySchemaName(name string) string {
-	project, shortName, found := strings.Cut(name, "__")
-
-	switch {
-	case !found:
-		return name
-	case project == defaultProject:
-		return shortName
-	default:
-		return project + "_" + shortName
-	}
-}
-
-// renamedSchema reports whether the state holds the legacy name of the schema that the plan names, so that a table
-// keeps its row when the database renames the schema.
-func renamedSchema(state, plan string) bool {
-	return state != plan && legacySchemaName(plan) == state
-}

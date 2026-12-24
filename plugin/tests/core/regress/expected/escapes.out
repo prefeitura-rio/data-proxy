@@ -1,6 +1,0 @@
-\set ECHO none
-ok - equality preserves all 5 escaped column names and their values
-ok - escaped array predicates preserve NULL, both int64 bounds and empty arrays
-ok - PostgreSQL orders all 5 escaped names without backend ordering work
-ok - escaped grouping keys, sum inputs and aggregate predicates keep native results
-pg_data_proxy escapes passed

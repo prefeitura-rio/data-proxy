@@ -13,6 +13,13 @@ Application defaults apply outside Helm. Helm sets the same values through the c
 
 `schemas.<schema>.source` contains only non-secret source configuration. Put BigQuery and future source credentials in environment variables or Kubernetes Secrets.
 
+## Local BigQuery emulator
+
+Local cluster tooling uses `BIGQUERY_EMULATOR_HOST` for readiness and `BIGQUERY_EMULATOR_PORT` for its TLS endpoint.
+The Nix service supplies both values, its dummy `GOOGLE_APPLICATION_CREDENTIALS` file and its CA bundle.
+These variables do not redirect application API endpoints. The local CoreDNS configuration performs that routing.
+The `trustedCa.existingSecret` chart value installs the bundle at the system trust path for the Python and DuckDB clients.
+
 ## S3 and DuckLake
 
 These variables set the object store and the DuckLake catalogs.
@@ -47,7 +54,6 @@ These variables set the DBOS application and its system database.
 | `DBOS_APPLICATION_VERSION` | `5.0.0` | DBOS application version. |
 | `DBOS_SHUTDOWN_TIMEOUT_SECONDS` | `300` | Seconds that a worker waits for its running workflows after SIGTERM. The chart gives the pod 30 more seconds. |
 | `DBOS_SYSTEM_SCHEMA` | `dbos` | DBOS metadata schema. |
-| `DBOS_APP_SCHEMA` | `data_proxy` | Application state schema. |
 
 ## Sync queues and schedule
 

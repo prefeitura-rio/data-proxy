@@ -2,13 +2,13 @@ import json
 
 import psycopg
 import pytest
-from psycopg.sql import SQL, Identifier, Literal
+from psycopg.sql import SQL
 
 from sync.ducklake import data_path
-from sync.settings import settings
 from sync.templates import render_template
 from tests.constants import S3_SECRET_INPUTS, TEST_SQL_DIR
 from tests.fixtures.types import Postgres
+from tests.helpers.access import act_as_token
 from tests.helpers.core import (
     fetch_all,
     response_headers,
@@ -16,8 +16,6 @@ from tests.helpers.core import (
     set_request_headers,
     set_setting,
 )
-from tests.helpers.ducklake import publish_people_catalog
-from tests.helpers.routing import act_as_token
 
 CHECK_VIEWS = """
 SELECT count(*) FROM duckdb.query(
@@ -26,7 +24,6 @@ SELECT count(*) FROM duckdb.query(
 """
 
 
-@pytest.mark.postgres
 class TestServingFunctions:
     """The functions that read the DuckLake catalog for the requests."""
 
@@ -38,71 +35,6 @@ class TestServingFunctions:
             "WHERE extension_name = ''httpfs''') r"
         )
         assert await cursor.fetchall() == [("STATICALLY_LINKED",)]
-
-    async def test_snapshot_opens_bucket_catalog_without_extension_autoload(
-        self, ducklake_catalog: Postgres
-    ) -> None:
-        """A fresh serving backend loads its file-system extension before attaching S3 data."""
-        schema = ducklake_catalog.namespace.schema
-        async with await psycopg.AsyncConnection.connect(
-            ducklake_catalog.dsn, autocommit=True
-        ) as connection:
-            await connection.execute("SET duckdb.autoload_known_extensions = off")
-            await connection.execute("SET duckdb.autoinstall_known_extensions = off")
-            await connection.execute(
-                render_template(
-                    "postgres/create_snapshot",
-                    {
-                        "schema": Identifier(schema),
-                        "schema_literal": Literal(schema),
-                        "function_name": Identifier("cold_snapshot"),
-                        "metadata_schema": schema,
-                        "data_path": data_path(schema),
-                        "user_role": Identifier("dp_api"),
-                    },
-                ).encode()
-            )
-            await connection.execute(
-                f'GRANT USAGE ON SCHEMA "{schema}" TO dp_api'.encode()
-            )
-            cold = Postgres(
-                connection, ducklake_catalog.dsn, ducklake_catalog.namespace
-            )
-            await act_as_token(cold, "dp_api", schema)
-
-            assert await scalar(cold, f'SELECT "{schema}".cold_snapshot()') == 2
-
-    async def test_generic_attach_loads_extensions_on_a_fresh_backend(
-        self, ducklake_catalog: Postgres
-    ) -> None:
-        """A first aggregate request can attach S3 without a preceding table read."""
-        schema = ducklake_catalog.namespace.schema
-        async with await psycopg.AsyncConnection.connect(
-            ducklake_catalog.dsn, autocommit=True
-        ) as connection:
-            await connection.execute("SET duckdb.autoload_known_extensions = off")
-            await connection.execute("SET duckdb.autoinstall_known_extensions = off")
-            await connection.execute(
-                render_template(
-                    "postgres/views/routing/generic",
-                    {"schema": Identifier(settings.DBOS_APP_SCHEMA)},
-                ).encode()
-            )
-            await connection.execute(
-                "SELECT data_proxy.attach_ducklake(%s, %s)",
-                (schema, data_path(schema)),
-            )
-            query = (
-                SQL("SELECT count(*) AS n FROM {}.people")
-                .format(Identifier(f"dl_{schema}"))
-                .as_string(None)
-            )
-            cursor = await connection.execute(
-                SQL("SELECT r['n']::bigint FROM duckdb.query({}) r").format(
-                    Literal(query)
-                )
-            )
-            assert await cursor.fetchall() == [(20,)]
 
     async def test_fresh_reader_opens_current_rows(
         self, ducklake_view: Postgres
@@ -144,7 +76,7 @@ class TestServingFunctions:
         self, ducklake_view: Postgres
     ) -> None:
         """Without a wildcard schema claim, operator reach still requires subject grants."""
-        await act_as_token(ducklake_view, "dp_operator", "", project="*")
+        await act_as_token(ducklake_view, "dp_platform", "", project="*")
         query = f'SELECT count(*) FROM "{ducklake_view.namespace.schema}".people'
         assert await scalar(ducklake_view, query) == 20
         await set_setting(ducklake_view, "app.claim_sub", "operator_without_grants")
@@ -305,12 +237,12 @@ class TestServingFunctions:
         """Each file has a path in the data location of the schema, and a size."""
         schema = ducklake_view.namespace.schema
 
-        files = await fetch_all(
-            ducklake_view,
-            "postgres/select_table_files",
-            mapping={"schema": ducklake_view.namespace.identifier},
-            params={"table_name": "people"},
-        )
+        await act_as_token(ducklake_view, "dp_admin", schema)
+        files = await (
+            await ducklake_view.connection.execute(
+                "SELECT * FROM api.files(%s,%s)", (schema, "people")
+            )
+        ).fetchall()
 
         assert len(files) > 0
         assert all(
@@ -320,18 +252,15 @@ class TestServingFunctions:
         )
         assert all(isinstance(size, int) and size > 0 for _, size, _ in files)
 
-    async def test_table_files_function_lists_nothing_for_an_unknown_table(
+    async def test_file_listing_refuses_an_unknown_table(
         self, ducklake_view: Postgres
     ) -> None:
-        """A table name that the catalog doesn't know gives no file."""
-        files = await fetch_all(
-            ducklake_view,
-            "postgres/select_table_files",
-            mapping={"schema": ducklake_view.namespace.identifier},
-            params={"table_name": "nothing"},
-        )
-
-        assert files == []
+        await act_as_token(ducklake_view, "dp_admin", ducklake_view.namespace.schema)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            await ducklake_view.connection.execute(
+                "SELECT * FROM api.files(%s,%s)",
+                (ducklake_view.namespace.schema, "nothing"),
+            )
 
     async def test_current_snapshot_function_snapshot_function_returns_the_latest_snapshot(
         self, ducklake_view: Postgres
@@ -341,46 +270,6 @@ class TestServingFunctions:
 
         await set_request_headers(ducklake_view, {"x-data-proxy-schema": schema})
         assert await scalar(ducklake_view, "SELECT api.current_snapshot()") == 2
-
-    async def test_serving_functions_of_two_schemas_attach_one_catalog_each(
-        self, ducklake_view: Postgres
-    ) -> None:
-        """One backend serves several schemas, so each schema attaches its catalog under its own alias."""
-        schema = ducklake_view.namespace.schema
-        other = f"{schema}_other"
-        publish_people_catalog(
-            other, f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{other}"
-        )
-        await ducklake_view.connection.execute(
-            render_template(
-                "postgres/create_snapshot",
-                {
-                    "schema": ducklake_view.namespace.identifier,
-                    "schema_literal": Literal(schema),
-                    "function_name": Identifier("snapshot_other"),
-                    "metadata_schema": other,
-                    "data_path": f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{other}",
-                    "user_role": Identifier(settings.AUTH_USER_ROLE),
-                },
-            ).encode()
-        )
-
-        await act_as_token(ducklake_view, "dp_admin", "*", project="default")
-        await set_request_headers(ducklake_view, {"x-data-proxy-schema": schema})
-        await scalar(ducklake_view, "SELECT api.current_snapshot()")
-        await scalar(ducklake_view, f'SELECT "{schema}".snapshot_other()')
-
-        cursor = await ducklake_view.connection.execute(
-            b"""
-            SELECT r['database_name']::text
-            FROM duckdb.query(
-                'SELECT database_name FROM duckdb_databases() WHERE database_name LIKE ''dl_%'' ORDER BY 1'
-            ) r
-            """
-        )
-        assert [name for (name,) in await cursor.fetchall()] == sorted(
-            [f"dl_{schema}", f"dl_{other}"]
-        )
 
     async def test_serving_function_gives_the_backend_a_small_allocator_footprint(
         self, ducklake_view: Postgres
@@ -403,6 +292,3 @@ class TestServingFunctions:
             ("allocator_background_threads", "true"),
             ("allocator_flush_threshold", "16MiB"),
         ]
-
-
-pytestmark = pytest.mark.postgres

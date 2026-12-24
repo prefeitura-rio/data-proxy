@@ -17,17 +17,19 @@ def test_publication_uses_source_types_and_read_backends() -> None:
             "backends": [{"backend": "crm", "reference": "orders"}],
         }
     )
-    statement = render_template(
-        "postgres/publish",
-        mappings.publication_mapping("app", table, [("payload", "VARIANT")], "sub"),
+    parameters = mappings.publication_mapping(
+        "app", table, [("payload", "VARIANT")], "sub"
     )
-    assert '"data_proxy".publish(' in statement
-    assert '"type": "jsonb"' in statement
-    assert '"source_type": "VARIANT"' in statement
-    assert '"backend": "crm"' in statement
-    assert '"reference": "orders"' in statement
-    assert "read_function" not in statement
-    assert "aggregate_function" not in statement
+    statement = render_template("postgres/publish", {})
+    assert "data_proxy.publish(" in statement
+    assert "%(definition)s::jsonb" in statement
+    definition = parameters["definition"]
+    assert '"type": "jsonb"' in definition
+    assert '"source_type": "VARIANT"' in definition
+    assert '"backend": "crm"' in definition
+    assert '"reference": "orders"' in definition
+    assert "read_function" not in definition
+    assert "aggregate_function" not in definition
 
 
 async def test_reconciliation_executes_only_publication(

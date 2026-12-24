@@ -105,8 +105,8 @@ check("request.jwt_identity", function(case) return request.jwt_identity(case.he
 	},
 	{
 		name = "keeps the project * of an operator",
-		header = bearer({ sub = "ops", project = "*", role = "dp_operator" }),
-		expected = { sub = "ops", schemas = "", project = "*", role = "dp_operator" },
+		header = bearer({ sub = "ops", project = "*", role = "dp_platform" }),
+		expected = { sub = "ops", schemas = "", project = "*", role = "dp_platform" },
 	},
 	{
 		name = "rejects a project that mixes a wildcard and a name",

@@ -1,6 +1,0 @@
-\set ECHO none
-ok - a single declared backend receives exact aggregates
-ok - grouping pushes and a local qualification forbids aggregate pushdown
-ok - ordering and limits over groups reach the backend without pathkeys
-ok - an empty policy preserves the ungrouped zero row and empty groups
-pg_data_proxy upper paths passed

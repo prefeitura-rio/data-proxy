@@ -1,7 +1,0 @@
-\set ECHO none
-ok - SQL backends preserve native numeric typmods, JSONB and NULL values
-ok - retyped and empty records fail while exact native integer widening succeeds
-ok - 17 native types preserve TOAST, NaN, infinity, BC, wide years, arrays, enums and JSONB
-ok - domains and native numeric overflow keep PostgreSQL constraint errors
-ok - generic plans recheck handler identity and reject incompatible re-registration
-pg_data_proxy descriptors passed

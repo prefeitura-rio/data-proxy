@@ -99,51 +99,6 @@ class TestUniqueKey:
         )
 
 
-class TestPredicateType:
-    """A source column pushes a predicate only when its type keeps exact semantics in the protocol."""
-
-    @pytest.mark.parametrize(
-        ("source", "expected"),
-        [
-            pytest.param("BIGINT", "bigint", id="bigint"),
-            pytest.param("INTEGER", "bigint", id="integer widens to bigint"),
-            pytest.param("BOOLEAN", "boolean", id="boolean"),
-            pytest.param("DATE", "date", id="date"),
-            pytest.param("TIMESTAMP", "timestamp", id="timestamp with microseconds"),
-            pytest.param("TIMESTAMPTZ", "timestamptz", id="timestamptz"),
-            pytest.param(
-                "TIMESTAMP WITH TIME ZONE", "timestamptz", id="timestamptz long name"
-            ),
-            pytest.param("timestamp", "timestamp", id="lower case"),
-            pytest.param("VARCHAR", "text", id="varchar"),
-            pytest.param("TEXT", "text", id="text"),
-            pytest.param("DECIMAL(18,4)", "numeric", id="decimal of 18 digits"),
-            pytest.param("DECIMAL(10,2)", "numeric", id="decimal of 10 digits"),
-        ],
-    )
-    def test_exact_types_push_down(self, source: str, expected: str) -> None:
-        assert utils.predicate_type(source) == expected
-
-    @pytest.mark.parametrize(
-        "source",
-        [
-            pytest.param("TIMESTAMP_S", id="seconds keep less precision"),
-            pytest.param("TIMESTAMP_MS", id="milliseconds keep less precision"),
-            pytest.param("TIMESTAMP_NS", id="nanoseconds reach PostgreSQL as text"),
-            pytest.param("TIME", id="time stays local"),
-            pytest.param("INTERVAL", id="interval stays local"),
-            pytest.param("DECIMAL(19,2)", id="decimal of 19 digits stays local"),
-            pytest.param("DECIMAL(38,0)", id="wide decimal stays local"),
-            pytest.param("DOUBLE", id="double stays local"),
-            pytest.param("VARCHAR[]", id="list of text stays local"),
-            pytest.param("UUID", id="uuid has no source mapping yet"),
-            pytest.param("BLOB", id="bytea stays local"),
-        ],
-    )
-    def test_other_types_stay_local(self, source: str) -> None:
-        assert utils.predicate_type(source) is None
-
-
 class TestListColumns:
     """The rls rule of a list column."""
 
@@ -263,29 +218,6 @@ class TestListColumns:
 
 
 class TestSourceMappings:
-    @pytest.mark.parametrize(
-        ("duckdb_type", "exact"),
-        [
-            pytest.param("BIGINT", True, id="bigint"),
-            pytest.param("INTEGER", True, id="integer"),
-            pytest.param(
-                "HUGEINT", False, id="hugeint-overflows-where-numeric-does-not"
-            ),
-            pytest.param("DECIMAL(18,2)", True, id="decimal"),
-            pytest.param("DECIMAL(38,0)", False, id="wide-decimal-overflows-in-a-sum"),
-            pytest.param("DOUBLE", False, id="double-differs-in-the-last-digits"),
-            pytest.param("FLOAT", False, id="float-differs-in-the-last-digits"),
-            pytest.param("DATE", False, id="date-has-no-sum"),
-            pytest.param("VARCHAR", False, id="text-has-no-sum"),
-            pytest.param("STRUCT(id BIGINT)", False, id="json"),
-        ],
-    )
-    def test_marks_the_types_that_a_decimal_predicate_may_push(
-        self, duckdb_type: str, exact: bool
-    ) -> None:
-        """A decimal pushes only when DuckDB compares it to the digit, and a whole number always does."""
-        assert utils.is_exact_numeric(duckdb_type) is exact
-
     @pytest.mark.parametrize(
         "duckdb_type",
         [

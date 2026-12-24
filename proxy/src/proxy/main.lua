@@ -1,9 +1,6 @@
--- Entry points that nginx calls: init once, start in each worker, handle and reload for requests.
--- The only module with state.
-
 local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
-local file = require("pl.file") --[[@as pl.file]]
+local file = require("pl.file")
 local handler = require("proxy.handler")
 local log = require("proxy.log")
 local settings = require("proxy.settings")
@@ -36,14 +33,14 @@ function main.init(path, getenv)
 	store = ngx.shared.proxy_settings --[[@as SettingsStore|nil]]
 	if store == nil then error("Declare lua_shared_dict proxy_settings") end
 
-	local text, read_error = file.read(path)
+	local text, err = file.read(path)
 
 	if text ~= nil then
 		local parsed, reason = sync.parse(text)
 		if parsed == nil then error(reason) end
 		settings.replace(store, text, "file")
 	elseif config.config_url == nil then
-		error(read_error)
+		error(err)
 	end
 end
 

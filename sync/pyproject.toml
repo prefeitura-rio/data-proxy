@@ -53,10 +53,6 @@ asyncio_mode = "auto"
 strict = true
 addopts = ["--import-mode=importlib"]
 pythonpath = ["."]
-markers = [
-  "postgres: scenarios that require the PostgreSQL test service",
-  "s3: scenarios that require S3-compatible object storage",
-]
 
 [tool.ruff]
 line-length = 88
@@ -79,6 +75,7 @@ select = ["F", "E4", "E7", "E9", "I", "B", "ASYNC", "S", "BLE", "DTZ", "T10", "P
   "S607",     # the fixtures find psql on PATH
   "S608",     # the fixtures build SQL from constants
 ]
+"src/sync/planning.py" = ["BLE001"]
 "src/sync/dbos/steps.py" = ["RUF029"] # DBOS steps are async by contract
 "src/sync/dbos/workflows.py" = [
   "BLE001", # workflows catch every failure to record it and continue the run

@@ -1,7 +1,5 @@
 use lib.nu [
-    read-text
     dbos-migrate
-    fail
     goose-up
     render-template
     run-sql
@@ -34,24 +32,10 @@ def main []: nothing -> nothing {
 
     render-template ($templates | path join fixture.sql) | run-sql (test-url test_template $port)
 
-    let rules_text = read-text ($env.DEVENV_ROOT | path join chart files config rbac.toml)
-    let rules = try {
-        $rules_text | from toml
-    } catch {|err|
-        fail $'Cannot parse rbac.toml: ($err.msg)'
-    }
-
-    let rbac_sql = render-template ($env.DEVENV_ROOT | path join chart files templates postgres load_rbac.sql) {
-        rules: $rules
-        anonymous_role: '"anon"'
-        source_hash: ($rules_text | hash sha256)
-    }
-
     for database in [test_template test dbos_system] {
         let url = test-url $database $port
         dbos-migrate $url
         goose-up console $url
-        $rbac_sql | run-sql $url
         'DELETE FROM dbos.workflow_status;' | run-sql $url
     }
 

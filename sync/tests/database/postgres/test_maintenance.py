@@ -15,7 +15,6 @@ from tests.helpers.core import (
     execute_sql,
     fetch_all,
     function_exists,
-    helm_sql,
     psql_script,
     relation_exists,
     scalar,
@@ -24,7 +23,6 @@ from tests.helpers.core import (
 HOUR_MS: Final = 3_600_000
 
 
-@pytest.mark.postgres
 class TestMaintenanceTemplates:
     """The templates that clean up stale objects, prune old rows and recover workflows."""
 
@@ -58,13 +56,9 @@ class TestMaintenanceTemplates:
                         {"schema": target, "function_name": Identifier("stale_fn")},
                         root=TEST_SQL_DIR,
                     ),
-                    helm_sql(
-                        "call_cleanup_stale_objects",
-                        {
-                            "schema": Identifier("data_proxy"),
-                            "schema_argument": Literal(schema),
-                        },
-                    ),
+                    SQL("CALL schemas.cleanup(:'config'::jsonb, {schema_argument})")
+                    .format(schema_argument=Literal(schema))
+                    .as_string(None),
                 ),
                 {
                     "config": json.dumps(
@@ -113,7 +107,7 @@ class TestMaintenanceTemplates:
         with pytest.raises(psycopg.errors.DependentObjectsStillExist):
             async with postgres.connection.transaction():
                 await postgres.connection.execute(
-                    "CALL data_proxy.cleanup_stale_objects(%s::jsonb, NULL)",
+                    "CALL schemas.cleanup(%s::jsonb, NULL)",
                     (
                         json.dumps(
                             {"schemas": {postgres.namespace.schema: {"tables": []}}}
@@ -165,12 +159,10 @@ class TestMaintenanceTemplates:
             statements.append(
                 f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,settings,column_names,rls_mappings,backends) SELECT '{schema}',t,t,t,'c','{{}}','{{}}','[]',jsonb_build_array(jsonb_build_object('backend','test')) FROM unnest(ARRAY['stale','kept']) t"
             )
-        command = helm_sql(
-            "call_cleanup_stale_objects",
-            {
-                "schema": Identifier("data_proxy"),
-                "schema_argument": Literal(first if selected_only else None),
-            },
+        command = (
+            SQL("CALL schemas.cleanup(:'config'::jsonb, {schema_argument})")
+            .format(schema_argument=Literal(first if selected_only else None))
+            .as_string(None)
         )
         try:
             psql.run(
@@ -225,7 +217,11 @@ class TestMaintenanceTemplates:
 
         try:
             psql.run(
-                psql_script(helm_sql("call_prune_access_log", {})),
+                psql_script(
+                    SQL("CALL access.prune_log(:'retention'::interval)")
+                    .format()
+                    .as_string(None)
+                ),
                 {"retention": "90 days"},
             )
 
@@ -260,7 +256,6 @@ class TestMaintenanceTemplates:
         """Deletes a finished workflow older than the retention with its scope rows, and keeps the others."""
         postgres = isolated_postgres
         psql = Psql(postgres.connection.info.dbname)
-        target = postgres.namespace.identifier
         dbos = {"dbos_schema": Identifier("dbos")}
         workflow = f"{postgres.namespace.schema}-workflow"
         try:
@@ -282,7 +277,9 @@ class TestMaintenanceTemplates:
 
             psql.run(
                 psql_script(
-                    helm_sql("call_prune_workflows", {"schema": target}),
+                    SQL("CALL syncs.prune_workflows(:'retention'::interval)")
+                    .format()
+                    .as_string(None),
                 ),
                 {"retention": "90 days"},
             )
@@ -323,7 +320,6 @@ class TestMaintenanceTemplates:
         """The errors table has no other owner of its rows, so the same retention that ends a run ends its error."""
         postgres = isolated_postgres
         psql = Psql(postgres.connection.info.dbname)
-        target = postgres.namespace.identifier
         await postgres.connection.execute(
             "INSERT INTO syncs.error_log (reason, fields, recorded_at) "
             "VALUES ('prune_probe', '{}', now() - make_interval(days => %s))",
@@ -333,7 +329,9 @@ class TestMaintenanceTemplates:
 
         psql.run(
             psql_script(
-                helm_sql("call_prune_workflows", {"schema": target}),
+                SQL("CALL syncs.prune_workflows(:'retention'::interval)")
+                .format()
+                .as_string(None),
             ),
             {"retention": "90 days"},
         )
@@ -380,21 +378,15 @@ class TestMaintenanceTemplates:
 
             psql.run(
                 psql_script(
-                    helm_sql(
-                        "recover_orphaned_workflows",
-                        {
-                            "schema": postgres.namespace.identifier,
-                            "application_name": Literal(schema),
-                        },
-                    ),
-                    helm_sql(
-                        "call_recover_orphaned_workflows",
-                        {
-                            "schema": postgres.namespace.identifier,
-                            "live_executor_ids": Literal(json.dumps(["live"])),
-                            "grace_seconds": "60",
-                        },
-                    ),
+                    SQL(
+                        "CALL syncs.recover_orphaned_workflows({live_executor_ids}::jsonb, {grace_seconds}::integer * interval '1 second', {application_name})"
+                    )
+                    .format(
+                        live_executor_ids=Literal(json.dumps(["live"])),
+                        grace_seconds=Literal("60"),
+                        application_name=Literal(schema),
+                    )
+                    .as_string(None),
                 )
             )
 
@@ -419,6 +411,3 @@ class TestMaintenanceTemplates:
                 params={"prefix": prefix},
             )
             await postgres.connection.commit()
-
-
-pytestmark = pytest.mark.postgres

@@ -10,15 +10,13 @@ import pytest
 from psycopg import AsyncCursor
 from psycopg.sql import SQL, Identifier
 
-from sync.constants import SQL_DIR
-from sync.templates import jinja_environment, render_template
+from sync.templates import render_template
 from sync.types import (
     DatabaseRow,
     DatabaseValue,
     TemplateValue,
 )
 from tests.constants import (
-    HELM_SQL,
     POSTGRES_URL,
     TEST_SQL_DIR,
 )
@@ -122,11 +120,6 @@ def psql_script(*statements: str) -> str:
     return ";\n".join(statements) + ";\n"
 
 
-def helm_sql(name: str, mapping: Mapping[str, TemplateValue] | None = None) -> str:
-    """Render one Helm SQL template as the init and maintenance jobs do."""
-    return render_template(name, {} if mapping is None else mapping, root=HELM_SQL)
-
-
 async def query_plan(pg: Postgres, query: str) -> str:
     """Return the verbose plan of a query as one text."""
     cursor = await pg.connection.execute(
@@ -183,12 +176,6 @@ def clone_database(
             )
 
     return name
-
-
-def render_macro(expression: str, **values: object) -> str:
-    """Render one macro call of the macros file."""
-    source = '{% from "postgres/macros.sql" import name_array %}' + expression
-    return jinja_environment(SQL_DIR).from_string(source).render(values)
 
 
 def exactly(message: str) -> str:

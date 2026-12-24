@@ -114,7 +114,9 @@ postgresql://{{ $user }}:$(PASSWORD)@{{ $cluster }}-rw.{{ .Release.Namespace }}.
 -}}
 {{- $s3Volume := include "data-proxy.s3BootstrapVolume" . | fromYamlArray | first -}}
 {{- $waitForS3 := include "data-proxy.s3WaitInitContainer" . | fromYamlArray | first -}}
-{{- $operations := list
+{{- $operations := list -}}
+{{- if .Values.ducklake.secrets.storage.storageClass -}}
+{{- $operations = list
   (dict "op" "add" "path" "/spec/volumes/-" "value" $secretsVolume)
   (dict "op" "add" "path" "/spec/volumes/-" "value" $s3Volume)
   (dict "op" "add" "path" "/spec/volumes/-" "value" $tmpfsVolume)
@@ -124,9 +126,14 @@ postgresql://{{ $user }}:$(PASSWORD)@{{ $cluster }}-rw.{{ .Release.Namespace }}.
   (dict "op" "add" "path" "/spec/containers/0/volumeMounts/-" "value" $tmpfsMount)
   (dict "op" "add" "path" "/spec/containers/0/lifecycle" "value" $postStart)
 -}}
+{{- end }}
 {{- if .Values.gcp.existingSecret }}
 {{- $operations = append $operations (dict "op" "add" "path" "/spec/volumes/-" "value" (include "data-proxy.gcpVolume" . | fromYamlArray | first)) -}}
 {{- $operations = append $operations (dict "op" "add" "path" "/spec/containers/0/volumeMounts/-" "value" (include "data-proxy.gcpVolumeMount" . | fromYamlArray | first)) -}}
+{{- end }}
+{{- if .Values.trustedCa.existingSecret }}
+{{- $operations = append $operations (dict "op" "add" "path" "/spec/volumes/-" "value" (include "data-proxy.trustedCaVolume" . | fromYamlArray | first)) -}}
+{{- $operations = append $operations (dict "op" "add" "path" "/spec/containers/0/volumeMounts/-" "value" (include "data-proxy.trustedCaMount" . | fromYamlArray | first)) -}}
 {{- end }}
 {{- $operations | toJson -}}
 {{- end }}

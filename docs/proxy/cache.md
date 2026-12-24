@@ -20,7 +20,7 @@ This page explains what the proxy caches and how it builds the cache key. A toke
 | The data generation of the schema | The sync service counts it up after a run that planned the schema. The proxy reads the counter of the schema in the path, so a run of one schema doesn't empty the cache of another. |
 | The settings revision | `config.current(query => '{"view":"proxy"}')` contains it in its document. A change of a grant or of the rules moves `rbac.revision`. |
 
-A trigger on `rbac.revision` queues a `reload_proxy` workflow. The sync worker asks every proxy pod to read the settings. A proxy that takes a new document stops serving the old answers immediately. Examples of such a change are a write to the access policy from the console, and a new `rbac.toml` that `configure-db` loads.
+A trigger on `rbac.revision` queues a `reload_proxy` workflow. The sync worker asks every proxy pod to read the settings. A proxy that takes a new document stops serving the old answers immediately. Examples of such a change are a write to the access policy from the console, and a migration that applies a new `rbac.json`.
 
 Redis keeps the counters as `policy:generation` and `cache:generation:<schema>`. The proxy reads both in one `MGET`.
 

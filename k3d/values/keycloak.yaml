@@ -460,7 +460,7 @@ realm:
               "protocolMapper": "oidc-hardcoded-claim-mapper",
               "config": {
                 "claim.name": "role",
-                "claim.value": "dp_operator",
+                "claim.value": "dp_platform",
                 "jsonType.label": "String",
                 "access.token.claim": "true",
                 "id.token.claim": "true",

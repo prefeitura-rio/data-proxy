@@ -1,7 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from psycopg.sql import Composable
 from pydantic import ValidationError
 
 import sync.views.mappings as utils
@@ -63,7 +62,6 @@ class TestMissingPublication:
         create = AsyncMock()
         monkeypatch.setattr(stages, "column_types_from_duckdb", columns)
         monkeypatch.setattr(stages, "create_table_views", create)
-        monkeypatch.setattr(stages, "create_table_files_function", AsyncMock())
         config = SyncConfig(
             schemas={"app": SchemaConfig(tables=[FullTable(name="p.d.people")])}
         )
@@ -72,7 +70,6 @@ class TestMissingPublication:
             "app",
             config,
             {},
-            {("app", name) for name in stages.SCHEMA_FUNCTIONS},
             set(),
         )
         assert changed is True
@@ -88,9 +85,8 @@ class TestSharedRpcPublication:
         factory = MagicMock()
         factory.__getitem__.return_value.return_value = executor
         monkeypatch.setattr(stages, "Executor", factory)
-        monkeypatch.setattr(stages, "create_table_files_function", AsyncMock())
         config = SyncConfig(schemas={"app": SchemaConfig(tables=[])})
-        await stages.reconcile_schema(AsyncMock(), "app", config, {}, set(), None)
+        await stages.reconcile_schema(AsyncMock(), "app", config, {}, None)
         executor.execute.assert_not_called()
 
 
@@ -141,17 +137,11 @@ class TestTableMetadata:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Delete the facts of a table with its view, so no generic function reads a table that is gone."""
-        executor = AsyncMock()
-        executor_class = MagicMock()
-        executor_class.__getitem__.return_value.return_value = executor
-        monkeypatch.setattr(stages, "Executor", executor_class)
-
-        await stages.drop_view_objects(AsyncMock(), "app", "people")
-
-        mapping: dict[str, Composable] = executor.execute.await_args.kwargs["mapping"]
-        assert executor.execute.await_args.args[0] == "postgres/drop_view_objects"
-        assert mapping["schema_name"].as_string(None) == "'app'"
-        assert mapping["table_name"].as_string(None) == "'people'"
+        connection = AsyncMock()
+        await stages.drop_view_objects(connection, "app", "people")
+        connection.execute.assert_awaited_once_with(
+            "SELECT data_proxy.unpublish(%s, %s)", params=("app", "people")
+        )
 
     @pytest.mark.asyncio
     async def test_publishes_metadata_with_the_table(
@@ -166,8 +156,8 @@ class TestTableMetadata:
         assert [call.args[0] for call in executor.execute.await_args_list] == [
             "postgres/publish"
         ]
-        mapping: dict[str, Composable] = executor.execute.await_args.kwargs["mapping"]
-        definition = mapping["definition"].as_string(None)
+        mapping: dict[str, str] = executor.execute.await_args.kwargs["params"]
+        definition = mapping["definition"]
         assert '"source": "p.d.people"' in definition
         assert '"claim": "app.claim_sub"' in definition
 
@@ -216,3 +206,34 @@ class TestViewDefinition:
         )
 
         assert first == second
+
+
+async def test_retains_failed_publication_while_reconciling_its_neighbor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    columns = AsyncMock(return_value=[("id", "VARCHAR")])
+    create = AsyncMock()
+    monkeypatch.setattr(stages, "column_types_from_duckdb", columns)
+    monkeypatch.setattr(stages, "create_table_views", create)
+    config = SyncConfig(
+        schemas={
+            "app": SchemaConfig(
+                tables=[FullTable(name="p.d.missing"), FullTable(name="p.d.healthy")]
+            )
+        }
+    )
+
+    changed = await stages.reconcile_schema(
+        AsyncMock(),
+        "app",
+        config,
+        {("app", "missing"): "previous"},
+        None,
+        {"p.d.missing"},
+    )
+
+    assert changed is True
+    columns.assert_awaited_once()
+    assert columns.await_args is not None
+    assert columns.await_args.args[1].name == "p.d.healthy"
+    create.assert_awaited_once()

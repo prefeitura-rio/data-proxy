@@ -1,3 +1,4 @@
+use ../chart/files/scripts/lib.nu [quote-literal]
 use lib.nu [
     check-result
     checked
@@ -8,7 +9,6 @@ use lib.nu [
     make-dirs
     poll
     read-text
-    render-template
     run-sql
     test-url
     write-text
@@ -19,20 +19,19 @@ const CORE_DATABASE = 'pg_data_proxy_core'
 const DATABASE = 'pg_data_proxy_regress'
 const SCHEMA = 'default__plugin'
 
-# Resolve a component's test tree. Shared fixtures contain no engine implementation.
-def test-path [component: string, ...parts: string]: nothing -> string {
-    let directory = match $component {
-        core => 'core'
-        duckdb => 'duckdb'
-        shared => 'shared'
-        _ => { fail $'Unknown plugin component: ($component)' }
-    }
-    $env.DEVENV_ROOT | path join plugin tests $directory ...$parts
+# Resolve a path of the test tree.
+def test-path [...parts: string]: nothing -> string {
+    $env.DEVENV_ROOT | path join plugin tests ...$parts
+}
+
+# Resolve a path of the PostgREST suite.
+def postgrest-path [...parts: string]: nothing -> string {
+    $env.DEVENV_ROOT | path join plugin tests postgrest ...$parts
 }
 
 # Run SQL from the pipeline with the plugin client, and return the complete record.
 def --wrapped psql-run [url: string, ...flags: string]: string -> record {
-    ^($env.PLUGIN_POSTGRES_BIN | path join psql) --dbname $url --no-psqlrc --quiet --set=ON_ERROR_STOP=1 ...$flags
+    ^psql --dbname $url --no-psqlrc --quiet --set=ON_ERROR_STOP=1 ...$flags
     | complete
 }
 
@@ -48,16 +47,9 @@ def drop-databases [...names: string]: nothing -> nothing {
     }
 }
 
-# Drop only the three databases of this component.
+# Drop the three databases of the suites.
 def cleanup []: nothing -> nothing {
     drop-databases $CORE_DATABASE $DATABASE $CATALOG
-}
-
-# Fail when the server log shows a crash. Ordinary SQL errors are fine.
-def check-log [log: path]: nothing -> nothing {
-    let crashes = read-text $log | lines | where $it =~ '(?i)(terminated by signal|terminating any other active server processes|PANIC:|segmentation fault)'
-
-    if ($crashes | is-not-empty) { fail $'PostgreSQL backend crash: ($crashes | str join (char nl))' }
 }
 
 # Render one template with native minijinja. `macros` holds the macro files with absolute imports.
@@ -65,7 +57,7 @@ def render [macros: path, template: path, context: record = {}]: nothing -> stri
     try {
         let text = read-text $template | str replace --all '"postgres/' $'"($macros)/postgres/'
 
-        cd ($env.DEVENV_ROOT | path join sync src sync templates)
+        cd ($template | path dirname)
 
         $context
         | to json
@@ -78,12 +70,9 @@ def render [macros: path, template: path, context: record = {}]: nothing -> stri
 }
 
 # Copy the template macros with absolute imports, because minijinja resolves an import relative to the file.
-def write-macros [templates: path, macros: path]: nothing -> nothing {
-    for name in [postgres/macros.sql postgres/views/macros.sql] {
-        read-text ($templates | path join $name)
-        | str replace --all '"postgres/' $'"($macros)/postgres/'
-        | write-text ($macros | path join $name) --force
-    }
+def write-macros [macros: path]: nothing -> nothing {
+    read-text (test-path regress fixtures | path join reference macros.sql)
+    | write-text ($macros | path join postgres macros.sql) --force
 }
 
 # Create the test bucket on the S3 service, and return the S3 settings of the fixture.
@@ -109,18 +98,16 @@ def create-bucket []: nothing -> record {
 # Build the application database with production migrations, RBAC and backend publication.
 # Return the directory of the rendered fixture files.
 def prepare []: nothing -> string {
-    let root = $env.DEVENV_ROOT
     let port = $env.TEST_POSTGRES_PORT
     let url = test-url $DATABASE $port
     let catalog = test-url $CATALOG $port
-    let templates = $root | path join sync src sync templates
-    let views = $templates | path join postgres views
-    let fixtures = test-path duckdb regress fixtures
+    let fixtures = test-path regress fixtures
+    let reference = $fixtures | path join reference
     let output = $env.DEVENV_STATE | path join plugin fixtures
     let macros = $output | path join templates
 
-    make-dirs $output ($output | path join results) ($macros | path join postgres views)
-    write-macros $templates $macros
+    make-dirs $output ($output | path join results) ($macros | path join postgres)
+    write-macros $macros
     cleanup
 
     $'CREATE DATABASE ($DATABASE); CREATE DATABASE ($CATALOG);' | run-sql (test-url postgres $port)
@@ -144,7 +131,7 @@ def prepare []: nothing -> string {
     ] {
         (render
             $macros
-            ($views | path join routing $'($name).sql')
+            ($reference | path join $'($name).sql')
             {schema: plugin_reference}
         ) | run-sql $url
     }
@@ -175,80 +162,74 @@ def migrate [
     catalog: string
     macros: path
     output: path
-    --core
 ]: nothing -> nothing {
     let root = $env.DEVENV_ROOT
-    let chart = $root | path join chart files templates postgres
-    let fixtures = test-path duckdb regress fixtures
-    let rules_text = read-text ($root | path join chart files config rbac.toml)
-    let rules = try {
-        $rules_text | from toml
-    } catch {|err|
-        fail $'Cannot parse rbac.toml: ($err.msg)'
-    }
+    let fixtures = test-path regress fixtures
+    let rules = open ($root | path join migrations rbac.json)
 
-    render-template ($chart | path join create_roles.sql) {
-        roles: ($rules.roles | get name | prepend [user duckdb] | each {|name| $"E'($name)'" } | str join ', ')
-        baseline_role: "'user'"
-        anonymous_role: "'anon'"
-        serving_role: "'serving'"
-        serving_password: "'test'"
-        signer_role: "'migration_signer'"
-        signer_password: "'test'"
-    } | run-sql $url
+    [serving migration_signer]
+    | each {|name| "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" LOGIN NOINHERIT PASSWORD 'test'; END IF; END $$;" }
+    | str join (char nl)
+    | run-sql $url
+
+    $rules.roles
+    | get name
+    | prepend [duckdb user anon]
+    | each {|name| "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" NOLOGIN; END IF; END $$;" }
+    | str join (char nl)
+    | run-sql $url
 
     dbos-migrate $url
 
     let roles = {AUTH_USER_ROLE: user, PGUSER: (sql-result $url 'SELECT current_user')}
 
-    if $core {
-        # The core fixture substitutes only migration 1's engine installation.
-        # All platform migrations from 2 through 61 run unchanged.
-        with-env ($MIGRATION_ROLES | merge $roles) {
-            checked 'Bootstrap native core prerequisites' goose -dir (test-path core regress fixtures migrations) postgres $url up | ignore
+    goose-up console $url --to 37 --roles $roles
+    render $macros ($fixtures | path join before_install.sql) | run-sql $url
+    goose-up console $url --roles $roles
+    goose-up console $url --roles $roles
+    let migration = read-text ($root | path join migrations console 00038_pg_data_proxy.sql) | split row '-- +goose Down'
+    $migration | first | write-text ($output | path join install_up.sql) --force
+    $migration | last | write-text ($output | path join install_down.sql) --force
+    render $macros ($fixtures | path join apply_install.sql) {up: ($migration | first)} | run-sql $url
+    goose-up ducklake $catalog
+
+    ('SELECT schemas.add(' + (quote-literal $SCHEMA) + ", 'user');") | run-sql $url
+}
+
+# Return distinct free ports by name. The system hands out a released port again, so two calls can return the same one.
+def free-ports [names: list<string>]: nothing -> record {
+    mut ports = []
+
+    while ($ports | length) < ($names | length) {
+        let candidate = port
+
+        if $candidate not-in $ports {
+            $ports = $ports ++ [$candidate]
         }
-        goose-up console $url --to 61 --roles $roles
-    } else {
-        goose-up console $url --to 37 --roles $roles
-        render $macros ($fixtures | path join before_install.sql) | run-sql $url
-        goose-up console $url --roles $roles
-        goose-up console $url --roles $roles
-        let migration = read-text ($root | path join migrations console 00038_pg_data_proxy.sql) | split row '-- +goose Down'
-        $migration | first | write-text ($output | path join install_up.sql) --force
-        $migration | last | write-text ($output | path join install_down.sql) --force
-        render $macros ($fixtures | path join apply_install.sql) {up: ($migration | first)} | run-sql $url
-        goose-up ducklake $catalog
     }
 
-    render-template ($chart | path join load_rbac.sql) {
-        rules: $rules
-        anonymous_role: '"anon"'
-        source_hash: ($rules_text | hash sha256)
-    } | run-sql $url
-
-    render-template ($chart | path join create_schema.sql) {schema: $SCHEMA, user_role: '"user"'} | run-sql $url
+    $names | zip $ports | into record
 }
 
 # Write the publication statements that the application boundary test consumes.
 def create-boundaries [output: path]: nothing -> nothing {
     [
         "SELECT plugin_test.publish('cutover');"
-        r#'SELECT plugin_test.publish('cutover_merged', '[{"backend":"duckdb","source":"ducklake"},{"backend":"reference"}]');'#
+        r#'SELECT plugin_test.publish('cutover_merged', '[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"ducklake","reference":"rows"}]');'#
     ]
     | str join (char nl)
     | write-text ($output | path join foreign_tables.sql) --force
 }
 
-# Run a component's schedule on the supplied disposable PostgreSQL instance.
+# Run a schedule of the regress tree on the test server.
 def --wrapped pg-regress [
-    component: string
     database: string
     schedule: path
     output: path
     connection: record
     ...options: string
 ]: nothing -> record {
-    let tests = test-path $component regress
+    let tests = test-path regress
     (
         ^$env.PG_REGRESS --host=127.0.0.1 $'--port=($connection.port)' $'--user=($connection.user)' $'--dbname=($database)' ...$options
         $'--inputdir=($tests)' $'--outputdir=($output)' $'--schedule=($tests | path join $schedule)'
@@ -256,10 +237,10 @@ def --wrapped pg-regress [
 }
 
 # Run concurrent-session specifications through PostgreSQL's isolation runner.
-def isolation-tests [component: string, connection: record, output: path]: nothing -> nothing {
-    let tests = test-path $component isolation
+def isolation-tests [connection: record, output: path]: nothing -> nothing {
+    let tests = test-path isolation
     let sdk = test-path shared fixtures sdk.sql
-    let engine = test-path duckdb isolation setup.sql
+    let engine = test-path isolation setup.sql
     with-env {
         PGOPTIONS: $'-c test.sdk_fixture=($sdk) -c test.engine_fixture=($engine)'
         PG_TEST_TIMEOUT_DEFAULT: '10'
@@ -272,10 +253,8 @@ def isolation-tests [component: string, connection: record, output: path]: nothi
         } finally {
             'DROP DATABASE IF EXISTS pg_data_proxy_isolation WITH (FORCE);'
             | run-sql $'postgresql://($connection.user)@127.0.0.1:($connection.port)/postgres'
-            if $component == duckdb {
-                'DROP ROLE IF EXISTS engine_remote;'
-                | run-sql $'postgresql://($connection.user)@127.0.0.1:($connection.port)/postgres'
-            }
+            'DROP ROLE IF EXISTS engine_remote;'
+            | run-sql $'postgresql://($connection.user)@127.0.0.1:($connection.port)/postgres'
         }
     }
 }
@@ -290,73 +269,8 @@ def check-regress []: record -> nothing {
     }
 }
 
-# Run core SDK and platform integration cases with no engine library installed.
-def core-regress []: nothing -> nothing {
-    let output = mktemp --directory --tmpdir-path $env.DEVENV_STATE plugin-core.XXXXXX
-    let server = new-server $output postgres
-    let migration = read-text ($env.DEVENV_ROOT | path join migrations console 00038_pg_data_proxy.sql) | split row '-- +goose Down'
-    $migration | first | write-text ($output | path join up.sql) --force
-    $migration | last | write-text ($output | path join down.sql) --force
-    init-server $server
-    start-server $server
-    try {
-        let connection = {port: $server.port, user: plugin_test}
-        with-env {PLUGIN_MIGRATION_DIR: $output} {
-            pg-regress core $CORE_DATABASE parallel_schedule ($output | path join sdk) $connection | check-regress
-        }
-        isolation-tests core $connection ($output | path join isolation)
-        let templates = $env.DEVENV_ROOT | path join sync src sync templates
-        let macros = $output | path join templates
-        make-dirs ($macros | path join postgres views)
-        write-macros $templates $macros
-        migrate $server.url '' $macros $output --core
-        read-text (test-path core regress fixtures setup.sql) | run-sql $server.url
-        read-text (test-path shared fixtures authenticate.sql) | run-sql $server.url
-        pg-regress core postgres application_schedule ($output | path join application) $connection --use-existing | check-regress
-    } finally {
-        stop-server $server | ignore
-        rm --recursive --force $server.data
-    }
-    check-log $server.log
-}
-
-# Describe a throwaway server under the output directory. A server record holds data, log, port and url.
-def new-server [output: path, name: path]: nothing -> record {
-    let port = port | into string
-
-    {
-        data: ($output | path join $name)
-        log: ($output | path join $'($name).log')
-        port: $port
-        url: $'postgresql://plugin_test@127.0.0.1:($port)/postgres'
-    }
-}
-
-# Create the data directory of a throwaway server.
-def init-server [server: record]: nothing -> nothing {
-    checked 'Initializing a server' ($env.PLUGIN_POSTGRES_BIN | path join initdb) --pgdata $server.data --username plugin_test --auth trust --encoding UTF8 --no-locale | ignore
-}
-
-# Start a disposable PostgreSQL instance.
-def start-server [server: record]: nothing -> nothing {
-    checked 'Starting a server' ($env.PLUGIN_POSTGRES_BIN | path join pg_ctl) --pgdata $server.data --log $server.log --options $"-p ($server.port) -h 127.0.0.1 -k '' -c timezone=UTC -c log_timezone=UTC" --wait start | ignore
-}
-
-# Stop a server quickly. Return the record of the command, so a caller may ignore a server that is not running.
-def stop-server [server: record]: nothing -> record {
-    ^($env.PLUGIN_POSTGRES_BIN | path join pg_ctl) --pgdata $server.data --mode fast --wait stop | complete
-}
-
-# Build the disposable fixture and keep it for inspection.
-def "main prepare" [component: string]: nothing -> nothing {
-    if $component != 'duckdb' { fail 'Persistent fixtures belong to the DuckDB suite. Core tests create their own server.' }
-    prepare | ignore
-}
-
-# Run pg_regress: the core stage, then the application stage. Drop the databases at the end.
-def "main regress" [component: string]: nothing -> nothing {
-    if $component == core { core-regress; return }
-    test-path $component | ignore
+# Run pg_regress: the runtime stage, then the application stage. Drop the databases at the end.
+def "main regress" []: nothing -> nothing {
     cleanup
 
     let result = try {
@@ -364,12 +278,12 @@ def "main regress" [component: string]: nothing -> nothing {
 
         with-env {PLUGIN_FIXTURES: $output, PGPASSWORD: test} {
             let connection = {port: $env.TEST_POSTGRES_PORT, user: test}
-            let core = pg-regress duckdb $CORE_DATABASE runtime_schedule ($output | path join results runtime) $connection --load-extension=pg_duckdb
+            let core = pg-regress $CORE_DATABASE runtime_schedule ($output | path join results runtime) $connection --load-extension=pg_duckdb
 
             if $core.exit_code != 0 {
                 $core
             } else {
-                pg-regress duckdb $DATABASE application_schedule ($output | path join results application) $connection --use-existing
+                pg-regress $DATABASE application_schedule ($output | path join results application) $connection --use-existing
                 | update stdout {|out| $core.stdout + $out.stdout }
             }
         }
@@ -378,28 +292,21 @@ def "main regress" [component: string]: nothing -> nothing {
     }
 
     $result | check-regress
-    isolation-tests duckdb {port: $env.TEST_POSTGRES_PORT, user: test} ($env.DEVENV_STATE | path join plugin isolation)
+    isolation-tests {port: $env.TEST_POSTGRES_PORT, user: test} ($env.DEVENV_STATE | path join plugin isolation)
 }
 
 # Run component contracts, configuration boundaries and an idempotence pass.
-def postgrest-tests [component: string, url: string, output: path, selection: string]: nothing -> record {
-    let tests = test-path $component postgrest
-    let role = if $component == duckdb { 'dp_api' } else { 'plugin_http' }
-    let schema = if $component == duckdb { $SCHEMA } else { 'api' }
-    let native = if $component == duckdb { 'http_reference' } else { 'reference' }
-    let foreign = if $component == duckdb { 'http_rows' } else { 'rows' }
-    read-text (test-path shared postgrest setup.sql)
+def postgrest-tests [url: string, output: path, selection: string]: nothing -> record {
+    let role = 'dp_api'
+    let schema = $SCHEMA
+    let native = 'http_reference'
+    let foreign = 'http_rows'
+    read-text (postgrest-path setup.sql)
     | psql-run $url --set $'http_role=($role)' --set $'http_schema=($schema)' --set $'http_foreign=($foreign)' --set $'http_native=($native)'
-    | check-result 'Prepare shared HTTP contracts' | ignore
-    read-text (test-path shared postgrest contracts.sql)
-    | psql-run $url --set $'http_role=($role)' --set $'http_schema=($schema)' --set $'http_foreign=($foreign)' --set $'http_native=($native)'
-    | check-result 'Prepare extended HTTP contracts' | ignore
-    read-text (test-path shared postgrest control.sql)
-    | psql-run $url --set $'http_role=($role)' --set $'http_schema=($schema)'
-    | check-result 'Prepare owned HTTP controls' | ignore
+    | check-result 'Prepare the HTTP fixtures' | ignore
     let baseline_timeout = sql-result $url 'SELECT timeout_before FROM http_control.settings'
     let tokens = try {
-        read-text (test-path shared postgrest sign.sql)
+        read-text (postgrest-path sign.sql)
         | psql-run $url --set $'http_role=($role)' --tuples-only --no-align | check-result 'Sign HTTP identities' | from json
     } catch {|err| fail $'Invalid fixture token response: ($err.msg)' }
     let token_variables = $tokens | items {|subject, token| [--variable $'token_($subject)=($token)'] } | flatten
@@ -410,7 +317,6 @@ def postgrest-tests [component: string, url: string, output: path, selection: st
         {name: noagg, settings: {PGRST_DB_AGGREGATES_ENABLED: 'false'}}
         {name: noplan, settings: {PGRST_DB_PLAN_ENABLED: 'false'}}
         {name: tx, settings: {PGRST_DB_TX_END: rollback-allow-override}}
-        {name: txfixed, settings: {PGRST_DB_TX_END: commit}}
         {name: ignorepriv, settings: {PGRST_OPENAPI_MODE: ignore-privileges}}
         {name: noopenapi, settings: {PGRST_OPENAPI_MODE: disabled}}
         {name: lifecycle, settings: {PGRST_INTERNAL_SCHEMA_CACHE_QUERY_SLEEP: '250'}}
@@ -418,9 +324,10 @@ def postgrest-tests [component: string, url: string, output: path, selection: st
     ] | where {|item| $selection == all or $item.name == $selection }
     if ($variants | is-empty) { fail $'Unknown HTTP variant: ($selection)' }
     for variant in $variants {
-        let http_port = port
-        let admin_port = port
-        let control_port = port
+        let ports = free-ports [http admin control]
+        let http_port = $ports.http
+        let admin_port = $ports.admin
+        let control_port = $ports.control
         let control_url = $url | url parse | update username http_control_authenticator | update password '' | url join
         let control_job = if $variant.name in [lifecycle pool] {
             job spawn {
@@ -444,7 +351,7 @@ def postgrest-tests [component: string, url: string, output: path, selection: st
             PGRST_SERVER_PORT: ($http_port | into string)
             PGRST_ADMIN_SERVER_HOST: 127.0.0.1
             PGRST_ADMIN_SERVER_PORT: ($admin_port | into string)
-            PGRST_DB_SCHEMAS: (if $component == duckdb { $'($SCHEMA),api,http_alternate' } else { 'api,http_alternate' })
+            PGRST_DB_SCHEMAS: $'($SCHEMA),api,http_alternate'
             PGRST_DB_ANON_ROLE: $role
             PGRST_DB_PRE_REQUEST: http_control.pre_request
             PGRST_DB_POOL: '1'
@@ -480,13 +387,13 @@ def postgrest-tests [component: string, url: string, output: path, selection: st
             ]
             let full = $variant.name in [default prepared]
             let files = if $full {
-                glob ($tests | path join '*.hurl') | append (glob (test-path shared postgrest '*.hurl')) | sort
-            } else { [ (test-path shared postgrest config $'($variant.name).hurl') ] }
+                glob (postgrest-path '*.hurl') | where {|file| not (($file | path basename) | str starts-with config-) } | sort
+            } else { [ (postgrest-path $'config-($variant.name).hurl') ] }
             if $variant.name == pool {
-                let held = hurl --test --max-time 30 ...$variables (test-path shared postgrest config pool-hold.hurl) | complete
+                let held = hurl --test --max-time 30 ...$variables (postgrest-path config-pool-hold.hurl) | complete
                 if $held.exit_code != 0 { return $held }
                 job spawn {
-                    hurl --test --max-time 30 ...$variables (test-path shared postgrest config pool-blocked.hurl) | complete | job send 0
+                    hurl --test --max-time 30 ...$variables (postgrest-path config-pool-blocked.hurl) | complete | job send 0
                 } | ignore
                 try {
                     let exhausted = hurl --test --max-time 30 ...$variables ...$files | complete
@@ -494,7 +401,7 @@ def postgrest-tests [component: string, url: string, output: path, selection: st
                     print --stderr --no-newline $exhausted.stderr
                     if $exhausted.exit_code != 0 { return $exhausted }
                 } finally {
-                    let released = hurl --test --max-time 30 ...$variables (test-path shared postgrest config pool-release.hurl) | complete
+                    let released = hurl --test --max-time 30 ...$variables (postgrest-path config-pool-release.hurl) | complete
                     if $released.exit_code != 0 { fail $released.stderr }
                 }
                 let resumed = job recv --timeout 15sec
@@ -505,14 +412,14 @@ def postgrest-tests [component: string, url: string, output: path, selection: st
             }
             let passes = if $full or $variant.name == lifecycle { 2 } else { 1 }
             for pass in 1..$passes {
-                print $'HTTP ($component) / ($variant.name) / pass ($pass)'
+                print $'PostgREST / ($variant.name) / pass ($pass)'
                 let result = hurl --test --max-time 30 ...$variables ...$files | complete
                 print --no-newline $result.stdout
                 print --stderr --no-newline $result.stderr
                 if $result.exit_code != 0 { return $result }
             }
             if $variant.name == prepared {
-                let result = hurl --test --max-time 30 ...$variables (test-path shared postgrest config prepared.hurl) | complete
+                let result = hurl --test --max-time 30 ...$variables (postgrest-path config-prepared.hurl) | complete
                 print --no-newline $result.stdout
                 print --stderr --no-newline $result.stderr
                 if $result.exit_code != 0 { return $result }
@@ -528,35 +435,18 @@ def postgrest-tests [component: string, url: string, output: path, selection: st
     {exit_code: 0, stdout: '', stderr: ''}
 }
 
-# Test each component through PostgREST without sharing a database between suites.
-def "main http" [component: string, --variant: string = all]: nothing -> nothing {
-    test-path $component | ignore
-    let result = if $component == duckdb {
-        let output = prepare
-        try {
-            let url = test-url $DATABASE $env.TEST_POSTGRES_PORT
-            read-text (test-path duckdb postgrest setup.sql) | run-sql $url
-            postgrest-tests duckdb $url $output $variant
-        } finally { cleanup }
-    } else {
-        let output = mktemp --directory --tmpdir-path $env.DEVENV_STATE plugin-core-http.XXXXXX
-        let server = new-server $output postgres
-        init-server $server
-        start-server $server
-        try {
-            'CREATE EXTENSION pg_data_proxy;' | run-sql $server.url
-            read-text (test-path shared fixtures sdk.sql) | run-sql $server.url
-            read-text (test-path core postgrest setup.sql) | run-sql $server.url
-            postgrest-tests core $server.url $output $variant
-        } finally {
-            stop-server $server | ignore
-            rm --recursive --force $server.data
-            check-log $server.log
-        }
-    }
+# Test PostgREST compatibility on the server with the core and every plugin loaded.
+def "main postgrest" [--variant: string = all]: nothing -> nothing {
+    let output = prepare
+    let result = try {
+        let url = test-url $DATABASE $env.TEST_POSTGRES_PORT
+
+        postgrest-tests $url $output $variant
+    } finally { cleanup }
+
     print --no-newline $result.stdout
     print --stderr --no-newline $result.stderr
-    if $result.exit_code != 0 { fail 'HTTP component tests failed. See the reported PostgREST and Hurl logs.' }
+    if $result.exit_code != 0 { fail 'PostgREST tests failed. See the reported PostgREST and Hurl logs.' }
 }
 
 # Show the plugin check commands.

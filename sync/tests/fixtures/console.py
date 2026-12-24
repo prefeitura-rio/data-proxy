@@ -11,9 +11,9 @@ from sync.settings import settings
 from sync.templates import render_template
 from tests.constants import TEST_SQL_DIR
 from tests.fixtures.types import Postgres
+from tests.helpers.access import act_as_token
 from tests.helpers.console import add_projects, add_schemas
 from tests.helpers.core import scalar
-from tests.helpers.routing import act_as_token
 
 
 @pytest.fixture

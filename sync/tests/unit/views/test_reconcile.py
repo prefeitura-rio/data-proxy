@@ -13,38 +13,23 @@ from sync.models import (
 CONFIGURED_VIEWS: Final = frozenset({("app", "people")})
 
 
-CONFIGURED_FUNCTIONS: Final = frozenset(
-    {
-        ("app", "files"),
-    }
-)
-
-
 class TestReconciliationChange:
     """The changed flag decides whether PostgREST must reload."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("views", "functions", "changed"),
+        ("views", "changed"),
         [
-            pytest.param(CONFIGURED_VIEWS, CONFIGURED_FUNCTIONS, False, id="unchanged"),
+            pytest.param(CONFIGURED_VIEWS, False, id="unchanged"),
             pytest.param(
                 frozenset[tuple[str, str]](),
-                CONFIGURED_FUNCTIONS,
                 True,
                 id="view-added",
             ),
             pytest.param(
                 CONFIGURED_VIEWS | {("app", "old")},
-                CONFIGURED_FUNCTIONS,
                 True,
                 id="view-removed",
-            ),
-            pytest.param(
-                CONFIGURED_VIEWS,
-                frozenset[tuple[str, str]](),
-                True,
-                id="functions-added",
             ),
         ],
     )
@@ -52,18 +37,13 @@ class TestReconciliationChange:
         self,
         monkeypatch: pytest.MonkeyPatch,
         views: frozenset[tuple[str, str]],
-        functions: frozenset[tuple[str, str]],
         changed: bool,
     ) -> None:
         """Compare the configured objects with the objects in the database."""
         monkeypatch.setattr(
-            views_module, "existing_views", AsyncMock(return_value=views)
-        )
-        monkeypatch.setattr(
-            views_module, "existing_functions", AsyncMock(return_value=functions)
-        )
-        monkeypatch.setattr(
-            views_module, "existing_view_signatures", AsyncMock(return_value={})
+            views_module,
+            "published_tables",
+            AsyncMock(return_value={key: None for key in views}),
         )
         context = views_module.ReconciliationContext(
             pg_conn=AsyncMock(),

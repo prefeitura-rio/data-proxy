@@ -44,11 +44,11 @@ tests:
             mountPath: /gcp
             readOnly: true
 
-  - it: gives the configure-db Job a volume for the key file that its wait-for-s3 init container mounts
+  - it: gives the provision Job a volume for the key file that its wait-for-s3 init container mounts
     template: jobs.yaml
     documentSelector:
-      path: metadata.name
-      value: data-proxy-configure-db-0
+      path: metadata.labels["app.kubernetes.io/component"]
+      value: provision
     asserts:
       - contains:
           path: spec.template.spec.volumes

@@ -5,7 +5,7 @@ from typing import ClassVar, LiteralString
 import psycopg
 import pytest
 from psycopg import AsyncConnection
-from psycopg.sql import SQL, Identifier
+from psycopg.sql import SQL, Identifier, Literal
 from psycopg.types.json import Jsonb
 from pydantic import JsonValue
 
@@ -38,7 +38,6 @@ from tests.helpers.console import (
     projects_document,
 )
 from tests.helpers.core import (
-    helm_sql,
     names,
     scalar,
     set_request_headers,
@@ -66,7 +65,6 @@ RESTRICT_VIOLATION = "23001"
 INSUFFICIENT = "42501"
 
 
-@pytest.mark.postgres
 class TestProjectNames:
     """A schema has one name in the database: its project, two underscores and its short name, also in the project default."""
 
@@ -248,7 +246,6 @@ class TestProjectNames:
         assert await refusal(console_api, empty) is None
 
 
-@pytest.mark.postgres
 @pytest.mark.usefixtures("claim_seed")
 class TestProjectClaims:
     @pytest.mark.parametrize(
@@ -347,7 +344,6 @@ class TestProjectClaims:
         assert await refusal(console_api, ADD_SCHEMA, target, "ledger") == state
 
 
-@pytest.mark.postgres
 @pytest.mark.usefixtures("rows_seed")
 class TestProjectRows:
     @pytest.mark.parametrize(
@@ -429,7 +425,6 @@ class TestProjectRows:
         assert cursor.rowcount == deleted
 
 
-@pytest.mark.postgres
 class TestDefaultProject:
     """No token deletes the project default, which the schemas of an old install belong to."""
 
@@ -454,7 +449,6 @@ class TestDefaultProject:
         assert cursor.rowcount == deleted
 
 
-@pytest.mark.postgres
 class TestCatalog:
     """The view config.catalog gives every project, schema and table one ltree path."""
 
@@ -522,7 +516,6 @@ class TestCatalog:
         assert [row[0] for row in await cursor.fetchall()] == seen
 
 
-@pytest.mark.postgres
 class TestResourceRPCs:
     """The resource RPCs validate commands and preserve scope and import isolation."""
 
@@ -595,14 +588,16 @@ class TestResourceRPCs:
             await AsyncConnection.connect(isolated_postgres.dsn) as preview,
         ):
             await editor.execute(
-                helm_sql(
-                    "load_rbac",
-                    {
-                        "rules": RBAC.context(),
-                        "anonymous_role": Identifier("anon"),
-                        "source_hash": SOURCE_HASH,
-                    },
-                ).encode()
+                SQL(
+                    "SELECT rbac.apply({rules}::jsonb, {source_hash}, {anonymous_role})"
+                )
+                .format(
+                    rules=Literal(json.dumps(RBAC.context())),
+                    anonymous_role=Literal("anon"),
+                    source_hash=Literal(SOURCE_HASH),
+                )
+                .as_string(None)
+                .encode()
             )
             await editor.execute(
                 "CREATE FUNCTION public.wait_for_editor() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name = 'target' THEN PERFORM pg_advisory_xact_lock(841295); END IF; RETURN NEW; END $$"
@@ -695,7 +690,6 @@ class TestResourceRPCs:
         )
 
 
-@pytest.mark.postgres
 class TestRangeGrants:
     """Typed grants compare values, not their text representations."""
 
@@ -708,14 +702,14 @@ class TestRangeGrants:
                 "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES (%s, '', 'account', %s)",
                 (subject, Jsonb({"type": "number", "lower": "1", "upper": upper})),
             )
-        scopes = await scalar(console_api, "SELECT data_proxy.scopes()")
+        scopes = await scalar(console_api, "SELECT schemas.scopes()")
         assert isinstance(scopes, dict)
         assert scopes["alice"] != scopes["bob"]
         await console_api.connection.execute(
             "UPDATE access.policies SET range = %s WHERE subject = 'alice'",
             (Jsonb({"type": "number", "lower": "1", "upper": "5", "bounds": "[)"}),),
         )
-        changed = await scalar(console_api, "SELECT data_proxy.scopes()")
+        changed = await scalar(console_api, "SELECT schemas.scopes()")
         assert isinstance(changed, dict)
         assert scopes["alice"] != changed["alice"]
 
@@ -723,7 +717,6 @@ class TestRangeGrants:
 UNDEFINED_FUNCTION = "42883"
 
 
-@pytest.mark.postgres
 class TestSyncConfig:
     """config.current() writes the configuration as the sync.json that the worker reads."""
 
@@ -768,7 +761,6 @@ class TestSyncConfig:
         assert await export(console_api) == {"schemas": {"default__hr": hr_schema()}}
 
 
-@pytest.mark.postgres
 class TestImportPreview:
     """The config resource previews an import without changing its state."""
 
@@ -875,7 +867,6 @@ class TestImportPreview:
         assert state == INSUFFICIENT
 
 
-@pytest.mark.postgres
 class TestImportConfig:
     """The config resource imports a document within the rights of the token."""
 
@@ -988,7 +979,6 @@ class TestImportConfig:
         assert state == CHECK_VIOLATION
 
 
-@pytest.mark.postgres
 class TestRuleGroups:
     """A rule is a condition, or a group that holds conditions that all must match. No number is visible."""
 
@@ -1212,7 +1202,6 @@ class TestRuleGroups:
         assert "p.d.orders.region_id" in keys
 
 
-@pytest.mark.postgres
 class TestRulesAreReachedOnlyThroughFunctions:
     """The group number is internal. The token role reads and writes the rules through functions, never through the table."""
 
@@ -1393,7 +1382,6 @@ class TestRulesAreReachedOnlyThroughFunctions:
         assert state == INSUFFICIENT
 
 
-@pytest.mark.postgres
 class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
     """The triggers that guard a claim read config.rls, which the role of the tokens cannot read."""
 
@@ -1466,7 +1454,6 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
         assert state == CHECK_VIOLATION
 
 
-@pytest.mark.postgres
 class TestProjectDocument:
     """The document has a projects form, and the old schemas form belongs to the project default."""
 
@@ -1599,7 +1586,6 @@ class TestProjectDocument:
         )
 
 
-@pytest.mark.postgres
 class TestConfigHistory:
     """A change to the configuration writes a row that says who changed what."""
 
@@ -1668,7 +1654,6 @@ class TestConfigHistory:
         assert await scalar(console_api, "SELECT count(*) FROM config.audit") == 0
 
 
-@pytest.mark.postgres
 class TestProxyConfig:
     """config.current(query => '{\"view\":\"proxy\"}'::jsonb) is the one document that the proxy reads."""
 
@@ -1738,9 +1723,8 @@ class TestProxyConfig:
         )
 
 
-@pytest.mark.postgres
 class TestProxyScopes:
-    """data_proxy.scopes() names the grants of each subject, so the proxy shares its cache between equal grants."""
+    """schemas.scopes() names the grants of each subject, so the proxy shares its cache between equal grants."""
 
     async def test_subjects_with_the_same_grants_get_the_same_scope(
         self, console_api: Postgres
@@ -1802,15 +1786,13 @@ class TestProxyScopes:
             {"alice": [("cras", "1")]},
             "preferred_username",
         )
-        before = await scalar(console_api, "SELECT data_proxy.scopes() -> 'alice'")
+        before = await scalar(console_api, "SELECT schemas.scopes() -> 'alice'")
 
         await console_api.connection.execute(
             "INSERT INTO access.policies VALUES ('alice', 'default.sales', 'cras', '2')"
         )
 
-        assert (
-            await scalar(console_api, "SELECT data_proxy.scopes() -> 'alice'") != before
-        )
+        assert await scalar(console_api, "SELECT schemas.scopes() -> 'alice'") != before
 
     async def test_no_scope_when_a_schema_uses_another_claim(
         self, console_api: Postgres
@@ -1849,7 +1831,6 @@ class TestProxyScopes:
         assert "scopes" not in config
 
 
-@pytest.mark.postgres
 class TestWorkerContract:
     """The sync worker reads the configuration that the console tables describe, through its own model."""
 
@@ -1904,7 +1885,6 @@ ADD_RULE = "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES (
 CLEAR_CLAIM = "UPDATE config.schemas SET claim = NULL WHERE name = 'default__s'"
 
 
-@pytest.mark.postgres
 class TestClaimChecksUnderConcurrency:
     """A schema with a row rule keeps its claim, also when two editors act together."""
 
@@ -1939,7 +1919,6 @@ class TestClaimChecksUnderConcurrency:
             await adding
 
 
-@pytest.mark.postgres
 class TestConfigEndpoint:
     """One RPC serves scoped exports, restricted proxy settings and transactional imports."""
 
@@ -2075,7 +2054,6 @@ class TestConfigEndpoint:
             )
 
 
-@pytest.mark.postgres
 class TestSchemasSchema:
     """The schema schemas holds the whole-document tooling. No role reaches it without a token or a grant."""
 
@@ -2239,7 +2217,7 @@ class TestSchemasSchema:
             == INSUFFICIENT
         )
 
-    async def test_the_functions_of_the_schema_are_these_four(
+    async def test_the_functions_of_the_schema_are_the_known_ones(
         self, console_api: Postgres
     ) -> None:
         """A new function in schemas needs a decision about its grant, so the list is closed."""
@@ -2250,10 +2228,23 @@ class TestSchemasSchema:
             )
         ).fetchone()
 
-        assert rows == (["export", "import", "parse", "rename"],)
+        assert rows == (
+            [
+                "add",
+                "catalog_path",
+                "cleanup",
+                "export",
+                "import",
+                "parse",
+                "plan",
+                "proxy",
+                "remove",
+                "rename",
+                "scopes",
+            ],
+        )
 
 
-@pytest.mark.postgres
 class TestPreRequest:
     """The pre_request function that maps the claims of a token to session settings."""
 
@@ -2414,7 +2405,6 @@ class TestPreRequest:
         assert after == ("30s" if longer else before)
 
 
-@pytest.mark.postgres
 class TestReloadAndTriggers:
     """The reload and the console triggers."""
 
@@ -2566,7 +2556,6 @@ class TestReloadAndTriggers:
         ]
 
 
-@pytest.mark.postgres
 class TestGrantProxyConfig:
     """The grants of the migrations let the anonymous role read the one document that the proxy needs."""
 
@@ -2606,9 +2595,6 @@ class TestGrantProxyConfig:
             )
             == INSUFFICIENT
         )
-
-
-pytestmark = pytest.mark.postgres
 
 
 HOSTILE_CLAIM = (
@@ -2744,14 +2730,14 @@ class TestProjectBoundTokens:
         schemas: list[str],
         expected: list[bool],
     ) -> None:
-        """Only the project * of a dp_operator crosses projects. Any other project stays bound."""
+        """Only the project * of a dp_platform crosses projects. Any other project stays bound."""
         await set_setting(
             rbac,
             "request.jwt.claims",
             json.dumps(
                 {
                     "sub": "ops",
-                    "role": "dp_operator",
+                    "role": "dp_platform",
                     "project": project,
                     "schemas": schemas,
                 }
@@ -2769,7 +2755,7 @@ class TestProjectBoundTokens:
         ("role", "project", "projects", "schemas", "cross_project"),
         [
             pytest.param(
-                "dp_operator",
+                "dp_platform",
                 "*",
                 ["alpha", "beta", "default"],
                 ["alpha__orders", "beta__orders"],
@@ -2777,7 +2763,7 @@ class TestProjectBoundTokens:
                 id="operator-all-projects",
             ),
             pytest.param(
-                "dp_operator",
+                "dp_platform",
                 "alpha",
                 ["alpha"],
                 ["alpha__orders"],
@@ -2906,7 +2892,7 @@ class TestProjectBoundTokens:
             rbac,
             "request.jwt.claims",
             json.dumps(
-                {"role": "dp_operator", "sub": "ana", "project": "*", "schemas": ["*"]}
+                {"role": "dp_platform", "sub": "ana", "project": "*", "schemas": ["*"]}
             ),
         )
         await rbac.connection.execute("SELECT postgrest.pre_request()")
@@ -2957,7 +2943,6 @@ class TestProjectBoundTokens:
         assert await refusal(console_api, "SELECT config.current()") == INSUFFICIENT
 
 
-@pytest.mark.postgres
 class TestSqlSimplificationRegressions:
     async def test_null_rule_array_preserves_rules_and_audit(
         self, console_api: Postgres
@@ -3058,7 +3043,6 @@ class TestSqlSimplificationRegressions:
         )
 
 
-@pytest.mark.postgres
 class TestParseFirst:
     @pytest.mark.parametrize(
         "table,path",

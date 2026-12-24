@@ -3,7 +3,7 @@ use lib.nu [
     make-dirs
     checked
     write-text
-    apply-gcp-secret
+    bigquery-endpoint
     build-local-images
     CLUSTER_NAME
     fail
@@ -86,7 +86,7 @@ def "main up" [
         fail "metrics-server didn't become ready within 5 minutes"
     }
 
-    apply-gcp-secret $kubecfg --required
+    bigquery-endpoint | ignore
 
     let tag = build-local-images
 
@@ -103,7 +103,7 @@ def "main sync" [
 ]: nothing -> nothing {
     let kubecfg = local-kubeconfig
 
-    apply-gcp-secret $kubecfg --required
+    bigquery-endpoint | ignore
 
     let tag = if $build { build-local-images } else { local-image-tag }
 
@@ -114,6 +114,9 @@ def "main sync" [
 # Remove the local k3d cluster.
 def "main down" []: nothing -> nothing {
     log info 'Deleting k3d cluster...'
+    if (podman container exists data-proxy-bigquery | complete).exit_code == 0 {
+        checked 'Remove the emulator relay' podman rm --force --volumes data-proxy-bigquery | ignore
+    }
     k3d cluster delete $CLUSTER_NAME
 
     let kubecfg = local-kubeconfig

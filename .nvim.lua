@@ -1,4 +1,4 @@
-require("nvim-treesitter").install({ "svelte", "html", "css", "javascript", "typescript" })
+require("nvim-treesitter").install({ "svelte", "html", "css", "javascript", "typescript", "hurl" })
 
 local root = vim.env.DEVENV_ROOT
 

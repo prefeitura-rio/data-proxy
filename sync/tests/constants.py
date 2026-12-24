@@ -7,8 +7,7 @@ from sync.models import Strategy, TableState
 
 MODIFIED = datetime(2026, 8, 7, 12, 47, 52, 683000, tzinfo=UTC)
 FILES = Path(__file__).parent / "files"
-HELM_SQL = Path(__file__).parents[2] / "chart" / "files" / "templates" / "postgres"
-RBAC_RULES = Path(__file__).parents[2] / "chart" / "files" / "config" / "rbac.toml"
+RBAC_RULES = Path(__file__).parents[2] / "migrations" / "rbac.json"
 TEST_SQL_DIR = Path(__file__).parent / "templates"
 PROXY_CONSOLE_CONFIG = (
     Path(__file__).parents[2]

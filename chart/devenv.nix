@@ -5,24 +5,42 @@
     module =
       { utils, ... }:
       let
-        chartFiles = [
-          "chart/**/*.yaml"
-          "chart/**/*.sql"
-          "chart/**/*.nu"
-          "chart/**/*.tpl"
-          "chart/**/*.toml"
-          "chart/**/*.nix"
-          "chart/**/*.lock"
-          "chart/**/*.json"
-          "chart/**/*.conf"
-        ];
+        chartScripts = lib.fileset.toSource {
+          root = ../scripts;
+          fileset = lib.fileset.unions [
+            ../scripts/chart.nu
+            ../scripts/lib.nu
+          ];
+        };
+
+        chartSources = lib.cleanSourceWith {
+          src = ./.;
+          filter =
+            path: _:
+            !builtins.elem (baseNameOf path) [
+              ".devenv"
+              ".envrc"
+              "devenv.lock"
+              "devenv.nix"
+              "package.nix"
+            ];
+        };
+
+        checks = utils.mkChecks {
+          profile = "chart";
+          files = "^chart/.*\\.(yaml|tpl|sql|nu|toml|json|conf)$";
+          checks.templates = {
+            description = "Lint the chart templates and values.";
+            exec = "helm lint chart/ --strict -f chart/ci/test-values.yaml";
+          };
+        };
       in
       {
         packages = with pkgs; [
           cocogitto
           go-containerregistry
           kubeconform
-          taplo
+          oras
         ];
 
         languages.helm = {
@@ -31,40 +49,24 @@
           lsp.enable = lib.mkDefault false;
         };
 
-        git-hooks.hooks.chart-lint = utils.mkHook {
-          profile = "chart";
-          task = "chart:lint";
-          files = "^(chart/.*\\.(yaml|tpl|sql|nu|toml|json|conf)$|\\.taplo\\.toml$)";
+        inherit (checks) git-hooks;
+
+        tasks = checks.tasks // {
+          "chart:push:jobs" = utils.mkPushTask { image = "jobs"; };
         };
 
-        enterTest = "nu scripts/chart.nu";
+        enterTest = "nu scripts/chart.nu test";
 
-        tasks = {
-          "chart:lint" = {
-            description = "Run the chart checks in parallel.";
-            before = [ "devenv:enterTest" ];
-            after = [
-              "chart:lint:templates"
-              "chart:lint:toml"
+        images.jobs = pkgs.callPackage ./package.nix { inherit utils; };
+
+        outputs = {
+          chart = pkgs.runCommand "data-proxy-chart" {
+            nativeBuildInputs = with pkgs; [
+              kubernetes-helm
+              nushell
+              oras
             ];
-          };
-          "chart:lint:templates" = {
-            exec = "helm lint chart/ --strict -f chart/ci/test-values.yaml";
-            description = "Lint the chart templates and values.";
-            execIfModified = chartFiles;
-          };
-          "chart:lint:toml" = {
-            description = "Lint the RBAC rules file.";
-            exec = ''
-              taplo lint chart/files/config/rbac.toml
-              taplo fmt --check chart/files/config/rbac.toml
-            '';
-            execIfModified = [
-              "chart/files/config/rbac.toml"
-              "chart/files/config/rbac.schema.json"
-              ".taplo.toml"
-            ];
-          };
+          } ''nu --no-config-file ${chartScripts}/chart.nu package ${chartSources} "$out" '';
         };
       };
   };

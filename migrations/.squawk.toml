@@ -6,4 +6,5 @@ excluded_rules = [
   "require-statement-timeout", # Same reason as the lock timeout.
   "ban-drop-table", # A Down part drops what its Up part created, and the rollback is the purpose of the statement.
   "ban-drop-extension", # Same reason as ban-drop-table.
+  "ban-drop-schema", # Same reason as ban-drop-table.
 ]

@@ -100,7 +100,6 @@ sync:
     applicationName: data-proxy-sync
     applicationVersion: 5.0.0
     systemSchema: dbos
-    appSchema: data_proxy
   ## The first sync configuration. The provision job imports it once, when the configuration
   ## tables of the console are empty. Editors own the configuration afterward, so a change here
   ## has no effect on a database that already has schemas. See docs/sync.md for the field reference.
@@ -191,6 +190,8 @@ observability:
 ## GCP credentials for BigQuery access.
 ## In GKE, use Workload Identity via serviceAccount.annotations.
 ## Locally, mount a Secret or ConfigMap containing key.json.
+trustedCa:
+  existingSecret: ""
 gcp:
   ## Existing Secret with a key.json file. When set, it is mounted at mountPath in sync and PostgreSQL pods.
   existingSecret: ""
@@ -300,8 +301,6 @@ redis:
   writeKey: REDIS_WRITE
   passwordKey: REDIS_PASSWORD
   writerAddress: redis-writer:6379
-  writerHost: redis-writer
-  writerPort: 6379
 ## Maintenance jobs: backup and maintenance.
 jobs:
   ## Shared image for maintenance jobs.
@@ -311,7 +310,8 @@ jobs:
   ## access policy, serves the list, and removes what the console dropped.
   provision:
     activeDeadlineSeconds: 300
-  ## Backup CronJob: exports access.policies, access.audit, and restored catalogs.
+  ## Backup CronJob: exports access.policies, access.audit, config.projects, config.schemas, config.tables, config.rls,
+  ## config.audit and signer.keys.
   backup:
     enabled: false
     schedule: 0 3 * * *
@@ -335,13 +335,19 @@ jobs:
 ## Role names, JWT claim, and schema configuration for row-level security.
 auth:
   anonRole: anon
-  ## The baseline role: every dp_* role of rbac.toml is a member of it, so one set of grants serves them all.
+  ## The baseline role: every dp_* role of rbac.json is a member of it, so one set of grants serves them all.
   userRole: dp_api
   ## The login of the serving path: PostgREST, the PgDog pool and the recovery Deployment. It has no rights of its own and only switches into the request roles.
   servingRole: serving
   ## The login that the console uses to read the catalog. It has no rights of its own. Each schema has a reader role that it switches into, and that role reads the metadata of that schema only.
   signerRole: console_signer
   jwtRoleClaim: $.role
+## The backend plugins of pg_data_proxy. Every PostgreSQL instance mounts each image as a CloudNativePG extension, so a
+## plugin version does not depend on the PostgreSQL image. The core, pg_data_proxy, stays in that image. A list that you
+## set replaces this one, so keep pg_data_proxy_duckdb in it. `name` is the name of the PostgreSQL extension.
+plugins:
+  - name: pg_data_proxy_duckdb
+    image: ghcr.io/prefeitura-rio/data-proxy-duckdb:3286ea2
 ## CloudNativePG manages one PostgreSQL cluster.
 cnpg:
   duckdb:
@@ -538,4 +544,3 @@ networkPolicy:
   monitoringNamespace: ""
   ## More peers that may call the proxy and PostgREST, for example the pods of the load test.
   extraPeers: []
-

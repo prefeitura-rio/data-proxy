@@ -1,5 +1,0 @@
-test: backends
-test: backend_dispatch
-test: library
-test: backend_config
-test: publish

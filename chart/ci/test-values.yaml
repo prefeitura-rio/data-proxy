@@ -7,7 +7,7 @@ sync:
       test:
         claim: preferred_username
         tables:
-          - name: rj-ia-desenvolvimento.dev.full_table
+          - name: test.datasets.full_table
             strategy: full
             rls:
               - column: unit_id
@@ -50,8 +50,6 @@ redis:
   existingSecret: data-proxy-redis
   host: redis-writer
   writerAddress: redis-writer:6379
-  writerHost: redis-writer
-  writerPort: 6379
 
 auth:
   anonRole: anon

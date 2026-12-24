@@ -10,8 +10,6 @@ from tests.fixtures.console import as_token, refusal
 from tests.fixtures.types import Postgres
 from tests.helpers.core import scalar
 
-pytestmark = pytest.mark.postgres
-
 CHECK_VIOLATION: Final = "23514"
 INSUFFICIENT: Final = "42501"
 

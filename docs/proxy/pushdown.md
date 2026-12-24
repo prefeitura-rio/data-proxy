@@ -90,4 +90,4 @@ The internal data-schema `files` helper does not become a public endpoint.
 
 Deploy the matching sync and proxy versions together. Apply migrations, reconcile all served schemas, reload PostgREST and invalidate existing cache entries during cutover.
 Do not route requests through a mixture of legacy views and foreign tables. The rollback needs the matching previous proxy and sync versions.
-Follow the [rollout and SQL restoration runbook](../operations/plugin-rollout.md). This cutover does not migrate the DuckLake catalog format.
+This cutover does not migrate the DuckLake catalog format.

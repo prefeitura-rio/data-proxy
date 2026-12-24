@@ -46,9 +46,9 @@ from tests.fixtures.types import (
     Psql,
     Storage,
 )
+from tests.helpers.access import act_as_token, grant_everything
 from tests.helpers.core import clone_database, one_worker_at_a_time
 from tests.helpers.ducklake import publish_people_catalog
-from tests.helpers.routing import act_as_token, grant_everything
 from tests.helpers.state import initialize_schemas
 
 
@@ -203,6 +203,13 @@ async def ducklake_view(
     monkeypatch.setattr(stages, "column_types_from_duckdb", source_columns)
     await initialize_schemas(ducklake_catalog.backend, config)
     await reconcile_views(ducklake_catalog.backend, config)
+    await ducklake_catalog.connection.execute(
+        "INSERT INTO config.schemas(project,short_name) VALUES ('default',%s)",
+        (schema.removeprefix("default__"),),
+    )
+    await ducklake_catalog.connection.execute(
+        "INSERT INTO config.tables(name,schema) VALUES (%s,%s)", (table, schema)
+    )
     await act_as_token(ducklake_catalog, "dp_api", schema)
     await grant_everything(ducklake_catalog)
     publisher = await psycopg.AsyncConnection.connect(
@@ -218,7 +225,7 @@ async def ducklake_view(
     finally:
         await publisher.execute(
             SQL("DELETE FROM {}.state WHERE table_name = {}").format(
-                Identifier(settings.DBOS_APP_SCHEMA), Literal(table)
+                Identifier("data_proxy"), Literal(table)
             )
         )
         await publisher.close()

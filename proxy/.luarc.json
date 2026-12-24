@@ -30,8 +30,7 @@
   "workspace.checkThirdParty": false,
   "workspace.ignoreDir": [
     ".git",
-    ".devenv",
-    ".lux"
+    ".devenv"
   ],
   "workspace.library": [
     "${env:PENLIGHT_TYPES}",

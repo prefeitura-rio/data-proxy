@@ -1,8 +1,0 @@
-\set ECHO none
-ok - the library entry point returns typed rows as the extension owner and restores the caller
-ok - the core refuses incompatible library APIs and preserves backend errors
-ok - directly appended library rows reach the scan and ANALYZE reports three rows
-ERROR:  57014
-ok - cancellation crosses the library ABI and restores the caller
-ok - NULL policy never invokes the library callback
-pg_data_proxy library backend passed

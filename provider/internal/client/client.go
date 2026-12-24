@@ -238,7 +238,7 @@ func (c *Client) GetRPC(ctx context.Context, profile, function string, out any) 
 	)
 }
 
-// Permissions returns the names of rbac.toml, such as read_config, that the role of the token has.
+// Permissions returns the names of rbac.json, such as read_config, that the role of the token has.
 func (c *Client) Permissions(ctx context.Context) ([]string, error) {
 	var permissions []string
 

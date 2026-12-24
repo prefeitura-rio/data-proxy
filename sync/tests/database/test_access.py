@@ -9,7 +9,6 @@ from tests.helpers.core import scalar
 from tests.helpers.rbac import act_as, revision, seed_grants
 
 
-@pytest.mark.postgres
 class TestRangeGrants:
     """Typed grants compare values, not their text representations."""
 
@@ -112,7 +111,6 @@ CASES = [
 ]
 
 
-@pytest.mark.postgres
 class TestPolicyRows:
     """A token acts on a grant when it has the permission of the action and reaches the scope of the grant."""
 
@@ -191,7 +189,6 @@ class TestPolicyRows:
         assert state == INSUFFICIENT
 
 
-@pytest.mark.postgres
 class TestPolicyColumns:
     """The columns refuse what no grant can mean."""
 
@@ -243,7 +240,6 @@ class TestPolicyColumns:
         assert state == UNIQUE_VIOLATION
 
 
-@pytest.mark.postgres
 class TestPolicyLog:
     """The log has one row for each change, and only the prune function removes rows."""
 
@@ -327,7 +323,6 @@ class TestPolicyLog:
         assert await cursor.fetchall() == [("new",)]
 
 
-@pytest.mark.postgres
 class TestPolicyCommit:
     """A write to the policy moves the revision once and waits for the standbys."""
 
@@ -379,7 +374,6 @@ async def add_history_row(pg: Postgres) -> None:
     )
 
 
-@pytest.mark.postgres
 class TestAppendOnlyTables:
     """The configuration history and the access log only grow, also for the owner."""
 
@@ -427,7 +421,7 @@ class TestAppendOnlyTables:
     @pytest.mark.parametrize("table", ["config.audit", "access.audit"])
     @pytest.mark.parametrize("privilege", ["UPDATE", "DELETE", "TRUNCATE"])
     @pytest.mark.parametrize(
-        "role", ["dp_api", "dp_policy", "dp_console", "dp_admin", "dp_operator"]
+        "role", ["dp_api", "dp_policy", "dp_console", "dp_admin", "dp_platform"]
     )
     async def test_no_request_role_holds_a_write_privilege_on_the_history(
         self, console_api: Postgres, role: str, privilege: str, table: str
@@ -468,6 +462,3 @@ class TestAppendOnlyTables:
         await seed_grants(console_api, SCOPES)
 
         assert await refusal(console_api, "TRUNCATE access.audit") == INSUFFICIENT
-
-
-pytestmark = pytest.mark.postgres

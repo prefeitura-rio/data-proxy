@@ -28,9 +28,9 @@ from sync.sources import registry
 from sync.views import stages
 from tests.constants import S3_ACCESS_KEY, S3_ENDPOINT, S3_SECRET_KEY
 from tests.fixtures.types import Postgres, RecordedOptions
+from tests.helpers.access import act_as_token, grant_everything
 from tests.helpers.core import one_worker_at_a_time, scalar
 from tests.helpers.dbos import workflow_body
-from tests.helpers.routing import act_as_token, grant_everything
 from tests.helpers.state import initialize_schemas
 
 
@@ -259,7 +259,7 @@ async def pipeline(
     finally:
         cleanup = await psycopg.AsyncConnection.connect(postgres.dsn, autocommit=True)
         try:
-            app = Identifier(settings.DBOS_APP_SCHEMA)
+            app = Identifier("data_proxy")
             for table in (pipeline.good, pipeline.broken, pipeline.documents):
                 await cleanup.execute(
                     SQL("DELETE FROM {}.state WHERE table_name = %s").format(app),

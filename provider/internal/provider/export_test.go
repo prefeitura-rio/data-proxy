@@ -101,11 +101,6 @@ func JsonValue(raw json.RawMessage, current types.String) types.String {
 	return jsonValue(raw, current)
 }
 
-// LegacySchemaName is legacySchemaName, for the tests.
-func LegacySchemaName(name string) string {
-	return legacySchemaName(name)
-}
-
 // NewAuditDataSource is newAuditDataSource, for the tests.
 func NewAuditDataSource() datasource.DataSource {
 	return newAuditDataSource()
@@ -188,9 +183,6 @@ type ProviderModel = providerModel
 func ReadSettings(ctx context.Context, config providerModel, getenv func(string) string) (settings, diag.Diagnostics) {
 	return readSettings(ctx, config, getenv)
 }
-
-// RenamedSchema is renamedSchema, for the tests.
-func RenamedSchema(state, plan string) bool { return renamedSchema(state, plan) }
 
 // ReservedProjects is reservedProjects, for the tests.
 func ReservedProjects() []string {

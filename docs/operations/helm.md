@@ -15,7 +15,7 @@ The chart creates these main objects. Each name starts with the release name.
 | `-console`, `-notebooks` | Deployment | The console and the notebook site. |
 | `-swagger-ui` | Deployment | The Swagger UI of the API. |
 | `-swagger-ui-schemas` | ConfigMap | The schema list of the Swagger UI. A sync worker keeps it current. |
-| `-configure-db`, `-migrate-db`, `-provision` | Job | The install Jobs of [Initialization](initialization.md). `configure-db` and `provision` also have a suspended CronJob of the same name. |
+| `-migrate-db`, `-provision` | Job | The install Jobs of [Initialization](initialization.md). `provision` also has a suspended CronJob of the same name. |
 | `-s3-bootstrap` | Job | Creates the S3 bucket or waits for it. |
 | `-backup`, `-maintenance` | CronJob | The access policy backup and the database maintenance. Maintenance also deletes the DBOS workflows that finished, and the errors that the sync recorded, more than `jobs.maintenance.workflowRetentionDays` days ago (90 by default). |
 | `-duckdb` | PersistentVolumeClaim | The shared volume of the DuckDB secrets. |
@@ -79,7 +79,16 @@ These values tune the serving layer. The defaults are in [`chart/values.yaml`](h
 | `cnpg.duckdb.maxMemory` | `1GB` | The memory of each DuckDB backend of PostgreSQL. One heavy read took about 1.4 GiB, and six of them stopped a standby with a 6Gi limit. In the worst case, `pgdog.poolSize` × 1.4 GiB must fit `cnpg.resources.limits.memory`. |
 | `redis.host`, `redis.port` | required, `6379` | The Redis address that the proxy uses for its cache. A host name with no dot gets the namespace of the release, because nginx doesn't use the search domains of the pod. |
 | `redis.writeKey`, `redis.passwordKey` | `REDIS_WRITE`, `REDIS_PASSWORD` | The key names in the Secret `redis.existingSecret` that the sync workers read. |
-| `redis.writerAddress`, `redis.writerHost`, `redis.writerPort` | `redis-writer:6379`, `redis-writer`, `6379` | The address that the chart writes into the Redis Secret. It makes the Secret only when `redis.existingSecret` is empty. |
+| `redis.writerAddress` | `redis-writer:6379` | The address that the chart writes into the Redis Secret. It makes the Secret only when `redis.existingSecret` is empty. |
+
+Swagger UI uses privilege-filtered OpenAPI. Supply a token to see the operations available to that caller.
+
+### Trusted CA bundle
+
+`trustedCa.existingSecret` defaults to an empty string. Set it to a Secret containing `ca-certificates.crt` for a custom trust bundle.
+The chart mounts that file in sync workers, jobs and PostgreSQL instances at the default system bundle path.
+It also sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`.
+The default configuration leaves system trust unchanged. Include public roots when other services require them.
 
 ### Proxy, mesh and service account
 
@@ -92,7 +101,7 @@ These values tune the serving layer. The defaults are in [`chart/values.yaml`](h
 
 ## Versioning
 
-Images and the chart have separate versions. Successful image publication on `main` tags all five images with the short commit hash, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
+Images and the chart have separate versions. Successful image publication on `main` tags all six images, whether Nix or a Containerfile built them, with the short commit hash, including `data-proxy-duckdb`. The core plugin image, `data-proxy-core`, carries the same tag, and only the PostgreSQL image build reads it, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
 
 A chart release pins the newest tag of each image in `chart/values.yaml`. A released chart doesn't use `latest` for a repository image.
 

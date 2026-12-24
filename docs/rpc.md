@@ -4,7 +4,7 @@ Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Con
 
 Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy. The foreign-table cutover removes `agg`, `hll` and per-table backing RPCs.
 Use `/rpc/approx_count_distinct` for policy-filtered approximate distinct counts.
-See the [breaking-change table](proxy/pushdown.md#breaking-changes) and [operator runbook](operations/plugin-rollout.md) before upgrading.
+See the [breaking-change table](proxy/pushdown.md#breaking-changes) before upgrading.
 
 ## Endpoints
 

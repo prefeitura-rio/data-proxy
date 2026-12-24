@@ -58,6 +58,60 @@ END $$;
 COMMENT ON FUNCTION backends.duckdb__attach_schema(text) IS
 'Attach the owner-published DuckLake catalog. Refuse conflicting paths and disabled DuckDB.';
 
+CREATE FUNCTION api.files(schema text, "table" text)
+RETURNS TABLE(path text, size_bytes bigint, delete_file text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  selected text := schema;
+  requested text := "table";
+  metadata data_proxy.meta;
+  reference text;
+BEGIN
+  IF NOT rbac.can('read_files') OR NOT rbac.reaches(selected) OR NOT EXISTS (
+    SELECT FROM config.tables t WHERE t.schema=selected
+      AND (t.name=requested OR split_part(t.name,'.',-1)=requested)
+  ) THEN
+    RAISE EXCEPTION 'The token has no access to this table' USING ERRCODE='insufficient_privilege';
+  END IF;
+  IF EXISTS (SELECT FROM config.schemas s WHERE s.name=selected AND s.encrypted) THEN
+    RAISE EXCEPTION 'The files of schema % are encrypted', selected USING ERRCODE='PT409';
+  END IF;
+  SELECT * INTO metadata FROM data_proxy.meta m
+    WHERE m.schema_name=selected AND (m.table_name=requested OR m.source_table=requested);
+  IF NOT FOUND THEN RETURN; END IF;
+  SELECT coalesce(e->>'reference',split_part(metadata.source_table,'.',-1)) INTO reference
+    FROM jsonb_array_elements(metadata.backends) e
+    WHERE e->>'backend'='duckdb' AND e->>'source'='ducklake' LIMIT 1;
+  IF reference IS NULL THEN
+    RAISE EXCEPTION 'File listing requires DuckLake' USING ERRCODE='PT409';
+  END IF;
+  IF NOT backends.duckdb__attach_schema(selected) THEN RETURN; END IF;
+  RETURN QUERY EXECUTE format(
+    'SELECT r[''data_file'']::text,r[''data_file_size_bytes'']::bigint,r[''delete_file'']::text FROM duckdb.query(%L) r',
+    format('SELECT data_file,data_file_size_bytes,delete_file FROM ducklake_list_files(%L,%L)', 'dl_'||selected, reference));
+END $$;
+COMMENT ON FUNCTION api.files(text,text) IS
+'List published DuckLake files after permission, project, schema, configuration and encryption checks';
+REVOKE ALL ON FUNCTION api.files(text,text) FROM public;
+
+CREATE FUNCTION backends.duckdb__configure_ducklake(
+ p_key text,p_secret text,p_endpoint text,p_use_ssl boolean,p_port integer,p_password text
+) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM duckdb.raw_query('LOAD httpfs; LOAD postgres_scanner; LOAD ducklake');
+  PERFORM duckdb.raw_query(format(
+    'CREATE OR REPLACE PERSISTENT SECRET s3 (TYPE S3, KEY_ID %L, SECRET %L, ENDPOINT %L, URL_STYLE ''path'', USE_SSL %s, REGION ''us-east-1'')',
+    p_key,p_secret,p_endpoint,p_use_ssl));
+  PERFORM duckdb.raw_query(format(
+    'CREATE OR REPLACE PERSISTENT SECRET ducklake_catalog_pg (TYPE postgres, HOST ''localhost'', PORT %s, DATABASE ''ducklake'', USER ''duckdb'', PASSWORD %L)',
+    p_port,p_password));
+  PERFORM duckdb.raw_query(
+    'CREATE OR REPLACE PERSISTENT SECRET ducklake_catalog (TYPE ducklake, METADATA_PATH '''', METADATA_PARAMETERS MAP {''TYPE'': ''postgres'', ''SECRET'': ''ducklake_catalog_pg''})');
+END $$;
+COMMENT ON FUNCTION backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text) IS
+'Configure persistent DuckLake catalog and storage secrets for new backend sessions';
+REVOKE ALL ON FUNCTION backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text) FROM public;
+
 CREATE FUNCTION api.current_snapshot() RETURNS bigint
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE selected text:=data_proxy.rpc_schema(); snapshot_id bigint;
@@ -133,7 +187,7 @@ DO $$ DECLARE item record; BEGIN
     WHERE p.oid='api.approx_count_distinct(text,text,text[],integer,text)'::regprocedure
       AND a.privilege_type='EXECUTE' AND a.grantee<>0 AND a.grantee<>p.proowner
   LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION api.current_snapshot(), api.changes(text,bigint,bigint) TO %s',item.role_name);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION api.files(text,text), api.current_snapshot(), api.changes(text,bigint,bigint) TO %s',item.role_name);
   END LOOP;
 END $$;
 SELECT backends.register('duckdb','backends.duckdb(jsonb)'::regprocedure,1,

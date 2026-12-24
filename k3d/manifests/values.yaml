@@ -21,3 +21,9 @@ cleanup:
 trigger:
   enabled: false
   image: registry.localhost:5001/data-proxy-jobs:local
+bigquery:
+  enabled: false
+  address: ""
+  port: 19061
+  ca: ""
+  credentials: ""

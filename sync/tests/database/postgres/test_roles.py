@@ -13,7 +13,6 @@ from psycopg.rows import TupleRow
 from psycopg.sql import SQL, Identifier, Literal
 
 from tests.constants import (
-    REQUEST_ROLES,
     SIGNER,
 )
 from tests.fixtures.types import Postgres
@@ -42,15 +41,14 @@ from tests.strategies import (
 )
 
 
-@pytest.mark.postgres
-class TestRolesTemplate:
-    """The create_roles template: the roles that the requests use, and how they relate."""
+class TestRequestRoles:
+    """The roles that rbac.install creates and joins for the requests."""
 
     async def test_creates_the_request_roles_without_a_login(
         self, postgres: Postgres
     ) -> None:
         """The anonymous role and each role of the rules file exist and can't log in."""
-        await create_request_roles(postgres, "first")
+        await create_request_roles(postgres)
         cursor = await postgres.connection.execute(
             b"SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname LIKE ANY (ARRAY['dp\\_t\\_%', 'anon\\_t']) ORDER BY 1"
         )
@@ -65,7 +63,7 @@ class TestRolesTemplate:
         self, postgres: Postgres
     ) -> None:
         """The baseline role has every other role of the rules file as a member, and the serving login."""
-        await create_request_roles(postgres, "first")
+        await create_request_roles(postgres)
         cursor = await postgres.connection.execute(
             b"""
             SELECT member.rolname FROM pg_auth_members AS m
@@ -80,15 +78,11 @@ class TestRolesTemplate:
             "dp_t_policy",
         ]
 
-    async def test_the_serving_login_logs_in_and_does_not_inherit_the_request_roles(
+    async def test_the_serving_login_is_a_member_of_every_request_role(
         self, postgres: Postgres
     ) -> None:
-        """The serving login has a password login, no inheritance, and every request role as a membership."""
-        await create_request_roles(postgres, "first")
-        cursor = await postgres.connection.execute(
-            b"SELECT rolcanlogin, rolinherit, rolpassword LIKE 'SCRAM-SHA-256$%' FROM pg_authid WHERE rolname = 'auth_t'"
-        )
-        assert await cursor.fetchone() == (True, False, True)
+        """The serving login has every request role as a membership."""
+        await create_request_roles(postgres)
         cursor = await postgres.connection.execute(
             b"""
             SELECT parent.rolname FROM pg_auth_members AS m
@@ -104,40 +98,11 @@ class TestRolesTemplate:
             "dp_t_policy",
         ]
 
-    async def test_the_signer_logs_in_and_belongs_to_no_request_role(
-        self, postgres: Postgres
-    ) -> None:
-        """The signer has a password login and no inheritance, and no membership until a schema reader grants one."""
-        await create_request_roles(postgres, "first")
-        cursor = await postgres.connection.execute(
-            SQL(
-                "SELECT rolcanlogin, rolinherit, rolpassword LIKE 'SCRAM-SHA-256$%' FROM pg_authid WHERE rolname = {}"
-            ).format(Literal(SIGNER))
-        )
-        assert await cursor.fetchone() == (True, False, True)
-        cursor = await postgres.connection.execute(
-            SQL(
-                "SELECT count(*) FROM pg_auth_members AS m INNER JOIN pg_roles AS member ON member.oid = m.member WHERE member.rolname = {}"
-            ).format(Literal(SIGNER))
-        )
-        assert await cursor.fetchone() == (0,)
-
-    async def test_a_serving_login_that_exists_without_a_login_gets_one(
-        self, postgres: Postgres
-    ) -> None:
-        """pg_duckdb creates the role of duckdb.postgres_role without a login, so the template sets the login."""
-        await postgres.connection.execute(b"CREATE ROLE auth_t")
-        await create_request_roles(postgres, "first")
-        cursor = await postgres.connection.execute(
-            b"SELECT rolcanlogin, rolinherit FROM pg_roles WHERE rolname = 'auth_t'"
-        )
-        assert await cursor.fetchone() == (True, False)
-
     async def test_every_request_role_gets_the_statement_timeout_of_the_data_api(
         self, postgres: Postgres
     ) -> None:
         """Each request role carries its own statement timeout, because a membership doesn't pass settings on."""
-        await create_request_roles(postgres, "first")
+        await create_request_roles(postgres)
         cursor = await postgres.connection.execute(
             b"""
             SELECT r.rolname, s FROM pg_db_role_setting AS d
@@ -153,26 +118,7 @@ class TestRolesTemplate:
             ("dp_t_policy", "statement_timeout=15s"),
         ]
 
-    async def test_a_second_run_succeeds_and_sets_the_password_again(
-        self, postgres: Postgres
-    ) -> None:
-        """A second run changes nothing but the password, and creates no role twice."""
-        await create_request_roles(postgres, "first")
-        first = await scalar(
-            postgres, "SELECT rolpassword FROM pg_authid WHERE rolname = 'auth_t'"
-        )
-        await create_request_roles(postgres, "second")
-        second = await scalar(
-            postgres, "SELECT rolpassword FROM pg_authid WHERE rolname = 'auth_t'"
-        )
-        assert first != second
-        cursor = await postgres.connection.execute(
-            b"SELECT count(*) FROM pg_roles WHERE rolname LIKE ANY (ARRAY['dp\\_t\\_%', 'anon\\_t', 'auth\\_t'])"
-        )
-        assert await cursor.fetchone() == (len(REQUEST_ROLES) + 2,)
 
-
-@pytest.mark.postgres
 class TestSchemaReaderTemplates:
     """The reader template gives a role the metadata of one schema and nothing else."""
 
@@ -201,17 +147,21 @@ class TestSchemaReaderTemplates:
         except psycopg.errors.InsufficientPrivilege as error:
             return str(error.diag.message_primary)
 
-    async def test_the_role_reads_its_own_metadata(self, postgres: Postgres) -> None:
+    async def test_the_role_reads_its_own_metadata(
+        self, catalog_postgres: Postgres
+    ) -> None:
         """The signer switches into the role of a schema and reads that schema."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
         assert await self.read_as(
             postgres, "schema_sales", "SELECT path FROM sales.files"
         ) == [("sales/a.parquet",)]
 
     async def test_the_role_cannot_read_the_metadata_of_another_schema(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """The role of one schema gets a refusal on the schema of another."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
         refusal = await self.read_as(
             postgres, "schema_sales", "SELECT path FROM hr.files"
@@ -220,9 +170,10 @@ class TestSchemaReaderTemplates:
         assert refusal == "permission denied for schema hr"
 
     async def test_the_role_cannot_write_the_metadata_of_its_own_schema(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """The grant is a read grant."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
         refusal = await self.read_as(
             postgres,
@@ -233,9 +184,10 @@ class TestSchemaReaderTemplates:
         assert refusal == "permission denied for table files"
 
     async def test_the_role_reads_a_table_that_the_catalog_creates_later(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """DuckLake creates its tables after the role. A default privilege covers them."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
         await postgres.connection.execute(SQL("CREATE TABLE sales.later (path text)"))
         assert await self.read_as(
@@ -243,9 +195,10 @@ class TestSchemaReaderTemplates:
         ) == [("0",)]
 
     async def test_a_second_run_keeps_the_grants_of_the_role(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """Run the template again, and the role still reads its schema and nothing else."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
 
         await create_schema_reader(postgres, "sales")
@@ -254,10 +207,11 @@ class TestSchemaReaderTemplates:
             postgres, "schema_sales", "SELECT path FROM sales.files"
         ) == [("sales/a.parquet",)]
 
-    async def test_drop_removes_the_role_and_keeps_the_schema(
-        self, postgres: Postgres
+    async def test_drop_removes_the_role_and_its_metadata_schema(
+        self, catalog_postgres: Postgres
     ) -> None:
         """The drop template removes the role and its grants. Another run does nothing."""
+        postgres = catalog_postgres
         await self.prepare(postgres)
 
         await create_schema_reader(postgres, "sales", "drop_schema_reader")
@@ -272,6 +226,7 @@ class TestSchemaReaderTemplates:
         self, catalog_postgres: Postgres
     ) -> None:
         """The signer stores and reads the sealed keys of its identities, and it can't delete them or read anything else."""
+        postgres = catalog_postgres
         postgres = catalog_postgres
         await self.prepare(postgres)
         await postgres.connection.execute(
@@ -304,6 +259,7 @@ class TestSchemaReaderTemplates:
     ) -> None:
         """A removed schema leaves no sealed key behind, and the other schema keeps its own."""
         postgres = catalog_postgres
+        postgres = catalog_postgres
         await self.prepare(postgres)
         await postgres.connection.execute(
             b"INSERT INTO signer.keys (schema_name, access_key, secret_sealed) VALUES ('sales', 'A', 's'), ('hr', 'B', 's')"
@@ -317,9 +273,10 @@ class TestSchemaReaderTemplates:
         assert await cursor.fetchall() == [("hr",)]
 
     async def test_a_name_that_makes_the_role_too_long_fails(
-        self, postgres: Postgres
+        self, catalog_postgres: Postgres
     ) -> None:
         """A role name over 63 characters would collide with another after the truncation."""
+        postgres = catalog_postgres
         await postgres.connection.execute(
             SQL("CREATE ROLE {} LOGIN NOINHERIT").format(Identifier(SIGNER))
         )
@@ -333,7 +290,6 @@ class TestSchemaReaderTemplates:
             await create_schema_reader(postgres, name)
 
 
-@pytest.mark.postgres
 class TestRbacTemplate:
     """The load_rbac template: the rules in the file against the answers of rbac.can and rbac.reaches."""
 
@@ -370,6 +326,35 @@ class TestRbacTemplate:
             await scalar(rbac, "SELECT rbac.can(%s)", feature)
             for feature in RBAC.features
         ] == [False] * len(RBAC.features)
+
+    async def test_a_member_of_rbac_holds_every_permission_without_a_token(
+        self, rbac: Postgres
+    ) -> None:
+        """The operations login calls the user functions without a token, and only a member of rbac does."""
+        await rbac.connection.execute(
+            b"""
+            CREATE ROLE rbac NOLOGIN;
+            CREATE ROLE ops_t LOGIN IN ROLE rbac;
+            CREATE ROLE other_t LOGIN;
+            GRANT USAGE ON SCHEMA rbac TO ops_t, other_t;
+            GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.reaches(text), rbac.reaches(text, text), rbac.unknown(text), rbac.known_permissions() TO ops_t, other_t;
+            """
+        )
+        answers: dict[str, list[bool]] = {}
+        for login in ("ops_t", "other_t"):
+            await rbac.connection.execute(f"SET SESSION AUTHORIZATION {login}".encode())
+            await rbac.connection.execute(b"SELECT rbac.load()")
+            answers[login] = [
+                *[
+                    bool(await scalar(rbac, "SELECT rbac.can(%s)", feature))
+                    for feature in RBAC.features
+                ],
+                bool(await scalar(rbac, "SELECT rbac.reaches('any__schema')")),
+            ]
+            await rbac.connection.execute(b"RESET SESSION AUTHORIZATION")
+
+        assert answers["ops_t"] == [True] * (len(RBAC.features) + 1)
+        assert answers["other_t"] == [False] * (len(RBAC.features) + 1)
 
     @pytest.mark.parametrize(
         "feature", ["nope_nope", "", "read_api,read_sync", "read_api,", ",read_api"]
@@ -725,7 +710,6 @@ class TestRbacTemplate:
         assert ("rbac.reaches(" in mine, "= ANY" in mine) == (False, True)
 
 
-@pytest.mark.postgres
 class TestVerifyRbacTemplate:
     """The verify_rbac template: the roles of the database against the roles of the file."""
 
@@ -835,7 +819,6 @@ FAULTS: Final[dict[str, Callable[[RbacRules], RbacRules]]] = {
 }
 
 
-@pytest.mark.postgres
 class TestRbacProperties:
     """Random rules files and random names against a reference that the test computes in Python."""
 
@@ -1034,6 +1017,3 @@ class TestRbacProperties:
                 ):
                     rbac_connection.execute("SELECT rbac.can(%s)", (feature,))
                 assert error.value.sqlstate == "PT500"
-
-
-pytestmark = pytest.mark.postgres

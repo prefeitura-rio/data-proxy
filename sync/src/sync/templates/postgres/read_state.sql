@@ -1,2 +1,2 @@
-{# Read committed state for one table from data-proxy.state. #}
-SELECT state::text FROM {{ schema }}.state WHERE table_name = %(table_name)s;
+{# Call the migration-owned read state operation. #}
+SELECT * FROM syncs.read_state(%(table_name)s);

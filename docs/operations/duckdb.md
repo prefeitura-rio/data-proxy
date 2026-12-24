@@ -24,11 +24,10 @@ A row group is in memory while DuckDB writes it. The default of 122880 rows need
 
 ## pg_data_proxy installation
 
-The PostgreSQL image must contain `pg_data_proxy` before console migration 38 runs. This migration installs the FDW.
+The PostgreSQL image must contain `pg_data_proxy` before console migration 38 runs. This migration installs the FDW. The DuckDB plugin comes as a second image, the entry `pg_data_proxy_duckdb` of the chart value `plugins`, which CloudNativePG mounts into every instance. Add another backend plugin as another entry of that list.
 Serving reconciliation replaces API views afterward. Migration 39 updates maintenance and console metadata. Migration 40 adds object comments. No migration changes the DuckLake catalog format.
-Use the [rollout and rollback runbook](plugin-rollout.md) for image ordering, SQL restoration, troubleshooting and release gates.
 
-1. Build and approve the PostgreSQL image through the existing release flow. Preserve the old image and serving definitions for rollback.
+1. Build and approve the PostgreSQL image and the DuckDB plugin image through the existing release flow.
 2. Update every CNPG instance, including standbys. Wait for the rollout and readiness checks to complete before starting migrations.
 3. Verify control version 1.0.0 and load the library on the primary and each reader with the administrative role:
 
@@ -50,11 +49,11 @@ The native rehearsal verifies SQL restoration, streaming standby reads and resta
 
 ## DuckDB 2 migration
 
-The sync worker uses DuckDB 2.0.1. PostgreSQL uses pg_duckdb 1.2.2, which embeds the same engine version. The PostgreSQL image uses a release tag and digest, not the moving `18-main` tag.
+The sync worker uses DuckDB 2.0.1. PostgreSQL uses pg_duckdb 1.2.2, which embeds the same engine version. The Nix build of the PostgreSQL image locks the `pg_duckdb` release in `devenv.yaml`.
 
 DuckDB keeps its native asynchronous I/O defaults. The `threads` setting limits query-processing threads, not asynchronous I/O threads. Automatic read-ahead shares the engine memory budget. Measure peak memory, thread counts and latency with concurrent sync tasks and PostgreSQL backends before production promotion.
 
-The datasketches extension comes from Query.Farm's signed repository. The image installs the extension and pins its public signing keys. The PostgreSQL init container copies those keys into the instance home before DuckDB starts. Serving requests load the installed extension without fetching repository keys or disabling signature checks. Each backend explicitly loads `httpfs`, `postgres_scanner` and `ducklake` before attaching a catalog.
+The datasketches extension comes from Query.Farm's signed repository. The image carries the extension and the repository file with its public signing keys. The PostgreSQL init container copies those keys into the instance home before DuckDB starts. Serving requests load the installed extension without fetching repository keys or disabling signature checks. Each backend explicitly loads `httpfs`, `postgres_scanner` and `ducklake` before attaching a catalog.
 
 ### Reader latency
 
@@ -98,7 +97,7 @@ Keep data inlining and deletion vectors disabled. Notebooks retain DuckDB-WASM 1
 
 Run this Python script only after the maintenance and backup steps. It uses the installed writer attachment, including its migration options. It inventories every existing catalog in the configured catalog database and refuses unknown schemas before changing any catalog. It includes configured catalogs with no source changes or tables. Uninitialized schemas need no migration: their first publication creates a 1.1 catalog.
 
-The script attaches each existing catalog once and checks its version. It then reconciles serving definitions across all configured schemas and notifies PostgREST. Existing generated functions also need the new extension-loading code. It does not publish data, compact files, expire snapshots or remove objects. A failed sweep can leave some catalogs migrated. Keep maintenance active, correct the failure and repeat the sweep. Repeated attachments preserve the catalog's rows and snapshots.
+The script attaches each existing catalog once and checks its version. It then reconciles serving definitions across all configured schemas and notifies PostgREST. Shared serving functions belong to the DuckDB extension. It does not publish data, compact files, expire snapshots or remove objects. A failed sweep can leave some catalogs migrated. Keep maintenance active, correct the failure and repeat the sweep. Repeated attachments preserve the catalog's rows and snapshots.
 
 ```python
 import asyncio

@@ -1,5 +1,5 @@
-import pytest
 from psycopg import AsyncConnection
+from psycopg.sql import SQL, Identifier
 
 from sync.models import (
     FullTable,
@@ -13,14 +13,15 @@ from sync.models import (
 from sync.postgres import Postgres
 from sync.state import (
     build_table_states,
+    delete_removed_state,
     emit_error,
     read_table_signature,
     read_table_state,
     write_table_states,
 )
-from tests.helpers.state import partition
-
-pytestmark = pytest.mark.postgres
+from tests.constants import FULL
+from tests.fixtures.types import Postgres as PostgresFixture
+from tests.helpers.state import partition, put_state
 
 
 async def test_written_full_table_state_returns_its_signature(
@@ -121,3 +122,24 @@ async def test_published_state_changes_without_overwriting_unpublished_state(
 
     assert await read_table_signature(pg, published) == "new"
     assert await read_table_signature(pg, unpublished) == "untouched"
+
+
+async def test_delete_removed_state_keeps_only_the_listed_tables(
+    postgres: PostgresFixture,
+) -> None:
+    """The state and the errors of an unlisted table go, and those of a listed table stay."""
+    for table in ("p.d.kept", "p.d.gone"):
+        await put_state(postgres, table, FULL)
+        await emit_error(postgres.backend, "table_blocked", table=table)
+
+    await delete_removed_state(postgres.backend, {"p.d.kept"})
+
+    app = Identifier("data_proxy")
+    states = await postgres.connection.execute(
+        SQL("SELECT table_name FROM {}.state").format(app)
+    )
+    errors = await postgres.connection.execute(
+        SQL("SELECT fields ->> 'table' FROM syncs.error_log")
+    )
+    assert await states.fetchall() == [("p.d.kept",)]
+    assert await errors.fetchall() == [("p.d.kept",)]

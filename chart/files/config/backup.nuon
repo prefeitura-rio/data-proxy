@@ -1,0 +1,18 @@
+[
+    {
+        url: PG_DATABASE_URL
+        tables: [
+            access.policies
+            access.audit
+            config.projects
+            config.schemas
+            config.tables
+            config.rls
+            config.audit
+        ]
+    }
+    {
+        url: DUCKLAKE_ADMIN_URL
+        tables: [signer.keys]
+    }
+]

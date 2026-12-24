@@ -5,13 +5,12 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Final, cast
 
-from psycopg.sql import Identifier, Literal
+from psycopg.sql import Literal
 from pydantic import JsonValue
 
 from sync.ducklake import data_path
 from sync.executor import Executor
 from sync.models import RlsRule, TableConfig, UnitMapping
-from sync.schema import schema as app_schema
 from sync.sources.registry import sources
 from sync.types import DescribeRow
 from sync.utils import json_digest
@@ -143,29 +142,6 @@ def pg_scalar_type(duckdb_type: str) -> str:
             return "text"
 
 
-EXACT_NUMERIC_TYPES: Final = frozenset(
-    {"TINYINT", "SMALLINT", "INTEGER", "INT", "BIGINT", "DECIMAL"}
-)
-
-
-def is_exact_numeric(duckdb_type: str) -> bool:
-    """Return true when DuckDB sums the type to the same digits that PostgreSQL gives.
-
-    A whole number and a decimal sum exactly in both engines, so DuckDB runs the sum, and the average as a sum
-    divided by a count. A double and a float differ in the last digits, because the sum depends on the order of the
-    rows and on the version of DuckDB. A hugeint and a decimal of 20 digits or more overflow in DuckDB where
-    PostgreSQL keeps going. Those columns use the table, which PostgreSQL sums.
-    """
-    base = duckdb_type.upper().split("(")[0].strip()
-    if base not in EXACT_NUMERIC_TYPES:
-        return False
-    match = re.search(r"\((\d+)", duckdb_type)
-    return base != "DECIMAL" or match is None or int(match.group(1)) <= MAX_EXACT_DIGITS
-
-
-MAX_EXACT_DIGITS: Final = 18
-
-
 LTREE_LABEL = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -180,31 +156,6 @@ def scope_path(schema: str, table: str | None = None) -> str:
         return f"{path}.{table}"
 
     return path
-
-
-def return_type_for(duckdb_type: str) -> str:
-    """Return the PostgreSQL type for one DuckDB column."""
-    if is_nested_or_json(duckdb_type):
-        return "text"
-
-    return pg_scalar_type(duckdb_type)
-
-
-def function_columns(
-    columns: list[tuple[str, str]], *, raw_json: bool
-) -> list[dict[str, TemplateValue]]:
-    """Build the column metadata used by query-function templates."""
-    return [
-        {
-            "name": Identifier(column).as_string(None),
-            "key": Literal(column).as_string(None),
-            "is_json": is_nested_or_json(duckdb_type),
-            "raw_json": raw_json,
-            "pg_type": pg_scalar_type(duckdb_type),
-            "return_type": return_type_for(duckdb_type),
-        }
-        for column, duckdb_type in columns
-    ]
 
 
 async def column_types_from_duckdb(
@@ -228,35 +179,6 @@ async def column_types_from_duckdb(
         return [(row[0], row[1]) for row in rows]
     finally:
         await source.close()
-
-
-MICROSECOND_PREDICATE_TYPES: Final = frozenset(
-    {"DATE", "TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}
-)
-EXACT_PREDICATE_KINDS: Final = frozenset(
-    {"bigint", "boolean", "date", "timestamp", "timestamptz", "text", "numeric"}
-)
-TEXT_PREDICATE_TYPES: Final = frozenset({"VARCHAR", "TEXT", "STRING"})
-
-
-def predicate_type(duckdb_type: str) -> str | None:
-    """Allow pushdown only when the source keeps exact semantics under the protocol.
-
-    A whole number, a flag, a date and a timestamp with microseconds are exact in both engines. A second or
-    millisecond timestamp reaches PostgreSQL as a timestamp, but its source keeps less precision, and a nanosecond
-    timestamp reaches it as text, so those columns keep filtering in PostgreSQL. A text column pushes, and the plugin
-    decides by collation. A decimal of 18 digits or less is exact, and a wider decimal stays local.
-    """
-    kind = pg_scalar_type(duckdb_type)
-    if kind not in EXACT_PREDICATE_KINDS:
-        return None
-    base = duckdb_type.upper().split("(")[0].strip()
-    if kind == "text":
-        return kind if base in TEXT_PREDICATE_TYPES else None
-    if kind == "numeric":
-        return kind if base == "DECIMAL" and is_exact_numeric(duckdb_type) else None
-    exact_source = kind in {"bigint", "boolean"} or base in MICROSECOND_PREDICATE_TYPES
-    return kind if exact_source else None
 
 
 def serving_definition_signature(
@@ -305,13 +227,12 @@ def publication_mapping(
     table: TableConfig,
     columns: list[tuple[str, str]],
     claim: str | None,
-) -> dict[str, TemplateValue]:
+) -> dict[str, str]:
     """Bind the owner-only publication call and its serving signature."""
     definition = publication_definition(schema, table, columns, claim)
     definition["signature"] = json_digest(definition)
     return {
-        "app_schema": app_schema(),
-        "schema_name": Literal(schema),
-        "table_name": Literal(table.table_name),
-        "definition": Literal(json.dumps(definition)),
+        "schema_name": schema,
+        "table_name": table.table_name,
+        "definition": json.dumps(definition),
     }

@@ -5,29 +5,35 @@
   ...
 }:
 {
-  imports = [
-    ./profiles/default.nix
-    ./profiles/ci.nix
-    ./profiles/python.nix
-    ./profiles/lua.nix
-    ./profiles/backend.nix
-    ./profiles/tools.nix
-  ];
+  imports = map (name: ./profiles/${name}) (builtins.attrNames (builtins.readDir ./profiles));
 
   profiles.base.module =
     {
       config,
       ...
     }:
+    let
+      utils = import ./lib { inherit lib pkgs config; };
+    in
     {
       imports = [
         {
           key = "data-proxy-utils";
           config._module.args = {
             data = import ./data.nix { inherit config; };
-            utils = import ./lib.nix { inherit lib config; };
+            inherit utils;
+            plugin = pkgs.callPackage ../plugin/package.nix { inherit inputs utils; };
             postgrestPackage = inputs.postgrest.packages.${pkgs.stdenv.hostPlatform.system}.default;
           };
+        }
+        {
+          key = "data-proxy-images";
+          options.images = lib.mkOption {
+            type = lib.types.attrsOf lib.types.package;
+            default = { };
+            description = "The OCI images by name. The command devenv build outputs.images.<name> builds one.";
+          };
+          config.outputs.images = config.images;
         }
       ];
 
@@ -35,7 +41,6 @@
         NU_LIB_DIRS = "${config.devenv.root}/scripts";
       };
 
-      # Lint tasks run directly before enterTest. Git hooks remain active for commits.
       tasks."devenv:git-hooks:run".exec = lib.mkForce null;
 
       stdenv = lib.mkDefault pkgs.stdenvNoCC;

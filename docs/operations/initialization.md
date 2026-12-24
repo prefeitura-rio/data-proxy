@@ -10,7 +10,7 @@ SeaweedFS stores Parquet data in its own configured storage. The PostgreSQL data
 
 ## Database initialization and readiness
 
-Three Jobs prepare the database, and each one waits for what it needs. The database files that Goose applies contain what changes only when a developer changes it. A Job contains what depends on a secret, on `rbac.toml`, on the schemas of the console or on a sync run.
+Three Jobs prepare the database, and each one waits for what it needs. The database files that Goose applies contain what changes only when a developer changes it. A Job supplies current values to those functions, including secrets, RBAC rules and configured schemas.
 
 ```mermaid
 {{#include ../diagrams/install-jobs-sequence.mmd}}
@@ -18,9 +18,8 @@ Three Jobs prepare the database, and each one waits for what it needs. The datab
 
 | Job | Waits for | Work |
 | --- | --- | --- |
-| `configure-db` | Its CNPG writer, and then the `rbac` schema. | Runs idempotent SQL with `ON_ERROR_STOP=1`, as `ops`. CNPG owns two roles, `ops` and `duckdb`. The Job creates the request roles first. After the `rbac` schema exists, it writes the persistent DuckDB secrets, which only a superuser may write, loads the rules of `rbac.toml` and installs the recovery procedure. |
-| `migrate-db` | The request roles, because its grants name them. | Runs in the sync image. It prepares the DBOS tables, then runs Goose on the application database and on the catalog database. See [Goose and the local API](../dev/index.md#goose-and-the-local-api). |
-| `provision` | The database setup of both databases, and the rules. | Runs on every install and upgrade. See below. |
+| `migrate-db` | The roles that CNPG creates, because its grants name them. It first runs `migrations/bootstrap` for the two logins. | Runs in the sync image. It prepares the DBOS tables, then runs Goose on the application database and on the catalog database. See [Goose and the local API](../dev/index.md#goose-and-the-local-api). |
+| `provision` | The database setup of both databases, the rules and the object store. | Runs on every install and upgrade. On an install or an upgrade, init containers first write the DuckDB secrets with the DuckLake function (`configure-ducklake`) and import the values file into an empty configuration (`import-config`). See below. |
 
 Goose creates what changes only with the code:
 
@@ -30,7 +29,7 @@ Goose creates what changes only with the code:
 - the grants to the request roles
 - in the catalog database, the table of the sealed keys and the privileges of the catalog reader
 
-`configure-db` keeps what depends on a secret or on `rbac.toml`: the request roles, the rules and the DuckDB secrets. It also keeps the recovery procedure, which takes the application name from the chart.
+CNPG creates `rbac`, and the bootstrap migration creates `anon`, `dp_api` and the `serving` and signer logins, before the console migrations run. After migration functions exist, the `configure-ducklake` step of `provision` supplies secrets to those functions. Migration 64 loads `migrations/rbac.json` and verifies the roles. Migrations define the recovery procedure. Each recovery call supplies the application name.
 
 Goose records each applied file in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
 
@@ -53,7 +52,7 @@ PostgREST serves a schema that an editor adds within seconds. The job removes ob
 
 Set `sync.replicas: 0` to stop sync workers and recovery pods and pause the sync KEDA ScaledObject at zero. Restore a positive value to resume recovery and normal autoscaling.
 
-Sync and recovery init containers wait for successful `configure-db`, `migrate-db` and `provision` Jobs from the current Helm revision. Successful Jobs from an earlier revision never release a new worker. Native Kubernetes waits have bounded timeouts. Pending or failed Jobs keep workers stopped.
+Sync and recovery init containers wait for successful `migrate-db` and `provision` Jobs from the current Helm revision. Successful Jobs from an earlier revision never release a new worker. Native Kubernetes waits have bounded timeouts. Pending or failed Jobs keep workers stopped.
 
 A startup gate controls new workers only. It never stops workers from an older release.
 
@@ -65,7 +64,7 @@ Before a rollback, stop incompatible writers and test the plan against a restore
 
 ## Run a Job on demand
 
-`configure-db` and `provision` each exist twice. One is a Job named by the release revision, which Helm runs on every install and upgrade. The other is a suspended CronJob, `<release>-configure-db` and `<release>-provision`.
+`provision` exists twice. One is a Job named by the release revision, which Helm runs on every install and upgrade. The other is a suspended CronJob, `<release>-provision`.
 
 A suspended CronJob never runs on a clock. It contains the pod definition, and both objects get it from one helper, so they can't differ. Something that needs the work creates a Job from the CronJob:
 
@@ -74,13 +73,12 @@ A suspended CronJob never runs on a clock. It contains the pod definition, and b
 | Install and upgrade | Helm | The per-revision Jobs, with every schema (`PROVISION_ALL=true`). |
 | An editor adds or removes a schema in the console | The sync worker. A trigger on `config.schemas` queues the workflow `provision_schemas`. | `provision`: what's pending and what's removed. |
 | The start of every sync run | The sync worker, with the same call | `provision`. A lost event or a drift heals here. |
-| An operator, after a change of `rbac.toml` or a failed run | A person | `configure-db` or `provision`. |
+| An operator, after a failed run | A person | `provision`. |
 
 The one-line command for a person:
 
 ```bash
 kubectl -n data-proxy create job --from=cronjob/<release>-provision provision-by-hand
-kubectl -n data-proxy create job --from=cronjob/<release>-configure-db configure-db-by-hand
 ```
 
 The sync ServiceAccount may read CronJobs, create Jobs, and get, list and watch Jobs in its namespace. The startup waits use these read permissions.

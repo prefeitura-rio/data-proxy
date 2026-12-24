@@ -36,7 +36,7 @@
 ---@field preferred_username string|nil User name. It is used before sub.
 ---@field schemas string[] Short schema names inside the project.
 ---@field project string The project of the token.
----@field role string|nil The role of the user, one role of rbac.toml.
+---@field role string|nil The role of the user, one role of rbac.json.
 
 --- The user, the schemas, the project, and the role from a JWT.
 ---@class JwtIdentity

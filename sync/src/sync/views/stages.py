@@ -1,15 +1,13 @@
 """Step functions for source view reconciliation."""
 
-from typing import TYPE_CHECKING, Final
+import json
+from typing import TYPE_CHECKING
 
 from psycopg.rows import TupleRow
-from psycopg.sql import Identifier, Literal
 
 from sync.constants import PROTECTED_VIEW_NAMES
-from sync.ducklake import data_path
 from sync.executor import Executor
 from sync.models import SyncConfig, TableConfig
-from sync.schema import schema as app_schema
 from sync.types import PostgresParams
 from sync.utils import destination_name
 
@@ -21,21 +19,6 @@ from .mappings import (
 
 if TYPE_CHECKING:
     from sync.postgres import Postgres
-
-
-SCHEMA_FUNCTIONS: Final = {
-    "files": "(text)",
-}
-
-
-def desired_functions(
-    config: SyncConfig, schema_names: set[str] | None = None
-) -> set[tuple[str, str]]:
-    """Return the managed functions of the selected schemas, which are the same for each schema."""
-    selected = set(config.schemas) if schema_names is None else schema_names
-    return {
-        (schema_name, name) for schema_name in selected for name in SCHEMA_FUNCTIONS
-    }
 
 
 def desired_views(
@@ -51,70 +34,26 @@ def desired_views(
     }
 
 
-async def existing_functions(
-    pg_conn: Postgres, schema_names: list[str], desired: set[tuple[str, str]]
-) -> set[tuple[str, str]]:
-    """Return the managed functions that exist in the configured schemas."""
-    rows = await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
-        "postgres/list_functions",
-        mapping={"schemas": Literal(schema_names)},
-        expect=tuple[str, str],
-    )
-    return {(schema, name) for schema, name in rows if (schema, name) in desired}
-
-
-async def existing_views(
-    pg_conn: Postgres, schema_names: list[str]
-) -> set[tuple[str, str]]:
-    """Return PostgreSQL views in the configured schemas."""
-    rows = await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
-        "postgres/list_views",
-        mapping={"schemas": Literal(schema_names)},
-        expect=tuple[str, str],
-    )
-    return {(schema, name) for schema, name in rows}
-
-
-async def existing_view_signatures(
+async def published_tables(
     pg_conn: Postgres, schema_names: list[str]
 ) -> dict[tuple[str, str], str | None]:
-    """Read the serving signatures that publication stores on foreign tables."""
-    rows = await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
-        "postgres/list_view_signatures",
-        mapping={"schemas": Literal(schema_names), "app_schema": app_schema()},
-        expect=tuple[str, str, str | None],
+    """Read managed foreign tables and their publication signatures."""
+    rows = await pg_conn.query(
+        "SELECT * FROM data_proxy.published_tables(ARRAY(SELECT jsonb_array_elements_text(%s::jsonb)))",
+        params=(json.dumps(schema_names),),
     )
-    return {(schema, name): signature for schema, name, signature in rows}
-
-
-async def drop_removed_functions(
-    pg_conn: Postgres, removed: set[tuple[str, str]]
-) -> None:
-    """Drop the managed functions of a schema that leaves the configuration."""
-    for schema_name, function_name in removed:
-        await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-            "postgres/drop_function",
-            mapping={
-                "schema": Identifier(schema_name),
-                "function_name": Identifier(function_name),
-                "arguments": SCHEMA_FUNCTIONS[function_name],
-            },
-        )
+    return {
+        (str(schema), str(table)): None if signature is None else str(signature)
+        for schema, table, signature in rows
+    }
 
 
 async def drop_view_objects(
     pg_conn: Postgres, schema_name: str, view_name: str
 ) -> None:
-    """Drop one managed foreign table and its publication metadata."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/drop_view_objects",
-        mapping={
-            "schema": Identifier(schema_name),
-            "view_name": Identifier(view_name),
-            "app_schema": app_schema(),
-            "schema_name": Literal(schema_name),
-            "table_name": Literal(view_name),
-        },
+    """Unpublish one foreign table and its metadata atomically."""
+    await pg_conn.execute(
+        "SELECT data_proxy.unpublish(%s, %s)", params=(schema_name, view_name)
     )
 
 
@@ -123,19 +62,6 @@ async def drop_removed_views(pg_conn: Postgres, removed: set[tuple[str, str]]) -
     for schema_name, view_name in removed:
         if view_name not in PROTECTED_VIEW_NAMES:
             await drop_view_objects(pg_conn, schema_name, view_name)
-
-
-async def create_table_files_function(pg_conn: Postgres, schema: str) -> None:
-    """Create the schema-scoped function that lists the Parquet files of a table."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/create_table_files_function",
-        mapping={
-            "schema": Identifier(schema),
-            "function_name": Identifier("files"),
-            "metadata_schema": schema,
-            "data_path": data_path(schema),
-        },
-    )
 
 
 async def create_table_views(
@@ -153,7 +79,7 @@ async def create_table_views(
     executor: Executor[PostgresParams, list[TupleRow]] = Executor(conn=pg_conn)
 
     await executor.execute(
-        "postgres/publish", mapping=publication_mapping(schema, table, columns, claim)
+        "postgres/publish", params=publication_mapping(schema, table, columns, claim)
     )
 
 
@@ -162,14 +88,16 @@ async def reconcile_schema(
     schema_name: str,
     config: SyncConfig,
     signatures: dict[tuple[str, str], str | None],
-    functions: set[tuple[str, str]],
     table_names: set[str] | None,
+    failed_tables: set[str] | None = None,
 ) -> bool:
     """Reconcile changed generated serving objects in one schema."""
     schema_config = config.schemas[schema_name]
     changed = False
 
     for table in schema_config.tables:
+        if failed_tables is not None and table.name in failed_tables:
+            continue
         if (
             table_names is not None
             and table.name not in table_names
@@ -186,10 +114,6 @@ async def reconcile_schema(
         await create_table_views(
             pg_conn, schema_name, table, columns, schema_config.claim
         )
-        changed = True
-
-    if changed or not {(schema_name, name) for name in SCHEMA_FUNCTIONS} <= functions:
-        await create_table_files_function(pg_conn, schema_name)
         changed = True
 
     return changed

@@ -1,7 +1,0 @@
-\set ECHO none
-ok - predicates, ordering and aggregates stay local without backend capabilities
-ok - the removed global and per-table reader switches fail explicitly
-ok - ALTER invalidates generic plans and local parameters rebind
-ok - a backend option change takes effect on a previously prepared query
-ok - local execution preserves authorization across request subjects
-pg_data_proxy capability boundary passed

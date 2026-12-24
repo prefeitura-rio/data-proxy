@@ -11,7 +11,7 @@ HTTP 200
 X-Cache: MISS
 
 # The console now serves a sync.json without /private, with a new revision. The proxy does not know yet.
-POST http://{{console_reload}}/console/set?etag=%222%22
+POST http://{{upstream_reload}}/console/set?etag=%222%22
 ```
 {"noCachePaths":["/audit"],"schemas":{"default__test":{}}}
 ```
@@ -54,7 +54,7 @@ HTTP 200
 jsonpath "$.changed" == false
 
 # A console that fails does not change the settings of the proxy. The reload answers 502.
-POST http://{{console_reload}}/console/set?etag=%223%22&status=503
+POST http://{{upstream_reload}}/console/set?etag=%223%22&status=503
 ```
 {"noCachePaths":[]}
 ```
@@ -78,7 +78,7 @@ HTTP 200
 X-Cache: MISS
 
 # A document that does not match is refused the same way.
-POST http://{{console_reload}}/console/set?etag=%224%22
+POST http://{{upstream_reload}}/console/set?etag=%224%22
 ```
 {"noCachePaths":[1]}
 ```

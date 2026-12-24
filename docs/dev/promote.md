@@ -4,7 +4,21 @@ Staging deploys every release. Production runs one chart version that a person a
 
 ## How a plugin change arrives
 
-A plugin change reaches production in one CI run on `main`. The run tests the plugin, builds the PostgreSQL image from the tested binary, and releases the chart. [Plugin development](plugin.md#ci-and-release) describes each step and the rollback.
+A plugin change reaches production in one CI run on `main`. The run tests the plugin, pushes the plugin images, builds the PostgreSQL image from the tested core image, and releases the chart. [Plugin development](plugin.md#ci-and-release) describes each step and the rollback.
+
+## Build the chart package
+
+The chart profile exposes two outputs: `chart`, a Helm-compatible OCI layout, and `images.jobs`, the jobs container image.
+CI builds the chart artifact after it pins the images and sets the release version.
+
+```bash
+devenv --profile chart build outputs.chart outputs.images.jobs
+```
+
+The chart output contains `oci-layout`, `index.json` and the artifact blobs, plus `data-proxy-<version>.tgz` for the GitHub release.
+The package includes the vendored SeaweedFS dependency.
+The release script uses `oras copy --from-oci-layout` to publish the artifact without repackaging it.
+Consumers continue to use `helm pull` and `helm install` with the registry's `oci://` URL.
 
 ## How the versions move
 

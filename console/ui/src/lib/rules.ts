@@ -152,7 +152,7 @@ export function parseRules(form: FormData): Parsed {
 }
 
 export type Item = Rule & { id: string; card: string | null };
-export type Card = { id: string; items: Item[] };
+type Card = { id: string; items: Item[] };
 export type Groups = { any: Item[]; cards: Card[] };
 
 const blank = (id: string, card: string | null): Item => ({ id, card, column: '', unit_type: '' });
@@ -258,8 +258,8 @@ export function intoNewCard(groups: Groups, id: string, card: string, second: st
 }
 
 export type Grant = { unit_type: string | null; unit_id: string | null; range?: GrantRange | null };
-export type Found = { column: string; unit_type: string; values: string[] };
-export type CardResult = { active: boolean; missing: string[]; conditions: Found[] };
+type Found = { column: string; unit_type: string; values: string[] };
+type CardResult = { active: boolean; missing: string[]; conditions: Found[] };
 export type Explained = { everything: boolean; any: Found[]; cards: CardResult[]; rows: string };
 
 const WILDCARD = '*';

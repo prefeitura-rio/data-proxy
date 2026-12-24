@@ -5,7 +5,6 @@
     module =
       { pkgs, ... }:
       {
-        key = "data-proxy-lua";
         env.LLS_CHECK_LEVEL = "Hint";
         packages = with pkgs; [
           stylua

@@ -4,7 +4,7 @@ The console reads the database through views and a few functions. This page list
 
 ## Views
 
-The `syncs` schema contains the sync views that the console reads through PostgREST, and the `api` schema keeps `health` and `synced`. The `console` scenario of the end-to-end suite (`k6/scenarios/console.js`) tests them.
+The `syncs` schema contains the sync views that the console reads through PostgREST, and the `api` schema keeps `health` and `synced`. The `operations` journey in `k6/scenarios/operations.js` tests them.
 
 | View | Content |
 | --- | --- |
@@ -31,9 +31,9 @@ It reads `GET /rpc/run?id=<id>` and `GET /tasks?run_id=eq.<id>` for the status. 
 
 ## HTTP interface
 
-The console talks to PostgREST only. The `console` scenario in `k6/scenarios/console.js` tests this contract against the cluster.
+The console talks to PostgREST only. The k6 user journeys test this contract against the cluster.
 
-- Send `Authorization: Bearer <JWT>` with a role from `rbac.toml` and scope claims for the requested objects.
+- Send `Authorization: Bearer <JWT>` with a role from `rbac.json` and scope claims for the requested objects.
 - Select the profile with `Accept-Profile` on reads and `Content-Profile` on writes. Use `syncs` for sync operations, `config` for configuration, `access` for access policies and `api` for `health`, `synced` and `files`. `permissions` is in `config`.
 - Send `Prefer: return=representation` to get the written row back.
 - In `syncs`, read sync runs through `GET /rpc/run` and schedules through `GET /rpc/schedule`. The `runs` and `schedules` views remain available. Control them through the action overloads of the same RPC resources. Queues remain read-only.

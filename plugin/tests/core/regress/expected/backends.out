@@ -1,6 +1,0 @@
-\set ECHO none
-ok - registration checks schema, owner, signature, volatility, protocol and capabilities
-ok - registration stores a private backend without SECURITY DEFINER
-ok - a registry write invalidates a cached foreign-table plan
-ok - unregister refuses a referenced backend and removes an unused backend
-pg_data_proxy backend registry passed

@@ -14,9 +14,7 @@ class TestNotifyPostgrest:
         assert connection.statements == [
             (
                 "execute",
-                render_template(
-                    "postgres/notify_postgrest", {"schema": schema.schema()}
-                ),
+                render_template("postgres/notify_postgrest", {}),
                 None,
             )
         ]

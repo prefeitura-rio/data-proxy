@@ -12,8 +12,20 @@ use lib.nu [
 
 const APPLICATION_SCHEMAS = [console config data_proxy rbac access]
 
-# Create the request roles that the migration grants name, when the cluster lacks them.
+# Create the request roles that the migrations grant to, and every role of the rules, when the cluster lacks them.
 def ensure-roles [admin: string]: nothing -> nothing {
+    let rules = try {
+        open (git-root | path join migrations rbac.json)
+    } catch {|err|
+        fail $'Cannot read migrations/rbac.json: ($err.msg)'
+    }
+    let roles = $rules
+    | get roles.name
+    | prepend [anon dp_api migration_signer]
+    | uniq
+    | each {|name| "'" + $name + "'" }
+    | str join ', '
+
     "
     DO $$
     DECLARE
@@ -21,14 +33,19 @@ def ensure-roles [admin: string]: nothing -> nothing {
     BEGIN
         -- Checks run in parallel and roles belong to the cluster, so one session creates them at a time.
         PERFORM pg_advisory_xact_lock(hashtext('migrations-request-roles'));
-        FOREACH role_name IN ARRAY ARRAY['anon', 'dp_api', 'migration_signer']
+        FOREACH role_name IN ARRAY ARRAY[__ROLES__]
         LOOP
             IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = role_name) THEN
                 EXECUTE format('CREATE ROLE %I NOLOGIN', role_name);
             END IF;
+            EXECUTE format('ALTER ROLE %I SET statement_timeout = %L', role_name, '15s');
         END LOOP;
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'serving') THEN
+            CREATE ROLE serving LOGIN NOINHERIT;
+        END IF;
     END
     $$;"
+    | str replace __ROLES__ $roles
     | run-sql $admin
 }
 
@@ -68,17 +85,20 @@ def run-query [url: string, query: string]: nothing -> string {
     $result.stdout
 }
 
-# Return the migration files that this branch adds against the main branch.
-def new-migrations []: nothing -> list<string> {
-    let root = git-root
-    let base = git -C $root merge-base HEAD origin/main | complete
-    let reference = if $base.exit_code == 0 {
+# Return the commit that the checks compare with: the merge base with origin/main, or main.
+def main-reference []: nothing -> string {
+    let base = git -C (git-root) merge-base HEAD origin/main | complete
+
+    if $base.exit_code == 0 {
         $base.stdout | str trim
     } else {
         'main'
     }
+}
 
-    git -C $root diff --name-only --diff-filter=A $reference -- 'migrations/*/*.sql'
+# Return the migration files that this branch adds against the main branch.
+def new-migrations []: nothing -> list<string> {
+    git -C (git-root) diff --name-only --diff-filter=A (main-reference) -- 'migrations/*/*.sql'
     | complete
     | check-result 'Listing the new migration files'
     | lines
@@ -133,6 +153,25 @@ def "main lint squawk" []: nothing -> nothing {
             fail $'squawk found problems in the new migrations: ($result.stderr | str trim)'
         }
     }
+}
+
+# Require a new migration that calls rbac.apply when migrations/rbac.json changed against main.
+def "main lint rbac" []: nothing -> nothing {
+    let root = git-root
+    let changed = git -C $root diff --name-only (main-reference) -- migrations/rbac.json
+    | complete
+    | check-result 'Listing the changed rules'
+    | lines
+    | compact --empty
+
+    if ($changed | is-empty) {
+        return
+    }
+
+    let applying = new-migrations
+    | where {|file| (read-text ($root | path join $file)) =~ 'rbac\.apply' }
+
+    assert ($applying | is-not-empty) 'migrations/rbac.json changed, so add a migration that calls rbac.apply. Goose runs each file once.'
 }
 
 # Lint the table comments of the migrated schema with tbls.
@@ -231,5 +270,5 @@ def "main diff" [
 
 # Run a subcommand of the migration checks.
 def main []: nothing -> nothing {
-    print 'Run a subcommand: lint checksums, lint squawk, lint tbls, lint comments or diff.'
+    print 'Run a subcommand: lint checksums, lint squawk, lint rbac, lint tbls, lint comments or diff.'
 }

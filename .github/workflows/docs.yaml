@@ -5,7 +5,7 @@ on:
     paths: &docs_paths
       - STYLEGUIDE.md
       - book.toml
-      - chart/files/config/rbac.toml
+      - migrations/rbac.json
       - docs/**
       - lychee.toml
       - repomix.config.json

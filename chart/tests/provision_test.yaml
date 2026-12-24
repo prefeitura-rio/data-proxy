@@ -22,7 +22,7 @@ tests:
         template: jobs.yaml
       - equal:
           path: spec.template.spec.initContainers[0].command
-          value: [nu, /scripts/wait-for-sql.nu]
+          value: [nu, /scripts/wait.nu, sql]
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision
@@ -31,7 +31,7 @@ tests:
           path: spec.template.spec.initContainers[0].env
           content:
             name: PROBE
-            value: "SELECT has_function_privilege('anon', 'config.current(jsonb)', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)"
+            value: "SELECT has_function_privilege('anon', 'config.current(jsonb)', 'EXECUTE') AND to_regprocedure('schemas.add(text,text)') IS NOT NULL AND EXISTS (SELECT FROM rbac.roles)"
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision
@@ -47,7 +47,7 @@ tests:
           path: spec.template.spec.initContainers[1].env
           content:
             name: PROBE
-            value: "SELECT to_regclass('signer.keys') IS NOT NULL"
+            value: "SELECT to_regprocedure('provision.create_reader(text,text,text)') IS NOT NULL"
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision
@@ -127,22 +127,24 @@ tests:
           value: data-proxy-provision
         template: jobs.yaml
 
-  - it: mounts the SQL templates in their directories
+  - it: does not mount SQL templates in provision jobs
     asserts:
-      - contains:
-          path: spec.template.spec.volumes[1].configMap.items
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
           content:
-            key: postgres_create_schema.sql
-            path: postgres/create_schema.sql
+            name: templates
+            mountPath: /templates
+            readOnly: true
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision
         template: jobs.yaml
-      - contains:
-          path: spec.jobTemplate.spec.template.spec.volumes[1].configMap.items
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
           content:
-            key: postgres_create_schema.sql
-            path: postgres/create_schema.sql
+            name: templates
+            mountPath: /templates
+            readOnly: true
         documentSelector:
           path: metadata.name
           value: data-proxy-provision
@@ -204,28 +206,35 @@ tests:
           value: data-proxy-provision
         template: jobs.yaml
 
-  - it: keeps the configure-db CronJob suspended too, with the pod of the Job of the release
+  - it: writes the DuckDB secrets and imports the values file in init containers of the Job of a revision only
     asserts:
       - equal:
-          path: spec.suspend
-          value: true
+          path: spec.template.spec.initContainers[3].name
+          value: configure-ducklake
         documentSelector:
-          path: metadata.name
-          value: data-proxy-configure-db
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: provision
         template: jobs.yaml
       - equal:
-          path: spec.jobTemplate.spec.template.spec.containers[0].command
-          value: [nu, /scripts/configure-db.nu]
+          path: spec.template.spec.initContainers[3].command
+          value: [nu, /scripts/configure-ducklake.nu]
         documentSelector:
-          path: metadata.name
-          value: data-proxy-configure-db
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: provision
         template: jobs.yaml
       - equal:
-          path: spec.jobTemplate.spec.template.spec.initContainers[0].name
-          value: wait-for-s3
+          path: spec.template.spec.initContainers[4].command
+          value: [nu, /scripts/import-config.nu]
+        documentSelector:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: provision
+        template: jobs.yaml
+      - lengthEqual:
+          path: spec.jobTemplate.spec.template.spec.initContainers
+          count: 3
         documentSelector:
           path: metadata.name
-          value: data-proxy-configure-db
+          value: data-proxy-provision
         template: jobs.yaml
 
   - it: tells the sync workers which CronJob to call

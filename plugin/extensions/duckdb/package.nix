@@ -1,6 +1,10 @@
-{ lib, callPackage }:
+{
+  lib,
+  callPackage,
+  utils,
+}:
 let
-  mkPlugin = callPackage ../../../nix/plugins.nix { };
+  mkPlugin = callPackage ../../../nix/plugins.nix { inherit utils; };
 in
 mkPlugin {
   name = "pg_data_proxy_duckdb";

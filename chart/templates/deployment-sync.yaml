@@ -69,6 +69,7 @@ spec:
               value: {{ .Values.sync.maxRemovals | quote }}
           volumeMounts:
             {{- include "data-proxy.gcpVolumeMount" . | nindent 12 }}
+            {{- include "data-proxy.trustedCaMount" . | nindent 12 }}
             {{ if .Values.sync.trigger.enabled }}
             - name: sync-trigger
               mountPath: /scripts
@@ -80,6 +81,7 @@ spec:
             {{- end }}
       volumes:
         {{- include "data-proxy.gcpVolume" . | nindent 8 }}
+        {{- include "data-proxy.trustedCaVolume" . | nindent 8 }}
         {{- include "data-proxy.s3BootstrapVolume" . | nindent 8 }}
         {{ if .Values.sync.trigger.enabled }}
         - name: sync-trigger

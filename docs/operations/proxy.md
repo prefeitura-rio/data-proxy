@@ -9,7 +9,7 @@ These variables set the PostgreSQL roles of the serving layer and the settings t
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `AUTH_ANON_ROLE` | `anon` | Unauthenticated PostgreSQL role. |
-| `AUTH_USER_ROLE` | `dp_api` | The baseline PostgreSQL role. Every role of `rbac.toml` is a member of it. The chart sets it with `auth.userRole`. |
+| `AUTH_USER_ROLE` | `dp_api` | The baseline PostgreSQL role. Every role of `rbac.json` is a member of it. The chart sets it with `auth.userRole`. |
 | `AUTH_SERVING_ROLE` | `serving` | The login of the serving layer: PostgREST, PgDog and the recovery Deployment. |
 | `PROXY_CACHE_REDIS_DB` | `1` | Redis database for cached proxy responses. |
 | `PROXY_ADMIN_URL` | unset | Address of the reload endpoint of the proxy, for example `http://data-proxy-proxy-admin:8081/reload`. The sync workers resolve its host to every proxy pod and send each one a reload request. Unset: nobody is notified. The chart sets it. |

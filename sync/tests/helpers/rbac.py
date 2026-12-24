@@ -1,5 +1,5 @@
 import itertools
-import tomllib
+import json
 from collections.abc import Mapping
 from typing import Final
 
@@ -18,7 +18,7 @@ from tests.constants import (
 )
 from tests.fixtures.console import as_token
 from tests.fixtures.types import Postgres
-from tests.helpers.core import helm_sql, scalar
+from tests.helpers.core import scalar
 
 
 class RbacRole(BaseModel):
@@ -91,7 +91,7 @@ class RbacRules(BaseModel):
         }
 
 
-RBAC: Final = RbacRules.model_validate(tomllib.loads(RBAC_RULES.read_text()))
+RBAC: Final = RbacRules.model_validate_json(RBAC_RULES.read_text())
 
 
 SOURCE_HASH: Final = "0f" * 32
@@ -102,14 +102,14 @@ async def install_rbac(
 ) -> None:
     """Render load_rbac with a rules file and run it in the test transaction."""
     await pg.connection.execute(
-        helm_sql(
-            "load_rbac",
-            {
-                "rules": rules.context(),
-                "anonymous_role": Identifier("anon"),
-                "source_hash": source_hash,
-            },
-        ).encode()
+        SQL("SELECT rbac.apply({rules}::jsonb, {source_hash}, {anonymous_role})")
+        .format(
+            rules=Literal(json.dumps(rules.context())),
+            anonymous_role=Literal("anon"),
+            source_hash=Literal(source_hash),
+        )
+        .as_string(None)
+        .encode()
     )
 
 
@@ -165,35 +165,52 @@ async def make_serving_login(pg: Postgres) -> None:
 async def verify_rbac(pg: Postgres, extra_roles: tuple[str, ...] = ()) -> None:
     """Render verify_rbac for the roles of the rules, and run it in the test transaction."""
     await pg.connection.execute(
-        helm_sql(
-            "verify_rbac",
-            {
-                "roles": SQL(", ").join(
+        SQL(
+            "SELECT rbac.verify(ARRAY[{roles}]::text[], {anonymous_role}, {serving_role})"
+        )
+        .format(
+            roles=SQL(", ").join(
+                (
                     Literal(role)
                     for role in (*(role.name for role in RBAC.roles), *extra_roles)
-                ),
-                "anonymous_role": Literal("anon"),
-                "serving_role": Literal(SERVING),
-            },
-        ).encode()
+                )
+            ),
+            anonymous_role=Literal("anon"),
+            serving_role=Literal(SERVING),
+        )
+        .as_string(None)
+        .encode()
     )
 
 
-async def create_request_roles(pg: Postgres, password: str) -> None:
-    """Render create_roles for test role names and run it in the test transaction."""
+async def create_request_roles(pg: Postgres) -> None:
+    """Create the bootstrap roles that the cluster creates, then install the test roles, in the test transaction."""
     await pg.connection.execute(
-        helm_sql(
-            "create_roles",
-            {
-                "roles": SQL(", ").join(Literal(role) for role in REQUEST_ROLES),
-                "baseline_role": Literal("dp_t_api"),
-                "anonymous_role": Literal("anon_t"),
-                "serving_role": Literal("auth_t"),
-                "serving_password": Literal(password),
-                "signer_role": Literal(SIGNER),
-                "signer_password": Literal(password),
-            },
-        ).encode()
+        SQL(
+            "CREATE ROLE dp_t_api NOLOGIN; CREATE ROLE anon_t NOLOGIN; "
+            "CREATE ROLE {serving} LOGIN NOINHERIT; CREATE ROLE {signer} LOGIN NOINHERIT"
+        )
+        .format(serving=Identifier("auth_t"), signer=Identifier(SIGNER))
+        .as_string(None)
+        .encode()
+    )
+    rules: dict[str, object] = {
+        "permissions": {},
+        "roles": [{"name": role} for role in REQUEST_ROLES],
+    }
+    await pg.connection.execute(
+        SQL(
+            "SELECT rbac.install({rules}::jsonb, {source_hash}, {anonymous_role}, {baseline_role}, {serving_role})"
+        )
+        .format(
+            rules=Literal(json.dumps(rules)),
+            source_hash=Literal(SOURCE_HASH),
+            anonymous_role=Literal("anon_t"),
+            baseline_role=Literal("dp_t_api"),
+            serving_role=Literal("auth_t"),
+        )
+        .as_string(None)
+        .encode()
     )
 
 
@@ -201,16 +218,12 @@ async def create_schema_reader(
     pg: Postgres, name: str, template: str = "create_schema_reader"
 ) -> None:
     """Render one reader template for a schema of the test catalog and run it in the test transaction."""
-    await pg.connection.execute(
-        helm_sql(
-            template,
-            {
-                "schema_name": Literal(name),
-                "signer_login": Literal(SIGNER),
-                "writer_role": Literal("test"),
-            },
-        ).encode()
-    )
+    if template == "create_schema_reader":
+        await pg.connection.execute(
+            "SELECT provision.create_reader(%s, %s, %s)", (name, SIGNER, "test")
+        )
+    else:
+        await pg.connection.execute("SELECT provision.drop_schema(%s)", (name,))
 
 
 def install_rbac_sync(
@@ -218,14 +231,14 @@ def install_rbac_sync(
 ) -> None:
     """Install a rules file in the open transaction of a property test."""
     connection.execute(
-        helm_sql(
-            "load_rbac",
-            {
-                "rules": rules.context(),
-                "anonymous_role": Identifier("anon"),
-                "source_hash": SOURCE_HASH,
-            },
-        ).encode()
+        SQL("SELECT rbac.apply({rules}::jsonb, {source_hash}, {anonymous_role})")
+        .format(
+            rules=Literal(json.dumps(rules.context())),
+            anonymous_role=Literal("anon"),
+            source_hash=Literal(SOURCE_HASH),
+        )
+        .as_string(None)
+        .encode()
     )
 
 

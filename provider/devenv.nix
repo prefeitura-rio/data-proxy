@@ -12,17 +12,29 @@
         ...
       }:
       let
-        sources = [
-          "provider/go.mod"
-          "provider/go.sum"
-          "provider/.golangci.yaml"
-          "provider/devenv.nix"
-          "provider/**/*.go"
-        ];
+        checks = utils.mkChecks {
+          profile = "provider";
+          files = "^provider/.*\\.(go|mod|sum|yaml)$";
+          checks = {
+            release = {
+              description = "Validate the provider release configuration.";
+              exec = "goreleaser check --config provider/.goreleaser.yaml";
+            };
+            go = {
+              description = "Lint, type check and check Go formatting.";
+              exec = "golangci-lint run ./...";
+              cwd = "provider";
+              execIfModified = [
+                "provider/go.mod"
+                "provider/go.sum"
+                "provider/.golangci.yaml"
+                "provider/**/*.go"
+              ];
+            };
+          };
+        };
       in
       {
-        key = "data-proxy-provider";
-
         env = {
           CGO_ENABLED = "0";
           GOROOT = "${pkgs.go}/share/go/";
@@ -49,33 +61,7 @@
           cocogitto
         ];
 
-        git-hooks.hooks = {
-          tf-lint-release = utils.mkHook {
-            profile = "provider";
-            task = "tf:lint:release";
-            files = "^provider/\\.goreleaser\\.yaml$";
-          };
-          tf-lint-go = utils.mkHook {
-            profile = "provider";
-            task = "tf:lint:go";
-            files = "^provider/.*\\.(go|mod|sum|yaml)$";
-          };
-        };
-
-        tasks = {
-          "tf:lint:release" = {
-            description = "Validate the provider release configuration.";
-            before = [ "devenv:enterTest" ];
-            exec = "goreleaser check --config provider/.goreleaser.yaml";
-          };
-          "tf:lint:go" = {
-            exec = "golangci-lint run ./...";
-            description = "Lint, type check and check Go formatting.";
-            before = [ "devenv:enterTest" ];
-            cwd = "provider";
-            execIfModified = sources;
-          };
-        };
+        inherit (checks) git-hooks tasks;
 
         enterTest = ''
           cd provider

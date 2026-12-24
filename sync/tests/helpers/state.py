@@ -37,7 +37,6 @@ from sync.types import (
 from sync.views import stages
 from sync.views.reconcile import reconcile_views
 from tests.fixtures.types import Postgres
-from tests.helpers.core import helm_sql
 
 type Selection = RangeSelection | TimeRangeSelection | RemainderSelection
 
@@ -209,7 +208,7 @@ async def put_state(pg: Postgres, table: str, state: TableState | None) -> None:
     if state is None:
         await pg.connection.execute(
             SQL("DELETE FROM {}.state WHERE table_name = {}").format(
-                Identifier(settings.DBOS_APP_SCHEMA),
+                Identifier("data_proxy"),
                 Literal(table),
             )
         )
@@ -222,13 +221,12 @@ async def initialize_schemas(pg_conn: PgConnection, config: SyncConfig) -> bool:
     """Create each application schema, as the provision job does. The migrations made the shared objects."""
     for schema_name in config.schemas:
         await pg_conn.connection.execute(
-            helm_sql(
-                "create_schema",
-                {
-                    "schema": Identifier(schema_name),
-                    "user_role": Identifier(settings.AUTH_USER_ROLE),
-                },
-            ).encode()
+            SQL("SELECT schemas.add({schema}, {user_role})")
+            .format(
+                schema=Literal(schema_name), user_role=Literal(settings.AUTH_USER_ROLE)
+            )
+            .as_string(None)
+            .encode()
         )
 
     await pg_conn.commit()

@@ -99,3 +99,29 @@ namespaceSelector:
 from:
   {{- concat .peers .root.Values.networkPolicy.extraPeers | toYaml | nindent 2 }}
 {{- end }}
+
+{{- define "data-proxy.trustedCaEnv" -}}
+{{- if .Values.trustedCa.existingSecret }}
+{{- range list "SSL_CERT_FILE" "REQUESTS_CA_BUNDLE" "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH" }}
+- name: {{ . }}
+  value: /etc/ssl/certs/ca-certificates.crt
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "data-proxy.trustedCaVolume" -}}
+{{- if .Values.trustedCa.existingSecret }}
+- name: trusted-ca
+  secret:
+    secretName: {{ .Values.trustedCa.existingSecret }}
+{{- end }}
+{{- end }}
+
+{{- define "data-proxy.trustedCaMount" -}}
+{{- if .Values.trustedCa.existingSecret }}
+- name: trusted-ca
+  mountPath: /etc/ssl/certs/ca-certificates.crt
+  subPath: ca-certificates.crt
+  readOnly: true
+{{- end }}
+{{- end }}

@@ -1,2 +1,0 @@
-\set ECHO none
-ok - read-only, repeatable-read, serializable and savepoint scans retain native results

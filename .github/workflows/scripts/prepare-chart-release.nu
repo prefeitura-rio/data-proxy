@@ -21,7 +21,7 @@ try {
         let name = $env | get --optional $'($image.id | str uppercase)_IMAGE' | default $image.name
         {
             pattern: $image.values_pattern
-            line: $'  image: ($context.registry)/($context.owner)/($name):($sha)'
+            reference: $'($context.registry)/($context.owner)/($name):($sha)'
         }
     }
 
@@ -30,11 +30,11 @@ try {
     | lines
     | each {|line|
             $replacements | reduce --fold $line {|replacement, value|
-                if $value =~ $replacement.pattern { $replacement.line } else { $value }
+                if $value =~ $replacement.pattern { $value | str replace --regex '^(\s*)image: .*$' $'${1}image: ($replacement.reference)' } else { $value }
             }
         }
 
-    if ($replacements | any {|replacement| $replacement.line not-in $values }) { fail 'An image pin is missing' }
+    if ($replacements | any {|replacement| not ($values | any {|line| $line | str ends-with $'image: ($replacement.reference)' }) }) { fail 'An image pin is missing' }
 
     $values | append "" | str join (char nl) | save --force chart/values.yaml
 

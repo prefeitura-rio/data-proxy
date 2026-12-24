@@ -1,0 +1,10 @@
+\set ECHO none
+expect SQLSTATE for a missing source table and a source table without the columns, three times each:
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ok - a healthy scan returns every row after each failed scan
+pg_data_proxy failures passed

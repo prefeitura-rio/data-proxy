@@ -8,7 +8,7 @@ metadata:
   labels:
     {{- include "data-proxy.labels" $root | nindent 4 }}
     app.kubernetes.io/component: postgres
-  {{- if $root.Values.ducklake.secrets.storage.storageClass }}
+  {{- if or $root.Values.ducklake.secrets.storage.storageClass $root.Values.gcp.existingSecret $root.Values.trustedCa.existingSecret }}
   annotations:
     cnpg.io/podPatch: {{ include "data-proxy.cnpgPodPatch" $root | quote }}
   {{- end }}
@@ -22,6 +22,7 @@ spec:
     - name: GOOGLE_APPLICATION_CREDENTIALS
       value: {{ $root.Values.gcp.mountPath | quote }}
     {{- end }}
+    {{- include "data-proxy.trustedCaEnv" $root | nindent 4 }}
     - name: CURL_CA_BUNDLE
       value: /etc/ssl/certs/ca-certificates.crt
   bootstrap:
@@ -70,6 +71,14 @@ spec:
       duckdb.threads: {{ include "data-proxy.duckdbThreads" $root }}
       duckdb.max_memory: {{ $root.Values.cnpg.duckdb.maxMemory | quote }}
 {{- include "data-proxy.cnpgParameters" $root | nindent 6 }}
+    {{- with $root.Values.plugins }}
+    extensions:
+      {{- range . }}
+      - name: {{ .name }}
+        image:
+          reference: {{ .image | quote }}
+      {{- end }}
+    {{- end }}
   storage:
     size: {{ $root.Values.cnpg.storage.size | quote }}
     {{- with $root.Values.cnpg.storage.storageClass }}
@@ -81,8 +90,13 @@ spec:
         ensure: present
         login: true
         superuser: true
+        inRoles:
+          - rbac
         passwordSecret:
           name: {{ include "data-proxy.dbSecretName" $root }}
+      - name: rbac
+        ensure: present
+        login: false
       - name: duckdb
         ensure: present
         login: true

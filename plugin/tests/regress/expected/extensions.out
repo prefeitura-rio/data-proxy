@@ -1,0 +1,4 @@
+\set ECHO none
+ok - httpfs is linked statically
+ok - the baked extensions load without a download
+pg_data_proxy duckdb extensions passed

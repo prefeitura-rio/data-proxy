@@ -6,12 +6,9 @@ from psycopg.sql import Identifier, Literal
 
 from sync.duckdb import DuckDB
 from sync.executor import Executor
-from sync.sources.bigquery.clients import BigQuery
-from sync.sources.bigquery.partitions import PartitionMetadata, partition_rows
 from sync.templates import render_template
 from sync.types import DatabaseRow, DescribeRow, DuckDBParams, TemplateValue
 from tests.constants import (
-    MODIFIED,
     PARQUET,
 )
 from tests.helpers.ducklake import (
@@ -413,26 +410,6 @@ class TestDuckdbTemplates:
         assert await count_rows(duckdb, target) == await count_rows(
             duckdb, Path(PARQUET)
         )
-
-
-class TestBigQueryTemplates:
-    """The BigQuery template, run with the mocked client."""
-
-    @pytest.mark.asyncio
-    async def test_partitions_returns_validated_partition_rows(
-        self, bigquery: BigQuery
-    ) -> None:
-        """Return validated partition metadata rows from the mocked BigQuery."""
-        rows = await partition_rows(bigquery, "test", "dataset", "range_buckets")
-
-        assert {row.partition_id: row for row in rows} == {
-            partition_id: PartitionMetadata(
-                partition_id=partition_id,
-                last_modified_time=MODIFIED.replace(tzinfo=None),
-                logical_bytes=1_000_000,
-            )
-            for partition_id in ("0", "20")
-        }
 
 
 @pytest.mark.parametrize(

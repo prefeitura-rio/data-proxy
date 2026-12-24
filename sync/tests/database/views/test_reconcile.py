@@ -1,6 +1,6 @@
 import psycopg
 import pytest
-from psycopg.sql import SQL, Identifier, Literal
+from psycopg.sql import SQL
 
 from sync.models import (
     BackendConfig,
@@ -10,68 +10,30 @@ from sync.models import (
     TableConfig,
 )
 from sync.postgres import Postgres as PgBackend
-from sync.settings import settings
 from sync.views import stages
 from sync.views.reconcile import reconcile_views
 from tests.fixtures.types import Postgres
 from tests.helpers.core import (
     fetch_all,
     function_exists,
-    helm_sql,
     relation_exists,
     scalar,
 )
-from tests.helpers.rbac import install_rbac
-from tests.helpers.routing import install_table_function
 from tests.helpers.state import (
     initialize_schemas,
     reconcile_one_table,
 )
 
 
-@pytest.mark.postgres
 class TestInstalledObjects:
     """The functions and views that the reconcile installs for each table."""
-
-    async def test_every_security_definer_function_pins_its_search_path(
-        self, table_function: Postgres
-    ) -> None:
-        """A function that runs with its owner rights must not trust the search_path of the caller."""
-        await install_table_function(
-            table_function, has_rls=True, fallbacks=["bigquery"]
-        )
-        await install_rbac(table_function)
-        await table_function.connection.execute(
-            helm_sql(
-                "recover_orphaned_workflows",
-                {
-                    "schema": Identifier(settings.DBOS_APP_SCHEMA),
-                    "application_name": Literal("app"),
-                },
-            ).encode()
-        )
-
-        cursor = await table_function.connection.execute(
-            """
-            SELECT p.oid::regprocedure::text
-            FROM pg_proc AS p
-            INNER JOIN pg_namespace AS n ON p.pronamespace = n.oid
-            WHERE n.nspname = ANY(%s) AND p.prosecdef AND NOT EXISTS (
-                SELECT FROM unnest(coalesce(p.proconfig, '{}')) AS c
-                WHERE c LIKE 'search_path=pg_catalog%%'
-            )
-            """,
-            ([table_function.namespace.schema, settings.DBOS_APP_SCHEMA, "rbac"],),
-        )
-
-        assert await cursor.fetchall() == []
 
     async def test_reconcile_creates_the_view_and_every_managed_function(
         self, postgres: Postgres, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Publication creates a foreign table without private table readers."""
         prior_reference_helper = await function_exists(
-            postgres, settings.DBOS_APP_SCHEMA, "plan_sources(text, text[])"
+            postgres, "data_proxy", "plan_sources(text, text[])"
         )
         await reconcile_one_table(postgres, monkeypatch, [("cpf", "BIGINT")])
         schema = postgres.namespace.schema
@@ -86,7 +48,7 @@ class TestInstalledObjects:
             await function_exists(postgres, schema, "snapshot()"),
             await function_exists(
                 postgres,
-                settings.DBOS_APP_SCHEMA,
+                "data_proxy",
                 "plan_sources(text, text[])",
             ),
             await function_exists(postgres, schema, "people_bq_fn(text, text)"),
@@ -345,10 +307,7 @@ class TestInstalledObjects:
             await function_exists(postgres, schema, "changes(text, bigint, bigint)"),
             await scalar(
                 postgres,
-                f"SELECT count(*) FROM {settings.DBOS_APP_SCHEMA}.meta WHERE schema_name = %s",
+                f"SELECT count(*) FROM {'data_proxy'}.meta WHERE schema_name = %s",
                 schema,
             ),
         ] == [False, False, False, False, 0]
-
-
-pytestmark = pytest.mark.postgres

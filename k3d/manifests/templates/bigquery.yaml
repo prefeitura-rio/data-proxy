@@ -1,0 +1,62 @@
+{{- if .Values.bigquery.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: bigquery-emulator
+  namespace: {{ .Release.Namespace }}
+spec:
+  ports:
+    - name: https
+      port: 443
+      targetPort: {{ .Values.bigquery.port }}
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: bigquery-emulator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    kubernetes.io/service-name: bigquery-emulator
+    endpointslice.kubernetes.io/managed-by: data-proxy-local
+addressType: IPv4
+ports:
+  - name: https
+    protocol: TCP
+    port: {{ .Values.bigquery.port }}
+endpoints:
+  - addresses: [{{ required "bigquery.address is required" .Values.bigquery.address | quote }}]
+    conditions:
+      ready: true
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bigquery-ca
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+stringData:
+  ca-certificates.crt: {{ required "bigquery.ca is required" .Values.bigquery.ca | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gcp
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+stringData:
+  key.json: {{ required "bigquery.credentials is required" .Values.bigquery.credentials | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  bigquery.override: |
+{{- range list "bigquery.googleapis.com" "bigquerystorage.googleapis.com" "oauth2.googleapis.com" }}
+    rewrite stop {
+      name exact {{ . }} bigquery-emulator.{{ $.Release.Namespace }}.svc.cluster.local
+      answer auto
+    }
+{{- end }}
+{{- end }}

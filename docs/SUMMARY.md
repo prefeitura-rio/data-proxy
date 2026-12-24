@@ -55,7 +55,6 @@
   - [Console variables](operations/console.md)
   - [KEDA Scaling](operations/keda.md)
   - [DuckDB Memory and Spill](operations/duckdb.md)
-  - [pg_data_proxy rollout and rollback](operations/plugin-rollout.md)
   - [Lookup Layout](operations/lookups.md)
   - [Metrics](operations/metrics.md)
   - [Backups](operations/backups.md)

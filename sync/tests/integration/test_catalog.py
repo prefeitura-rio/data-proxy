@@ -35,12 +35,9 @@ from sync.settings import settings
 from sync.state import read_table_signature
 from sync.types import DatabaseRow, DuckDBParams
 from tests.constants import PARQUET
-from tests.helpers.core import helm_sql
 from tests.helpers.dbos import workflow_body
 from tests.helpers.ducklake import attach_ducklake, write_tagged_rows
 from tests.helpers.state import partition, sync_config
-
-pytestmark = pytest.mark.postgres
 
 
 async def test_each_schema_writes_to_its_own_metadata_schema(tmp_path: Path) -> None:
@@ -91,14 +88,16 @@ async def test_migration_preserves_scoped_metadata_reader_grants(
         settings.DUCKLAKE_CATALOG_URL.get_secret_value(), autocommit=True
     ) as catalog:
         await catalog.execute(
-            helm_sql(
-                "create_schema_reader",
-                {
-                    "schema_name": Literal(schema),
-                    "signer_login": Literal("test"),
-                    "writer_role": Literal("test"),
-                },
-            ).encode()
+            SQL(
+                "SELECT provision.create_reader({schema_name}, {signer_login}, {writer_role})"
+            )
+            .format(
+                schema_name=Literal(schema),
+                signer_login=Literal("test"),
+                writer_role=Literal("test"),
+            )
+            .as_string(None)
+            .encode()
         )
         try:
             await duckdb.execute(

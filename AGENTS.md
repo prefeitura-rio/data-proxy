@@ -10,6 +10,7 @@ Run the checks before you finish a change. Run them inside `devenv`.
 devenv --profile sync test
 devenv --profile proxy test
 devenv --profile console test
+devenv --profile k6 test
 devenv --profile provider test
 devenv --profile db test
 devenv --profile chart test
@@ -28,11 +29,12 @@ When `devenv` is missing, run the lint and the unit tests of each component that
 cd sync && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen pyrefly check
 cd sync && uv run --frozen pytest tests/unit
 cd console/ui && pnpm install --frozen-lockfile && pnpm test && pnpm lint && pnpm format:check && pnpm check
+cd k6 && ../console/ui/node_modules/.bin/oxlint . && ../console/ui/node_modules/.bin/oxfmt --check .
 cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go test ./...
 ```
 
 - `pytest` reads its settings from the environment. `devenv` sets them in the `env` block of `sync/devenv.nix`. Without `devenv`, export the keys of that block with placeholder values. The unit tests connect to no service. Database tests live in `sync/tests/database/`.
-- `sync:lint:py` in `sync/devenv.nix` has more Python checks. They also run with `uv run --frozen`.
+- `sync:lint` in `sync/devenv.nix` has more Python checks. They also run with `uv run --frozen`.
 - The Lua checks, SQL lint and service-backed suites need `devenv`.
 - CI runs component checks and suites for pull requests that match the path filters in `.github/workflows/ci.yaml`. Use those results for checks that you cannot run locally.
 
@@ -44,7 +46,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | `plugin/`                           | C, the pg_data_proxy core and its backend extensions |
 | `sync/`                             | Python, DBOS workflows, DuckLake sync            |
 | `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site          |
-| `chart/`                             | The chart, the job scripts and the SQL templates |
+| `chart/`                             | The chart, job scripts and role bootstrap template |
 | `k6/`                               | Load and end-to-end tests                        |
 | `provider/`                         | Go, the Terraform provider of Data Proxy         |
 | `migrations/`                       | The Goose SQL migrations and the `db` profile    |
@@ -61,7 +63,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | `sync/**/*.py`                            | [Python](STYLEGUIDE.md#python)                                         |
 | `scripts/*.nu`, `chart/files/scripts/*.nu` | [Nushell](STYLEGUIDE.md#nushell)                                       |
 | `**/*.nix`, `devenv.*`                    | [Nix](STYLEGUIDE.md#nix)                                               |
-| `**/*.sql`, `rbac.toml`                   | [SQL](STYLEGUIDE.md#sql)                                               |
+| `**/*.sql`, `rbac.json`                   | [SQL](STYLEGUIDE.md#sql)                                               |
 | `provider/**`                             | [Go](STYLEGUIDE.md#go)                                                 |
 | `console/ui/**`                           | [TypeScript](STYLEGUIDE.md#typescript), [Svelte](STYLEGUIDE.md#svelte) |
 | `console/notebooks/**`                    | [Notebooks](STYLEGUIDE.md#notebooks)                                   |

@@ -133,6 +133,8 @@ Use native file and parsing commands before adding wrappers. Handle missing valu
 
 Keep command descriptions concise and examples useful to callers. Execute deterministic examples in isolation. Never execute publishing, credential or database operations merely to test documentation.
 
+Write an executable command script as a sequential program with a `#!/usr/bin/env nu` line and a one-line purpose comment. Let one script do one thing, with `wait.nu` as the exception, and put shared helpers in `lib.nu`. Wrap the body in one `try` that ends in `fail`.
+
 Keep imports within the files that each deployment actually ships. Explain domain-specific SQL and orchestration contracts at their implementation boundary.
 
 ## Nix

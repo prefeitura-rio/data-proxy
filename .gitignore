@@ -33,8 +33,6 @@ todo.txt
 .vale/styles/config/grammars/
 k3d/.tmp/
 
-# Lux project tree
-proxy/.lux/
 packaged/
 site/
 .book/

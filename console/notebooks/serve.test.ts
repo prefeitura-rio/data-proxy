@@ -4,7 +4,8 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { servePage } from './src/page.ts';
+import { csp } from './csp.ts';
+import { parseTableNames, servePage, withTables } from './src/page.ts';
 
 type Case = {
 	id: string;
@@ -77,6 +78,60 @@ const CASES: Case[] = [
 	{ id: 'a path that does not decode', path: '/%E0%A4%A', status: 400, body: '' },
 	{ id: 'an address that does not parse', path: '//', status: 400, body: '' }
 ];
+
+void describe('csp', () => {
+	for (const storageOrigin of ['https://storage.example.test', '']) {
+		void it(`restricts connections and frames with storage origin ${storageOrigin || 'absent'}`, () => {
+			const directives = new Map(
+				csp({ consoleOrigin: 'https://console.example.test', storageOrigin })
+					.split(';')
+					.map((directive) => {
+						const [name, ...sources] = directive.trim().split(/\s+/);
+						return [name, sources] as const;
+					})
+			);
+
+			assert.deepEqual(directives.get('default-src'), ["'self'"]);
+			assert.deepEqual(directives.get('connect-src'), [
+				"'self'",
+				'blob:',
+				'data:',
+				...(storageOrigin ? [storageOrigin] : [])
+			]);
+			assert.deepEqual(directives.get('frame-ancestors'), ['https://console.example.test']);
+		});
+	}
+});
+
+void describe('table cells', () => {
+	void it('deduplicates names and rejects empty or unsafe query values', () => {
+		const url = new URL('https://notebook.example.test');
+		for (const name of ['orders', 'orders', '', 'a"b', '</marimo-code>', 'vendas_2026', 'ação-1']) {
+			url.searchParams.append('tables', name);
+		}
+		assert.deepEqual(parseTableNames(url), ['orders', 'vendas_2026', 'ação-1']);
+	});
+
+	const code = ['setup()', 'load("{dataset}")', 'finish()'];
+	const html = `<html><marimo-code hidden="">${encodeURIComponent(code.join('\n\n\n'))}</marimo-code></html>`;
+
+	for (const { name, tables, cells } of [
+		{
+			name: 'one cell per valid name',
+			tables: ['orders', 'a"b', '</marimo-code>', 'people'],
+			cells: ['load("orders")', 'load("people")']
+		},
+		{ name: 'no template cell without names', tables: [], cells: [] }
+	]) {
+		void it(`renders ${name}`, () => {
+			const expected = ['setup()', ...cells, 'finish()'].join('\n\n\n');
+			assert.equal(
+				withTables(html, tables),
+				`<html><marimo-code hidden="">${encodeURIComponent(expected)}</marimo-code></html>`
+			);
+		});
+	}
+});
 
 void describe('servePage', () => {
 	const root = mkdtempSync(join(tmpdir(), 'notebooks-'));

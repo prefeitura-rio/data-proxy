@@ -12,7 +12,6 @@ from psycopg.rows import TupleRow
 
 from .executor import Executor
 from .models import PublicationResult, SyncConfig, TableState
-from .schema import schema
 from .types import PostgresParams
 
 if TYPE_CHECKING:
@@ -30,8 +29,8 @@ class ScopeRow(NamedTuple):
 
 async def write_scope(pg_conn: Postgres, rows: list[ScopeRow]) -> None:
     """Record the schemas of a run and its dump tasks, so the console can scope them."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/insert_scope",
+    await pg_conn.execute(
+        "SELECT syncs.record_scope(%(rows)s::jsonb)",
         params={"rows": dumps([row._asdict() for row in rows])},
     )
     await pg_conn.commit()
@@ -39,8 +38,8 @@ async def write_scope(pg_conn: Postgres, rows: list[ScopeRow]) -> None:
 
 async def emit_error(pg_conn: Postgres, reason: str, **fields: str) -> None:
     """Persist one structured error event in the syncs.error_log table."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/insert_error",
+    await pg_conn.execute(
+        "SELECT syncs.record_error(%(reason)s, %(fields)s::jsonb)",
         params={"reason": reason, "fields": dumps(fields, default=str)},
     )
     await pg_conn.commit()
@@ -48,9 +47,8 @@ async def emit_error(pg_conn: Postgres, reason: str, **fields: str) -> None:
 
 async def delete_removed_state(pg_conn: Postgres, kept: set[str]) -> None:
     """Delete the state and the errors of every table that is not in kept, and commit."""
-    await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
-        "postgres/delete_removed_state",
-        mapping={"schema": schema()},
+    await pg_conn.execute(
+        "SELECT syncs.delete_removed_state(%(kept)s::jsonb)",
         params={"kept": dumps(sorted(kept))},
     )
     await pg_conn.commit()
@@ -69,7 +67,6 @@ async def read_table_state(pg_conn: Postgres, table: str) -> TableState | None:
     """Read committed state for one table."""
     rows = await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).query(
         "postgres/read_state",
-        mapping={"schema": schema()},
         params={"table_name": table},
         expect=tuple[str],
     )
@@ -94,7 +91,6 @@ async def write_table_state(pg_conn: Postgres, table: str, state: TableState) ->
     """
     await Executor[PostgresParams, list[TupleRow]](conn=pg_conn).execute(
         "postgres/upsert_state",
-        mapping={"schema": schema()},
         params={"table_name": table, "state": state.model_dump_json()},
     )
 
