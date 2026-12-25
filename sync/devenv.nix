@@ -6,6 +6,7 @@
       {
         config,
         data,
+        inputs,
         lib,
         pkgs,
         postgrestPackage,
@@ -13,6 +14,7 @@
         ...
       }:
       let
+        sync = pkgs.callPackage ./package.nix { inherit inputs utils; };
         serverPort = config.processes.pg.ports.main.value or 15432;
         storagePort = config.processes.s3.ports.main.value or 18333;
         checks = utils.mkChecks {
@@ -106,6 +108,8 @@
           STREAM_INTERVAL_SECONDS = "0.01";
         };
 
+        images.sync = sync.image;
+
         inherit (checks) git-hooks;
 
         languages.helm = {
@@ -114,6 +118,7 @@
         };
 
         tasks = checks.tasks // {
+          "sync:push:sync" = utils.mkPushTask { image = "sync"; };
           "sync:setup:db" = {
             exec = "nu scripts/db.nu";
             description = "Create the databases of the sync tests.";
