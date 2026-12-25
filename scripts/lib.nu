@@ -300,7 +300,7 @@ export def push-nix-images [tag: string]: nothing -> nothing {
 @example "Build and publish a k6 image" { build-k6-image }
 export def build-k6-image []: nothing -> string {
     let tag = $"k6-(date now | format date %Y%m%d%H%M%S)"
-    let outputs = build-outputs k6 images.k6
+    let outputs = build-outputs default images.k6
 
     push-layout $outputs images.k6 $'($IMAGE_REGISTRY)/k6:($tag)'
 

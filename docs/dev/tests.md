@@ -98,7 +98,7 @@ The cluster tests do not yet assert these proxy behaviors: one upstream call for
 ## End-to-end and load tests
 
 The k6 suites use JavaScript with JSDoc. k6 loads the source files directly, without a transpilation or bundling step.
-`devenv --profile k6 test` runs two checks with the tools of `console/ui`: `k6:lint:code` (oxlint) and `k6:lint:fmt` (oxfmt).
+`devenv tasks run k6:lint` runs two checks with the tools of `console/ui`: `k6:lint:code` (oxlint) and `k6:lint:fmt` (oxfmt).
 
 The k6 suites need the k3d cluster and the native host BigQuery emulator. CI does not run these suites. Run `cluster k6 e2e` before you merge a change to a permission, a role, an access policy or a view. The headers of `k6/e2e.js` and `k6/load.js` describe the scenarios, the log events, the traffic and the gates.
 

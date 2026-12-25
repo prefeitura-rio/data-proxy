@@ -40,8 +40,6 @@ spec:
         value: "25"
       - name: K6_BOTTLENECK_SHARE
         value: "0.0"
-      - name: K6_FALLBACK_SHARE
-        value: "0.01"
       - name: K6_THRESHOLD_MODE
         value: strict
       - name: K6_MAX_VUS_MULTIPLIER

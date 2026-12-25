@@ -59,14 +59,14 @@ The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`,
 | `plugin`                               | The PGXS package and its C checks. The default profile also inherits this profile. |
 | `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
 | `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                       |
-| `base`, `python`, `lua`                       | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`.                                                                                                                                                                                                                         |
+| `base`, `python`                              | The parts that the other profiles share, in `nix/default.nix` and `nix/profiles/python.nix`.                                                                                                                                                                                                                         |
 
 The `backend` profile in `nix/profiles/backend.nix` supplies shared database, storage, authentication and API test services to `console` and `provider`. It contains no frontend tasks or processes.
 
 The PostgreSQL service module supplies Goose, MiniJinja and `psql` to the `sync`, `backend`, `console`, `provider` and `default` profiles. The docs profile supplies Vale. Base supplies Nushell and SQLite. Keycloak and PostgreSQL run as native Nix processes.
 Only the k3d development cluster and image publishing need a container runtime.
 
-The `lua` profile in `nix/profiles/lua.nix` supplies LuaJIT, LuaLS, StyLua and Selene to the proxy. Each component retains its runtime-specific analysis configuration. The proxy profile adds the Nix Lua dependencies and OpenResty types.
+The `proxy` profile supplies LuaJIT, LuaLS, StyLua and Selene itself, with the Nix Lua dependencies and the OpenResty types.
 
 The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks.
 
@@ -100,7 +100,7 @@ The plugin profile exposes only the plugin packages and their OCI layouts. The s
 Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` groups. Keep caller references consistent when changing a task name. Native dependency resolution checks whether referenced tasks exist.
 
 - Run the lint tasks by prefix, such as `devenv --profile sync tasks run sync:lint`. devenv runs only those tasks and what they need, and starts no service.
-- The proxy profile inherits LuaLS from the shared Lua profile. The default profile also enables the other editor tools, including language servers and `delve`.
+- The proxy profile configures LuaLS itself. The default profile also enables the other editor tools, including language servers and `delve`.
 - Base uses `stdenvNoCC`. Nix builds the proxy C dependencies in their own derivations. Plugin selects its PostgreSQL Clang toolchain, which takes precedence in default.
 - Use plain package names unless a specific output is necessary.
 

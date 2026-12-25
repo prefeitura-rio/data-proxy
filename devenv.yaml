@@ -39,6 +39,5 @@ imports:
   - ./chart
   - ./docs
   - ./provider
-  - ./k6
   - ./plugin
   - ./migrations

@@ -2,7 +2,7 @@
 import http from "k6/http";
 import { scenario } from "./check.js";
 import { rememberRequest } from "./log.js";
-import { API_URL, FULL_TABLE, HOST, POSTGREST_URL, PROXY_ADMIN_URL, SCHEMA, schemaPath } from "./env.js";
+import { API_URL, FULL_TABLE, HOST, SCHEMA, schemaPath } from "./env.js";
 
 const ducklake = scenario("ducklake");
 
@@ -11,21 +11,13 @@ const ducklake = scenario("ducklake");
  * @returns {unknown}
  */
 export function safeJson(r) {
-    if (r.status === 0 || !r.body) return null;
+  if (r.status === 0 || !r.body) return null;
 
-    try {
-        return r.json();
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Asks the proxy to read the settings of the console now, and returns the answer.
- * @returns {K6Response}
- */
-export function reloadProxy() {
-    return rememberRequest(http.post(`${PROXY_ADMIN_URL}/reload`, null, { tags: { name: "proxy_reload" } }));
+  try {
+    return r.json();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -34,11 +26,11 @@ export function reloadProxy() {
  * @returns {Record<string, string>}
  */
 export function authHeaders(token) {
-    return {
-        Authorization: `Bearer ${token}`,
-        Host: HOST,
-        "Accept-Profile": SCHEMA,
-    };
+  return {
+    Authorization: `Bearer ${token}`,
+    Host: HOST,
+    "Accept-Profile": SCHEMA,
+  };
 }
 
 /**
@@ -49,32 +41,26 @@ export function authHeaders(token) {
  * @returns {K6Response}
  */
 export function proxyGet(path, token, extra = {}) {
-    return rememberRequest(
-        http.get(`${API_URL}${schemaPath(extra["Accept-Profile"] ?? SCHEMA)}${path}`, {
-            headers: { ...authHeaders(token), ...extra },
-            tags: { name: `proxy:${path.split("?")[0]}` },
-        }),
-    );
+  return rememberRequest(
+    http.get(`${API_URL}${schemaPath(extra["Accept-Profile"] ?? SCHEMA)}${path}`, {
+      headers: { ...authHeaders(token), ...extra },
+      tags: { name: `proxy:${path.split("?")[0]}` },
+    }),
+  );
 }
 
 /**
- * Sends a GET directly to PostgREST, bypassing the proxy.
- * @param {string} path
- * @param {string} token
- * @param {Record<string, string>} [extra={}]
- * @returns {K6Response}
+ * Builds the query string of a GET call of a PostgREST function. A value that is not a string travels as JSON.
+ * @param {Record<string, unknown>} args
+ * @returns {string} The query string with its `?`, or an empty string when there is no argument.
  */
-export function directPostgrest(path, token, extra = {}) {
-    return rememberRequest(
-        http.get(`${POSTGREST_URL}${path}`, {
-            headers: {
-                Authorization: `Bearer ${token}`,
-                "Accept-Profile": SCHEMA,
-                ...extra,
-            },
-            tags: { name: `postgrest:${path.split("?")[0]}` },
-        }),
-    );
+export function rpcQuery(args) {
+  const pairs = Object.entries(args).map(
+    ([name, value]) =>
+      `${name}=${encodeURIComponent(typeof value === "string" ? value : JSON.stringify(value))}`,
+  );
+
+  return pairs.length === 0 ? "" : `?${pairs.join("&")}`;
 }
 
 /**
@@ -84,10 +70,10 @@ export function directPostgrest(path, token, extra = {}) {
  * @returns {string}
  */
 export function readHeader(r, name) {
-    const wanted = name.toLowerCase();
-    const key = Object.keys(r.headers).find((k) => k.toLowerCase() === wanted);
+  const wanted = name.toLowerCase();
+  const key = Object.keys(r.headers).find((k) => k.toLowerCase() === wanted);
 
-    return key ? r.headers[key] : "";
+  return key ? (r.headers[key] ?? "") : "";
 }
 
 /**
@@ -96,16 +82,7 @@ export function readHeader(r, name) {
  * @returns {string}
  */
 export function cacheHeader(r) {
-    return readHeader(r, "X-Cache");
-}
-
-/**
- * Reads the sources that served a response, from the X-Source header.
- * @param {K6Response} r
- * @returns {string}
- */
-export function sourceHeader(r) {
-    return readHeader(r, "X-Source");
+  return readHeader(r, "X-Cache");
 }
 
 /**
@@ -114,19 +91,19 @@ export function sourceHeader(r) {
  * @returns {string}
  */
 export function stable(value) {
-    if (Array.isArray(value)) {
-        return `[${value.map(stable).join(",")}]`;
-    }
+  if (Array.isArray(value)) {
+    return `[${value.map(stable).join(",")}]`;
+  }
 
-    if (isRecord(value)) {
-        const entries = Object.keys(value)
-            .sort()
-            .map((key) => `${JSON.stringify(key)}:${stable(value[key])}`);
+  if (isRecord(value)) {
+    const entries = Object.keys(value)
+      .toSorted()
+      .map((key) => `${JSON.stringify(key)}:${stable(value[key])}`);
 
-        return `{${entries.join(",")}}`;
-    }
+    return `{${entries.join(",")}}`;
+  }
 
-    return JSON.stringify(value);
+  return JSON.stringify(value);
 }
 
 /**
@@ -135,7 +112,7 @@ export function stable(value) {
  * @returns {value is Record<string, unknown>}
  */
 export function isRecord(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -145,9 +122,9 @@ export function isRecord(value) {
  * @returns {Record<string, unknown>}
  */
 export function readRecord(value, key) {
-    const member = isRecord(value) ? value[key] : undefined;
+  const member = isRecord(value) ? value[key] : undefined;
 
-    return isRecord(member) ? member : {};
+  return isRecord(member) ? member : {};
 }
 
 /**
@@ -156,7 +133,7 @@ export function readRecord(value, key) {
  * @returns {Record<string, unknown>[]}
  */
 export function filterRecords(body) {
-    return Array.isArray(body) ? body.filter(isRecord) : [];
+  return Array.isArray(body) ? body.filter(isRecord) : [];
 }
 
 /**
@@ -165,7 +142,7 @@ export function filterRecords(body) {
  * @returns {Record<string, unknown>[]}
  */
 export function readRows(r) {
-    return filterRecords(safeJson(r));
+  return filterRecords(safeJson(r));
 }
 
 /**
@@ -174,16 +151,16 @@ export function readRows(r) {
  * @returns {string}
  */
 export function snapshotValue(token) {
-    const response = directPostgrest("/rpc/snapshot", token);
-    const body = safeJson(response);
+  const response = proxyGet("/rpc/snapshot", token);
+  const body = safeJson(response);
 
-    ducklake.requirePrecondition(
-        "the current DuckLake snapshot is readable",
-        response.status === 200 && body !== null,
-        { status: response.status, body: String(response.body).slice(0, 300) },
-    );
+  ducklake.requirePrecondition(
+    "the current DuckLake snapshot is readable",
+    response.status === 200 && body !== null,
+    { status: response.status, body: String(response.body).slice(0, 300) },
+  );
 
-    return JSON.stringify(body);
+  return JSON.stringify(body);
 }
 
 let uncachedCalls = 0;
@@ -194,7 +171,7 @@ let uncachedCalls = 0;
  * @returns {K6Response}
  */
 export function readUncached(token) {
-    uncachedCalls += 1;
+  uncachedCalls += 1;
 
-    return proxyGet(`/${FULL_TABLE}?select=id&limit=${1 + (uncachedCalls % 50)}`, token);
+  return proxyGet(`/${FULL_TABLE}?select=id&limit=${1 + (uncachedCalls % 50)}`, token);
 }
