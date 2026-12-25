@@ -54,6 +54,7 @@
                   text = ''
                     uv run --frozen --project sync sqlfluff lint --dialect postgres sync/src/sync/templates/postgres sync/tests/templates/postgres
                     uv run --frozen --project sync sqlfluff lint --dialect postgres --templater placeholder migrations
+                    goose -dir migrations/bootstrap -table goose_bootstrap validate
                     goose -dir migrations/console validate
                     goose -dir migrations/ducklake validate
                     uv run --frozen --project sync sqlfluff lint --dialect duckdb sync/src/sync/templates/duckdb sync/tests/templates/duckdb
@@ -82,7 +83,10 @@
           ../nix/services/seaweedfs.nix
         ];
 
-        packages = [ postgrestPackage ];
+        packages = [
+          pkgs.squawk
+          postgrestPackage
+        ];
 
         env = lib.mapAttrs (_: lib.mkDefault) {
           TEST_POSTGRES_PORT = toString serverPort;

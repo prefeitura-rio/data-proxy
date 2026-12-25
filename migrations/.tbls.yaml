@@ -1,11 +1,16 @@
 # Lint the schema of the application database after goose applies every migration.
 # The task passes the dsn with the --dsn option.
 include:
-  - console.*
+  - access.*
+  - api.*
+  - backends.*
   - config.*
   - data_proxy.*
+  - postgrest.*
   - rbac.*
-  - access.*
+  - rls.*
+  - schemas.*
+  - syncs.*
 
 lint:
   requireTableComment:

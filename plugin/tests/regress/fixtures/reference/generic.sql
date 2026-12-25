@@ -19,7 +19,7 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  IF rbac.mine(p_schema) THEN
+  IF rbac.reaches(p_schema) THEN
     SELECT * INTO v_meta FROM {{ schema }}.meta m
     WHERE m.schema_name = p_schema AND m.table_name = p_table;
   END IF;

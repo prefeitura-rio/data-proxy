@@ -10,7 +10,8 @@ use lib.nu [
     test-url
 ]
 
-const APPLICATION_SCHEMAS = [console config data_proxy rbac access]
+# The schemas that the console migrations of the application database own.
+const APPLICATION_SCHEMAS = [access api backends config data_proxy postgrest rbac rls schemas syncs]
 
 # Create the request roles that the migrations grant to, and every role of the rules, when the cluster lacks them.
 def ensure-roles [admin: string]: nothing -> nothing {
@@ -105,9 +106,11 @@ def new-migrations []: nothing -> list<string> {
     | compact --empty
 }
 
-# Dump the application schemas as one statement for each item, without owners, privileges and the random restrict key.
+# Dump the application schemas that exist as one statement for each item, without owners, privileges and the random restrict key.
 def dump-schema [url: string]: nothing -> list<string> {
-    let schemas = $APPLICATION_SCHEMAS | each {|name| [--schema $name] } | flatten
+    let names = $APPLICATION_SCHEMAS | each {|name| "'" + $name + "'" } | str join ', '
+    let existing = run-query $url ("SELECT nspname FROM pg_namespace WHERE nspname IN (" + $names + ")") | lines | compact --empty
+    let schemas = $existing | each {|name| [--schema $name] } | flatten
     pg_dump --schema-only --no-owner --no-privileges ...$schemas $url
     | complete
     | check-result 'Dumping the schema'
@@ -139,9 +142,20 @@ def "main lint checksums" []: nothing -> nothing {
     assert ($unlisted | is-empty) $'Migration files missing from SHA256SUMS: ($unlisted | str join ", ")'
 }
 
-# Lint the migrations that are new against main with squawk.
-def "main lint squawk" []: nothing -> nothing {
+# Lint the migrations that are new against main with squawk, or with --history count the findings of every migration.
+def "main lint squawk" [
+    --history # Count the findings of every migration by rule and never fail
+]: nothing -> nothing {
     let root = git-root
+
+    if $history {
+        let run = squawk --config ($root | path join migrations .squawk.toml) --reporter json ...(glob ($root | path join migrations '*' '*.sql')) | complete
+        if ($run.stdout | is-empty) { fail $'squawk gave no report: ($run.stderr | str trim)' }
+        let findings = $run.stdout | from json
+        $findings | group-by rule_name | transpose rule found | update found {|row| $row.found | length } | sort-by found --reverse | print
+        return
+    }
+
     let files = new-migrations | each {|file| $root | path join $file }
 
     if ($files | is-empty) {
@@ -155,7 +169,31 @@ def "main lint squawk" []: nothing -> nothing {
     }
 }
 
-# Require a new migration that calls rbac.apply when migrations/rbac.json changed against main.
+# Remove the comments, the dollar-quoted bodies and the single-quoted strings of SQL text, so a search sees only statements.
+def strip-literals []: string -> string {
+    let bare = $in
+    | str replace --all --regex '(?s)/\*.*?\*/' ''
+    | str replace --all --regex '--[^\n]*' ''
+    let tags = $bare | parse --regex '(\$[A-Za-z_]*\$)' | get capture0 | uniq
+
+    $tags
+    | reduce --fold $bare {|tag, text|
+        let quoted = $tag | str replace --all '$' '\$'
+        $text | str replace --all --regex ('(?s)' + $quoted + '.*?' + $quoted) ''
+    }
+    | str replace --all --regex "'(?:[^']|'')*'" ''
+}
+
+# Tell whether the Up part of a migration runs rbac.install or rbac.apply as a statement. A call in a comment, a string, a function body or a Down part does not count.
+def calls-rbac-install []: string -> bool {
+    $in
+    | split row '-- +goose Down'
+    | first
+    | strip-literals
+    | $in =~ '(?i)\b(select|call)\s+rbac\.(install|apply)\s*\('
+}
+
+# Require a new migration that calls rbac.install or rbac.apply when migrations/rbac.json changed against main.
 def "main lint rbac" []: nothing -> nothing {
     let root = git-root
     let changed = git -C $root diff --name-only (main-reference) -- migrations/rbac.json
@@ -169,9 +207,9 @@ def "main lint rbac" []: nothing -> nothing {
     }
 
     let applying = new-migrations
-    | where {|file| (read-text ($root | path join $file)) =~ 'rbac\.apply' }
+    | where {|file| read-text ($root | path join $file) | calls-rbac-install }
 
-    assert ($applying | is-not-empty) 'migrations/rbac.json changed, so add a migration that calls rbac.apply. Goose runs each file once.'
+    assert ($applying | is-not-empty) 'migrations/rbac.json changed, so add a migration that calls rbac.install. Goose runs each file once.'
 }
 
 # Lint the table comments of the migrated schema with tbls.
@@ -191,8 +229,10 @@ def "main lint tbls" []: nothing -> nothing {
     cleanup lint_tbls
 }
 
-# List the schema, relation, function and procedure that have no comment.
-def "main lint comments" []: nothing -> nothing {
+# List the schema, relation, function and procedure that have no comment, in a scratch database or at --url.
+def "main lint comments" [
+    --url: string # Check the application database at this address instead of a migrated scratch database
+]: nothing -> nothing {
     let schemas = $APPLICATION_SCHEMAS | each {|name| "'" + $name + "'" } | str join ', '
     let query = [
         "SELECT 'schema ' || n.nspname FROM pg_namespace AS n"
@@ -216,6 +256,12 @@ def "main lint comments" []: nothing -> nothing {
         "AND NOT EXISTS (SELECT FROM pg_depend AS d WHERE d.objid = p.oid AND d.deptype = 'e')"
         "ORDER BY 1"
     ] | str join (char nl)
+
+    if $url != null {
+        let missing = run-query $url $query | lines | compact --empty
+        assert ($missing | is-empty) $'Objects without a comment:(char nl)($missing | str join (char nl))'
+        return
+    }
 
     try {
         migrate lint_comments
