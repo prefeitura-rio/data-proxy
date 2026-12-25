@@ -38,6 +38,8 @@ DBOS stays in the application database. The console views join `dbos.workflow_st
 | `pg_duckdb` | Executes DuckDB scans and reads SeaweedFS Parquet. |
 | `ltree` | The paths of projects, schemas and tables in the view `config.catalog`. |
 
+Create `postgis` before `pg_duckdb`, and do not create both in one transaction. After `CREATE EXTENSION pg_duckdb`, PostgreSQL rejects catalog changes in the same transaction, so `CREATE EXTENSION postgis` fails with `permission denied to create "pg_catalog.geometry_dump"`. Migration 00001 creates `postgis` first and runs outside a transaction.
+
 The function `postgrest.pre_request()` isn't an extension. It mirrors the JSON Web Token (JWT) claims into PostgreSQL session settings. The schema `postgrest` also holds `reload()`, which tells PostgREST to read the schema again. PostgREST does not serve the schema.
 
 ## Application schema
