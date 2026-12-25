@@ -13,21 +13,19 @@ class TestGrantsOfTheMigrations:
     async def test_the_role_of_the_tokens_reads_the_console_and_writes_only_its_configuration(
         self, rbac: Postgres, dbos_schema: str
     ) -> None:
-        """Every token has this role, so it reads the console and changes the configuration tables, and no other table."""
+        """Every token has this role, so it reads config and api and changes the configuration tables, and no other table."""
         cursor = await rbac.connection.execute(
             b"""
             SELECT count(*) FROM pg_class AS c
             INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid
-            WHERE n.nspname IN ('console', 'config') AND c.relkind IN ('r', 'p', 'v')
+            WHERE n.nspname IN ('config', 'api') AND c.relkind IN ('r', 'p', 'v')
                 AND c.relname <> 'rls'
                 AND NOT has_table_privilege('dp_api', c.oid, 'SELECT')
             """
         )
         assert await cursor.fetchone() == (0,)
         assert (
-            await scalar(
-                rbac, "SELECT has_schema_privilege('dp_api', 'console', 'USAGE')"
-            )
+            await scalar(rbac, "SELECT has_schema_privilege('dp_api', 'api', 'USAGE')")
             is True
         )
         assert (
@@ -96,7 +94,7 @@ class TestGrantsOfTheMigrations:
                 is False
             )
 
-    @pytest.mark.parametrize("schema", ["config", "console", "syncs", "api"])
+    @pytest.mark.parametrize("schema", ["config", "syncs", "api"])
     async def test_a_table_and_a_function_of_a_later_migration_reach_the_role_of_the_tokens(
         self, rbac: Postgres, schema: str
     ) -> None:

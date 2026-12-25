@@ -97,7 +97,7 @@ async def use_database_role(pg: Postgres) -> None:
     await pg.connection.execute(
         SQL(
             "GRANT USAGE ON SCHEMA rbac TO {role}; "
-            "GRANT EXECUTE ON FUNCTION rbac.can(text), rbac.mine(text), rbac.mine(text, text) TO {role}; "
+            "GRANT EXECUTE ON FUNCTION rbac.can(text), rbac.reaches(text), rbac.reaches(text, text) TO {role}; "
             "SET LOCAL ROLE {role}"
         ).format(role=Identifier(settings.AUTH_USER_ROLE))
     )

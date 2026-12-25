@@ -77,7 +77,7 @@ async def grant(
 ) -> None:
     """Insert one grant. The scope is the schema of the test unless the test gives another."""
     await pg.connection.execute(
-        "INSERT INTO access.policy (subject, scope, unit_type, unit_id, range) VALUES (%s, %s::ltree, %s, %s, %s)",
+        "INSERT INTO access.policies (subject, scope, unit_type, unit_id, range) VALUES (%s, %s::ltree, %s, %s, %s)",
         (
             subject,
             scope_path(pg.namespace.schema) if scope is None else scope,

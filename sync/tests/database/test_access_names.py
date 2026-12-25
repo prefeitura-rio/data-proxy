@@ -15,12 +15,12 @@ INSUFFICIENT: Final = "42501"
 
 
 class TestNames:
-    """One rename, with a view for the path that the provider calls."""
+    """One rename, with no view or function under an old name."""
 
     async def test_the_tables_and_functions_have_their_new_names(
         self, console_api: Postgres
     ) -> None:
-        """The old names are gone, except the view that the provider reads."""
+        """The old names are gone, and the policies table has no compatibility view."""
         found = await (
             await console_api.connection.execute(
                 "SELECT n.nspname || '.' || c.relname || ':' || c.relkind::text FROM pg_class c "
@@ -38,7 +38,6 @@ class TestNames:
         assert [row[0] for row in found] == [
             "access.audit:r",
             "access.policies:r",
-            "access.policy:v",
         ]
         assert [row[0] for row in functions] == [
             "access.covers",
@@ -47,47 +46,42 @@ class TestNames:
         ]
 
 
-class TestPolicyView:
-    """access.policy is a view over access.policies, with the rights of the caller."""
+class TestPolicyTable:
+    """access.policies applies its row policies to the caller."""
 
-    async def test_a_token_adds_reads_and_deletes_a_grant_through_the_view(
+    async def test_a_token_adds_reads_and_deletes_a_grant(
         self, console_api: Postgres
     ) -> None:
-        """The provider sends INSERT, SELECT and DELETE to access.policy. The row policies of the table decide."""
+        """The provider sends INSERT, SELECT and DELETE to access.policies. The row policies decide."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         inserted = await (
             await console_api.connection.execute(
-                "INSERT INTO access.policy (subject, scope, unit_type, unit_id) "
-                "VALUES ('via-view', 'default', 'unit', '1') RETURNING subject, scope::text, unit_id"
+                "INSERT INTO access.policies (subject, scope, unit_type, unit_id) "
+                "VALUES ('via-table', 'default', 'unit', '1') RETURNING subject, scope::text, unit_id"
             )
         ).fetchall()
         read = await (
             await console_api.connection.execute(
-                "SELECT subject FROM access.policy WHERE subject = 'via-view'"
+                "SELECT subject FROM access.policies WHERE subject = 'via-table'"
             )
         ).fetchall()
-        in_table = await scalar(
-            console_api,
-            "SELECT count(*) FROM access.policies WHERE subject = 'via-view'",
-        )
         await console_api.connection.execute(
-            "DELETE FROM access.policy WHERE subject = 'via-view'"
+            "DELETE FROM access.policies WHERE subject = 'via-table'"
         )
         gone = await scalar(
             console_api,
-            "SELECT count(*) FROM access.policies WHERE subject = 'via-view'",
+            "SELECT count(*) FROM access.policies WHERE subject = 'via-table'",
         )
 
-        assert inserted == [("via-view", "default", "1")]
-        assert read == [("via-view",)]
-        assert in_table == 1
+        assert inserted == [("via-table", "default", "1")]
+        assert read == [("via-table",)]
         assert gone == 0
 
-    async def test_the_view_hides_the_grants_of_another_project(
+    async def test_the_table_hides_the_grants_of_another_project(
         self, console_api: Postgres
     ) -> None:
-        """security_invoker keeps the row policies: a token for one project reads no grant of another."""
+        """A token for one project reads no grant of another."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         await console_api.connection.execute("RESET ROLE")
         await console_api.connection.execute(
@@ -100,22 +94,22 @@ class TestPolicyView:
 
         rows = await (
             await console_api.connection.execute(
-                "SELECT subject FROM access.policy WHERE subject IN ('mine', 'theirs') ORDER BY 1"
+                "SELECT subject FROM access.policies WHERE subject IN ('mine', 'theirs') ORDER BY 1"
             )
         ).fetchall()
 
         assert rows == [("mine",)]
 
-    async def test_a_token_without_a_permission_writes_nothing_through_the_view(
+    async def test_a_token_without_a_permission_writes_nothing(
         self, console_api: Postgres
     ) -> None:
-        """A reader that holds no create_policy is refused through the view as it is through the table."""
+        """A reader that holds no create_policy is refused."""
         await as_token(console_api, "dp_api", ["*"], database_role=True)
 
         assert (
             await refusal(
                 console_api,
-                "INSERT INTO access.policy (subject, scope, unit_type, unit_id) VALUES ('x', 'default', 'unit', '1')",
+                "INSERT INTO access.policies (subject, scope, unit_type, unit_id) VALUES ('x', 'default', 'unit', '1')",
             )
             is not None
         )

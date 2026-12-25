@@ -1,4 +1,3 @@
-import psycopg
 import pytest
 
 from tests.fixtures.console import (
@@ -75,7 +74,7 @@ class TestResourceRPCs:
             await console_api.connection.execute(
                 "SELECT n.nspname, array_agg(DISTINCT p.proname ORDER BY p.proname) "
                 "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                "WHERE n.nspname IN ('api', 'config', 'console', 'syncs', 'access') AND p.prokind = 'f' "
+                "WHERE n.nspname IN ('api', 'config', 'syncs', 'access') AND p.prokind = 'f' "
                 "AND p.prorettype <> 'trigger'::regtype AND has_function_privilege('dp_api', p.oid, 'EXECUTE') "
                 "GROUP BY n.nspname ORDER BY 1"
             )
@@ -84,7 +83,6 @@ class TestResourceRPCs:
             ("access", ["reaches", "validate_range"]),
             ("api", ["approx_count_distinct", "changes", "current_snapshot", "files"]),
             ("config", ["current", "permissions", "rules"]),
-            ("console", ["permissions"]),
             ("syncs", ["run", "schedule", "schedule_schema", "sees", "username"]),
         ]
 
@@ -564,82 +562,47 @@ class TestViewsAreScopedBySchema:
         ]
 
 
-class TestConsoleWrappers:
-    """The schema console keeps three one-line wrappers for one release. An older provider calls them."""
+class TestCompatibilityRemoved:
+    """No schema, view or function keeps an old name for an older provider."""
 
-    async def test_the_schema_holds_only_the_three_wrappers(
+    async def test_the_console_schema_is_gone(self, console_api: Postgres) -> None:
+        """The api and config schemas replace the three wrappers of the console schema."""
+        assert (
+            await scalar(console_api, "SELECT to_regnamespace('console') IS NULL")
+            is True
+        )
+
+    async def test_the_new_names_answer_for_a_token(
         self, console_api: Postgres
     ) -> None:
-        """A new object in console needs a decision, so the list is closed."""
-        rows = await (
-            await console_api.connection.execute(
-                "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'console'::regnamespace AND c.relkind IN ('r', 'v') "
-                "UNION ALL SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'console'::regnamespace ORDER BY 1"
-            )
-        ).fetchall()
-
-        assert [row[0] for row in rows] == ["health", "permissions", "synced"]
-
-    async def test_a_wrapper_gives_what_the_new_name_gives(
-        self, console_api: Postgres
-    ) -> None:
-        """The old provider reads the same rows and the same permissions as the new one."""
+        """The views of api and the permissions of config give what the wrappers gave."""
         await two_schemas(console_api)
         await as_token(
             console_api, "dp_console", ["default__sales"], database_role=True
         )
 
-        old = await (
+        health = await (
             await console_api.connection.execute(
-                "SELECT * FROM console.health ORDER BY 1"
+                "SELECT name FROM api.health ORDER BY 1"
             )
         ).fetchall()
-        new = await (
-            await console_api.connection.execute("SELECT * FROM api.health ORDER BY 1")
-        ).fetchall()
-        old_synced = await (
+        synced = await (
             await console_api.connection.execute(
-                "SELECT * FROM console.synced ORDER BY 1, 2"
-            )
-        ).fetchall()
-        new_synced = await (
-            await console_api.connection.execute(
-                "SELECT * FROM api.synced ORDER BY 1, 2"
+                "SELECT name FROM api.synced ORDER BY 1"
             )
         ).fetchall()
 
-        assert old == new
-        assert old_synced == new_synced
-        assert old != []
-        assert await scalar(
-            console_api, "SELECT console.permissions()"
-        ) == await scalar(console_api, "SELECT config.permissions()")
+        assert health != []
+        assert synced != []
         assert (
             await scalar(console_api, "SELECT 'read_sync' = ANY (config.permissions())")
             is True
         )
 
-    @pytest.mark.parametrize("view", ["health", "synced"])
-    async def test_a_wrapper_view_checks_the_grant_of_the_caller_on_the_new_view(
-        self, console_api: Postgres, view: str
-    ) -> None:
-        """A wrapper view is security_invoker. Without the grant on api.<view>, the request role cannot read it by the old name."""
-        await console_api.connection.execute(
-            f"REVOKE SELECT ON api.{view} FROM dp_api".encode()
-        )
-        await as_token(
-            console_api, "dp_console", ["default__sales"], database_role=True
-        )
-
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            await console_api.connection.execute(
-                f"SELECT * FROM console.{view}".encode()
-            )
-
-    async def test_a_wrapper_hides_what_the_caller_may_not_see(
+    async def test_a_view_of_api_hides_what_the_caller_may_not_see(
         self, console_api: Postgres
     ) -> None:
-        """A wrapper view runs with the rights of the caller, so a token for another schema sees no row."""
+        """A token for another schema sees no row of the health view."""
         await two_schemas(console_api)
         await as_token(
             console_api, "dp_console", ["default__other"], database_role=True
@@ -647,21 +610,11 @@ class TestConsoleWrappers:
 
         rows = await (
             await console_api.connection.execute(
-                "SELECT name FROM console.health WHERE name = 'default__sales'"
+                "SELECT name FROM api.health WHERE name = 'default__sales'"
             )
         ).fetchall()
 
         assert rows == []
-
-    async def test_no_wrapper_runs_for_the_public(self, console_api: Postgres) -> None:
-        """The wrapper function has the grants of the old one, so only the request role runs it."""
-        assert (
-            await scalar(
-                console_api,
-                "SELECT has_function_privilege('public', 'console.permissions()', 'EXECUTE')",
-            )
-            is False
-        )
 
 
 class TestStartSync:

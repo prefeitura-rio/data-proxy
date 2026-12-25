@@ -279,8 +279,10 @@ class TestProjectClaims:
         """A wildcard remains bound to the project when configuration changes."""
         await load_claims(console_api, project="hr", schemas="*")
         await add_schemas(console_api, ("hr", "payroll"))
-        assert await scalar(console_api, "SELECT rbac.mine('hr__payroll')") is True
-        assert await scalar(console_api, "SELECT rbac.mine('sales__orders')") is False
+        assert await scalar(console_api, "SELECT rbac.reaches('hr__payroll')") is True
+        assert (
+            await scalar(console_api, "SELECT rbac.reaches('sales__orders')") is False
+        )
 
     @pytest.mark.parametrize(
         ("project", "schemas", "reads"),
@@ -1234,18 +1236,18 @@ class TestRulesAreReachedOnlyThroughFunctions:
         "call",
         [
             pytest.param(
-                "SELECT console.write('p.d.orders', '[]'::jsonb)",
+                "SELECT config.write('p.d.orders', '[]'::jsonb)",
                 id="write-in-the-exposed-schema",
             ),
             pytest.param(
-                "SELECT * FROM console.groups()", id="groups-in-the-exposed-schema"
+                "SELECT * FROM config.groups()", id="groups-in-the-exposed-schema"
             ),
         ],
     )
     async def test_the_helpers_are_not_in_the_schema_that_the_api_exposes(
         self, console_api: Postgres, call: str
     ) -> None:
-        """PostgREST serves the schema console, so a helper there is a route that skips the checks."""
+        """PostgREST serves the schema config, so a helper there is a route that skips the checks."""
         await seed(console_api)
         await as_token(console_api, "dp_console", ["*"], database_role=True)
 
@@ -2355,7 +2357,7 @@ class TestPreRequest:
         assert [
             await scalar(rbac, "SELECT rbac.can('read_sync')"),
             await scalar(rbac, "SELECT rbac.can('start_sync')"),
-            await scalar(rbac, "SELECT rbac.mine('default__pic')"),
+            await scalar(rbac, "SELECT rbac.reaches('default__pic')"),
         ] == [can_read_sync, can_start_sync, mine_pic]
 
     @pytest.mark.parametrize(
@@ -2584,7 +2586,7 @@ class TestGrantProxyConfig:
         """Show that the grant is what opens the document."""
         await console_api.connection.execute(
             b"REVOKE ALL ON FUNCTION config.current(jsonb) FROM anon; "
-            b"REVOKE USAGE ON SCHEMA console FROM anon; "
+            b"REVOKE USAGE ON SCHEMA config FROM anon; "
             b"SET LOCAL ROLE anon"
         )
 
@@ -2700,9 +2702,9 @@ class TestProjectBoundTokens:
         )
         await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert [
-            await scalar(rbac, "SELECT rbac.mine('alpha__orders')"),
-            await scalar(rbac, "SELECT rbac.mine('alpha__hidden')"),
-            await scalar(rbac, "SELECT rbac.mine('beta__orders')"),
+            await scalar(rbac, "SELECT rbac.reaches('alpha__orders')"),
+            await scalar(rbac, "SELECT rbac.reaches('alpha__hidden')"),
+            await scalar(rbac, "SELECT rbac.reaches('beta__orders')"),
             await scalar(rbac, "SELECT rbac.whole('beta__orders')"),
         ] == [True, hidden, False, False]
 
@@ -2745,9 +2747,9 @@ class TestProjectBoundTokens:
         )
         await rbac.connection.execute("SELECT postgrest.pre_request()")
         assert [
-            await scalar(rbac, "SELECT rbac.mine('alpha__orders')"),
-            await scalar(rbac, "SELECT rbac.mine('alpha__hidden')"),
-            await scalar(rbac, "SELECT rbac.mine('beta__orders')"),
+            await scalar(rbac, "SELECT rbac.reaches('alpha__orders')"),
+            await scalar(rbac, "SELECT rbac.reaches('alpha__hidden')"),
+            await scalar(rbac, "SELECT rbac.reaches('beta__orders')"),
             await scalar(rbac, "SELECT rbac.whole('beta__orders')"),
         ] == expected
 
@@ -2896,7 +2898,7 @@ class TestProjectBoundTokens:
             ),
         )
         await rbac.connection.execute("SELECT postgrest.pre_request()")
-        assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is True
+        assert await scalar(rbac, "SELECT rbac.reaches('beta__orders')") is True
         for project in ["alpha", "beta"]:
             await set_setting(
                 rbac,
@@ -2912,15 +2914,17 @@ class TestProjectBoundTokens:
             )
             await rbac.connection.execute("SELECT postgrest.pre_request()")
             assert (
-                await scalar(rbac, "SELECT rbac.mine(%s)", f"{project}__orders") is True
+                await scalar(rbac, "SELECT rbac.reaches(%s)", f"{project}__orders")
+                is True
             )
             other = "beta" if project == "alpha" else "alpha"
             assert (
-                await scalar(rbac, "SELECT rbac.mine(%s)", f"{other}__orders") is False
+                await scalar(rbac, "SELECT rbac.reaches(%s)", f"{other}__orders")
+                is False
             )
         await set_setting(rbac, "request.jwt.claims", json.dumps({"role": "anon"}))
         await rbac.connection.execute("SELECT postgrest.pre_request()")
-        assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is False
+        assert await scalar(rbac, "SELECT rbac.reaches('beta__orders')") is False
         assert await scalar(rbac, "SELECT current_setting('rbac.project')") == ""
 
     async def test_anonymous_projection_still_works_after_pre_request(
@@ -2992,8 +2996,8 @@ class TestSqlSimplificationRegressions:
             await scalar(rbac, "SELECT current_setting('app.claim_subject_key')")
             == value
         )
-        assert await scalar(rbac, "SELECT rbac.mine('alpha__orders')") is True
-        assert await scalar(rbac, "SELECT rbac.mine('beta__orders')") is False
+        assert await scalar(rbac, "SELECT rbac.reaches('alpha__orders')") is True
+        assert await scalar(rbac, "SELECT rbac.reaches('beta__orders')") is False
 
     async def test_non_string_claims_keep_existing_serialization(
         self, rbac: Postgres

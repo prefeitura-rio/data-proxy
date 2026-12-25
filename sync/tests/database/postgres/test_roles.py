@@ -481,20 +481,15 @@ class TestRbacTemplate:
 
         assert await scalar(rbac, "SELECT rbac.reaches(NULL, %s)", project) is expected
 
-    @pytest.mark.parametrize("claim", ["s1", "s2", "*", ""])
-    async def test_legacy_wrappers_match_reaches(
-        self, rbac: Postgres, claim: str
-    ) -> None:
-        """Legacy readers retain the same scope checks until cleanup removes them."""
-        await set_setting(rbac, "app.claim_schemas", claim)
-        await rbac.connection.execute("SELECT rbac.load()")
-        row = await (
-            await rbac.connection.execute(
-                "SELECT rbac.mine('default__s1') IS NOT DISTINCT FROM rbac.reaches('default__s1'), "
-                "rbac.mine('default__s1', 'default') IS NOT DISTINCT FROM rbac.reaches('default__s1', 'default')"
+    async def test_reaches_has_no_legacy_wrapper(self, rbac: Postgres) -> None:
+        """Callers use rbac.reaches, and no function keeps the old name mine."""
+        assert (
+            await scalar(
+                rbac,
+                "SELECT count(*) FROM pg_proc WHERE pronamespace = 'rbac'::regnamespace AND proname = 'mine'",
             )
-        ).fetchone()
-        assert row == (True, True)
+            == 0
+        )
 
     async def test_grant_all_does_not_lift_the_row_filter(self, rbac: Postgres) -> None:
         """The access policy still decides the rows, also for the role with grant_all."""
