@@ -36,7 +36,7 @@ export function removeSchemaFromConsole(schema, table, subject) {
   postgrestCall(
     "access",
     "DELETE",
-    `/policy?subject=eq.${subject}&scope=eq.${schema.replace("__", ".")}`,
+    `/policies?subject=eq.${subject}&scope=eq.${schema.replace("__", ".")}`,
     "admin",
   );
   consoleCall("DELETE", `/tables?name=eq.${table}`, "admin");

@@ -98,77 +98,71 @@ function access() {
     );
   }
   const subject = String(tokenClaims("api_no_policy").preferred_username);
-  for (const resource of ["policy", "policies"]) {
-    const target = `/${resource}?scope=eq.${scope}&subject=eq.${encodeURIComponent(subject)}`;
-    accepted(postgrestCall("access", "DELETE", target, "admin"), [200, 204]);
-    try {
-      accepted(
-        postgrestCall("access", "POST", `/${resource}`, "admin", {
-          scope,
-          subject,
-          unit_type: "unit",
-          unit_id: "unit_2",
-        }),
-        201,
-      );
-      test.expect(
-        "the policy owner reads the committed grant",
-        waitUntil(SHORT_WAIT_SECONDS, () =>
-          readRows(postgrestCall("access", "GET", target, "admin")).some(
-            (r) => r.unit_id === "unit_2",
-          ),
-        ),
-      );
-      test.expect(
-        "a new grant changes the user's data",
-        waitUntil(LONG_WAIT_SECONDS, () => {
-          const rows = readRows(
-            gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"),
-          );
-          return rows.length > 0 && rows.every((r) => r.unit_id === "unit_2");
-        }),
-      );
-      accepted(
-        postgrestCall("access", "PATCH", `${target}&unit_id=eq.unit_2`, "admin", {
-          unit_id: "unit_3",
-        }),
-      );
-      test.expect(
-        "an edited grant invalidates cached authorization",
-        waitUntil(LONG_WAIT_SECONDS, () => {
-          const rows = readRows(
-            gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"),
-          );
-          return rows.length > 0 && rows.every((r) => r.unit_id === "unit_3");
-        }),
-      );
-      test.expect(
-        "grant changes appear in the audit",
-        acceptedRows(
-          postgrestCall(
-            "access",
-            "GET",
-            `/audit?subject=eq.${encodeURIComponent(subject)}`,
-            "admin",
-          ),
-        ).length > 0,
-      );
-    } finally {
-      accepted(postgrestCall("access", "DELETE", target, "admin"), [200, 204]);
-    }
+  const resource = "policies";
+  const target = `/${resource}?scope=eq.${scope}&subject=eq.${encodeURIComponent(subject)}`;
+  accepted(postgrestCall("access", "DELETE", target, "admin"), [200, 204]);
+  try {
+    accepted(
+      postgrestCall("access", "POST", `/${resource}`, "admin", {
+        scope,
+        subject,
+        unit_type: "unit",
+        unit_id: "unit_2",
+      }),
+      201,
+    );
     test.expect(
-      "revocation removes the previously cached rows",
-      waitUntil(
-        120,
-        () =>
-          readRows(gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"))
-            .length === 0,
+      "the policy owner reads the committed grant",
+      waitUntil(SHORT_WAIT_SECONDS, () =>
+        readRows(postgrestCall("access", "GET", target, "admin")).some(
+          (r) => r.unit_id === "unit_2",
+        ),
       ),
     );
+    test.expect(
+      "a new grant changes the user's data",
+      waitUntil(LONG_WAIT_SECONDS, () => {
+        const rows = readRows(
+          gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"),
+        );
+        return rows.length > 0 && rows.every((r) => r.unit_id === "unit_2");
+      }),
+    );
+    accepted(
+      postgrestCall("access", "PATCH", `${target}&unit_id=eq.unit_2`, "admin", {
+        unit_id: "unit_3",
+      }),
+    );
+    test.expect(
+      "an edited grant invalidates cached authorization",
+      waitUntil(LONG_WAIT_SECONDS, () => {
+        const rows = readRows(
+          gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"),
+        );
+        return rows.length > 0 && rows.every((r) => r.unit_id === "unit_3");
+      }),
+    );
+    test.expect(
+      "grant changes appear in the audit",
+      acceptedRows(
+        postgrestCall("access", "GET", `/audit?subject=eq.${encodeURIComponent(subject)}`, "admin"),
+      ).length > 0,
+    );
+  } finally {
+    accepted(postgrestCall("access", "DELETE", target, "admin"), [200, 204]);
   }
   test.expect(
+    "revocation removes the previously cached rows",
+    waitUntil(
+      120,
+      () =>
+        readRows(gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"))
+          .length === 0,
+    ),
+  );
+  test.expect(
     "a data user cannot create its own grants",
-    postgrestCall("access", "POST", "/policy", "api", {
+    postgrestCall("access", "POST", "/policies", "api", {
       scope,
       subject,
       unit_type: "*",
@@ -177,7 +171,7 @@ function access() {
   );
   test.expect(
     "another schema cannot grant fixture access",
-    postgrestCall("access", "POST", "/policy", "admin_other", {
+    postgrestCall("access", "POST", "/policies", "admin_other", {
       scope,
       subject,
       unit_type: "*",
@@ -226,10 +220,10 @@ function ranges() {
     postgrestCall("access", "POST", "/rpc/validate_range", "admin", { value: { type: "invalid" } })
       .status === 400,
   );
-  const target = `/policy?scope=eq.${scope}.${PARTITIONED_TABLE}&subject=eq.${encodeURIComponent(subject)}&unit_type=eq.${unit}`;
+  const target = `/policies?scope=eq.${scope}.${PARTITIONED_TABLE}&subject=eq.${encodeURIComponent(subject)}&unit_type=eq.${unit}`;
   try {
     accepted(
-      postgrestCall("access", "POST", "/policy", "admin", {
+      postgrestCall("access", "POST", "/policies", "admin", {
         scope: `${scope}.${PARTITIONED_TABLE}`,
         subject,
         unit_type: unit,

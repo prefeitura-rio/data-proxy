@@ -541,7 +541,7 @@ function consoleTraffic(data) {
 function policyTraffic(data) {
   const token = ensureToken(POLICY_CLIENT_ID, data.otherTokens[POLICY_CLIENT_ID]);
 
-  const response = http.get(`${POSTGREST_URL}/policy?limit=20`, {
+  const response = http.get(`${POSTGREST_URL}/policies?limit=20`, {
     headers: { Authorization: `Bearer ${token.token}`, "Accept-Profile": "access" },
     tags: { name: "policy_read", tag: "policy_read" },
   });

@@ -153,7 +153,7 @@ function rpcForms(id) {
       `${method} reports the token actor`,
       typeof safeJson(postgrestRpc("syncs", method, "username", {})) === "string",
     );
-    postgrestRpc("console", method, "permissions", {});
+    postgrestRpc("config", method, "permissions", {});
   }
 }
 
@@ -162,7 +162,7 @@ function rpcForms(id) {
  */
 function readOnlyViews() {
   for (const view of ["health", "synced"])
-    accepted(postgrestCall("console", "GET", `/${view}`, "admin"));
+    accepted(postgrestCall("api", "GET", `/${view}`, "admin"));
   for (const [profile, resource] of /** @type {const} */ ([
     ["config", "audit"],
     ["access", "audit"],

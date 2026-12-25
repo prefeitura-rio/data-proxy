@@ -29,7 +29,7 @@ function lifecycle({ k8s }) {
   const subject = "test_admin";
   const identity = `sig_${NEW_SCHEMA}`;
   const remove = () => {
-    accepted(postgrestCall("access", "DELETE", `/policy?scope=eq.${scope}`, "admin"), [200, 204]);
+    accepted(postgrestCall("access", "DELETE", `/policies?scope=eq.${scope}`, "admin"), [200, 204]);
     accepted(consoleCall("DELETE", `/tables?name=eq.${NEW_SCHEMA_SOURCE}`, "admin"), [200, 204]);
     accepted(consoleCall("DELETE", `/schemas?name=eq.${NEW_SCHEMA}`, "admin"), [200, 204]);
   };
@@ -71,7 +71,7 @@ function lifecycle({ k8s }) {
       204,
     );
     accepted(
-      postgrestCall("access", "POST", "/policy", "admin", {
+      postgrestCall("access", "POST", "/policies", "admin", {
         scope,
         subject,
         unit_type: "unit",
@@ -125,7 +125,7 @@ function lifecycle({ k8s }) {
       ),
     );
     accepted(
-      postgrestCall("access", "POST", "/policy", "admin", {
+      postgrestCall("access", "POST", "/policies", "admin", {
         scope,
         subject: String(tokenClaims("admin").sub),
         unit_type: "unit",

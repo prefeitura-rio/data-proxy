@@ -60,7 +60,7 @@ export function seedAccessPolicy(rows = ACCESS_POLICY_ROWS) {
   };
 
   const response = http.post(
-    `${POSTGREST_URL}/policy`,
+    `${POSTGREST_URL}/policies`,
     JSON.stringify(rows.map((row) => ({ scope: SCOPE, ...row }))),
     {
       headers,
@@ -116,7 +116,7 @@ export function changeAccessPolicy(method, query, rows) {
     tags: { name: "change_access_policy" },
   };
 
-  const url = `${POSTGREST_URL}/policy${query}`;
+  const url = `${POSTGREST_URL}/policies${query}`;
   const body = Array.isArray(rows) ? rows.map((row) => ({ scope: SCOPE, ...row })) : rows;
   const response =
     method === "POST" ? http.post(url, JSON.stringify(body), params) : http.del(url, null, params);

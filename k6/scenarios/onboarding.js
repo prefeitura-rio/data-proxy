@@ -30,7 +30,7 @@ const rule = [{ conditions: [{ column: "unit_id", unit_type: "unit" }] }];
  */
 function remove() {
   accepted(
-    postgrestCall("access", "DELETE", `/policy?scope=eq.${project}.orders`, "operator"),
+    postgrestCall("access", "DELETE", `/policies?scope=eq.${project}.orders`, "operator"),
     [200, 204],
   );
   accepted(consoleCall("DELETE", `/tables?schema=eq.${schema}`, "operator"), [200, 204]);
@@ -97,7 +97,7 @@ function configure() {
     ),
   );
   accepted(
-    postgrestCall("access", "POST", "/policy", "operator", {
+    postgrestCall("access", "POST", "/policies", "operator", {
       scope: `${project}.orders`,
       subject: "test_operator",
       unit_type: "*",

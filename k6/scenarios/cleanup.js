@@ -134,7 +134,7 @@ export function cleanup(k8s) {
     expect(
       "the schema itself stays",
       consoleCall("GET", `/schemas?name=eq.${SCHEMA}`, "admin").status === 200 &&
-        postgrestCall("access", "GET", "/policy", "admin").status === 200,
+        postgrestCall("access", "GET", "/policies", "admin").status === 200,
     );
   } finally {
     removeSchemaFromConsole(SCHEMA, NEW_SCHEMA_SOURCE, SUBJECT);
