@@ -13,21 +13,19 @@ let
     knownRockspec = "${tableshapeSource}/tableshape-dev-1.rockspec";
   };
 
-  runtimePackages = with pkgs.luajitPackages; [
-    lua-resty-http
-    penlight
-    luafilesystem
+  luaRuntime = pkgs.luajit.withPackages (ps: [
+    ps.lua-resty-http
+    ps.penlight
+    ps.luafilesystem
     tableshape
-  ];
-
-  runtime = pkgs.luajit.withPackages (_: runtimePackages);
+  ]);
 
   luaTree =
     name: subdir:
     pkgs.symlinkJoin {
       inherit name;
       paths = [
-        "${runtime}/${subdir}"
+        "${luaRuntime}/${subdir}"
         "${pkgs.openresty}/lualib"
       ];
     };
@@ -55,7 +53,7 @@ let
   nginxConf = "/usr/local/openresty/nginx/conf/nginx.conf";
 in
 {
-  inherit runtime runtimePackages;
+  inherit luaRuntime;
 
   image = utils.mkImage {
     name = "data-proxy-proxy";

@@ -11,9 +11,11 @@ local check = helpers.check(describe, it)
 local function sorted_names(source)
 	---@type string[]
 	local names = {}
+
 	for name in pairs(source) do
 		names[#names + 1] = name
 	end
+
 	table.sort(names)
 	return names
 end
@@ -34,9 +36,11 @@ local required = {
 local function configure_variables(changes)
 	---@type table<string, string>
 	local text = tablex.copy(required)
+
 	for name, value in pairs(changes or {}) do
 		text[name] = value or nil
 	end
+
 	return text
 end
 
