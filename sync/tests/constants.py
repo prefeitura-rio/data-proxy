@@ -10,11 +10,7 @@ FILES = Path(__file__).parent / "files"
 RBAC_RULES = Path(__file__).parents[2] / "migrations" / "rbac.json"
 TEST_SQL_DIR = Path(__file__).parent / "templates"
 PROXY_CONSOLE_CONFIG = (
-    Path(__file__).parents[2]
-    / "proxy"
-    / "tests"
-    / "fixtures"
-    / "console_config.json"
+    Path(__file__).parents[2] / "proxy" / "tests" / "fixtures" / "config.json"
 )
 PARQUET = str(FILES / "people_partition_10.parquet")
 ROUTED_TABLE = "p.d.routed"
@@ -38,8 +34,5 @@ S3_SECRET_INPUTS = {
     "secret_key": S3_SECRET_KEY,
 }
 
-
 REQUEST_ROLES: Final = ("dp_t_api", "dp_t_policy", "dp_t_admin")
-
-
 SIGNER: Final = "signer_t"

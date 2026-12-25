@@ -77,7 +77,7 @@ Put a new case in its existing owner file. Mirror Python package boundaries rath
 
 Prefer observable results, permissions, state changes and cleanup guarantees over constructor echoes or scans of incidental names. Preserve important stored-format golden cases and real-engine comparisons. Remove a case only when it adds no distinct contract or duplicates stronger coverage.
 
-The fixture `console_api` uses the application schema that native test setup prepares. `proxy/tests/fixtures/console_config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
+The fixture `console_api` uses the application schema that native test setup prepares. `proxy/tests/fixtures/config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
 
 Database tests verify SQL permissions and scope. The e2e suite additionally verifies HTTP profile exposure and signed-token behavior.
 

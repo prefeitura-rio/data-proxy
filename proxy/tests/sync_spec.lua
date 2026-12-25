@@ -100,7 +100,7 @@ check("sync.parse", function(case) return sync.parse(case.content) end, {
 describe("the document that config.current(query) writes", function()
 	-- The file is the golden output of config.current(query) for fixed rows. A pytest case in sync/tests checks that the
 	-- database still writes it, so the proxy and the database cannot drift apart.
-	local path = "tests/fixtures/console_config.json"
+	local path = "tests/fixtures/config.json"
 
 	it("is a document that the proxy takes", function()
 		local config = sync.load(path)
