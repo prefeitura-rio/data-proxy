@@ -10,7 +10,7 @@ Run the checks before you finish a change. Run them inside `devenv`.
 devenv --profile sync test
 devenv --profile proxy test
 devenv --profile console test
-devenv --profile k6 test
+devenv tasks run k6:lint
 devenv --profile provider test
 devenv --profile db test
 devenv --profile chart test

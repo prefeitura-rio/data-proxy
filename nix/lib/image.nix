@@ -13,7 +13,7 @@
   config ? { },
 }:
 let
-  image = dockerTools.buildLayeredImage {
+  image = dockerTools.streamLayeredImage {
     inherit name;
     tag = "latest";
 
@@ -50,5 +50,5 @@ let
   };
 in
 runCommand "${name}-oci" { nativeBuildInputs = [ skopeo ]; } ''
-  skopeo --insecure-policy --tmpdir "$TMPDIR" copy --format oci --dest-compress-format zstd --dest-force-compress-format docker-archive:${image} oci:$out:latest
+  ${image} | skopeo --insecure-policy --tmpdir "$TMPDIR" copy --format oci --dest-compress-format zstd --dest-force-compress-format docker-archive:/dev/stdin oci:$out:latest
 ''

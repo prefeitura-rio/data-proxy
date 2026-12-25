@@ -155,4 +155,8 @@ let
 
   };
 in
-build // { inherit checks image; }
+build.overrideAttrs (old: {
+  passthru = (old.passthru or { }) // {
+    inherit checks image;
+  };
+})

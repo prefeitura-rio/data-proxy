@@ -28,7 +28,7 @@ let
 
   pg_data_proxy_extensions = lib.mapAttrs (
     name: _: callPackage ./extensions/${name}/package.nix { inherit utils; }
-  ) (builtins.readDir ./extensions);
+  ) (lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./extensions));
 
   server = postgresql_18.withPackages (ps: [
     ps.postgis
@@ -59,12 +59,10 @@ let
   };
 in
 {
-  postgres = server // {
-    inherit
-      pg_data_proxy
-      image
-      pg_duckdb
-      ;
-  };
+  postgres = server.overrideAttrs (old: {
+    passthru = (old.passthru or { }) // {
+      inherit pg_data_proxy pg_duckdb image;
+    };
+  });
   inherit pg_data_proxy_extensions;
 }
