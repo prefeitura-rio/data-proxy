@@ -41,7 +41,6 @@ let
     PGUSER = postgres.user;
     PG_DATABASE_URL = utils.postgresUrl { database = appDatabase; };
     PROVISION_ALL = "true";
-    RBAC_FILE = "${config.devenv.root}/migrations/rbac.json";
     S3_ACCESS_KEY = storage.admin.accessKey;
     S3_BOOTSTRAP_RETRY = "2sec";
     S3_BOOTSTRAP_TIMEOUT = "2min";
@@ -92,29 +91,20 @@ in
   tasks."backend:setup:stack" = {
     description = "Initialize backend databases, storage, roles and test fixtures.";
     cwd = config.devenv.root;
-    env = lib.mapAttrs (_: toString) setupEnv;
+    env = lib.mapAttrs (_: toString) (
+      setupEnv
+      // {
+        ADMIN_URL = utils.postgresUrl { database = "postgres"; };
+        INIT_SQL = utils.stateFile "init.sql";
+      }
+    );
     after = [
       "devenv:files"
       (utils.processTask "pg")
       (utils.processTask "s3")
     ];
     before = [ (utils.processTask "pgrest") ];
-    exec = lib.getExe (
-      pkgs.writeShellApplication {
-        name = "backend-setup-stack";
-        text = ''
-          psql --no-psqlrc --set=ON_ERROR_STOP=1 --dbname=postgres --file=${lib.escapeShellArg (utils.stateFile "init.sql")}
-          nu chart/files/scripts/create-s3-bucket.nu
-          ${lib.concatStringsSep " " uv} dbos migrate --sys-db-url "''${DBOS_SYSTEM_DATABASE_URL:?}" --schema dbos
-          RBAC_RULES="$(base64 --wrap=0 migrations/rbac.json)" goose -dir migrations/console postgres "''${PG_DATABASE_URL:?}" up
-          goose -dir migrations/ducklake postgres "''${DUCKLAKE_ADMIN_URL:?}" up
-          nu chart/files/scripts/configure-ducklake.nu
-          nu chart/files/scripts/import-config.nu
-          nu chart/files/scripts/provision.nu
-          ${lib.concatStringsSep " " uv} python sync/tests/seeds/console.py
-        '';
-      }
-    );
+    exec = "nu scripts/backend.nu";
   };
   processes.control-worker =
     utils.mkProcess {
