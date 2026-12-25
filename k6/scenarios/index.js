@@ -6,6 +6,7 @@ import * as failure from "./failure.js";
 import * as operations from "./operations.js";
 import * as lifecycle from "./lifecycle.js";
 import * as cachestore from "./cachestore.js";
+import * as proxy from "./proxy.js";
 import * as cleanup from "./cleanup.js";
 import * as failover from "./failover.js";
 import * as jobs from "./jobs.js";
@@ -22,6 +23,7 @@ export const STEPS = [
   ...operations.steps,
   ...lifecycle.steps,
   ...cachestore.steps,
+  ...proxy.steps,
   ...cleanup.steps,
   ...failover.steps,
   ...jobs.steps,

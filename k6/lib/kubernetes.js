@@ -243,6 +243,16 @@ function kubectlOptions(k8s) {
 }
 
 /**
+ * Runs one `kubectl` command in the namespace from a short-lived Job and fails when it fails.
+ * @param {Kubernetes} k8s
+ * @param {string} label
+ * @param {string} command The arguments of `kubectl`, as one shell string.
+ */
+export function kubectl(k8s, label, command) {
+  runCommandJob(k8s, label, `kubectl ${command} -n ${NAMESPACE}`, kubectlOptions(k8s));
+}
+
+/**
  * Force-deletes one pod with a Job, so that its controller has to start a new one.
  * @param {Kubernetes} k8s
  * @param {string} name

@@ -93,8 +93,6 @@ Proxy checks use Selene for linting, StyLua for formatting and LuaLS for typeche
 
 `devenv --profile proxy test` is the only entrypoint of the proxy tests. After the lint tasks, `enterTest` runs the Lua specs inside OpenResty with `resty`. The specs use the real `ngx` API, the real resty libraries and real shared dictionaries. They use no network, no fake store and no replaced function. The deployed proxy, PostgREST and Valkey are tested by `cluster k6 e2e`.
 
-The cluster tests do not yet assert these proxy behaviors: one upstream call for concurrent requests of one key, the overload limit and its `Retry-After` header, the retry of a read and the single send of a write, the last good configuration after a failed reload, a cached answer during a PostgREST outage, gzip, and a request body that nginx buffers in a file. Add a k6 step for each before you rely on them.
-
 ## End-to-end and load tests
 
 The k6 suites use JavaScript with JSDoc. k6 loads the source files directly, without a transpilation or bundling step.
@@ -126,6 +124,7 @@ The sync worker, PostgreSQL backend and k6 client use normal Google hostnames, d
 | `failure` | A failed source refresh preserves published data while another table advances, followed by recovery. |
 | `operations` | Scoped run controls, schedules, history, logs, status views and read-only resources. |
 | `lifecycle` | Provisioning, publication, cached reads and removal of data, catalog metadata and storage identities. |
+| `proxy` | One upstream call for parallel reads of one key, gzip, buffering of a large request body, the overload limit with `Retry-After`, the retry of a read, the single send of a write, a cached answer and the last good settings while PostgREST is down. |
 
 The suite retains cache-store, standby, failover, backup, maintenance, topology and metrics checks.
 Use `cluster k6 e2e --scenarios serving,access` to select journeys. Setup still prepares the fixture.
