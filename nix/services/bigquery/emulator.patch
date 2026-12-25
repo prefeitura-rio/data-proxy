@@ -228,7 +228,7 @@ diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/analyzer.go b/vendor/g
 diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/emulator.go b/vendor/github.com/goccy/googlesqlite/internal/emulator.go
 --- a/vendor/github.com/goccy/googlesqlite/internal/emulator.go
 +++ b/vendor/github.com/goccy/googlesqlite/internal/emulator.go
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,399 @@
 +package internal
 +
 +import (
@@ -429,18 +429,10 @@ diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/emulator.go b/vendor/g
 +			if partitionColumn == -1 {
 +				return nil, fmt.Errorf("missing partition field %q", part.Field)
 +			}
-+			switch part.Type {
-+			case "DAY":
-+				layout = "20060102"
-+			case "HOUR":
-+				layout = "2006010215"
-+			case "MONTH":
-+				layout = "200601"
-+			case "YEAR":
-+				layout = "2006"
-+			default:
++			if part.Type != "DAY" {
 +				return nil, fmt.Errorf("unsupported partition granularity %q", part.Type)
 +			}
++			layout = "20060102"
 +		}
 +		stmt, _, err := conn.Prepare("SELECT * FROM `" + strings.ReplaceAll(spec.TableName(), "`", "``") + "`")
 +		if err != nil {
