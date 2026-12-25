@@ -91,7 +91,7 @@ The separate `pg_data_proxy` cutover does not perform that catalog upgrade. An o
 8. Verify scoped catalog-reader grants, console query grants, snapshot reads, row policies, counts, aggregates, HLL estimates, partition changes and notebook reads.
 9. Restore the intended worker replicas. After the new workers register, promote their DBOS application version with the command below. Verify that queued work starts before resuming traffic and schedules.
 
-Keep data inlining and deletion vectors disabled. Notebooks retain DuckDB-WASM 1.32.0. The build reads its bundled engine version and downloads the matching Parquet extension. Verify ordinary Parquet reads and deleted rows after migration. The format upgrade does not convert existing JSON columns to VARIANT or enable notebook VARIANT support.
+Keep data inlining and deletion vectors disabled. Notebooks retain DuckDB-WASM 1.32.0. The build uses the Parquet extension of the engine version that `duckdbVersion` in `console/package.nix` names, with a pinned hash. Verify ordinary Parquet reads and deleted rows after migration. The format upgrade does not convert existing JSON columns to VARIANT or enable notebook VARIANT support.
 
 ### Migrate existing catalogs without publishing
 

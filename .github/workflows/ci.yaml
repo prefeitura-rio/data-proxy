@@ -63,7 +63,7 @@ jobs:
       - name: List the Nix images
         id: list
         run: |
-          images=$( find plugin/extensions -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | jq -R '{id: ., profile: "plugin", prefix: ""}' | jq -sc '. + [{id: "postgres", profile: "plugin", prefix: "18-"}, {id: "jobs", profile: "chart", prefix: ""}, {id: "proxy", profile: "proxy", prefix: ""}]')
+          images=$( find plugin/extensions -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | jq -R '{id: ., profile: "plugin", prefix: ""}' | jq -sc '. + [{id: "postgres", profile: "plugin", prefix: "18-"}, {id: "jobs", profile: "chart", prefix: ""}, {id: "proxy", profile: "proxy", prefix: ""}, {id: "console", profile: "console", prefix: ""}]')
           echo "images=$images" >> "$GITHUB_OUTPUT"
 
   push:
@@ -130,8 +130,6 @@ jobs:
         include:
           - id: sync
             name: Sync
-          - id: console
-            name: Console
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30

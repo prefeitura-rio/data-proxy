@@ -72,10 +72,10 @@ export const IMAGES = [
         id: console
         label: Console
         name: data-proxy-console
-        containerfile: Containerfile.console
+        containerfile: null
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^console/(ui|notebooks)/|^Containerfile\.console$'
+        change_pattern: '^console/(ui/|notebooks/|package\.nix$|devenv\.nix$)|^nix/lib/|^devenv\.(lock|yaml)$'
         values_pattern: '^  image: .*data-proxy-console:'
         sha_env: CONSOLE_SHA
         fallback: latest
@@ -169,7 +169,7 @@ export def poll [check: closure, config: record<interval: duration, max_attempts
     false
 }
 
-# The images that Nix builds: every directory of plugin/extensions, and the postgres, jobs and proxy images.
+# The images that Nix builds: every directory of plugin/extensions, and the postgres, jobs, proxy and console images.
 def nix-images []: nothing -> list<record<profile: string, output: string, name: string, prefix: string>> {
     let extensions = glob --no-file plugin/extensions/* | path basename
     let plugins = $extensions | each {|plugin| {profile: plugin output: $'images.pg_data_proxy_($plugin)' name: $'data-proxy-($plugin)' prefix: ''} }
@@ -178,6 +178,7 @@ def nix-images []: nothing -> list<record<profile: string, output: string, name:
         {profile: plugin output: images.postgres name: data-proxy-postgres prefix: 18.0.0-}
         {profile: chart output: images.jobs name: data-proxy-jobs prefix: ''}
         {profile: proxy output: images.proxy name: data-proxy-proxy prefix: ''}
+        {profile: console output: images.console name: data-proxy-console prefix: ''}
     ]
 }
 

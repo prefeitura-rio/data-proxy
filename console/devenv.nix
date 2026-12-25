@@ -12,6 +12,7 @@
         ...
       }:
       let
+        console = pkgs.callPackage ./package.nix { inherit utils; };
         inherit (data.credentials) postgres storage;
         inherit (data) urls;
         appPort = data.port "console" "main";
@@ -120,6 +121,7 @@
         packages =
           with pkgs;
           [
+            console.python
             tbls
           ]
           ++ lib.optionals stdenv.hostPlatform.isLinux [ xdg-utils ];
@@ -153,7 +155,10 @@
 
         inherit (checks) git-hooks;
 
+        images.console = console.image;
+
         tasks = checks.tasks // {
+          "console:push:console" = utils.mkPushTask { image = "console"; };
           "console:install:ui" = {
             description = "Install the locked dependencies of console/ui.";
             exec = "pnpm install --frozen-lockfile";
@@ -175,14 +180,18 @@
           };
           "console:build:nb" = lib.mkIf (!config.devenv.isTesting) {
             description = "Build the notebook site.";
-            exec = "nu build.nu notebooks/query.py site";
+            exec = "PATH=${console.uv}/bin:$PATH nu build.nu";
             cwd = notebooksDir;
+            env = {
+              OUTPUT = "site";
+              PARQUET = "${console.parquet}";
+              DUCKDB_VERSION = console.duckdbVersion;
+              PLAYWRIGHT_BROWSERS_PATH = "${console.browsers}";
+            };
+            after = [ "console:install:nb" ];
             before = [ (utils.processTask "nb") ];
             execIfModified = notebookInputs ++ [
               "console/notebooks/build.nu"
-              "console/notebooks/bundle.ts"
-              "console/notebooks/pyproject.toml"
-              "console/notebooks/uv.lock"
               "console/notebooks/notebooks/**/*.py"
             ];
           };
@@ -253,7 +262,7 @@
             utils.mkProcess {
               command = [
                 "node"
-                "server.ts"
+                "serve.ts"
               ];
               env = {
                 PORT = data.notebooksPort;
@@ -272,7 +281,6 @@
         };
 
         enterTest = ''
-          pnpm --dir console/notebooks test
           pnpm --dir console/ui test
           pnpm --dir console/ui exec bddgen
           pnpm --dir console/ui exec playwright test ''${PLAYWRIGHT_ARGS:-}
