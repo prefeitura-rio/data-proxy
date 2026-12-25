@@ -43,7 +43,7 @@ Nix fetches checksum-pinned Istio charts from the matching GitHub release. Istio
 | `cluster down`         | Stops the cluster. Run `cluster down` and `cluster up` again when the Helm install fails. |
 | `cluster`              | Lists every command.                                                                      |
 
-Nix builds the plugin, PostgreSQL, proxy, jobs, console and k6 images, and `crane` pushes them. A profile declares an image with the option `images.<name>`, and `devenv build outputs.images.<name>` builds it. Podman builds only the images that still have a `Containerfile`. Every Nix container image uses `utils.mkImage` and holds busybox for debugging. Its output is an OCI layout with zstd-compressed layers. The registry and the node runtime must support zstd layers. The k6 image builds `k6` with its extensions from the Go module in `k6/runner/`. The `vendorHash` in `k6/package.nix` pins only the Go dependencies. To change the k6 or extension version, edit `k6/runner/go.mod`, run `go mod tidy` there, rebuild once, and copy the new `vendorHash` from the error. The console image holds the SvelteKit app and the notebook site. `console/package.nix` has two pnpm hashes, one for `console/ui` and one for `console/notebooks`, and a third hash for the marimo export, which runs in a fixed-output derivation because it downloads Pyodide with Chromium. The notebook Python comes from Nixpkgs, with marimo, polars and playwright. After a change of `pnpm-lock.yaml`, of the notebook or of marimo, rebuild with `devenv --profile console build outputs.images.console`, and copy each new hash from the error into `console/package.nix`. The Parquet extension of the notebook site is `parquet` in `console/package.nix`. When `duckdb-wasm` changes, set `duckdbVersion` there and copy the new hash of the extension from the error.
+Nix builds the plugin, PostgreSQL, proxy, jobs, console, sync and k6 images, and `crane` pushes them. A profile declares an image with the option `images.<name>`, and `devenv build outputs.images.<name>` builds it. Every Nix container image uses `utils.mkImage` and holds busybox for debugging. Its output is an OCI layout with zstd-compressed layers. The registry and the node runtime must support zstd layers. The k6 image builds `k6` with its extensions from the Go module in `k6/runner/`. The `vendorHash` in `k6/package.nix` pins only the Go dependencies. To change the k6 or extension version, edit `k6/runner/go.mod`, run `go mod tidy` there, rebuild once, and copy the new `vendorHash` from the error. The console image holds the SvelteKit app and the notebook site. `console/package.nix` has two pnpm hashes, one for `console/ui` and one for `console/notebooks`, and a third hash for the marimo export, which runs in a fixed-output derivation because it downloads Pyodide with Chromium. The notebook Python comes from Nixpkgs, with marimo, polars and playwright. After a change of `pnpm-lock.yaml`, of the notebook or of marimo, rebuild with `devenv --profile console build outputs.images.console`, and copy each new hash from the error into `console/package.nix`. The Parquet extension of the notebook site is `parquet` in `console/package.nix`. When `duckdb-wasm` changes, set `duckdbVersion` there and copy the new hash of the extension from the error. The sync image holds the environment that `uv2nix` builds from `sync/uv.lock`, `goose`, the migrations and the DuckDB extensions of `nix/extensions/duckdb/`. It needs no hash, because `uv.lock` pins every wheel.
 
 `sync/` is one flat Python project. Its `pyproject.toml` has the settings of `ruff`, `pyrefly`, `vulture` and `pytest`. `uv sync` prepares `sync/.venv`.
 
@@ -76,7 +76,7 @@ The extension name is `pg_data_proxy`. It serves API foreign tables through trus
 
 Nix builds each library independently. Each PGXS Makefile describes only its own extension.
 The core package and the PostgreSQL image live in `plugin/package.nix`, and DuckDB lives in `plugin/extensions/duckdb/package.nix`.
-`nix/plugins.nix` supplies their common build, hardening and checks.
+`nix/extensions/postgres.nix` supplies their common build, hardening and checks.
 The images carry tested plugin builds rather than compiling C. See [plugin release](plugin.md#ci-and-release).
 
 ```bash
@@ -131,7 +131,7 @@ Product CI runs `devenv --profile <name> test` for chart, console, db, plugin, p
 
 Docs-only and provider-only changes use their independent workflows.
 Plugin runner and shared helper changes, CI workflow changes and its release-input test also trigger product CI.
-The same applies to `.dockerignore` and `renovate.json`. Other script and action paths retain their existing triggers.
+The same applies to `renovate.json`. Other script and action paths retain their existing triggers.
 The plugin test builds and tests the extension images. Other tools checks remain available through their profile and commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
 
 | Task                                                                                                                           | Checks                                                                                                                                           |

@@ -1,9 +1,4 @@
 { lib, pkgs, ... }:
-let
-  containerfiles = builtins.attrNames (
-    lib.filterAttrs (name: _: lib.hasPrefix "Containerfile." name) (builtins.readDir ../..)
-  );
-in
 {
   profiles.tools = {
     extends = [ "base" ];
@@ -12,7 +7,7 @@ in
       let
         checks = utils.mkChecks {
           profile = "tools";
-          files = "^(\\.github/.*\\.ya?ml|.*\\.(go|js|lua|nix|nu|py|sql|svelte|toml|tpl|ts)|Containerfile\\..*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md)$";
+          files = "^(\\.github/.*\\.ya?ml|.*\\.(go|js|lua|nix|nu|py|sql|svelte|toml|tpl|ts)|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md)$";
           checks = {
             commits = {
               description = "Check recent commit syntax with Cocogitto.";
@@ -58,11 +53,6 @@ in
                 ".nu-lint.toml"
               ];
             };
-            ctr = {
-              description = "Lint the Containerfiles.";
-              exec = lib.concatMapStringsSep "\n" (name: "hadolint ${name}") containerfiles;
-              execIfModified = [ ".hadolint.yaml" ] ++ containerfiles;
-            };
           };
         };
       in
@@ -71,7 +61,6 @@ in
           actionlint
           cocogitto
           diffutils
-          hadolint
           nu-lint
           shellcheck
         ];

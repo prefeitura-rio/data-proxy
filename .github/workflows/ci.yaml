@@ -4,7 +4,6 @@ on:
     branches: [main]
     paths: &ci_paths
       - cog.toml
-      - Containerfile.*
       - devenv.*
       - chart/**
       - console/**
@@ -60,11 +59,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
       - name: List the Nix images
         id: list
+        shell: devenv --profile ci shell -- nu --no-config-file {0}
         run: |
-          images=$( find plugin/extensions -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | jq -R '{id: ., profile: "plugin", prefix: ""}' | jq -sc '. + [{id: "postgres", profile: "plugin", prefix: "18-"}, {id: "jobs", profile: "chart", prefix: ""}, {id: "proxy", profile: "proxy", prefix: ""}, {id: "console", profile: "console", prefix: ""}]')
-          echo "images=$images" >> "$GITHUB_OUTPUT"
+          let extensions = glob --no-file plugin/extensions/* | path basename | each {|name| {id: $'pg_data_proxy_($name)' profile: plugin prefix: ''} }
+
+          let images = $extensions | append [
+            {id: postgres profile: plugin prefix: 18-}
+            {id: jobs profile: chart prefix: ''}
+            {id: proxy profile: proxy prefix: ''}
+            {id: console profile: console prefix: ''}
+            {id: sync profile: sync prefix: ''}
+          ]
+          $'images=($images | to json --raw)(char nl)' | save --append $env.GITHUB_OUTPUT
 
   push:
     name: Push ${{ matrix.id }} image
@@ -121,71 +134,9 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-  push-images:
-    name: Push ${{ matrix.name }} image
-    needs: push
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - id: sync
-            name: Sync
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Docker Setup Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-
-      - name: Docker Login
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Docker Metadata action
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository }}-${{ matrix.id }}
-          tags: |
-            type=sha,format=short
-            type=raw,value=latest
-
-      - name: Build and push Docker images
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: build
-        with:
-          file: Containerfile.${{ matrix.id }}
-          push: true
-          provenance: mode=max
-          sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      - name: Sign the image
-        shell: bash
-        env:
-          IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.id }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "$IMAGE@$DIGEST"
-
   plan-chart:
     name: Plan Helm release
-    needs: push-images
+    needs: push
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:

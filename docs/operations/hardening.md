@@ -49,7 +49,7 @@ Every browser scenario fails if the browser reports a refusal under the policy.
 
 ## Images
 
-The chart pins PostgREST, PgDog and Swagger UI by tag and digest. Each `Containerfile` pins its base images the same way. The digest decides which image runs, and the tag tells you the version.
+The chart pins PostgREST, PgDog and Swagger UI by tag and digest. `devenv.lock` pins the inputs of every image that Nix builds. The digest decides which image runs, and the tag tells you the version.
 
 To update an image, read the digest of the new tag from its registry, and change the tag and the digest in one commit.
 

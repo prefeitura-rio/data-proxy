@@ -12,10 +12,9 @@ export const IMAGES = [
         id: sync
         label: Sync
         name: data-proxy-sync
-        containerfile: Containerfile.sync
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^Containerfile\.sync$|^sync/(src/|pyproject\.toml$|uv\.lock$)|^migrations/'
+        change_pattern: '^sync/(src/|package\.nix$|pyproject\.toml$|uv\.lock$)|^migrations/|^nix/(lib/|extensions/duckdb/)|^devenv\.(lock|yaml)$'
         values_pattern: '^  image: .*data-proxy-sync:'
         sha_env: SYNC_SHA
         fallback: latest
@@ -24,7 +23,6 @@ export const IMAGES = [
         id: proxy
         label: Proxy
         name: data-proxy-proxy
-        containerfile: null
         tag_prefix: ''
         local_tag_prefix: ''
         change_pattern: '^proxy/(src/|package\.nix$|devenv\.nix$)|^nix/lib/|^devenv\.lock$'
@@ -36,7 +34,6 @@ export const IMAGES = [
         id: jobs
         label: Jobs
         name: data-proxy-jobs
-        containerfile: null
         tag_prefix: ''
         local_tag_prefix: ''
         change_pattern: '^chart/(devenv|package)\.nix$|^nix/lib/'
@@ -48,10 +45,9 @@ export const IMAGES = [
         id: postgres
         label: PostgreSQL
         name: data-proxy-postgres
-        containerfile: null
         tag_prefix: 18-
         local_tag_prefix: 18.0.0-
-        change_pattern: '^nix/(lib/|plugins\.nix)|^devenv\.lock$|^plugin/(pg_duckdb/|Makefile$|package\.nix$|[^/]+\.(control|sql)$|src/|include/|extensions/)'
+        change_pattern: '^nix/(lib/|extensions/)|^devenv\.lock$|^plugin/(pg_duckdb/|Makefile$|package\.nix$|[^/]+\.(control|sql)$|src/|include/|extensions/)'
         values_pattern: '^  image: .*data-proxy-postgres:'
         sha_env: PG_SHA
         fallback: ''
@@ -59,12 +55,11 @@ export const IMAGES = [
     {
         id: duckdb
         label: 'DuckDB plugin'
-        name: data-proxy-duckdb
-        containerfile: null
+        name: data-proxy-pg_data_proxy_duckdb
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^nix/plugins\.nix$|^plugin/(include/|extensions/duckdb/)'
-        values_pattern: '^\s+image: .*data-proxy-duckdb:'
+        change_pattern: '^nix/extensions/postgres\.nix$|^plugin/(include/|extensions/duckdb/)'
+        values_pattern: '^\s+image: .*data-proxy-pg_data_proxy_duckdb:'
         sha_env: DUCKDB_SHA
         fallback: ''
     }
@@ -72,7 +67,6 @@ export const IMAGES = [
         id: console
         label: Console
         name: data-proxy-console
-        containerfile: null
         tag_prefix: ''
         local_tag_prefix: ''
         change_pattern: '^console/(ui/|notebooks/|package\.nix$|devenv\.nix$)|^nix/lib/|^devenv\.(lock|yaml)$'
@@ -169,16 +163,17 @@ export def poll [check: closure, config: record<interval: duration, max_attempts
     false
 }
 
-# The images that Nix builds: every directory of plugin/extensions, and the postgres, jobs, proxy and console images.
+# The images that Nix builds: every directory of plugin/extensions, and the postgres, jobs, proxy, console and sync images.
 def nix-images []: nothing -> list<record<profile: string, output: string, name: string, prefix: string>> {
     let extensions = glob --no-file plugin/extensions/* | path basename
-    let plugins = $extensions | each {|plugin| {profile: plugin output: $'images.pg_data_proxy_($plugin)' name: $'data-proxy-($plugin)' prefix: ''} }
+    let plugins = $extensions | each {|plugin| {profile: plugin output: $'images.pg_data_proxy_($plugin)' name: $'data-proxy-pg_data_proxy_($plugin)' prefix: ''} }
 
     $plugins | append [
         {profile: plugin output: images.postgres name: data-proxy-postgres prefix: 18.0.0-}
         {profile: chart output: images.jobs name: data-proxy-jobs prefix: ''}
         {profile: proxy output: images.proxy name: data-proxy-proxy prefix: ''}
         {profile: console output: images.console name: data-proxy-console prefix: ''}
+        {profile: sync output: images.sync name: data-proxy-sync prefix: ''}
     ]
 }
 
@@ -210,44 +205,6 @@ def push-layout [outputs: table<key: string, path: string>, output: string, refe
     checked $'Push ($reference)' crane push --insecure $layout $reference | ignore
 }
 
-# Build and publish configured images using existing files from the working tree.
-@example "Build and publish an image" { [
-    {
-    image: 'localhost:5000/data-proxy-sync:example'
-    containerfile: Containerfile.sync
-}
-] | build-images }
-export def build-images []: list<record> -> nothing {
-    let images = $in
-    let context = $"/tmp/data-proxy-build-(random uuid)"
-
-    try {
-        mkdir $context
-
-        for file in (
-            git ls-files --cached --others --exclude-standard
-            | lines
-            | where ($it | path exists)
-        ) {
-            let destination = $context | path join $file
-            mkdir ($destination | path dirname)
-            cp $file $destination
-        }
-
-        for image in $images {
-            log info $'Building ($image.image)...'
-            podman build --format docker --ignorefile ($context | path join .dockerignore) --tag $image.image --file $image.containerfile ...($image.arguments? | default []) $context
-
-            log info $'Pushing ($image.image)...'
-            podman push --tls-verify=false $image.image
-        }
-    } catch {|err|
-        fail $'Could not build local images: ($err.msg)'
-    } finally {
-        rm --recursive --force $context
-    }
-}
-
 # Return the repository git root.
 @example "Locate the checkout" { git-root }
 export def git-root []: nothing -> string {
@@ -266,16 +223,6 @@ export def local-image-tag []: nothing -> string {
     let tag_file = git-root | path join $IMAGE_TAG_FILE
 
     read-text $tag_file | str trim
-}
-
-# Return local registry images for one immutable tag.
-def local-images [tag: string]: nothing -> list<record> {
-    $IMAGES | where containerfile != null | each {|image|
-        {
-            image: $'($IMAGE_REGISTRY)/($image.name):($image.local_tag_prefix)($tag)'
-            containerfile: $image.containerfile
-        }
-    }
 }
 
 # Build the Nix images and push them to the local registry with one tag.
@@ -316,7 +263,6 @@ export def build-local-images []: nothing -> string {
 
     log info $"Building local images with tag ($tag)..."
     push-nix-images $tag
-    local-images $tag | build-images
 
     $tag | write-text $tag_file --force
 

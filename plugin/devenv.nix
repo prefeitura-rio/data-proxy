@@ -89,7 +89,7 @@
             };
           }
           // lib.mapAttrs' (name: _: {
-            name = "plugin:push:${name}";
+            name = "plugin:push:pg_data_proxy_${name}";
             value = utils.mkPushTask { image = "pg_data_proxy_${name}"; };
           }) extensions;
 
