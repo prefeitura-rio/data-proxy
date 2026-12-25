@@ -1,13 +1,17 @@
+#!/usr/bin/env nu
+
+# Initialize the backend databases, storage, roles and test fixtures of the devenv stack.
+
 use lib.nu [
     checked
     dbos-migrate
+    fail
     goose-up
     read-text
     run-sql
 ]
 
-# Initialize the backend databases, storage, roles and test fixtures of the devenv stack.
-def main []: nothing -> nothing {
+try {
     let roles = $env | select AUTH_ANON_ROLE AUTH_SERVING_ROLE AUTH_SIGNER_ROLE AUTH_USER_ROLE
 
     read-text $env.INIT_SQL | run-sql $env.ADMIN_URL
@@ -19,4 +23,4 @@ def main []: nothing -> nothing {
     checked 'Import the configuration' nu chart/files/scripts/import-config.nu | ignore
     checked 'Provision the schemas' nu chart/files/scripts/provision.nu | ignore
     checked 'Seed the console' uv run --frozen --project sync python sync/tests/seeds/console.py | ignore
-}
+} catch {|err| fail $'Initialize the backend stack: ($err.msg)' }

@@ -41,9 +41,7 @@
         }
       ];
 
-      env = {
-        NU_LIB_DIRS = "${config.devenv.root}/scripts";
-      };
+      env.NU_LIB_DIRS = "${config.devenv.root}/scripts";
 
       tasks."devenv:git-hooks:run".exec = lib.mkForce null;
 
