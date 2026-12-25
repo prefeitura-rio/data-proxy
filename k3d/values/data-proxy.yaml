@@ -124,7 +124,7 @@ proxy:
   image: registry.localhost:5001/data-proxy-proxy:local
 plugins:
   - name: pg_data_proxy_duckdb
-    image: registry.localhost:5001/data-proxy-duckdb:local
+    image: registry.localhost:5001/data-proxy-pg_data_proxy_duckdb:local
 cnpg:
   db:
     name: data-proxy

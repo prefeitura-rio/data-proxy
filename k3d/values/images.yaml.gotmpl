@@ -11,7 +11,7 @@ proxy:
   image: registry.localhost:5001/data-proxy-proxy:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
 plugins:
   - name: pg_data_proxy_duckdb
-    image: registry.localhost:5001/data-proxy-duckdb:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
+    image: registry.localhost:5001/data-proxy-pg_data_proxy_duckdb:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
 cnpg:
   init:
     image: registry.localhost:5001/data-proxy-jobs:{{ env "LOCAL_IMAGE_TAG" | default "local" }}

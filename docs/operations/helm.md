@@ -101,7 +101,7 @@ The default configuration leaves system trust unchanged. Include public roots wh
 
 ## Versioning
 
-Images and the chart have separate versions. Successful image publication on `main` tags all six images, whether Nix or a Containerfile built them, with the short commit hash, including `data-proxy-duckdb`. The core plugin image, `data-proxy-core`, carries the same tag, and only the PostgreSQL image build reads it, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
+Images and the chart have separate versions. Successful image publication on `main` tags all six images with the short commit hash, including `data-proxy-pg_data_proxy_duckdb`. The core plugin image, `data-proxy-core`, carries the same tag, and only the PostgreSQL image build reads it, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
 
 A chart release pins the newest tag of each image in `chart/values.yaml`. A released chart doesn't use `latest` for a repository image.
 

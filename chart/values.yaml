@@ -347,7 +347,7 @@ auth:
 ## set replaces this one, so keep pg_data_proxy_duckdb in it. `name` is the name of the PostgreSQL extension.
 plugins:
   - name: pg_data_proxy_duckdb
-    image: ghcr.io/prefeitura-rio/data-proxy-duckdb:3286ea2
+    image: ghcr.io/prefeitura-rio/data-proxy-pg_data_proxy_duckdb:3286ea2
 ## CloudNativePG manages one PostgreSQL cluster.
 cnpg:
   duckdb:
