@@ -14,7 +14,7 @@
 		"browser": true,
 		"node": true
 	},
-	"ignorePatterns": [".venv/", "dist/", "node_modules/", "site/"],
+	"ignorePatterns": ["dist/", "node_modules/", "site/"],
 	"rules": {
 		"preserve-caught-error": "error",
 		"typescript/no-floating-promises": "error",

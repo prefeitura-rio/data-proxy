@@ -29,6 +29,6 @@ A cell needs `await`, because DuckDB-WASM runs in another worker. If the links e
 
 ## Build and serve
 
-Run `nu console/notebooks/build.nu notebooks/query.py dist` to build the site. The header of `build.nu` lists the steps and the pins. The console image contains the site. The chart starts that image a second time with `node notebooks/server.ts`, as its own Deployment on its own host.
+Run `console:build:nb` to build the site into `console/notebooks/site`. The header of `build.nu` lists its inputs. The console image contains the site. The chart starts that image a second time with `node notebooks/serve.ts`, as its own Deployment on its own host.
 
-The server sends a Content Security Policy. The page can send data only to itself and to the storage host, and only the console can embed the page. `console/notebooks/csp.ts` builds the policy, and the chart builds the same string. The header of `server.ts` explains the policy and the cells.
+The server sends a Content Security Policy. The page can send data only to itself and to the storage host, and only the console can embed the page. `console/notebooks/serve.ts` builds the policy, and the chart builds the same string. The header of `serve.ts` explains the policy and the cells.

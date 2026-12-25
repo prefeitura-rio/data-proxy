@@ -6,7 +6,7 @@
 
 import marimo
 
-app = marimo.App()
+app = marimo.App(html_head_file="notebooks/head.html", css_file="notebooks/hide.css")
 
 with app.setup(hide_code=True):
     import json
