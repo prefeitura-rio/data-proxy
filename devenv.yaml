@@ -11,6 +11,9 @@ inputs:
   pg-duckdb:
     url: https://github.com/duckdb/pg_duckdb/releases/download/v1.2.2/pg_duckdb-pg18-linux-x86_64.tar.gz
     flake: false
+  duckdb-httpfs:
+    url: file+https://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz
+    flake: false
   duckdb-ducklake:
     url: file+https://extensions.duckdb.org/v2.0.1/linux_amd64/ducklake.duckdb_extension.gz
     flake: false
@@ -23,6 +26,27 @@ inputs:
   duckdb-datasketches:
     url: file+https://duckdb-extensions.query.farm/v2.0.1/linux_amd64/datasketches.duckdb_extension.gz
     flake: false
+  pyproject-nix:
+    url: github:pyproject-nix/pyproject.nix
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+  uv2nix:
+    url: github:pyproject-nix/uv2nix
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+      pyproject-nix:
+        follows: pyproject-nix
+  pyproject-build-systems:
+    url: github:pyproject-nix/build-system-pkgs
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+      pyproject-nix:
+        follows: pyproject-nix
+      uv2nix:
+        follows: uv2nix
   postgrest:
     url: github:PostgREST/postgrest/v16.7
   tableshape:

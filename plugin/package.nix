@@ -7,9 +7,19 @@
   utils,
 }:
 let
-  pg_duckdb = callPackage ./pg_duckdb { inherit inputs; };
+  mkDuckdbExtensions = callPackage ../nix/extensions/duckdb { inherit inputs; };
 
-  pg_data_proxy = callPackage ../nix/plugins.nix { inherit utils; } {
+  pg_duckdb = callPackage ./pg_duckdb {
+    inherit inputs;
+    extensions = mkDuckdbExtensions [
+      "ducklake"
+      "postgres_scanner"
+      "bigquery"
+      "datasketches"
+    ];
+  };
+
+  pg_data_proxy = callPackage ../nix/extensions/postgres.nix { inherit utils; } {
     name = "pg_data_proxy";
     version = "1.0.0";
     sources = lib.fileset.toSource {

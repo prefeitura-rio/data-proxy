@@ -53,6 +53,18 @@
         "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/ducklake.duckdb_extension.gz"
       }
     },
+    "duckdb-httpfs": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-XvNSA5NwtetDF9GQuU/FJqeCvwQIemEj9BzGXydjRTc=",
+        "type": "file",
+        "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz"
+      }
+    },
     "duckdb-postgres": {
       "flake": false,
       "locked": {
@@ -203,19 +215,69 @@
         "type": "github"
       }
     },
+    "pyproject-build-systems": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "pyproject-nix"
+        ],
+        "uv2nix": [
+          "uv2nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1794012432,
+        "narHash": "sha256-zBKFTg7tEGApNt+CEKI5+WNNomD5MZqYNBr+r6/Bmdg=",
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "rev": "bdbc5f8dd2ad6136bb2ccecb14f6ec343965b194",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "build-system-pkgs",
+        "type": "github"
+      }
+    },
+    "pyproject-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1793820880,
+        "narHash": "sha256-NUMabnvaL/0Ah9WM9pBMXEp+dQjMSYjezZ/fNjXouLQ=",
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "rev": "d43f0e74444c1f266c640fc49ce6ce6fb69d33c3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "pyproject.nix",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "devenv": "devenv",
         "duckdb-bigquery": "duckdb-bigquery",
         "duckdb-datasketches": "duckdb-datasketches",
         "duckdb-ducklake": "duckdb-ducklake",
+        "duckdb-httpfs": "duckdb-httpfs",
         "duckdb-postgres": "duckdb-postgres",
         "git-hooks": "git-hooks",
         "nixpkgs": "nixpkgs",
         "penlight-types": "penlight-types",
         "pg-duckdb": "pg-duckdb",
         "postgrest": "postgrest",
-        "tableshape": "tableshape"
+        "pyproject-build-systems": "pyproject-build-systems",
+        "pyproject-nix": "pyproject-nix",
+        "tableshape": "tableshape",
+        "uv2nix": "uv2nix"
       }
     },
     "tableshape": {
@@ -253,6 +315,29 @@
       "original": {
         "owner": "numtide",
         "repo": "treefmt-nix",
+        "type": "github"
+      }
+    },
+    "uv2nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "pyproject-nix": [
+          "pyproject-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1793272761,
+        "narHash": "sha256-3CE1CEwprYlHRlRVkXDkhqec0jjF9Cti7tdk8vVDsCM=",
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
+        "rev": "c361746c7d630d98b972378290547c8d35542a7a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pyproject-nix",
+        "repo": "uv2nix",
         "type": "github"
       }
     }

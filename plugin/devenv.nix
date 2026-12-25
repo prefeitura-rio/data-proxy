@@ -20,7 +20,7 @@
 
         checks = utils.mkChecks {
           profile = "plugin";
-          files = "^(plugin/(src/.*|extensions/.*|pg_duckdb/.*|include/.*|Makefile|package\\.nix|\\.clang-(format|tidy))|nix/plugins\\.nix)$";
+          files = "^(plugin/(src/.*|extensions/.*|pg_duckdb/.*|include/.*|Makefile|package\\.nix|\\.clang-(format|tidy))|nix/extensions/.*)$";
           checks.c = {
             description = "Build the images of the server and of every extension with independent C checks.";
             exec = "devenv build ${
@@ -33,7 +33,7 @@
               "plugin/Makefile"
               "plugin/package.nix"
               "plugin/pg_duckdb/**"
-              "nix/plugins.nix"
+              "nix/extensions/**"
               "plugin/.clang-format"
               "plugin/.clang-tidy"
             ];

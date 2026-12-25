@@ -43,7 +43,7 @@ Other processes ask devenv for their ports with `ports.<name>.allocate`. A port 
 `scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 
 `nix/services/postgres.nix` runs the server of `plugin/package.nix` with every plugin added.
-PostgreSQL needs no container runtime. It uses the DuckDB extensions that `plugin/pg_duckdb/default.nix` bakes, so no start downloads anything. The database starts empty each time.
+PostgreSQL needs no container runtime. It uses the DuckDB extensions that `nix/extensions/duckdb/default.nix` bakes, so no start downloads anything. The database starts empty each time.
 `pg:init` preserves an already-running cluster. Stop the profile before restarting it.
 
 `nix/services/keycloak.nix` runs the optimized nixpkgs Keycloak package with a writable home in the profile state directory.

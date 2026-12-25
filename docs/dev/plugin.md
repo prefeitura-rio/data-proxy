@@ -254,7 +254,7 @@ Run service-backed suites sequentially. Never direct these commands at an applic
 
 ## Build hardening
 
-Both libraries build with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `nix/plugins.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
+Both libraries build with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `nix/extensions/postgres.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
 ## Planned and estimated counts
 
@@ -270,7 +270,7 @@ Use `count=exact` for an exact authorized total.
 ## Independent packages
 
 `plugin/package.nix` builds the core and the PostgreSQL image. `plugin/extensions/duckdb/package.nix` builds only DuckDB and consumes the public headers.
-`nix/plugins.nix` supplies their common builder, hardening, C checks and calls to `utils.mkImage`.
+`nix/extensions/postgres.nix` supplies their common builder, hardening, C checks and calls to `utils.mkImage`.
 Each library has one internal header and its own standalone PGXS Makefile.
 The root Makefile never builds an extension.
 
@@ -313,7 +313,7 @@ The package files only describe builds. The suites run on the server, not in the
 
 The service initializes a fresh cluster in the profile state directory at each start.
 It binds only to localhost, uses UTC and keeps DuckDB secrets inside the disposable cluster.
-The server uses the DuckDB extensions and the repository keys that `plugin/pg_duckdb/default.nix` bakes. It downloads nothing and keeps the signature checks on.
+The server uses the DuckDB extensions and the repository keys that `nix/extensions/duckdb/default.nix` bakes. It downloads nothing and keeps the signature checks on.
 The fixtures exercise actual extension installation through the production migrations.
 PostgreSQL needs no container runtime.
 
