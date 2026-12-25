@@ -10,17 +10,16 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 
 | Schema | Kind | Contains |
 | --- | --- | --- |
-| `rbac` | Shared rule | The functions `load()`, `can()` and `mine()` and the table `roles`, which Goose creates and fills from `migrations/rbac.json`. Every other schema calls it. PostgREST doesn't serve it. |
+| `rbac` | Shared rule | The functions `load()`, `can()` and `reaches()` and the table `roles`, which Goose creates and fills from `migrations/rbac.json`. Every other schema calls it. PostgREST doesn't serve it. |
 | `config` | API, served | The configuration tables `projects`, `schemas`, `tables` and private `rls`, the append-only `audit`, `catalog`, and the `current` and `rules` RPCs. |
 | `rls` | Private | The row-rule helpers `list()`, `replace()`, `write()`, `groups()` and `reaches()`. The rules are in the table `config.rls`. PostgREST doesn't serve it. |
 | `schemas` | Private | The whole-document tooling of the configuration: `export()`, `import()`, `parse()` and `rename()`. `config.current` calls it. PostgREST doesn't serve it, so none of its functions is a route. |
 | `postgrest` | Private | The hooks of PostgREST: `pre_request()` and `reload()`. PostgREST does not serve it. |
 | `syncs` | API, served | The sync views `runs`, `tasks`, `steps`, `logs`, `queues`, `errors`, `schedules` and `overview`, and the `run` and `schedule` RPCs. It also holds the tables `scope` and `error_log` that the sync engine writes, and the helpers of those RPCs. Each helper checks the token, and the request role runs only `sees`, `schedule_schema` and `username`, which the views call. |
 | `api` | API, served | The views `health` and `synced`, and the `files` RPC. |
-| `console` | API, served | Three wrappers for one release: the views `health` and `synced`, and the `permissions` function. An older provider calls them. A later migration drops the wrappers and the schema. |
 | `data_proxy` | Private | The `state`, `meta` and `backends` tables, and the functions that the `pg_data_proxy` extension calls by name: the foreign data wrapper handler and validator, `access`, `rpc_schema`, `invalidate_backends`, `publish`, `unpublish`, `published_tables` and `valid_backends`. Every other function lives in the schema of its subject: `config`, `schemas`, `syncs` or `postgrest`. |
 | `dbos` | Private, owned by DBOS | The workflow tables. |
-| `access` | API, served | The table `policy`, which stores the grants of every project, and the table `log`, which records each change. A scope of one `ltree` column says what a grant covers. |
+| `access` | API, served | The table `policies`, which stores the grants of every project, and the table `audit`, which records each change. A scope of one `ltree` column says what a grant covers. |
 | One schema for each source schema | API, served | Foreign tables for synced tables. Shared RPCs live in `api`. |
 | `public`, `duckdb` | Defaults | The goose version table, the extensions, and the objects of `pg_duckdb`. |
 

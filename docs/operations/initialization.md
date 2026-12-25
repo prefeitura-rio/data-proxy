@@ -39,7 +39,7 @@ The database Job waits for request roles before DBOS and Goose run. Workers and 
 
 - It fills an empty configuration once from `sync.config`. Afterward the console controls the configuration.
 - For each configured schema, it creates the catalog reader role before the application schema. The application schema marks completed creation, so another run can detect unfinished work.
-- It sets `pgrst.db_schemas` on the `serving` login to the data schemas, then `config`, `console`, `syncs`, `api` and `access`. The first schema is the default PostgREST profile.
+- It sets `pgrst.db_schemas` on the `serving` login to the data schemas, then `config`, `syncs`, `api` and `access`. The first schema is the default PostgREST profile.
 - It reloads PostgREST only when the list changes and restores the previous list if the reload fails.
 
 The database waits until every standby replays the change, then sends a `NOTIFY` on the `pgrst` channel.

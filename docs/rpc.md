@@ -1,6 +1,6 @@
 # RPC reference
 
-Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Content-Profile` for writes. The profiles are `config`, `syncs` and `api`. The profile `console` stays for one release as a wrapper of `health`, `synced` and `permissions`. The public data proxy refuses both profiles.
+Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Content-Profile` for writes. The profiles are `config`, `syncs` and `api`. The public data proxy refuses these profiles.
 
 Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy. The foreign-table cutover removes `agg`, `hll` and per-table backing RPCs.
 Use `/rpc/approx_count_distinct` for policy-filtered approximate distinct counts.
