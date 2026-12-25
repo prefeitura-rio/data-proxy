@@ -127,12 +127,10 @@ devenv --profile docs tasks run docs:lint
 devenv --profile tools test
 ```
 
-Product CI runs `devenv --profile <name> test` for chart, console, db, plugin, proxy and sync in one matrix. On main, a second matrix pushes the validated plugin images, and the PostgreSQL image copies the core from its image. CI calls only `docs.yaml`, after its own jobs finish. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
+Product CI selects the chart, console, db, plugin, proxy and sync jobs with `.github/filters.yaml` before Nix setup. Each selected job runs `devenv --profile <name> test`. On main, a second matrix pushes the validated Nix images. CI calls `docs.yaml` after a chart release. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
 
-Docs-only and provider-only changes use their independent workflows.
-Plugin runner and shared helper changes, CI workflow changes and its release-input test also trigger product CI.
-The same applies to `renovate.json`. Other script and action paths retain their existing triggers.
-The plugin test builds and tests the extension images. Other tools checks remain available through their profile and commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
+Docs-only and provider-only changes use their independent workflows. Every pull request starts the lightweight CI selector, but unrelated product test jobs skip. Changes to shared Nix configuration select all affected checks. The docs and provider workflow filters include their own configuration and dependencies. Plugin runner and shared helper changes also trigger product CI.
+Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
 
 | Task                                                                                                                           | Checks                                                                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |

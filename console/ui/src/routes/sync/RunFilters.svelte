@@ -4,8 +4,13 @@
 	import Field from '#lib/components/Field.svelte';
 	import FilterForm from '#lib/components/FilterForm.svelte';
 
-	let { params, schemas }: { params: { get(name: string): string | null; toString(): string }; schemas: string[] } =
-		$props();
+	let {
+		params,
+		schemas
+	}: {
+		params: { get(name: string): string | null; toString(): string };
+		schemas: string[];
+	} = $props();
 </script>
 
 <FilterForm

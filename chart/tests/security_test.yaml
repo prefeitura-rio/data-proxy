@@ -129,7 +129,7 @@ tests:
           path: spec.rules[1].to[0].operation
           value:
             methods: [GET, HEAD]
-            paths: [/]
+            paths: ["*/"]
         documentSelector:
           path: kind
           value: AuthorizationPolicy

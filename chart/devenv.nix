@@ -28,7 +28,7 @@
 
         checks = utils.mkChecks {
           profile = "chart";
-          files = "^chart/.*\\.(yaml|tpl|sql|nu|toml|json|conf)$";
+          files = "^chart/.*\\.(yaml|tpl|sql|nu|toml|json|js|conf)$";
           checks.templates = {
             description = "Lint the chart templates and values.";
             exec = "helm lint chart/ --strict -f chart/ci/test-values.yaml";

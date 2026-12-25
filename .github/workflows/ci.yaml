@@ -2,34 +2,88 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: &ci_paths
-      - cog.toml
-      - devenv.*
-      - chart/**
-      - console/**
-      - migrations/**
-      - plugin/**
-      - nix/**
-      - proxy/**
+    paths:
       - sync/**
-  pull_request:
-    paths: *ci_paths
+      - console/**
+      - k3d/**
+      - k6/**
+      - nix/**
+      - plugin/**
+      - proxy/**
+      - chart/**
+      - migrations/**
+      - scripts/**
+      - cog.toml
+      - .sqlfluff
+      - .sqlfluffignore
+      - .nu-lint.toml
+      - devenv.nix
+      - devenv.lock
+      - devenv.yaml
+      - .gitignore
+      - "*/devenv.nix"
+      - .github/actions/**
+      - .github/filters.yaml
+      - .github/workflows/ci.yaml
+  pull_request: {}
   workflow_dispatch: {}
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
 jobs:
+  changes:
+    name: Select affected checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      profiles: ${{ steps.profiles.outputs.profiles }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Detect changed components
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        with:
+          filters: .github/filters.yaml
+
+      - name: List the selected profiles
+        id: profiles
+        env:
+          EVENT: ${{ github.event_name }}
+          FILTER_CHART: ${{ steps.filter.outputs.chart }}
+          FILTER_CONSOLE: ${{ steps.filter.outputs.console }}
+          FILTER_DB: ${{ steps.filter.outputs.db }}
+          FILTER_PLUGIN: ${{ steps.filter.outputs.plugin }}
+          FILTER_PROXY: ${{ steps.filter.outputs.proxy }}
+          FILTER_SYNC: ${{ steps.filter.outputs.sync }}
+        run: |
+          selected=""
+          for profile in chart console db plugin proxy sync; do
+            variable="FILTER_${profile^^}"
+            if [ "$EVENT" = workflow_dispatch ] || [ "${!variable}" = true ]; then
+              selected="$selected\"$profile\","
+            fi
+          done
+          echo "profiles=[${selected%,}]" >> "$GITHUB_OUTPUT"
+
   test:
     name: Test ${{ matrix.profile }}
+    needs: changes
+    if: needs.changes.outputs.profiles != '[]'
     strategy:
       fail-fast: false
       matrix:
-        profile: [chart, console, db, plugin, proxy, sync]
+        profile: ${{ fromJSON(needs.changes.outputs.profiles) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -81,8 +135,13 @@ jobs:
 
   push:
     name: Push ${{ matrix.id }} image
-    needs: [test, images]
-    if: github.ref == 'refs/heads/main'
+    needs: [changes, test, images]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+          && needs.changes.result == 'success'
+          && needs.images.result == 'success'
+          && !contains(needs.*.result, 'failure')
+          && !contains(needs.*.result, 'cancelled') }}
     strategy:
       fail-fast: false
       matrix:

@@ -7,6 +7,7 @@
 	import NavProgress from '#lib/components/NavProgress.svelte';
 	import ThemeToggle from '#lib/components/ThemeToggle.svelte';
 	import Toaster from '#lib/components/Toaster.svelte';
+	import { withProject } from '#lib/projects.js';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -38,12 +39,33 @@
 					class={['tab', current && 'tab-active']}
 					aria-current={current ? 'page' : undefined}
 					data-sveltekit-preload-code="eager"
-					href={resolve(tab.href)}>{tab.label}</a
+					href={resolve(`${tab.href}${withProject(data.project)}`)}>{tab.label}</a
 				>
 			{/each}
 		</nav>
 		<div class="ml-auto flex items-center gap-2">
 			<ThemeToggle />
+			{#if data.tabs.length > 0 && data.project}
+				{#if data.projects.length > 1}
+					<form method="GET" action={page.url.pathname} data-sveltekit-keepfocus aria-label="Project">
+						{#each [...page.url.searchParams].filter(([key]) => key !== 'project') as [key, value] (`${key}=${value}`)}
+							<input type="hidden" name={key} {value} />
+						{/each}
+						<select
+							class="select select-sm"
+							name="project"
+							value={data.project}
+							aria-label="Project"
+							data-testid="project"
+							onchange={(event) => event.currentTarget.form?.requestSubmit()}
+						>
+							{#each data.projects as name (name)}<option value={name}>{name}</option>{/each}
+						</select>
+					</form>
+				{:else}
+					<span class="badge badge-outline" data-testid="project">{data.project}</span>
+				{/if}
+			{/if}
 			{#if data.tabs.length > 0}
 				{#if data.identity}
 					<span class="badge hidden badge-soft sm:inline-flex" data-testid="identity"

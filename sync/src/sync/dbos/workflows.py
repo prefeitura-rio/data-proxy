@@ -1,6 +1,5 @@
 """DBOS synchronization workflows."""
 
-from contextlib import suppress
 from datetime import datetime
 
 from dbos import (
@@ -214,13 +213,7 @@ async def run_maintenance(scheduled_at: datetime, context: None) -> None:
     loaded = await load_sync_config()
     schemas = SyncConfig.model_validate_json(loaded.document).schemas
     for schema in schemas:
-        with (
-            SetEnqueueOptions(
-                queue_partition_key=schema,
-                deduplication_id=f"maintenance:{schema}",
-            ),
-            suppress(dbos_error.DBOSQueueDeduplicatedError),
-        ):
+        with SetEnqueueOptions(queue_partition_key=schema):
             await DBOS.enqueue_workflow_async(PUBLISH_QUEUE, maintain_schema, schema)
 
 
@@ -287,8 +280,9 @@ def resume_schedule(name: str) -> None:
 
 @DBOS.workflow()
 async def reconcile_schedules() -> None:
-    """Give each schema one schedule and remove schedules for deleted schemas."""
+    """Publish the Swagger schema list, create missing schedules, and remove obsolete schedules."""
     loaded = await load_sync_config()
+    await publish_swagger_schemas(loaded.document)
     schemas = SyncConfig.model_validate_json(loaded.document).schemas
     stored = await DBOS.list_schedules_async()
     plan = plan_schedules(schemas, [entry["schedule_name"] for entry in stored])

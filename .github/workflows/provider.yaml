@@ -4,6 +4,29 @@ on:
     branches: [main]
     paths: &provider_paths
       - provider/**
+      - "!provider/**/*.md"
+      - sync/src/**
+      - sync/tests/seeds/**
+      - sync/pyproject.toml
+      - sync/uv.lock
+      - chart/files/config/**
+      - chart/files/scripts/**
+      - chart/files/templates/**
+      - migrations/**
+      - Containerfile.postgres
+      - Containerfile.kc
+      - k3d/values/data-proxy.yaml
+      - k3d/values/keycloak.yaml
+      - nix/**
+      - devenv.nix
+      - devenv.yaml
+      - devenv.lock
+      - .gitignore
+      - "*/devenv.nix"
+      - .github/actions/**
+      - .github/workflows/provider.yaml
+      - .github/workflows/scripts/*provider*.nu
+      - .github/workflows/scripts/lib.nu
   pull_request:
     paths: *provider_paths
   workflow_dispatch:

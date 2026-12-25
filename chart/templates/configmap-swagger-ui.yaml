@@ -8,93 +8,30 @@ metadata:
     {{- include "data-proxy.labels" . | nindent 4 }}
     app.kubernetes.io/component: swagger-ui
 data:
-  initializer.js: |
-    window.createSchemaSelector = function(schemas, selectedSchema, onChange) {
-      var schemes = document.querySelector('.schemes-server-container');
-      if (!schemes || document.getElementById('schema-selector')) {
-        return;
-      }
-
-      var label = document.createElement('label');
-      label.htmlFor = 'schema-selector';
-      label.style.marginLeft = '2rem';
-
-      var title = document.createElement('span');
-      title.className = 'schemes-title';
-      title.textContent = 'Schema';
-
-      var select = document.createElement('select');
-      select.id = 'schema-selector';
-      select.style.textTransform = 'lowercase';
-
-      schemas.forEach(function(schema) {
-        var option = document.createElement('option');
-        option.value = schema;
-        option.textContent = schema;
-        option.selected = schema === selectedSchema;
-        select.appendChild(option);
-      });
-
-      select.addEventListener('change', function() {
-        onChange(select.value);
-      });
-
-      label.appendChild(title);
-      label.appendChild(select);
-      schemes.appendChild(label);
-    };
-
-    window.onload = function() {
-      var schemaScript = document.createElement('script');
-      schemaScript.src = 'schemas/schemas.js?t=' + Date.now();
-      schemaScript.onload = initializeSwagger;
-      document.head.appendChild(schemaScript);
-    };
-
-    function initializeSwagger() {
-      var schemas = window.dataProxySchemas || [];
-      var selectedSchema = new URLSearchParams(window.location.search).get('schema');
-      if (!schemas.includes(selectedSchema)) {
-        selectedSchema = schemas[0];
-      }
-
-      var apiUrl = {{ printf "%s/" (trimSuffix "/" .Values.postgrest.proxyUri) | quote }};
-      var schemaPrefix = selectedSchema ? selectedSchema.replace('__', '/') + '/' : '';
-      var openapiUrl = apiUrl + schemaPrefix;
-
-      var selectSchema = function(schema) {
-        var url = new URL(window.location.href);
-        url.searchParams.set('schema', schema);
-        window.location.href = url.toString();
-      };
-
-      window.ui = SwaggerUIBundle({
-        url: openapiUrl,
-        dom_id: '#swagger-ui',
-        deepLinking: true,
-        presets: [
-          SwaggerUIBundle.presets.apis,
-          SwaggerUIStandalonePreset
-        ],
-        plugins: [
-          SwaggerUIBundle.plugins.DownloadUrl
-        ],
-        layout: "StandaloneLayout",
-        onComplete: function() {
-          window.createSchemaSelector(schemas, selectedSchema, selectSchema);
-        },
-        requestInterceptor: function(req) {
-          var auth = req.headers.Authorization;
-          if (auth && auth.indexOf('Bearer ') !== 0) {
-            req.headers.Authorization = 'Bearer ' + auth;
-          }
-          if (schemaPrefix && req.url.indexOf(openapiUrl) !== 0 && req.url.indexOf(apiUrl) === 0) {
-            req.url = apiUrl + schemaPrefix + req.url.slice(apiUrl.length);
-          }
-          return req;
-        }
-      });
-    };
+  default.conf.template: |
+    {{- .Files.Get "files/swagger.conf" | nindent 4 }}
+  swagger.js: |
+    window.dataProxyApiUrl = {{ printf "%s/" (trimSuffix "/" .Values.postgrest.proxyUri) | toJson }};
+    {{- .Files.Get "files/swagger.js" | nindent 4 }}
+  index.html: |
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Swagger UI</title>
+        <link rel="stylesheet" href="/docs/swagger-ui.css">
+        <link rel="stylesheet" href="/docs/index.css">
+        <link rel="icon" type="image/png" href="/docs/favicon-32x32.png" sizes="32x32">
+        <link rel="icon" type="image/png" href="/docs/favicon-16x16.png" sizes="16x16">
+      </head>
+      <body>
+        <div id="swagger-ui"></div>
+        <script src="/docs/swagger-ui-bundle.js"></script>
+        <script src="/docs/swagger-ui-standalone-preset.js"></script>
+        <script src="/docs/swagger.js"></script>
+      </body>
+    </html>
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -106,5 +43,11 @@ metadata:
     app.kubernetes.io/component: swagger-ui
 data:
   schemas.js: |
+    {{- /* The sync workers write the live list. An upgrade keeps it, and values seed only the first install. */}}
+    {{- $live := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-swagger-ui-schemas" (include "data-proxy.fullname" .)) }}
+    {{- if and $live $live.data (index $live.data "schemas.js") }}
+    {{ index $live.data "schemas.js" | trim }}
+    {{- else }}
     window.dataProxySchemas = {{ keys (.Values.sync.config.schemas | default dict) | sortAlpha | toJson }};
+    {{- end }}
 {{- end }}

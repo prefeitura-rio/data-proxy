@@ -39,7 +39,7 @@ function isDate(value: string): boolean {
 const nextDay = (value: string) => new Date(Date.parse(`${value}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
 
 /** Turn the filters of the address into PostgREST filters. A value that doesn't fit its field is ignored. */
-export function runFilters(params: URLSearchParams): string {
+export function runFilters(params: URLSearchParams, inside: string[] | null = null): string {
 	const status = params.get('status') ?? '';
 	const schema = params.get('schema') ?? '';
 	const from = params.get('from') ?? '';
@@ -47,7 +47,12 @@ export function runFilters(params: URLSearchParams): string {
 	const id = params.get('id') ?? '';
 	const parts = [
 		RUN_STATUSES.includes(status) ? `status=eq.${status}` : '',
-		/^[a-z][a-z0-9_]{0,55}$/.test(schema) ? `schemas=cs.${encodeURIComponent(`{${schema}}`)}` : '',
+		/^[a-z][a-z0-9_]{0,55}$/.test(schema) && (inside === null || inside.includes(schema))
+			? `schemas=cs.${encodeURIComponent(`{${schema}}`)}`
+			: '',
+		inside !== null && !(inside.includes(schema) && /^[a-z][a-z0-9_]{0,55}$/.test(schema))
+			? `schemas=ov.${encodeURIComponent(`{${inside.join(',')}}`)}`
+			: '',
 		isDate(from) ? `created_at=gte.${from}` : '',
 		isDate(to) ? `created_at=lt.${nextDay(to)}` : '',
 		/^[0-9a-f-]{1,36}$/.test(id) ? `id=like.${id}*` : ''

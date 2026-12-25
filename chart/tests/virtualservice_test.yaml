@@ -102,7 +102,7 @@ tests:
           path: spec.http[0].redirect.uri
           value: /docs/
 
-  - it: routes /docs/ prefix to swagger-ui when swagger UI is enabled
+  - it: routes docs pages and assets through one prefix match
     set:
       ingress.enabled: true
       ingress.host: api.example.com
@@ -114,6 +114,8 @@ tests:
       - equal:
           path: spec.http[1].match[0].uri.prefix
           value: /docs/
+      - notExists:
+          path: spec.http[1].match[0].uri.regex
       - equal:
           path: spec.http[1].rewrite.uri
           value: /

@@ -55,6 +55,8 @@ KEDA reads the length of the DBOS queues in the application database and scales 
 
 The release raises `DBOS_APPLICATION_VERSION` (`sync.dbos.applicationVersion`) when the code in `sync/src/sync/` changed since the last release. The version starts at `1.0.0`. A hook of `cog.toml` compares that folder with the last `helm-v*` tag. A change raises the major number. A release with no change there keeps the version, so any new pod continues the workflows of a dead pod. A new version leaves the queued workflows of the old version to the old pods. Raise the version by hand for a change outside that folder that alters a workflow.
 
+Each worker marks its own version as the latest when it starts. DBOS gives the workflows without a version, such as the ones that the database triggers queue, only to the latest version. A release or a rollback therefore takes over those workflows, and no operator has to promote the version by hand.
+
 ## Sync sequence
 
 The diagram shows one sync run, from the start to the cleanup. It covers provisioning, planning, the dump tasks, the views, publication and the reload of PostgREST.
@@ -75,7 +77,7 @@ Each publish task commits one schema. The queue serializes tasks within a schema
 - **Files first:** the writer writes the Parquet files before it commits the snapshot.
 - **State after each table:** the writer saves the signature of a table right after the commit of that table. A failed publish keeps the tables that committed, and the next run skips them.
 - **Retry:** a commit retries while the catalog is locked. `DUCKLAKE_COMMIT_MAX_ATTEMPTS` and `DUCKLAKE_COMMIT_RETRY_SECONDS` set the limit.
-- **Maintenance:** it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema's writer partition. Duplicate pending maintenance does not accumulate. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.
+- **Maintenance:** it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema's writer partition. One maintenance runs at a time for each schema, and a maintenance that waits behind a long run starts when the run ends. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.
 - **Retention:** `DUCKLAKE_MAX_SNAPSHOTS` defaults to five snapshots per schema catalog. `DUCKLAKE_SNAPSHOT_EXPIRATION` also expires snapshots older than seven days. The current snapshot remains. The CNPG backups cover the catalogs.
 
 See [DuckLake read path](serving.md#ducklake-read-path) for how a catalog reaches the readers.

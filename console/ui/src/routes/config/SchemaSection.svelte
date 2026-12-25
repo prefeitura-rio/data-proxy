@@ -31,10 +31,7 @@
 
 	const rows = $derived(schemas.filter((schema) => !gone.has(schema.name)));
 	const groups = $derived(groupByProject(projects, rows));
-	let chosen = $state('');
-	const project = $derived(
-		boundProject === '*' ? chosen || (projects[0]?.name ?? DEFAULT_PROJECT) : (boundProject ?? DEFAULT_PROJECT)
-	);
+	const project = $derived(boundProject ?? DEFAULT_PROJECT);
 	let shortName = $state('');
 	const name = $derived(physicalName(project, shortName.trim()));
 	const create = new Submission();
@@ -114,17 +111,7 @@
 
 	{#if can.create}
 		<form method="POST" action="?/createSchema" use:enhance={create.submit} class="toolbar">
-			<label class="flex flex-col gap-1 text-sm">
-				<span class="text-base-content/70">Project</span>
-				<select
-					class="select select-sm"
-					name="project"
-					value={project}
-					onchange={(event) => (chosen = event.currentTarget.value)}
-				>
-					{#each projects as item (item.name)}<option>{item.name}</option>{/each}
-				</select>
-			</label>
+			<Field label="Project" name="project" value={project} readonly required />
 			<Field
 				label="Short name"
 				name="short_name"

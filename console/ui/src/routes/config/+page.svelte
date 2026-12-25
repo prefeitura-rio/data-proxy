@@ -39,7 +39,7 @@
 	});
 </script>
 
-<PageHeader title="Config">
+<PageHeader title={data.boundProject ? `Config: ${data.boundProject}` : 'Config'}>
 	<a class="btn btn-sm" href={resolve('/config/export')} data-sveltekit-reload><Download size={16} /> Export</a>
 	{#if data.can.import}<ImportPicker />{/if}
 </PageHeader>
@@ -60,7 +60,13 @@
 	<ImportPreview changes={form.preview} documentText={form.documentText} />
 {/if}
 
-<ProjectSection boundProject={data.boundProject} projects={data.projects} schemas={data.schemas} can={data.can} />
+<ProjectSection
+	operator={data.operator}
+	boundProject={data.boundProject}
+	projects={data.projects}
+	schemas={data.schemas}
+	can={data.can}
+/>
 <SchemaSection
 	boundProject={data.boundProject}
 	projects={data.projects}

@@ -2,6 +2,70 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-v4.2.0 - 2026-12-06
+
+### Features
+
+- **chart**: use hierarchical Swagger documentation URLs (#84) (97568c5)
+
+
+- - -
+
+## helm-v4.1.0 - 2026-12-06
+
+### Features
+
+- **chart**: organize Swagger by project and schema (#83) (1c63fa4)
+
+
+- - -
+
+## helm-v4.0.5 - 2026-12-06
+
+### Fixes
+
+- **sync**: enqueue DuckLake maintenance without deduplication on the partitioned queue (#82) (734c50e)
+
+
+- - -
+
+## helm-v4.0.4 - 2026-12-06
+
+### Fixes
+
+- **sync**: publish Swagger schemas during startup (#81) (a7bb742)
+
+
+- - -
+
+## helm-v4.0.3 - 2026-12-06
+
+### Fixes
+
+- **chart**: keep the live schema list on upgrade (#80) (03ac3a4)
+
+
+- - -
+
+## helm-v4.0.2 - 2026-12-06
+
+### Fixes
+
+- **sync**: install the signal handlers before DBOS launches (#79) (294f3eb)
+- **chart**: let the Swagger page load the schema documents without a token (#78) (b5bf71c)
+
+
+- - -
+
+## helm-v4.0.1 - 2026-12-06
+
+### Fixes
+
+- **sync**: mark the worker's DBOS version as the latest at startup (#77) (73be575)
+
+
+- - -
+
 ## helm-v4.0.0 - 2026-12-06
 
 ### Breaking changes
