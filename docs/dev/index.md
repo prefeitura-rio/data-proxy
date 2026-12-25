@@ -189,7 +189,7 @@ lua-language-server --check=.
 
 Use `stylua src tests` to format files. Selene owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS owns typechecking. Its strict settings follow the environment-backed configuration in `.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
 
-Run `busted --helper=tests.unit.helpers --lpath='?.lua;?/init.lua' tests/unit` from `proxy/` for the unit specs. Nix supplies the interpreter and dependency paths. No dependency install task runs when the shell starts.
+The Lua specs run inside OpenResty through `proxy/tests/run.lua`, and they start no service. Run `devenv --profile proxy test`, or run `resty tests/run.lua` from `proxy/` inside the proxy shell, with the `--shdict` options of `proxy/devenv.nix`. Nix supplies the interpreters and the dependency paths. No dependency install task runs when the shell starts.
 
 ## Script deployment boundaries
 

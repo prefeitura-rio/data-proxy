@@ -236,7 +236,7 @@ end
 function request.make_context(input, deps)
 	local identity = request.jwt_identity(input.headers_in.Authorization)
 
-	local table_settings = sync.table_for(deps.config, input.uri)
+	local table_settings = sync.table_for(deps.config, input.headers_in["Accept-Profile"] or "", input.uri)
 	local ttl_seconds = (table_settings and table_settings.cache_ttl) or input.cache_ttl or ""
 
 	return {

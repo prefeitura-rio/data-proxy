@@ -55,7 +55,7 @@ function main.start()
 
 	local function check(premature)
 		if premature then return end
-		local _, reason = settings.reload(store --[[@as SettingsStore]], url, settings.fetch)
+		local _, reason = settings.reload(store --[[@as SettingsStore]], url)
 		if reason then log.note(ngx.ERR, "sync-load-failed", { error = reason }) end
 		ngx.timer.at(interval, check)
 	end
@@ -89,7 +89,7 @@ function main.reload()
 		return ngx.print(cjson.encode({ error = "PROXY_CONFIG_URL is not set" }))
 	end
 
-	local result, reason = settings.reload(store, config.config_url, settings.fetch)
+	local result, reason = settings.reload(store, config.config_url)
 
 	if result == nil then
 		log.note(ngx.ERR, "sync-reload-failed", { error = reason })

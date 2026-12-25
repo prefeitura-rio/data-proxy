@@ -1,5 +1,5 @@
 local config = require("proxy.config")
-local helpers = require("tests.unit.helpers")
+local helpers = require("tests.helpers")
 
 local check = helpers.check(describe, it)
 

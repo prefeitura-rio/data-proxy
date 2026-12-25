@@ -1,20 +1,18 @@
-local helpers = require("tests.unit.helpers")
+local helpers = require("tests.helpers")
 local limiter = require("proxy.limiter")
 
 local check = helpers.check(describe, it)
 
---- A shared dictionary that counts like ngx.shared: incr adds to a number and starts it at init.
+local constants = require("proxy.constants")
+
+--- The real shared dictionary of the limiter, with the count of the case.
 ---@param start integer|nil The count at the start. nil means that the key is not set.
----@return table dict
+---@return ngx.shared.DICT dict
 local function dict_with(start)
-	local values = { inflight = start }
-	return {
-		values = values,
-		incr = function(_, key, delta, init)
-			values[key] = (values[key] or init) + delta
-			return values[key]
-		end,
-	}
+	local dict = ngx.shared[constants.limiter.dict]
+	dict:delete(constants.limiter.key)
+	if start ~= nil then dict:set(constants.limiter.key, start) end
+	return dict
 end
 
 --- Run a task that gives one answer through the limiter, and report what happened.
@@ -36,7 +34,7 @@ local function run_case(case)
 		end
 		return "answer", "reason"
 	end)
-	return { ran = ran, first = first, second = second, count = dict and dict.values.inflight or nil }
+	return { ran = ran, first = first, second = second, count = dict and dict:get(constants.limiter.key) or nil }
 end
 
 check("limiter.run", run_case, {
@@ -85,6 +83,6 @@ describe("limiter.run", function()
 
 		assert.is_false(ok)
 		assert.equal("broken", failure)
-		assert.equal(0, dict.values.inflight)
+		assert.equal(0, dict:get(constants.limiter.key))
 	end)
 end)

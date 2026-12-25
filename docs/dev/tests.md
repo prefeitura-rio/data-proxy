@@ -7,7 +7,7 @@
 | `plugin` | Per-component C checks through the two image outputs | Native `pg_regress`, `pg_isolation_regress` and Hurl against PostgreSQL/PostgREST. See [plugin tests](plugin.md#build-and-test). |
 | `db` | Checksums and squawk on the new migrations | tbls, the comment query and the comment-only diff of migration 40, with PostgreSQL |
 | `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL, SeaweedFS and the BigQuery emulator |
-| `proxy` | The Lua specs | The Hurl files, with OpenResty, Valkey and a mock PostgREST |
+| `proxy` | The Lua specs inside OpenResty, with no service and no test double | None. The cluster tests cover the deployed proxy. |
 | `console` | Notebook HTTP server tests with `node --test`, then Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
 | `chart` | The Helm chart tests | None |
 | `tools` | Lint, format and repository integrity checks only | None |
@@ -33,7 +33,7 @@ Console and provider tests share the `backend` profile. Its sequential task, `ba
 | --- | --- |
 | `plugin` | Native PostgreSQL with the core, every plugin and pg_duckdb, plus SeaweedFS, serve the DuckDB regressions and the one PostgREST/Hurl suite. Core regressions use isolated native PostgreSQL. |
 | `sync` | Native PostgreSQL with pg_duckdb and PostGIS, SeaweedFS and the BigQuery emulator |
-| `proxy` | Four OpenResty instances with a mock PostgREST each, and Valkey. The proxies start together, and devenv waits for each readiness probe. Each instance uses the same Nix Lua dependency environment. |
+| `proxy` | None. The specs start no service. |
 | `console` | Native PostgreSQL, SeaweedFS, Keycloak, PostgREST, the console with its gateway, and a worker for the `control` queue |
 
 The focused `devenv --profile plugin shell -- nu scripts/plugin.nu postgrest` command selects free local ports and manages its PostgREST processes directly.
@@ -77,7 +77,7 @@ Put a new case in its existing owner file. Mirror Python package boundaries rath
 
 Prefer observable results, permissions, state changes and cleanup guarantees over constructor echoes or scans of incidental names. Preserve important stored-format golden cases and real-engine comparisons. Remove a case only when it adds no distinct contract or duplicates stronger coverage.
 
-The fixture `console_api` uses the application schema that native test setup prepares. `proxy/tests/unit/fixtures/console_config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
+The fixture `console_api` uses the application schema that native test setup prepares. `proxy/tests/fixtures/console_config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
 
 Database tests verify SQL permissions and scope. The e2e suite additionally verifies HTTP profile exposure and signed-token behavior.
 
@@ -91,7 +91,9 @@ The notebook site needs a Chromium for the export of marimo. The notebooks pin t
 
 Proxy checks use Selene for linting, StyLua for formatting and LuaLS for typechecking. Run their direct commands from `proxy/`, as [Development](index.md#lua-dependencies-and-types) describes.
 
-`devenv --profile proxy test` is the only entrypoint of the proxy tests. After the lint tasks, `enterTest` runs the Lua unit specs. When they pass, it runs the Hurl files in `proxy/tests/integration/` against the four proxies. A failing spec stops the run before Hurl starts.
+`devenv --profile proxy test` is the only entrypoint of the proxy tests. After the lint tasks, `enterTest` runs the Lua specs inside OpenResty with `resty`. The specs use the real `ngx` API, the real resty libraries and real shared dictionaries. They use no network, no fake store and no replaced function. The deployed proxy, PostgREST and Valkey are tested by `cluster k6 e2e`.
+
+The cluster tests do not yet assert these proxy behaviors: one upstream call for concurrent requests of one key, the overload limit and its `Retry-After` header, the retry of a read and the single send of a write, the last good configuration after a failed reload, a cached answer during a PostgREST outage, gzip, and a request body that nginx buffers in a file. Add a k6 step for each before you rely on them.
 
 ## End-to-end and load tests
 

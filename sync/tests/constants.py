@@ -13,7 +13,6 @@ PROXY_CONSOLE_CONFIG = (
     Path(__file__).parents[2]
     / "proxy"
     / "tests"
-    / "unit"
     / "fixtures"
     / "console_config.json"
 )

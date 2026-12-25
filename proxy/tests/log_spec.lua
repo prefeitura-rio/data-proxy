@@ -1,4 +1,4 @@
-local helpers = require("tests.unit.helpers")
+local helpers = require("tests.helpers")
 local log = require("proxy.log")
 
 local check = helpers.check(describe, it)

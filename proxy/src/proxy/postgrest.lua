@@ -100,17 +100,19 @@ end
 
 --- Send a request to PostgREST, and send a read again while the answer is retryable.
 ---@param context RequestContext
----@param sender Sender
----@param sleeper Sleeper
 ---@return Response|nil response nil if all attempts fail.
 ---@return string|nil error The reason for the last failure.
-local function send_with_retries(context, sender, sleeper)
-	local response, response_error = sender(context, context.postgrest)
+local function send_with_retries(context)
+	local response, response_error = send(context, context.postgrest)
 	for attempt = 1, constants.postgrest.retries do
 		if not postgrest.should_retry(context, response) then break end
 		log.write(ngx.WARN, "postgrest-retried", context, { status = response and response.status })
-		sleeper(constants.postgrest.backoff_ms * constants.postgrest.backoff_factor ^ (attempt - 1))
-		response, response_error = sender(context, context.postgrest)
+		ngx.sleep(
+			constants.postgrest.backoff_ms
+				* constants.postgrest.backoff_factor ^ (attempt - 1)
+				/ constants.time.milliseconds_per_second
+		)
+		response, response_error = send(context, context.postgrest)
 	end
 
 	return response, response_error
@@ -119,15 +121,8 @@ end
 --- Send the request to PostgREST, and send a read again while the answer is retryable.
 --- PostgREST fails for a moment if PgDog loses a standby. Each retry waits twice as long as the one before.
 ---@param context RequestContext
----@param sender Sender|nil The function that sends one request. The default makes an HTTP call. Tests use a fake.
----@param sleeper Sleeper|nil The function that waits a number of milliseconds. The default is ngx.sleep.
 ---@return Response|nil response nil if all attempts fail.
 ---@return string|nil error The reason for the last failure.
-function postgrest.query(context, sender, sleeper)
-	sender = sender or send
-	sleeper = sleeper or function(ms) return ngx.sleep(ms / constants.time.milliseconds_per_second) end
-
-	return send_with_retries(context, sender, sleeper)
-end
+function postgrest.query(context) return send_with_retries(context) end
 
 return postgrest

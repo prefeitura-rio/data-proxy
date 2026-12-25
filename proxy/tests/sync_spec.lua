@@ -1,4 +1,4 @@
-local helpers = require("tests.unit.helpers")
+local helpers = require("tests.helpers")
 local sync = require("proxy.sync")
 
 local check = helpers.check(describe, it)
@@ -31,7 +31,11 @@ check("sync.load", function(case) return sync_from(case.content) end, {
 	{
 		name = "reads the cache time of a table by its short name",
 		content = PEOPLE_JSON,
-		expected = { tables = { people = { cache_ttl = 42 } }, schemas = { test = true }, disabled_endpoints = {} },
+		expected = {
+			tables = { test = { people = { cache_ttl = 42 } } },
+			schemas = { test = true },
+			disabled_endpoints = {},
+		},
 	},
 	{
 		name = "gives empty tables and the default paths for an empty document",
@@ -46,7 +50,7 @@ check("sync.load", function(case) return sync_from(case.content) end, {
 	{
 		name = "skips a table whose name has no short form",
 		content = '{"schemas":{"test":{"tables":[{"name":"project.test.","cache_ttl":42}]}}}',
-		expected = { tables = {}, schemas = { test = true }, disabled_endpoints = {} },
+		expected = { tables = { test = {} }, schemas = { test = true }, disabled_endpoints = {} },
 	},
 })
 
@@ -54,7 +58,11 @@ check("sync.parse", function(case) return sync.parse(case.content) end, {
 	{
 		name = "reads the cache time of a table from the text of a document",
 		content = PEOPLE_JSON,
-		expected = { tables = { people = { cache_ttl = 42 } }, schemas = { test = true }, disabled_endpoints = {} },
+		expected = {
+			tables = { test = { people = { cache_ttl = 42 } } },
+			schemas = { test = true },
+			disabled_endpoints = {},
+		},
 	},
 	{
 		name = "uses the no-cache paths of the document",
@@ -92,7 +100,7 @@ check("sync.parse", function(case) return sync.parse(case.content) end, {
 describe("the document that config.current(query) writes", function()
 	-- The file is the golden output of config.current(query) for fixed rows. A pytest case in sync/tests checks that the
 	-- database still writes it, so the proxy and the database cannot drift apart.
-	local path = "tests/unit/fixtures/console_config.json"
+	local path = "tests/fixtures/console_config.json"
 
 	it("is a document that the proxy takes", function()
 		local config = sync.load(path)
@@ -101,7 +109,10 @@ describe("the document that config.current(query) writes", function()
 
 	it("gives the cache time of each table by its short name, and none for a table that has no time", function()
 		local config = sync.load(path)
-		assert.same({ staff = {}, events = {}, orders = { cache_ttl = 60 } }, config.tables)
+		assert.same({
+			default__hr = { staff = {} },
+			default__sales = { events = {}, orders = { cache_ttl = 60 } },
+		}, config.tables)
 	end)
 
 	it("carries the revision of the rules and lists the physical names of the schemas", function()
@@ -136,14 +147,45 @@ end, {
 
 local loaded = sync_from(PEOPLE_JSON)
 
+local TWO_SCHEMAS = '{"schemas":{"a":{"tables":[{"name":"p.a.people","cache_ttl":1}]},'
+	.. '"b":{"tables":[{"name":"p.b.people","cache_ttl":2},{"name":"p.b.other"}]}}}'
+
 check("sync.table_for", function(case)
-	local settings = sync.table_for(loaded, case.uri)
+	local settings = sync.table_for(case.config or loaded, case.profile or "test", case.uri)
 	return settings and settings.cache_ttl
 end, {
 	{ name = "finds a table by the first path segment", uri = "/people", expected = 42 },
 	{ name = "ignores the query string", uri = "/people?id=eq.1", expected = 42 },
 	{ name = "ignores deeper path segments", uri = "/people/1", expected = 42 },
 	{ name = "gives nil for an unknown table", uri = "/unknown", expected = helpers.NULL },
+	{
+		name = "gives nil for a schema that has no settings",
+		uri = "/people",
+		profile = "other",
+		expected = helpers.NULL,
+	},
+	{ name = "gives nil for an empty profile", uri = "/people", profile = "", expected = helpers.NULL },
+	{
+		name = "keeps the cache time of a table apart in each schema, first schema",
+		config = sync.parse(TWO_SCHEMAS),
+		profile = "a",
+		uri = "/people",
+		expected = 1,
+	},
+	{
+		name = "keeps the cache time of a table apart in each schema, second schema",
+		config = sync.parse(TWO_SCHEMAS),
+		profile = "b",
+		uri = "/people",
+		expected = 2,
+	},
+	{
+		name = "gives no cache time to a table that sets none, beside a table that sets one",
+		config = sync.parse(TWO_SCHEMAS),
+		profile = "b",
+		uri = "/other",
+		expected = helpers.NULL,
+	},
 })
 
 describe("sync.empty", function()
@@ -151,7 +193,7 @@ describe("sync.empty", function()
 
 	it("gives a new table on each call, so a caller cannot change the next one", function()
 		local first = sync.empty()
-		first.tables.people = { cache_ttl = 1 }
+		first.tables.sales__orders = { people = { cache_ttl = 1 } }
 		assert.same({}, sync.empty().tables)
 	end)
 end)

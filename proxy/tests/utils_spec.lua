@@ -1,4 +1,4 @@
-local helpers = require("tests.unit.helpers")
+local helpers = require("tests.helpers")
 local utils = require("proxy.utils")
 
 local check = helpers.check(describe, it)
@@ -64,10 +64,9 @@ check("utils.exceeds_body_limit", function(case) return utils.exceeds_body_limit
 	{ name = "accepts an empty body", body = "", max_body = 5, expected = false },
 })
 
--- The base64 double keeps the text, so these cases pin the url-safe mapping and the nil path,
--- which are the parts of utils.decode_base64url that belong to the proxy.
+-- The standard base64 of the bytes 251, 255 and 254 is "+//+", so its url-safe form is "-__-".
 check("utils.decode_base64url", function(case) return utils.decode_base64url(case.value) end, {
-	{ name = "maps the url-safe characters to the standard ones", value = "a-b_c", expected = "a+b/c" },
-	{ name = "keeps text without url-safe characters", value = "aGk", expected = "aGk" },
-	{ name = "gives nil when the decoder gives nil", value = "!!!", expected = helpers.NULL },
+	{ name = "maps the url-safe characters to the standard ones", value = "-__-", expected = "\251\255\254" },
+	{ name = "decodes text without url-safe characters", value = "aGk", expected = "hi" },
+	{ name = "gives nil for text that is not base64", value = "!!!", expected = helpers.NULL },
 })

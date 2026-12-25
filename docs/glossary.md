@@ -44,7 +44,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Keycloak      | The identity provider of the local and test clusters.                                                                   |
 | goose         | The tool that sets up the application database and the catalog database.                           |
 | k6            | The tool for load tests and end-to-end checks of a cluster.                                                             |
-| Hurl          | The tool for the HTTP tests of the proxy.                                                                               |
+| Hurl          | The tool for the HTTP tests of the PostgREST suite.                                                                               |
 | devenv        | The tool for the local environment, on Nix. It starts services and runs tasks.                                          |
 | prek          | The tool that runs the Git hooks.                                                                                       |
 | mdBook        | The tool that builds these docs into a site. It also writes each page as Markdown.                                      |

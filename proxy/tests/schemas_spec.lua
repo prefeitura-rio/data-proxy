@@ -1,5 +1,5 @@
 local cjson = require("cjson.safe")
-local helpers = require("tests.unit.helpers")
+local helpers = require("tests.helpers")
 local schemas = require("proxy.schemas.main")
 local tablex = require("pl.tablex") --[[@as Tablex]]
 

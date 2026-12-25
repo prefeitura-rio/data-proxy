@@ -489,6 +489,22 @@ export const MIGRATION_ROLES = {
     PGUSER: test
 }
 
+# Create the logins and the request roles that the production migrations expect, unless they exist.
+@example "Create the roles of a test server" { create-roles postgresql://test:test@127.0.0.1:5432/postgres }
+export def create-roles [url: string]: nothing -> nothing {
+    let rules = open (git-root | path join migrations rbac.json)
+    let create = {|name: string, options: string|
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" " + $options + "; END IF; END $$;"
+    }
+
+    [
+        ...([serving migration_signer] | each {|name| do $create $name "LOGIN NOINHERIT PASSWORD 'test'" })
+        ...($rules.roles | get name | prepend [duckdb user anon] | each {|name| do $create $name NOLOGIN })
+    ]
+    | str join (char nl)
+    | run-sql $url
+}
+
 # Apply migrations to a database, optionally stopping at --to.
 @example "Apply application migrations" { goose-up console postgresql://localhost/example }
 export def goose-up [

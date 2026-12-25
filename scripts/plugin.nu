@@ -2,6 +2,7 @@ use ../chart/files/scripts/lib.nu [quote-literal]
 use lib.nu [
     check-result
     checked
+    create-roles
     dbos-migrate
     fail
     goose-up
@@ -165,20 +166,8 @@ def migrate [
 ]: nothing -> nothing {
     let root = $env.DEVENV_ROOT
     let fixtures = test-path regress fixtures
-    let rules = open ($root | path join migrations rbac.json)
 
-    [serving migration_signer]
-    | each {|name| "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" LOGIN NOINHERIT PASSWORD 'test'; END IF; END $$;" }
-    | str join (char nl)
-    | run-sql $url
-
-    $rules.roles
-    | get name
-    | prepend [duckdb user anon]
-    | each {|name| "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" NOLOGIN; END IF; END $$;" }
-    | str join (char nl)
-    | run-sql $url
-
+    create-roles $url
     dbos-migrate $url
 
     let roles = {AUTH_USER_ROLE: user, PGUSER: (sql-result $url 'SELECT current_user')}

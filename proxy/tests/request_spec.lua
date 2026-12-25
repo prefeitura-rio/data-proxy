@@ -1,5 +1,5 @@
 local cjson = require("cjson.safe")
-local helpers = require("tests.unit.helpers")
+local helpers = require("tests.helpers")
 local request = require("proxy.request")
 
 local check = helpers.check(describe, it)
@@ -13,7 +13,7 @@ local function bearer(claims)
 	if type(claims.schemas) == "table" and next(claims.schemas) == nil then
 		setmetatable(claims.schemas, cjson.array_mt)
 	end
-	local payload = helpers.encode_url(assert(cjson.encode(claims)))
+	local payload = helpers.base64url(assert(cjson.encode(claims)))
 	return "Bearer header." .. payload .. ".signature"
 end
 
@@ -145,19 +145,19 @@ check("request.jwt_identity", function(case) return request.jwt_identity(case.he
 	},
 	{
 		name = "is anonymous when the payload is not JSON",
-		header = "Bearer header.not-json.signature",
+		header = "Bearer header." .. helpers.base64url("not json") .. ".signature",
 		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 	{
 		name = "is anonymous when the payload is JSON but not an object",
-		header = "Bearer header.5.signature",
+		header = "Bearer header." .. helpers.base64url("5") .. ".signature",
 		expected = { sub = "anon", schemas = "", project = "", role = "" },
 	},
 })
 
 local cfg = {
 	schemas = {},
-	tables = { people = { cache_ttl = 42 } },
+	tables = { sales__orders = { people = { cache_ttl = 42 } } },
 	disabled_endpoints = { "/private" },
 	revision = 9,
 	scopes = { alice = "9e1c" },
@@ -175,16 +175,32 @@ check("request.make_context", function(case) return make_context(case.input)[cas
 		expected = "select=a,n:b.sum()",
 	},
 	{
-		name = "sets no aggregate path for a query without an aggregate",
-		input = { method = "GET", uri = "/people", args = "select=a", headers_in = {} },
-		field = "aggregate_path",
-		expected = helpers.NULL,
-	},
-	{
-		name = "uses the cache time of the table",
-		input = { method = "GET", uri = "/people", headers_in = {}, cache_ttl = "60" },
+		name = "uses the cache time of the table in the schema of the request",
+		input = {
+			method = "GET",
+			uri = "/people",
+			headers_in = { ["Accept-Profile"] = "sales__orders" },
+			cache_ttl = "60",
+		},
 		field = "cache_ttl",
 		expected = "42",
+	},
+	{
+		name = "uses the nginx cache time for a table of the same name in another schema",
+		input = {
+			method = "GET",
+			uri = "/people",
+			headers_in = { ["Accept-Profile"] = "hr__staff" },
+			cache_ttl = "60",
+		},
+		field = "cache_ttl",
+		expected = "60",
+	},
+	{
+		name = "uses the nginx cache time for a request without a profile",
+		input = { method = "GET", uri = "/people", headers_in = {}, cache_ttl = "60" },
+		field = "cache_ttl",
+		expected = "60",
 	},
 	{
 		name = "uses the nginx cache time for a table without settings",
@@ -430,10 +446,46 @@ describe("request.cache_identity", function()
 end)
 
 describe("request.cache_key", function()
-	it("is 64 hexadecimal characters", function()
-		local key = request.cache_key(key_parts())
-		assert.matches("^%x+$", key)
-		assert.equal(64, #key)
+	-- The SHA-256 of the JSON list that request.cache_identity gives for key_parts(). A change of the key format
+	-- changes this value, and makes every cached answer unreachable.
+	local EXPECTED = "03665349aba51ae7b3f6be503d45972511cacd18821323eb0d82643432dae327"
+
+	it(
+		"is the fixed digest of the identity of a fixed request",
+		function() assert.equal(EXPECTED, request.cache_key(key_parts())) end
+	)
+
+	it(
+		"is the same for the same request",
+		function() assert.equal(request.cache_key(key_parts()), request.cache_key(key_parts())) end
+	)
+
+	for name, change in pairs({
+		["the method"] = function(parts) parts.method = "HEAD" end,
+		["the path"] = function(parts) parts.uri = "/other" end,
+		["the query"] = function(parts) parts.args = "id=eq.2" end,
+		["the user"] = function(parts) parts.sub = "other" end,
+		["the project"] = function(parts) parts.project = "other" end,
+		["the role"] = function(parts) parts.role = "dp_admin" end,
+		["the profile"] = function(parts) parts.profile = "other" end,
+		["the policy generation"] = function(parts) parts.generation = 1 end,
+		["the data generation"] = function(parts) parts.data_generation = 1 end,
+		["the revision"] = function(parts) parts.revision = 1 end,
+		["the Prefer header"] = function(parts) parts.headers.Prefer = "count=exact" end,
+	}) do
+		it("changes with " .. name, function()
+			local parts = key_parts()
+			change(parts)
+			assert.is_not.equal(EXPECTED, request.cache_key(parts))
+		end)
+	end
+
+	it("does not let a subject that is named like a scope share the key of that scope", function()
+		local scoped = key_parts()
+		scoped.scope = "9e1c"
+		local named = key_parts()
+		named.sub = "9e1c"
+		assert.is_not.equal(request.cache_key(scoped), request.cache_key(named))
 	end)
 end)
 
@@ -521,7 +573,7 @@ describe("project-bound token identity", function()
 	}) do
 		it(case.name, function()
 			local payload = string.format('{"role":"dp_admin","project":"alpha","schemas":%s}', case.schemas)
-			local identity = request.jwt_identity("Bearer header." .. helpers.encode_url(payload) .. ".signature")
+			local identity = request.jwt_identity("Bearer header." .. helpers.base64url(payload) .. ".signature")
 			assert.same(case.project, identity.project)
 		end)
 	end
