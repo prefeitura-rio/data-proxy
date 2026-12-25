@@ -1,10 +1,7 @@
 { ... }:
 {
   profiles.sync = {
-    extends = [
-      "base"
-      "python"
-    ];
+    extends = [ "base" ];
     module =
       {
         config,
@@ -77,6 +74,7 @@
       in
       {
         imports = [
+          ../nix/python.nix
           ../nix/services/bigquery
           ../nix/services/postgres.nix
           ../nix/services/seaweedfs.nix

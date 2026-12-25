@@ -6,10 +6,8 @@
 }:
 {
   imports = [
-    ./profiles/backend.nix
     ./profiles/ci.nix
     ./profiles/default.nix
-    ./profiles/python.nix
     ./profiles/tools.nix
   ];
 

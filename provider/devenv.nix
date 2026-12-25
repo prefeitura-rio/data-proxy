@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.provider = {
-    extends = [ "backend" ];
+    extends = [ "base" ];
     module =
       {
         config,
@@ -35,6 +35,8 @@
         };
       in
       {
+        imports = [ ../nix/services/backend.nix ];
+
         env = {
           CGO_ENABLED = "0";
           GOROOT = "${pkgs.go}/share/go/";

@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.console = {
-    extends = [ "backend" ];
+    extends = [ "base" ];
     module =
       {
         config,
@@ -118,6 +118,8 @@
         };
       in
       {
+        imports = [ ../nix/services/backend.nix ];
+
         packages =
           with pkgs;
           [
