@@ -26,7 +26,6 @@ on:
       - .gitignore
       - .github/actions/setup-devenv/**
       - .github/workflows/docs.yaml
-      - .github/workflows/scripts/docs-versions.nu
       - .github/pages/**
   pull_request: {}
   workflow_dispatch:
@@ -90,7 +89,6 @@ jobs:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           git show "$WORKFLOW_SHA:book.toml" > book.toml
-          git show "$WORKFLOW_SHA:docs/version-selector.js" > docs/version-selector.js
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
@@ -149,9 +147,6 @@ jobs:
           artifact-ids: ${{ needs.validate.outputs.artifact }}
           merge-multiple: true
           path: _site/${{ needs.validate.outputs.destination }}
-      - name: List published documentation versions
-        shell: nu --no-config-file {0}
-        run: .github/workflows/scripts/docs-versions.nu
       - name: Publish documentation
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
         with:
