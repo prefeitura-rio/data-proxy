@@ -114,9 +114,11 @@ def "main sync" [
 # Remove the local k3d cluster.
 def "main down" []: nothing -> nothing {
     log info 'Deleting k3d cluster...'
+
     if (podman container exists data-proxy-bigquery | complete).exit_code == 0 {
         checked 'Remove the emulator relay' podman rm --force --volumes data-proxy-bigquery | ignore
     }
+
     k3d cluster delete $CLUSTER_NAME
 
     let kubecfg = local-kubeconfig

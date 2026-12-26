@@ -122,15 +122,8 @@ jobs:
         id: list
         shell: devenv --profile ci shell -- nu --no-config-file {0}
         run: |
-          let extensions = glob --no-file plugin/extensions/* | path basename | each {|name| {id: $'pg_data_proxy_($name)' profile: plugin prefix: ''} }
-
-          let images = $extensions | append [
-            {id: postgres profile: plugin prefix: 18-}
-            {id: jobs profile: chart prefix: ''}
-            {id: proxy profile: proxy prefix: ''}
-            {id: console profile: console prefix: ''}
-            {id: sync profile: sync prefix: ''}
-          ]
+          use '${{ github.workspace }}/scripts/lib.nu' image-matrix
+          let images = image-matrix
           $'images=($images | to json --raw)(char nl)' | save --append $env.GITHUB_OUTPUT
 
   push:
@@ -258,11 +251,11 @@ jobs:
         if: steps.plan.outputs.skip != 'true'
         env:
           SYNC_SHA: ${{ steps.plan.outputs.sync }}
-          PG_SHA: ${{ steps.plan.outputs.postgres }}
-          NU_SHA: ${{ steps.plan.outputs.jobs }}
+          POSTGRES_SHA: ${{ steps.plan.outputs.postgres }}
+          JOBS_SHA: ${{ steps.plan.outputs.jobs }}
           PROXY_SHA: ${{ steps.plan.outputs.proxy }}
           CONSOLE_SHA: ${{ steps.plan.outputs.console }}
-          DUCKDB_SHA: ${{ steps.plan.outputs.duckdb }}
+          PG_DATA_PROXY_DUCKDB_SHA: ${{ steps.plan.outputs.pg_data_proxy_duckdb }}
         run: nu --no-config-file .github/workflows/scripts/bump-chart.nu
 
       - name: Package chart

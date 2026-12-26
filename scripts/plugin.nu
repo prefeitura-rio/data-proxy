@@ -32,7 +32,7 @@ def postgrest-path [...parts: string]: nothing -> string {
 
 # Run SQL from the pipeline with the plugin client, and return the complete record.
 def --wrapped psql-run [url: string, ...flags: string]: string -> record {
-    ^psql --dbname $url --no-psqlrc --quiet --set=ON_ERROR_STOP=1 ...$flags
+    psql --dbname $url --no-psqlrc --quiet --set=ON_ERROR_STOP=1 ...$flags
     | complete
 }
 
@@ -170,7 +170,10 @@ def migrate [
     create-roles $url
     dbos-migrate $url
 
-    let roles = {AUTH_USER_ROLE: user, PGUSER: (sql-result $url 'SELECT current_user')}
+    let roles = {
+        AUTH_USER_ROLE: user
+        PGUSER: (sql-result $url 'SELECT current_user')
+    }
 
     goose-up console $url --to 37 --roles $roles
     render $macros ($fixtures | path join before_install.sql) | run-sql $url
@@ -179,14 +182,16 @@ def migrate [
     let migration = read-text ($root | path join migrations console 00038_pg_data_proxy.sql) | split row '-- +goose Down'
     $migration | first | write-text ($output | path join install_up.sql) --force
     $migration | last | write-text ($output | path join install_down.sql) --force
-    render $macros ($fixtures | path join apply_install.sql) {up: ($migration | first)} | run-sql $url
+    render $macros ($fixtures | path join apply_install.sql) {
+        up: ($migration | first)
+    } | run-sql $url
     goose-up ducklake $catalog
 
     ('SELECT schemas.add(' + (quote-literal $SCHEMA) + ", 'user');") | run-sql $url
 }
 
 # Return distinct free ports by name. The system hands out a released port again, so two calls can return the same one.
-def free-ports [names: list<string>]: nothing -> record {
+def free-ports [...names: string]: nothing -> record {
     mut ports = []
 
     while ($ports | length) < ($names | length) {
@@ -284,6 +289,28 @@ def "main regress" []: nothing -> nothing {
     isolation-tests {port: $env.TEST_POSTGRES_PORT, user: test} ($env.DEVENV_STATE | path join plugin isolation)
 }
 
+# Verify pool exhaustion, release the held request and collect the blocked request.
+def postgrest-pool-test [variables: list<string>, ...files: string]: nothing -> record {
+    let held = hurl --test --max-time 30 ...$variables (postgrest-path config-pool-hold.hurl) | complete
+    if $held.exit_code != 0 { return $held }
+    job spawn {
+        hurl --test --max-time 30 ...$variables (postgrest-path config-pool-blocked.hurl) | complete | job send 0
+    } | ignore
+    try {
+        let exhausted = hurl --test --max-time 30 ...$variables ...$files | complete
+        print --no-newline $exhausted.stdout
+        print --stderr --no-newline $exhausted.stderr
+        if $exhausted.exit_code != 0 { return $exhausted }
+    } finally {
+        let released = hurl --test --max-time 30 ...$variables (postgrest-path config-pool-release.hurl) | complete
+        if $released.exit_code != 0 { fail $released.stderr }
+    }
+    let resumed = job recv --timeout 15sec
+    print --no-newline $resumed.stdout
+    print --stderr --no-newline $resumed.stderr
+    $resumed
+}
+
 # Run component contracts, configuration boundaries and an idempotence pass.
 def postgrest-tests [url: string, output: path, selection: string]: nothing -> record {
     let role = 'dp_api'
@@ -291,29 +318,75 @@ def postgrest-tests [url: string, output: path, selection: string]: nothing -> r
     let native = 'http_reference'
     let foreign = 'http_rows'
     read-text (postgrest-path setup.sql)
-    | psql-run $url --set $'http_role=($role)' --set $'http_schema=($schema)' --set $'http_foreign=($foreign)' --set $'http_native=($native)'
-    | check-result 'Prepare the HTTP fixtures' | ignore
+    | (psql-run
+        $url
+        --set
+        $'http_role=($role)'
+        --set
+        $'http_schema=($schema)'
+        --set
+        $'http_foreign=($foreign)'
+        --set
+        $'http_native=($native)'
+    )
+    | check-result 'Prepare the HTTP fixtures'
+    | ignore
     let baseline_timeout = sql-result $url 'SELECT timeout_before FROM http_control.settings'
     let tokens = try {
         read-text (postgrest-path sign.sql)
-        | psql-run $url --set $'http_role=($role)' --tuples-only --no-align | check-result 'Sign HTTP identities' | from json
+        | (psql-run
+            $url
+            --set
+            $'http_role=($role)'
+            --tuples-only
+            --no-align
+        )
+        | check-result 'Sign HTTP identities'
+        | from json
     } catch {|err| fail $'Invalid fixture token response: ($err.msg)' }
     let token_variables = $tokens | items {|subject, token| [--variable $'token_($subject)=($token)'] } | flatten
     let authenticator_url = $url | url parse | update username http_authenticator | update password '' | url join
     let variants = [
-        {name: default, settings: {}}
-        {name: prepared, settings: {PGRST_DB_PREPARED_STATEMENTS: 'true'}}
-        {name: noagg, settings: {PGRST_DB_AGGREGATES_ENABLED: 'false'}}
-        {name: noplan, settings: {PGRST_DB_PLAN_ENABLED: 'false'}}
-        {name: tx, settings: {PGRST_DB_TX_END: rollback-allow-override}}
-        {name: ignorepriv, settings: {PGRST_OPENAPI_MODE: ignore-privileges}}
-        {name: noopenapi, settings: {PGRST_OPENAPI_MODE: disabled}}
-        {name: lifecycle, settings: {PGRST_INTERNAL_SCHEMA_CACHE_QUERY_SLEEP: '250'}}
-        {name: pool, settings: {PGRST_DB_POOL_ACQUISITION_TIMEOUT: '1'}}
-    ] | where {|item| $selection == all or $item.name == $selection }
+        {
+            name: default
+            settings: {}
+        }
+        {
+            name: prepared
+            settings: {PGRST_DB_PREPARED_STATEMENTS: 'true'}
+        }
+        {
+            name: noagg
+            settings: {PGRST_DB_AGGREGATES_ENABLED: 'false'}
+        }
+        {
+            name: noplan
+            settings: {PGRST_DB_PLAN_ENABLED: 'false'}
+        }
+        {
+            name: tx
+            settings: {PGRST_DB_TX_END: rollback-allow-override}
+        }
+        {
+            name: ignorepriv
+            settings: {PGRST_OPENAPI_MODE: ignore-privileges}
+        }
+        {
+            name: noopenapi
+            settings: {PGRST_OPENAPI_MODE: disabled}
+        }
+        {
+            name: lifecycle
+            settings: {PGRST_INTERNAL_SCHEMA_CACHE_QUERY_SLEEP: '250'}
+        }
+        {
+            name: pool
+            settings: {PGRST_DB_POOL_ACQUISITION_TIMEOUT: '1'}
+        }
+    ] | where $selection == all or name == $selection
     if ($variants | is-empty) { fail $'Unknown HTTP variant: ($selection)' }
     for variant in $variants {
-        let ports = free-ports [http admin control]
+        let ports = free-ports http admin control
         let http_port = $ports.http
         let admin_port = $ports.admin
         let control_port = $ports.control
@@ -367,36 +440,35 @@ def postgrest-tests [url: string, output: path, selection: string]: nothing -> r
                 if not $control_ready { fail 'HTTP control server did not become ready' }
             }
             let variables = [
-                --variable $'host=127.0.0.1:($http_port)'
-                --variable $'admin=127.0.0.1:($admin_port)'
-                --variable $'native=($native)' --variable $'foreign=($foreign)'
-                --variable $'schema=($schema)' --variable $'role=($role)'
-                --variable $'control=127.0.0.1:($control_port)' --variable $'baseline_timeout=($baseline_timeout)'
+                --variable
+                $'host=127.0.0.1:($http_port)'
+                --variable
+                $'admin=127.0.0.1:($admin_port)'
+                --variable
+                $'native=($native)'
+                --variable
+                $'foreign=($foreign)'
+                --variable
+                $'schema=($schema)'
+                --variable
+                $'role=($role)'
+                --variable
+                $'control=127.0.0.1:($control_port)'
+                --variable
+                $'baseline_timeout=($baseline_timeout)'
                 ...$token_variables
             ]
             let full = $variant.name in [default prepared]
             let files = if $full {
-                glob (postgrest-path '*.hurl') | where {|file| not (($file | path basename) | str starts-with config-) } | sort
-            } else { [ (postgrest-path $'config-($variant.name).hurl') ] }
+                glob (postgrest-path '*.hurl') | where not (($it | path basename) | str starts-with config-) | sort
+            } else {
+                [
+                    (postgrest-path $'config-($variant.name).hurl')
+                ]
+            }
             if $variant.name == pool {
-                let held = hurl --test --max-time 30 ...$variables (postgrest-path config-pool-hold.hurl) | complete
-                if $held.exit_code != 0 { return $held }
-                job spawn {
-                    hurl --test --max-time 30 ...$variables (postgrest-path config-pool-blocked.hurl) | complete | job send 0
-                } | ignore
-                try {
-                    let exhausted = hurl --test --max-time 30 ...$variables ...$files | complete
-                    print --no-newline $exhausted.stdout
-                    print --stderr --no-newline $exhausted.stderr
-                    if $exhausted.exit_code != 0 { return $exhausted }
-                } finally {
-                    let released = hurl --test --max-time 30 ...$variables (postgrest-path config-pool-release.hurl) | complete
-                    if $released.exit_code != 0 { fail $released.stderr }
-                }
-                let resumed = job recv --timeout 15sec
-                print --no-newline $resumed.stdout
-                print --stderr --no-newline $resumed.stderr
-                if $resumed.exit_code != 0 { return $resumed }
+                let result = postgrest-pool-test $variables ...$files
+                if $result.exit_code != 0 { return $result }
                 continue
             }
             let passes = if $full or $variant.name == lifecycle { 2 } else { 1 }
@@ -425,7 +497,9 @@ def postgrest-tests [url: string, output: path, selection: string]: nothing -> r
 }
 
 # Test PostgREST compatibility on the server with the core and every plugin loaded.
-def "main postgrest" [--variant: string = all]: nothing -> nothing {
+def "main postgrest" [
+    --variant: string = all # The PostgREST configuration variant to run
+]: nothing -> nothing {
     let output = prepare
     let result = try {
         let url = test-url $DATABASE $env.TEST_POSTGRES_PORT

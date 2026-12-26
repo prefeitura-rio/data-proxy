@@ -5,10 +5,6 @@ on:
     paths:
       - STYLEGUIDE.md
       - AGENTS.md
-      - scripts/docs.nu
-      - scripts/test-docs.nu
-      - scripts/test-prose.nu
-      - scripts/lib.nu
       - chart/values.yaml
       - book.toml
       - migrations/rbac.json
@@ -22,7 +18,6 @@ on:
       - devenv.yaml
       - devenv.lock
       - "*/devenv.nix"
-      - chart/files/config/rbac.toml
       - .gitignore
       - .github/actions/setup-devenv/**
       - .github/workflows/docs.yaml
@@ -121,8 +116,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/pages
-            .github/workflows/scripts
-            scripts/lib.nu
       - name: Checkout published documentation
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

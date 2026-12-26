@@ -14,11 +14,12 @@ try {
 
     let replacements = $IMAGES | each {|image|
 
-        let sha = $env | get --optional $image.sha_env
+        let sha_env = $'($image.id | str uppercase)_SHA'
+        let sha = $env | get --optional $sha_env
 
-        if ($sha | is-empty) { fail $'Missing ($image.sha_env)' }
+        if ($sha | is-empty) { fail $'Missing ($sha_env)' }
 
-        let name = $env | get --optional $'($image.id | str uppercase)_IMAGE' | default $image.name
+        let name = $env | get --optional $'($image.id | str uppercase)_IMAGE' | default $'data-proxy-($image.id)'
         {
             pattern: $image.values_pattern
             reference: $'($context.registry)/($context.owner)/($name):($sha)'

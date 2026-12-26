@@ -13,12 +13,13 @@ shared: &shared
 database: &database
   - chart/files/config/**
   - chart/files/scripts/**
-  - chart/files/templates/**
   - migrations/**
   - plugin/**
 
 backend: &backend
   - *database
+  - scripts/backend.nu
+  - scripts/lib.nu
   - sync/src/**
   - sync/tests/seeds/**
   - sync/pyproject.toml

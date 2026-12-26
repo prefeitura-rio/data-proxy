@@ -10,69 +10,51 @@ export const NAMESPACE = 'data-proxy'
 export const IMAGES = [
     {
         id: sync
-        label: Sync
-        name: data-proxy-sync
+        profile: sync
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^sync/(src/|package\.nix$|pyproject\.toml$|uv\.lock$)|^migrations/|^nix/(lib/|extensions/duckdb/)|^devenv\.(lock|yaml)$'
+        change_pattern: '^sync/(src/|package\.nix$|pyproject\.toml$|uv\.lock$)|^migrations/|^nix/(images\.nix$|lib/image\.nix$|extensions/duckdb/)|^devenv\.(lock|yaml)$'
         values_pattern: '^  image: .*data-proxy-sync:'
-        sha_env: SYNC_SHA
-        fallback: latest
     }
     {
         id: proxy
-        label: Proxy
-        name: data-proxy-proxy
+        profile: proxy
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^proxy/(src/|package\.nix$|devenv\.nix$)|^nix/lib/|^devenv\.lock$'
+        change_pattern: '^proxy/(src/|package\.nix$|devenv\.nix$)|^nix/(images\.nix|lib/image\.nix)$|^devenv\.(lock|yaml)$'
         values_pattern: '^  image: .*data-proxy-proxy:'
-        sha_env: PROXY_SHA
-        fallback: latest
     }
     {
         id: jobs
-        label: Jobs
-        name: data-proxy-jobs
+        profile: chart
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^chart/(devenv|package)\.nix$|^nix/lib/'
+        change_pattern: '^chart/devenv\.nix$|^nix/(images\.nix|lib/image\.nix)$'
         values_pattern: '^\s+image: .*data-proxy-jobs:'
-        sha_env: NU_SHA
-        fallback: latest
     }
     {
         id: postgres
-        label: PostgreSQL
-        name: data-proxy-postgres
+        profile: plugin
         tag_prefix: 18-
         local_tag_prefix: 18.0.0-
-        change_pattern: '^nix/(lib/|extensions/)|^devenv\.lock$|^plugin/(pg_duckdb/|Makefile$|package\.nix$|[^/]+\.(control|sql)$|src/|include/|extensions/)'
+        change_pattern: '^nix/(images\.nix$|lib/|extensions/)|^devenv\.lock$|^plugin/(pg_duckdb/|Makefile$|package\.nix$|[^/]+\.(control|sql)$|src/|include/|extensions/)'
         values_pattern: '^  image: .*data-proxy-postgres:'
-        sha_env: PG_SHA
-        fallback: ''
     }
     {
-        id: duckdb
-        label: 'DuckDB plugin'
-        name: data-proxy-pg_data_proxy_duckdb
+        id: pg_data_proxy_duckdb
+        profile: plugin
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^nix/extensions/postgres\.nix$|^plugin/(include/|extensions/duckdb/)'
+        change_pattern: '^nix/(images\.nix$|lib/)|^plugin/(include/|extensions/duckdb/)'
         values_pattern: '^\s+image: .*data-proxy-pg_data_proxy_duckdb:'
-        sha_env: DUCKDB_SHA
-        fallback: ''
     }
     {
         id: console
-        label: Console
-        name: data-proxy-console
+        profile: console
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^console/(ui/|notebooks/|package\.nix$|devenv\.nix$)|^nix/lib/|^devenv\.(lock|yaml)$'
+        change_pattern: '^console/(ui/|notebooks/|package\.nix$|devenv\.nix$)|^nix/(images\.nix|lib/image\.nix)$|^devenv\.(lock|yaml)$'
         values_pattern: '^  image: .*data-proxy-console:'
-        sha_env: CONSOLE_SHA
-        fallback: latest
     }
 ]
 
@@ -163,18 +145,19 @@ export def poll [check: closure, config: record<interval: duration, max_attempts
     false
 }
 
-# The images that Nix builds: every directory of plugin/extensions, and the postgres, jobs, proxy, console and sync images.
-def nix-images []: nothing -> list<record<profile: string, output: string, name: string, prefix: string>> {
-    let extensions = glob --no-file plugin/extensions/* | path basename
-    let plugins = $extensions | each {|plugin| {profile: plugin output: $'images.pg_data_proxy_($plugin)' name: $'data-proxy-pg_data_proxy_($plugin)' prefix: ''} }
+# Return the published image matrix and reject backend directories without release metadata.
+export def image-matrix []: nothing -> table<id: string, profile: string, prefix: string> {
+    let root = git-root
+    let extensions = glob --no-file ($root | path join plugin extensions '*') | path basename
+    let missing = $extensions
+    | each {|name| $'pg_data_proxy_($name)' }
+    | where $it not-in ($IMAGES | get id)
 
-    $plugins | append [
-        {profile: plugin output: images.postgres name: data-proxy-postgres prefix: 18.0.0-}
-        {profile: chart output: images.jobs name: data-proxy-jobs prefix: ''}
-        {profile: proxy output: images.proxy name: data-proxy-proxy prefix: ''}
-        {profile: console output: images.console name: data-proxy-console prefix: ''}
-        {profile: sync output: images.sync name: data-proxy-sync prefix: ''}
-    ]
+    if ($missing | is-not-empty) {
+        fail $'Missing image metadata in scripts/lib.nu: ($missing | str join ", ")'
+    }
+
+    $IMAGES | select id profile tag_prefix | rename id profile prefix
 }
 
 # Build the image outputs of one profile and return their OCI layout paths by output name.
@@ -228,17 +211,17 @@ export def local-image-tag []: nothing -> string {
 # Build the Nix images and push them to the local registry with one tag.
 @example "Publish the Nix images" { push-nix-images local-20260101000000 }
 export def push-nix-images [tag: string]: nothing -> nothing {
-    let images = nix-images
+    image-matrix | ignore
 
-    for profile in ($images | get profile | uniq) {
-        let selected = $images | where profile == $profile
-        let outputs = build-outputs $profile ...($selected | get output)
+    for profile in ($IMAGES | get profile | uniq) {
+        let selected = $IMAGES | where profile == $profile
+        let outputs = build-outputs $profile ...($selected | each {|image| $'images.($image.id)' })
 
         for image in $selected {
             (push-layout
                 $outputs
-                $image.output
-                $'($IMAGE_REGISTRY)/($image.name):($image.prefix)($tag)'
+                $'images.($image.id)'
+                $'($IMAGE_REGISTRY)/data-proxy-($image.id):($image.local_tag_prefix)($tag)'
             )
         }
     }
@@ -439,14 +422,22 @@ export const MIGRATION_ROLES = {
 # Create the logins and the request roles that the production migrations expect, unless they exist.
 @example "Create the roles of a test server" { create-roles postgresql://test:test@127.0.0.1:5432/postgres }
 export def create-roles [url: string]: nothing -> nothing {
-    let rules = open (git-root | path join migrations rbac.json)
-    let create = {|name: string, options: string|
-        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" " + $options + "; END IF; END $$;"
-    }
+    let rules = try {
+        open (git-root | path join migrations rbac.json)
+    } catch {|err| fail $'Read the RBAC rules: ($err.msg)' }
+    let create = {|name: string, options: string| "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" " + $options + "; END IF; END $$;" }
 
     [
-        ...([serving migration_signer] | each {|name| do $create $name "LOGIN NOINHERIT PASSWORD 'test'" })
-        ...($rules.roles | get name | prepend [duckdb user anon] | each {|name| do $create $name NOLOGIN })
+        ...(
+            [serving migration_signer]
+            | each {|name| do $create $name "LOGIN NOINHERIT PASSWORD 'test'" }
+        )
+        ...(
+            $rules.roles
+            | get name
+            | prepend [duckdb user anon]
+            | each {|name| do $create $name NOLOGIN }
+        )
     ]
     | str join (char nl)
     | run-sql $url

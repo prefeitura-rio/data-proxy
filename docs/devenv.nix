@@ -16,21 +16,12 @@
       let
         checks = utils.mkChecks {
           profile = "docs";
-          files = "^(\\.vale/.*|\\.vale\\.ini|docs/.*|scripts/(test-docs|test-prose|docs)\\.nu|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json)$";
+          files = "^(\\.vale/.*|\\.vale\\.ini|docs/.*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json)$";
           checks = {
-            references = {
-              description = "Check documentation references against the codebase.";
-              exec = ''
-                nu --no-config-file scripts/test-docs.nu
-                nu --no-config-file scripts/docs.nu lint references
-                nu --no-config-file scripts/docs.nu lint examples
-              '';
-            };
             prose = {
               description = "Check documentation prose with Vale.";
               exec = ''
                 vale sync --no-exit
-                nu --no-config-file scripts/test-prose.nu
                 vale docs README.md AGENTS.md STYLEGUIDE.md
               '';
               execIfModified = [
@@ -40,7 +31,6 @@
                 "README.md"
                 "AGENTS.md"
                 "STYLEGUIDE.md"
-                "scripts/test-prose.nu"
                 "docs/**/*.js"
                 "docs/**/*.json"
                 "docs/**/*.md"

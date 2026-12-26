@@ -17,6 +17,12 @@ use lib.nu [
     wrap-kubectl
 ]
 
+# How long to wait for the runner Job to appear, and for the test to end, and how often to look.
+const RUNNER_APPEAR_WAIT = 15min
+const RUNNER_RUN_WAIT = 60min
+const APPEAR_INTERVAL = 1sec
+const RUN_INTERVAL = 2sec
+
 # Wait until the cluster has settled on its standbys and the serving workloads are available.
 def wait-for-topology [kubecfg: path]: nothing -> nothing {
     log info 'Waiting for the PostgreSQL instances...'
@@ -56,7 +62,10 @@ def test-phase [kubecfg: path, label: string, deadline: datetime]: nothing -> re
         fail $'Could not read the k6 runner Jobs: ($result.stderr | str trim)'
     }
 
-    let conditions = $result.stdout | from json | get items | each {|job| $job.status.conditions? | default [] } | flatten
+    let report = try {
+        $result.stdout | from json
+    } catch {|err| fail $'Could not read the k6 runner Jobs: ($err.msg)' }
+    let conditions = $report | get items | each {|job| $job.status.conditions? | default [] } | flatten
 
     {
         complete: (
@@ -69,12 +78,6 @@ def test-phase [kubecfg: path, label: string, deadline: datetime]: nothing -> re
         )
     }
 }
-
-# How long to wait for the runner Job to appear, and for the test to end, and how often to look.
-const RUNNER_APPEAR_WAIT = 15min
-const RUNNER_RUN_WAIT = 60min
-const APPEAR_INTERVAL = 1sec
-const RUN_INTERVAL = 2sec
 
 # Wait for runner completion or failure without extending the execution deadline.
 def await-test [kubecfg: path, label: string, deadline: datetime]: nothing -> record<complete: bool, failed: bool> {
@@ -124,7 +127,7 @@ def stream-log [kubecfg: path, pod: string, deadline: datetime]: nothing -> bool
         5min
     ] | math min
     let result = timeout --foreground --kill-after=1s ($remaining / 1sec | into string) kubectl --kubeconfig $kubecfg --context $PROFILE -n $NAMESPACE --request-timeout $'($remaining / 1sec)s' logs --follow $pod --pod-running-timeout $'($startup / 1sec)s'
-    | tee { lines | each {|line| print $line } | ignore }
+    | tee { for line in ($in | lines) { print $line } }
     | complete
 
     if $result.exit_code != 0 and ($result.stderr | is-not-empty) { log warning $result.stderr }
@@ -211,9 +214,7 @@ def k6-run [
     log info 'Waiting for the test to complete...'
     let phase = await-test $kubecfg $label $deadline
 
-    if not $streamed and (date now) < $deadline {
-        if not (stream-log $kubecfg $pod $deadline) { fail 'Could not retrieve the remaining k6 runner logs' }
-    }
+    if not $streamed and (date now) < $deadline and not (stream-log $kubecfg $pod $deadline) { fail 'Could not retrieve the remaining k6 runner logs' }
 
     if $phase.failed {
         fail 'k6 runner Job failed'

@@ -1,7 +1,10 @@
-use lib.nu [read-data read-text write-text fail]
+#!/usr/bin/env nu
 
 # Generate Mermaid diagrams for owned database tables.
-def main []: nothing -> nothing {
+
+use lib.nu [read-data read-text write-text fail]
+
+try {
     let configs = read-data ($env.DEVENV_ROOT | path join docs .tbls.yaml)
 
     for config in ($configs | values) {
@@ -18,4 +21,4 @@ def main []: nothing -> nothing {
             $'%% ($entry.item.desc)(char nl)((read-text $file) | str trim)(char nl)' | write-text $file --force
         }
     }
-}
+} catch {|err| fail $'Generate the diagrams: ($err.msg)' }

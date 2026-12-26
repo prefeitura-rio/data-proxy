@@ -1,5 +1,10 @@
+#!/usr/bin/env nu
+
+# Prepare test databases with migrations, request roles, access rules and persistent DuckDB secrets.
+
 use lib.nu [
     dbos-migrate
+    fail
     goose-up
     render-template
     run-sql
@@ -11,8 +16,7 @@ const DUCKDB_SETTINGS = [
     duckdb.unsafe_allow_mixed_transactions
 ]
 
-# Prepare test databases with migrations, request roles, access rules and persistent DuckDB secrets.
-def main []: nothing -> nothing {
+try {
     let port = $env.TEST_POSTGRES_PORT
     let templates = $env.DEVENV_ROOT | path join sync tests templates postgres
 
@@ -50,4 +54,4 @@ def main []: nothing -> nothing {
         catalog_user: test
         catalog_password: test
     } | run-sql (test-url test $port)
-}
+} catch {|err| fail $'Prepare the test databases: ($err.msg)' }

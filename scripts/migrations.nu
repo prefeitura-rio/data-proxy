@@ -11,7 +11,18 @@ use lib.nu [
 ]
 
 # The schemas that the console migrations of the application database own.
-const APPLICATION_SCHEMAS = [access api backends config data_proxy postgrest rbac rls schemas syncs]
+const APPLICATION_SCHEMAS = [
+    access
+    api
+    backends
+    config
+    data_proxy
+    postgrest
+    rbac
+    rls
+    schemas
+    syncs
+]
 
 # Create the request roles that the migrations grant to, and every role of the rules, when the cluster lacks them.
 def ensure-roles [admin: string]: nothing -> nothing {
@@ -151,7 +162,9 @@ def "main lint squawk" [
     if $history {
         let run = squawk --config ($root | path join migrations .squawk.toml) --reporter json ...(glob ($root | path join migrations '*' '*.sql')) | complete
         if ($run.stdout | is-empty) { fail $'squawk gave no report: ($run.stderr | str trim)' }
-        let findings = $run.stdout | from json
+        let findings = try {
+            $run.stdout | from json
+        } catch {|err| fail $'Invalid squawk JSON report: ($err.msg)' }
         $findings | group-by rule_name | transpose rule found | update found {|row| $row.found | length } | sort-by found --reverse | print
         return
     }
@@ -172,13 +185,12 @@ def "main lint squawk" [
 # Remove the comments, the dollar-quoted bodies and the single-quoted strings of SQL text, so a search sees only statements.
 def strip-literals []: string -> string {
     let bare = $in
-    | str replace --all --regex '(?s)/\*.*?\*/' ''
-    | str replace --all --regex '--[^\n]*' ''
+    | str replace --all --regex '(?s)/\*.*?\*/|--[^\n]*' ''
     let tags = $bare | parse --regex '(\$[A-Za-z_]*\$)' | get capture0 | uniq
 
     $tags
     | reduce --fold $bare {|tag, text|
-        let quoted = $tag | str replace --all '$' '\$'
+        let quoted = $tag | str replace --all '$' \$
         $text | str replace --all --regex ('(?s)' + $quoted + '.*?' + $quoted) ''
     }
     | str replace --all --regex "'(?:[^']|'')*'" ''
@@ -186,9 +198,8 @@ def strip-literals []: string -> string {
 
 # Tell whether the Up part of a migration runs rbac.install or rbac.apply as a statement. A call in a comment, a string, a function body or a Down part does not count.
 def calls-rbac-install []: string -> bool {
-    $in
-    | split row '-- +goose Down'
-    | first
+    parse "{first}-- +goose Down{_}"
+    | get first
     | strip-literals
     | $in =~ '(?i)\b(select|call)\s+rbac\.(install|apply)\s*\('
 }
@@ -207,7 +218,7 @@ def "main lint rbac" []: nothing -> nothing {
     }
 
     let applying = new-migrations
-    | where {|file| read-text ($root | path join $file) | calls-rbac-install }
+    | where (read-text ($root | path join $it) | calls-rbac-install)
 
     assert ($applying | is-not-empty) 'migrations/rbac.json changed, so add a migration that calls rbac.install. Goose runs each file once.'
 }

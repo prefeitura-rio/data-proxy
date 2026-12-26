@@ -11,8 +11,10 @@ on:
       - sync/uv.lock
       - chart/files/config/**
       - chart/files/scripts/**
-      - chart/files/templates/**
       - migrations/**
+      - plugin/**
+      - scripts/backend.nu
+      - scripts/lib.nu
       - k3d/values/data-proxy.yaml
       - k3d/values/keycloak.yaml
       - nix/**
