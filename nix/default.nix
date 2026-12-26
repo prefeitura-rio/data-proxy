@@ -27,7 +27,9 @@
             data = import ./data.nix { inherit config; };
             inherit utils;
             plugin = pkgs.callPackage ../plugin/package.nix { inherit inputs utils; };
-            postgrestPackage = inputs.postgrest.packages.${pkgs.stdenv.hostPlatform.system}.default;
+            postgrestPackage = pkgs.runCommand "postgrest-16.7" { } ''
+              install -Dm755 ${inputs.postgrest}/postgrest $out/bin/postgrest
+            '';
           };
         }
         {
@@ -47,10 +49,7 @@
 
       stdenv = lib.mkDefault pkgs.stdenvNoCC;
 
-      cachix.pull = [
-        "data-proxy"
-        "postgrest"
-      ];
+      cachix.pull = [ "data-proxy" ];
 
       packages = with pkgs; [
         nushell

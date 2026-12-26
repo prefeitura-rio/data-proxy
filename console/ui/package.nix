@@ -34,7 +34,7 @@ stdenv.mkDerivation (finalAttrs: {
     inherit (finalAttrs) pname version src;
     inherit pnpm;
     fetcherVersion = 5;
-    hash = "sha256-Vr0p1TLh7Pocnbb6xTCairE/nlk1913QXLkZ5FiYX/M=";
+    hash = "sha256-WW+pK8TIwAYSbdzhvJSirH/dE/pBT1IGxo+k3UricdQ=";
   };
 
   env = {

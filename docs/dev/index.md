@@ -70,7 +70,8 @@ The `proxy` profile supplies LuaJIT, LuaLS, StyLua and Selene itself, with the N
 
 The root `devenv.lock` pins all component inputs. Keep dependency changes in that lock rather than adding component locks.
 
-Plugin builds and native PostgreSQL use the same rolling nixpkgs input as the other components.
+Every component uses the NixOS 26.11 stable package set from the shared `nixpkgs` input. `devenv.lock` pins its revision.
+PostgREST uses the pinned upstream 16.7 static binary, so tests need no Haskell compilation.
 
 The extension name is `pg_data_proxy`. It serves API foreign tables through trusted private readers. See [pg_data_proxy development](plugin.md) for its executor contract and backend regression gate.
 

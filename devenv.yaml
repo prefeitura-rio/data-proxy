@@ -7,7 +7,7 @@ inputs:
       nixpkgs:
         follows: nixpkgs
   nixpkgs:
-    url: github:cachix/devenv-nixpkgs/rolling
+    url: github:NixOS/nixpkgs/nixos-26.11
   pg-duckdb:
     url: https://github.com/duckdb/pg_duckdb/releases/download/v1.2.2/pg_duckdb-pg18-linux-x86_64.tar.gz
     flake: false
@@ -48,7 +48,8 @@ inputs:
       uv2nix:
         follows: uv2nix
   postgrest:
-    url: github:PostgREST/postgrest/v16.7
+    url: https://github.com/PostgREST/postgrest/releases/download/v16.7/postgrest-v16.7-linux-static-x86-64.tar.xz
+    flake: false
   tableshape:
     url: github:leafo/tableshape/v2.8.0
     flake: false

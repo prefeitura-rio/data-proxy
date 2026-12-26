@@ -25,20 +25,11 @@ let
     hash = "sha256-InZcj33HQc2itXGmase7NVKV19aabDflMVsmVnKYT1U=";
   };
 
-  python =
-    (python3.override {
-      packageOverrides =
-        _: super:
-        lib.genAttrs [
-          "httpcore2"
-          "narwhals"
-        ] (name: super.${name}.overridePythonAttrs { doCheck = false; });
-    }).withPackages
-      (ps: [
-        ps.marimo
-        ps.playwright
-        ps.polars
-      ]);
+  python = python3.withPackages (ps: [
+    ps.marimo
+    ps.playwright
+    ps.polars
+  ]);
 
   uv = writeShellApplication {
     name = "uv";
