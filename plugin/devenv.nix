@@ -44,6 +44,7 @@
         key = "data-proxy-plugin";
 
         imports = [
+          ../nix/python.nix
           ../nix/services/postgres.nix
           ../nix/services/seaweedfs.nix
         ];

@@ -48,7 +48,10 @@
           };
       in
       {
-        imports = [ ../nix/services/postgres.nix ];
+        imports = [
+          ../nix/python.nix
+          ../nix/services/postgres.nix
+        ];
 
         packages = with pkgs; [
           squawk
