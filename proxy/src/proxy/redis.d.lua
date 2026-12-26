@@ -1,4 +1,4 @@
----@meta
+---@meta resty.redis
 
 --- The Redis cache store: it reads and writes cached answers, with one connection for each call.
 ---@class Redis: pl.Instance
@@ -56,3 +56,6 @@ function Connection:set_keepalive(timeout, pool_size) end
 
 ---@class RedisModule
 ---@field new fun(self: RedisModule): RedisConnection|nil, string|nil
+local redis = {}
+
+return redis

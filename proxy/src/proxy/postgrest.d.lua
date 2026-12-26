@@ -1,4 +1,4 @@
----@meta
+---@meta resty.http
 
 --- An HTTP answer from PostgREST or from the cache.
 ---@class Response
@@ -38,3 +38,6 @@ function Client:request_uri(url, options) end
 
 ---@class HttpModule
 ---@field new fun(): HttpClient|nil, string|nil
+local http = {}
+
+return http

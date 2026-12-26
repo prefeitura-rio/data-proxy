@@ -1,7 +1,7 @@
 -- Send requests to PostgREST. A read that fails is sent again, with a backoff between the attempts.
 
 local constants = require("proxy.constants")
-local http = require("resty.http") --[[@as HttpModule]]
+local http = require("resty.http")
 local log = require("proxy.log")
 local utils = require("proxy.utils")
 

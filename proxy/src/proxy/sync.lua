@@ -1,12 +1,12 @@
 -- Table settings from proxy configuration: the cache time of each table and the paths that are never cached.
 
-local List = require("pl.List") --[[@as pl.ListClass]]
+local List = require("pl.List")
 local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
-local file = require("pl.file") --[[@as pl.file]]
+local file = require("pl.file")
 local regex = require("proxy.regex")
 local schemas = require("proxy.schemas.main")
-local tablex = require("pl.tablex") --[[@as Tablex]]
+local tablex = require("pl.tablex")
 
 --- Functions that read proxy configuration.
 ---@class SyncModule

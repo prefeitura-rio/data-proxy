@@ -102,6 +102,8 @@ Make shared mutable state deliberate. Keep coupled helpers local, and share valu
 
 Use OpenResty facilities and installed libraries when they improve the implementation. Use a parser for structured syntax rather than a collection of fragile string operations.
 
+Prefer inference, annotations and runtime narrowing to type casts. Keep a cast only at a library boundary with insufficient type information, and explain why.
+
 Describe important module interfaces and table shapes so LuaLS can check their use. Use objects for meaningful state or lifecycle responsibilities rather than making every module a class.
 
 Avoid blocking I/O in the request path. Preserve authorization and cache-isolation contracts during refactoring.

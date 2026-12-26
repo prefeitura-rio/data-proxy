@@ -2,8 +2,8 @@
 
 local crypto = require("resty.sha256")
 local regex = require("proxy.regex")
-local stringx = require("pl.stringx") --[[@as pl.stringx]]
-local tablex = require("pl.tablex") --[[@as Tablex]]
+local stringx = require("pl.stringx")
+local tablex = require("pl.tablex")
 local to_hex = require("resty.string").to_hex
 
 --- Helper functions.
@@ -63,7 +63,8 @@ end
 function utils.sha256_hex(text)
 	local digest = crypto:new()
 	digest:update(text)
-	return to_hex(digest:final() --[[@as string]])
+	local binary = assert(digest:final(), "Could not finalize SHA-256 digest")
+	return to_hex(binary)
 end
 
 --- Check if a body has no data. An empty text, an empty JSON array, or null has no data.

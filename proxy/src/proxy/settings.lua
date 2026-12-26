@@ -1,7 +1,7 @@
 -- The table settings of the proxy: shared by every worker, and replaced when the console changes them.
 
 local constants = require("proxy.constants")
-local http = require("resty.http") --[[@as HttpModule]]
+local http = require("resty.http")
 local sync = require("proxy.sync")
 
 --- The functions that keep the settings in a shared dictionary and read them again after a change.
@@ -47,20 +47,18 @@ end
 ---@param cache SettingsCache The state of this worker. The function updates it.
 ---@return SyncConfig
 function settings.current(store, cache)
-	local version = (
-		store:get("version") --[[@as integer|nil]]
-	) or 0
+	local stored_version = store:get("version")
+	local version = type(stored_version) == "number" and stored_version % 1 == 0 and math.floor(stored_version) or 0
+	local value = cache.value
 
-	if cache.version ~= version then
-		cache.value = sync.parse(
-			(
-				store:get("document") --[[@as string|nil]]
-			) or "{}"
-		) or sync.empty()
+	if cache.version ~= version or value == nil then
+		local document = store:get("document")
+		value = sync.parse(type(document) == "string" and document or "{}") or sync.empty()
+		cache.value = value
 		cache.version = version
 	end
 
-	return cache.value --[[@as SyncConfig]]
+	return value
 end
 
 --- Ask the console for proxy configuration over HTTP. Call it where nginx allows sockets: a timer or a request.

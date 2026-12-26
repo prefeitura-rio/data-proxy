@@ -30,7 +30,7 @@ local main = {}
 ---@return nil
 function main.init(path, getenv)
 	config = require("proxy.config").load(getenv or os.getenv)
-	store = ngx.shared.proxy_settings --[[@as SettingsStore|nil]]
+	store = ngx.shared.proxy_settings
 	if store == nil then error("Declare lua_shared_dict proxy_settings") end
 
 	local text, err = file.read(path)
@@ -49,9 +49,8 @@ end
 ---@return nil
 function main.start()
 	if config == nil or store == nil then error("main.init was not called") end
-	if config.config_url == nil or ngx.worker.id() ~= 0 then return end
-
-	local url = config.config_url --[[@as string]]
+	local url = config.config_url
+	if url == nil or ngx.worker.id() ~= 0 then return end
 	local interval = config.config_refresh_seconds
 
 	local function check(premature)

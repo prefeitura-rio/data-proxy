@@ -1,4 +1,4 @@
----@meta
+---@meta resty.lock
 
 --- The answer that the cache stores: the body and the headers to keep.
 ---@class CachedEntry
@@ -18,6 +18,7 @@
 --- The resty.lock module, as the cache uses it.
 ---@class CacheLocks
 ---@field new fun(self: CacheLocks, dict: string, options: LockOptions): CacheLock|nil, string|nil Makes a lock.
+local locks = {}
 
 --- The result of cache.fetch: the response and where it came from.
 ---@class CacheResult
@@ -29,3 +30,5 @@
 --- The schema of the entry that the cache stores in Redis.
 ---@class SchemasModule
 ---@field cached_entry Schema<CachedEntry>
+
+return locks

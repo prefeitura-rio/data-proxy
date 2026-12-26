@@ -2,7 +2,7 @@
 
 local constants = require("proxy.constants")
 local log = require("proxy.log")
-local tablex = require("pl.tablex") --[[@as Tablex]]
+local tablex = require("pl.tablex")
 
 --- Functions that send the answer to the client.
 ---@class Responder

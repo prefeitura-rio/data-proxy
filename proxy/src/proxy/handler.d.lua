@@ -7,7 +7,7 @@
 ---@field args string|nil Raw query string, for example id=eq.1. nil or empty if absent.
 ---@field body string|nil Request body. nil if the request has none.
 ---@field headers_in HeaderMap Request headers sent by the client.
----@field headers_out table<string,string> Response headers that the proxy writes back.
+---@field headers_out table<string, string|string[]|nil> Response headers that the proxy writes back.
 ---@field generation integer Policy generation that the store reports. 0 if unknown, or for a write.
 ---@field data_generation integer Data generation of the schema that the store reports. 0 if unknown, or for a write.
 ---@field cache_ttl string|integer|nil Default cache lifetime in seconds, from config.cache_ttl.

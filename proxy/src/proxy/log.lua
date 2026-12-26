@@ -1,6 +1,6 @@
 -- Format and write one log line for each request event: a message, then name=value pairs.
 
-local List = require("pl.List") --[[@as pl.ListClass]]
+local List = require("pl.List")
 local constants = require("proxy.constants")
 
 --- Functions that format and write log lines.
@@ -64,22 +64,18 @@ function log.format_note(event, fields)
 end
 
 --- Write one log line to the nginx error log.
----@param level integer nginx log level, for example ngx.INFO or ngx.WARN.
+---@param level ngx.log.level nginx log level, for example ngx.INFO or ngx.WARN.
 ---@param event string Event name, see log.format.
 ---@param context RequestContext The request context.
 ---@param fields table<string, string|number|nil>|nil Extra values, see log.format.
 ---@return nil
-function log.write(level, event, context, fields)
-	ngx.log(level --[[@as ngx.log.level]], log.format(event, context, fields, ngx.now()))
-end
+function log.write(level, event, context, fields) ngx.log(level, log.format(event, context, fields, ngx.now())) end
 
 --- Write one log line for an event that has no request to the nginx error log.
----@param level integer nginx log level, for example ngx.ERR or ngx.WARN.
+---@param level ngx.log.level nginx log level, for example ngx.ERR or ngx.WARN.
 ---@param event string Event name, see log.format_note.
 ---@param fields table<string, string|number|nil> Values, see log.format_note.
 ---@return nil
-function log.note(level, event, fields)
-	ngx.log(level --[[@as ngx.log.level]], log.format_note(event, fields))
-end
+function log.note(level, event, fields) ngx.log(level, log.format_note(event, fields)) end
 
 return log

@@ -4,9 +4,9 @@ local cjson = require("cjson.safe")
 local constants = require("proxy.constants")
 local regex = require("proxy.regex")
 local schemas = require("proxy.schemas.main")
-local stringx = require("pl.stringx") --[[@as pl.stringx]]
+local stringx = require("pl.stringx")
 local sync = require("proxy.sync")
-local tablex = require("pl.tablex") --[[@as Tablex]]
+local tablex = require("pl.tablex")
 
 local jwt_json = cjson.new()
 jwt_json.decode_array_with_array_mt(true)

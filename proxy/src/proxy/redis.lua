@@ -1,10 +1,10 @@
 -- Read and write cached answers in Redis, with one connection for each call.
 
 local cjson = require("cjson.safe")
-local class = require("pl.class") --[[@as pl.ClassModule]]
+local class = require("pl.class")
 local constants = require("proxy.constants")
 local log = require("proxy.log")
-local resty_redis = require("resty.redis") --[[@as RedisModule]]
+local resty_redis = require("resty.redis")
 local schemas = require("proxy.schemas.main")
 
 --- The time of the last cache warning of this worker.
@@ -23,6 +23,7 @@ local function warn(operation, reason)
 end
 
 --- The Redis cache store, with one connection for each call.
+--- Penlight returns a generic class and cannot infer this subclass.
 ---@class Redis
 ---@overload fun(config: Config): Redis
 local Redis = class() --[[@as Redis]]
