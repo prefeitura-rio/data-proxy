@@ -35,13 +35,14 @@ function main.init(path, getenv)
 
 	local text, err = file.read(path)
 
-	if text ~= nil then
-		local parsed, reason = sync.parse(text)
-		if parsed == nil then error(reason) end
-		settings.replace(store, text, "file")
-	elseif config.config_url == nil then
-		error(err)
+	if text == nil then
+		if config.config_url == nil then error(err) end
+		return
 	end
+
+	local parsed, reason = sync.parse(text)
+	if parsed == nil then error(reason) end
+	settings.replace(store, text, "file")
 end
 
 --- Start to check the console for a new proxy configuration, in one worker only. Call from init_worker_by_lua_block.
@@ -55,7 +56,7 @@ function main.start()
 
 	local function check(premature)
 		if premature then return end
-		local _, reason = settings.reload(store --[[@as SettingsStore]], url)
+		local _, reason = settings.reload(store, url)
 		if reason then log.note(ngx.ERR, "sync-load-failed", { error = reason }) end
 		ngx.timer.at(interval, check)
 	end

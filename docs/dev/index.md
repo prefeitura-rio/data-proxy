@@ -269,13 +269,15 @@ Build the proxy image with `devenv --profile proxy build outputs.images.proxy`. 
 
 The environment supplies Nix-backed types through `LPEG_TYPES`, `PENLIGHT_TYPES`, `OPENRESTY_TYPES`, `BUSTED_TYPES` and `LUASSERT_TYPES`. Necessary local dependency contracts and module interfaces have adjacent `.d.lua` files. The schema registry loads definitions from `proxy/src/proxy/schemas/definitions/`. Keep matching registry declarations with those definitions.
 
-Run each check directly from `proxy/` inside the proxy or default devenv shell:
+Run each proxy check from `proxy/` inside the proxy or default devenv shell:
 
 ```bash
 selene src tests
 stylua --check src tests
 lua-language-server --check=.
 ```
+
+The root `.luarc.json` configures `.nvim.lua` and excludes component directories. A root LuaLS check does not replace the proxy check.
 
 Use `stylua src tests` to format files. Selene owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS owns type checks. Its strict settings follow the environment-backed configuration in `.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
 
