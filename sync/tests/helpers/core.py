@@ -10,15 +10,13 @@ import pytest
 from psycopg import AsyncCursor
 from psycopg.sql import SQL, Identifier
 
-from sync.constants import SQL_DIR
-from sync.templates import jinja_environment, render_template
+from sync.templates import render_template
 from sync.types import (
     DatabaseRow,
     DatabaseValue,
     TemplateValue,
 )
 from tests.constants import (
-    HELM_SQL,
     POSTGRES_URL,
     TEST_SQL_DIR,
 )
@@ -77,7 +75,7 @@ async def scalar(
 
 
 async def set_setting(pg: Postgres, name: str, value: str) -> None:
-    """Set one session setting, as PostgREST and data_proxy.pre_request do per request."""
+    """Set one session setting, as PostgREST and postgrest.pre_request do per request."""
     await pg.connection.execute("SELECT set_config(%s, %s, false)", (name, value))
 
 
@@ -120,11 +118,6 @@ async def function_exists(pg: Postgres, schema: str, signature: str) -> bool:
 def psql_script(*statements: str) -> str:
     """Join rendered statements into one psql script."""
     return ";\n".join(statements) + ";\n"
-
-
-def helm_sql(name: str, mapping: Mapping[str, TemplateValue] | None = None) -> str:
-    """Render one Helm SQL template as the init and maintenance jobs do."""
-    return render_template(name, {} if mapping is None else mapping, root=HELM_SQL)
 
 
 async def query_plan(pg: Postgres, query: str) -> str:
@@ -183,14 +176,6 @@ def clone_database(
             )
 
     return name
-
-
-def render_macro(expression: str, **values: object) -> str:
-    """Render one macro call of the macros file."""
-    source = (
-        '{% from "postgres/macros.sql" import sql_array, name_array %}' + expression
-    )
-    return jinja_environment(SQL_DIR).from_string(source).render(values)
 
 
 def exactly(message: str) -> str:

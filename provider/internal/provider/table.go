@@ -14,7 +14,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -111,13 +110,6 @@ func syncAttributes() map[string]schema.Attribute {
 			Description: "The number of newest partitions to keep. Only for the strategy `partitioned`.",
 			Optional:    true,
 			Validators:  []validator.Int64{int64validator.AtLeast(1)},
-		},
-		"fallback": schema.BoolAttribute{
-			Description: "Lets the source serve the partitions that the schema doesn't store. Only for the strategy " +
-				"`partitioned`.",
-			Optional: true,
-			Computed: true,
-			Default:  booldefault.StaticBool(false),
 		},
 		"cache_ttl": schema.Int64Attribute{
 			Description: "The seconds that the proxy caches an answer of the table. Zero turns the cache off.",
@@ -216,7 +208,6 @@ type tableModel struct {
 	Schema       types.String `tfsdk:"schema"`
 	Strategy     types.String `tfsdk:"strategy"`
 	N            types.Int64  `tfsdk:"n"`
-	Fallback     types.Bool   `tfsdk:"fallback"`
 	CacheTTL     types.Int64  `tfsdk:"cache_ttl"`
 	Partitioning types.String `tfsdk:"partitioning"`
 	Sort         types.List   `tfsdk:"sort"`
@@ -238,7 +229,6 @@ func applyTableRow(ctx context.Context, model *tableModel, row client.Table, rul
 	model.Schema = types.StringValue(row.Schema)
 	model.Strategy = types.StringValue(row.Strategy)
 	model.N = intValue(row.N)
-	model.Fallback = types.BoolValue(row.Fallback)
 	model.CacheTTL = intValue(row.CacheTTL)
 	model.Partitioning = jsonValue(row.Partitioning, model.Partitioning)
 	model.UpdatedAt = types.StringValue(row.UpdatedAt)
@@ -308,17 +298,10 @@ func (r *tableResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			attrSchema: schema.StringAttribute{
-				Description: "The physical name of the schema, such as `data_proxy_schema.example.name`. Changing it replaces " +
-					"the table, except when the state holds the name of the schema without the double underscore.",
-				Required:   true,
-				Validators: []validator.String{stringvalidator.LengthAtLeast(1)},
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(
-					func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-						resp.RequiresReplace = !renamedSchema(req.StateValue.ValueString(), req.PlanValue.ValueString())
-					},
-					"Replaces the table when the schema is another schema.",
-					"Replaces the table when the schema is another schema.",
-				)},
+				Description:   "The physical name of the schema, such as `data_proxy_schema.example.name`. Changing it replaces the table.",
+				Required:      true,
+				Validators:    []validator.String{stringvalidator.LengthAtLeast(1)},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 		}, syncAttributes())),
 		Blocks: map[string]schema.Block{
@@ -327,7 +310,7 @@ func (r *tableResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 	}
 }
 
-// ValidateConfig refuses n and fallback for a table that is not partitioned, and an rls block that mixes its two forms.
+// ValidateConfig refuses n for a full table and an rls block that mixes its two forms.
 // Terraform validates a resource with for_each before it knows each.value, so a dynamic rls block can be an unknown list.
 // The method reads only what it checks, and it skips the rls blocks that are not known yet.
 func (r *tableResource) ValidateConfig(
@@ -342,7 +325,6 @@ func (r *tableResource) ValidateConfig(
 
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("strategy"), &config.Strategy)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("n"), &config.N)...)
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("fallback"), &config.Fallback)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("rls"), &rules)...)
 
 	if resp.Diagnostics.HasError() {
@@ -358,14 +340,6 @@ func (r *tableResource) ValidateConfig(
 	if config.Strategy.IsNull() || config.Strategy.ValueString() == strategyFull {
 		if !config.N.IsNull() && !config.N.IsUnknown() {
 			resp.Diagnostics.AddAttributeError(path.Root("n"), "Invalid n", "n needs the strategy `partitioned`.")
-		}
-
-		if config.Fallback.ValueBool() {
-			resp.Diagnostics.AddAttributeError(
-				path.Root("fallback"),
-				"Invalid fallback",
-				"fallback needs the strategy `partitioned`.",
-			)
 		}
 	}
 }
@@ -428,7 +402,6 @@ func (r *tableResource) Create(ctx context.Context, req resource.CreateRequest, 
 		Schema:       plan.Schema.ValueString(),
 		Strategy:     plan.Strategy.ValueString(),
 		N:            intPointer(plan.N),
-		Fallback:     plan.Fallback.ValueBool(),
 		CacheTTL:     intPointer(plan.CacheTTL),
 		Partitioning: jsonRaw(plan.Partitioning),
 		Sort:         columns,
@@ -516,7 +489,6 @@ func (r *tableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	row, err := r.client.UpdateTable(ctx, plan.Name.ValueString(), client.TableUpdate{
 		Strategy:     plan.Strategy.ValueString(),
 		N:            intPointer(plan.N),
-		Fallback:     plan.Fallback.ValueBool(),
 		CacheTTL:     intPointer(plan.CacheTTL),
 		Partitioning: jsonRaw(plan.Partitioning),
 		Sort:         columns,

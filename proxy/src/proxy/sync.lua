@@ -25,16 +25,17 @@ function sync.parse(text)
 	local document, schema_error = schemas.sync_document:validate(decoded)
 	if document == nil then return nil, "Invalid sync.json: " .. tostring(schema_error) end
 
-	---@type table<string, TableSettings>
+	---@type table<string, table<string, TableSettings>>
 	local tables = {}
 	---@type table<string, boolean>
 	local names = {}
 
 	tablex.foreach(document.schemas or {}, function(schema, name)
 		names[name] = true
+		tables[name] = {}
 		List(schema.tables or {}):foreach(function(config)
 			local short_name = config.name:match(regex.table_name)
-			if short_name then tables[short_name] = { cache_ttl = config.cache_ttl } end
+			if short_name then tables[name][short_name] = { cache_ttl = config.cache_ttl } end
 		end)
 	end)
 
@@ -69,19 +70,23 @@ function sync.load(path)
 	return config
 end
 
---- Find the settings of the table in a request path.
+--- Find the settings of the table in a request path, in the schema of the request. Two schemas can have a table
+--- of the same name, so each schema keeps its own settings.
 ---
 --- ```lua
---- sync.table_for(cfg, "/people?id=eq.1")  --> cfg.tables.people
---- sync.table_for(cfg, "/people/1")        --> cfg.tables.people
---- sync.table_for(cfg, "/unknown")         --> nil
+--- sync.table_for(cfg, "sales__orders", "/people?id=eq.1")  --> cfg.tables.sales__orders.people
+--- sync.table_for(cfg, "sales__orders", "/people/1")        --> cfg.tables.sales__orders.people
+--- sync.table_for(cfg, "sales__orders", "/unknown")         --> nil
+--- sync.table_for(cfg, "other", "/people")                  --> nil
 --- ```
 ---@param cfg SyncConfig
+---@param profile string The physical name of the schema, `project__schema`.
 ---@param uri string Request path.
 ---@return TableSettings|nil settings nil if the table has no settings.
-function sync.table_for(cfg, uri)
+function sync.table_for(cfg, profile, uri)
 	local short_name = uri:match(regex.table_path)
-	return short_name and cfg.tables[short_name]
+	local schema_tables = cfg.tables[profile]
+	return short_name and schema_tables and schema_tables[short_name]
 end
 
 return sync

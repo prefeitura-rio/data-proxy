@@ -28,18 +28,7 @@
 ---@field max_body number Largest cacheable body in bytes. 0 means no limit.
 ---@field body string Request body. Empty if absent.
 ---@field disabled_endpoints string[] Path prefixes that are never cached.
----@field aggregate_path string|nil Path of the function that runs the aggregate of the request in DuckDB.
----@field aggregate_args string|nil Query string of the call of that function, with the name of the table.
----@field count CountPlan|nil How to answer `Prefer: count=exact` with a count in DuckDB. nil: PostgREST counts.
 ---@field started number Time at which the proxy started the request (seconds, with fractions).
-
---- The two reads that answer `Prefer: count=exact`: a count in DuckDB, and a page of rows without the count.
----@class CountPlan
----@field path string Path of the aggregate function.
----@field args string Query string of the call, with the name of the table.
----@field count_headers HeaderMap The headers of the count: the filter of the page, with the count as the aggregate.
----@field page_headers HeaderMap The headers of the page: the filter with the limit, and no `Prefer`.
----@field applied string The count mode that the client asked for, to report it in `Preference-Applied`.
 
 --- The claims of a JWT that the proxy reads. Other claims are ignored.
 ---@class JwtClaims
@@ -47,7 +36,7 @@
 ---@field preferred_username string|nil User name. It is used before sub.
 ---@field schemas string[] Short schema names inside the project.
 ---@field project string The project of the token.
----@field role string|nil The role of the user, one role of rbac.toml.
+---@field role string|nil The role of the user, one role of rbac.json.
 
 --- The user, the schemas, the project, and the role from a JWT.
 ---@class JwtIdentity

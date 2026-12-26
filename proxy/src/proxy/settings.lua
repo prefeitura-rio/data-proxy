@@ -23,11 +23,10 @@ end
 --- The shared settings stay as they are if the console fails or gives a document that is not valid.
 ---@param store SettingsStore The shared dictionary.
 ---@param url string Where the console serves proxy configuration.
----@param fetch fun(url: string): SettingsResponse|nil, string|nil Gives the answer of the console, or nil and a reason.
 ---@return SettingsReload|nil result nil if the reload failed.
 ---@return string|nil reason Why the reload failed.
-function settings.reload(store, url, fetch)
-	local response, failure = fetch(url)
+function settings.reload(store, url)
+	local response, failure = settings.fetch(url)
 	if response == nil then return nil, failure end
 	if response.status ~= constants.http.ok_status then return nil, "The console answered " .. response.status end
 
@@ -48,10 +47,16 @@ end
 ---@param cache SettingsCache The state of this worker. The function updates it.
 ---@return SyncConfig
 function settings.current(store, cache)
-	local version = store:get("version") or 0
+	local version = (
+		store:get("version") --[[@as integer|nil]]
+	) or 0
 
 	if cache.version ~= version then
-		cache.value = sync.parse(store:get("document") or "{}") or sync.empty()
+		cache.value = sync.parse(
+			(
+				store:get("document") --[[@as string|nil]]
+			) or "{}"
+		) or sync.empty()
 		cache.version = version
 	end
 

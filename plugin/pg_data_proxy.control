@@ -1,0 +1,6 @@
+comment = 'Data Proxy read-only foreign data wrapper'
+default_version = '1.0.0'
+module_pathname = '$libdir/pg_data_proxy'
+schema = 'data_proxy'
+relocatable = false
+superuser = true

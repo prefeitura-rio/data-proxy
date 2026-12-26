@@ -20,7 +20,7 @@ Each tab needs one permission to open, and it shows an action only if the user h
 | --- | --- | --- | --- | --- |
 | Sync | `/sync` | `read_sync` | `start_sync`, `control_sync` | The views `runs`, `tasks`, `steps`, `logs`, `errors`, `overview`, `queues` and `schedules` (one schedule for each schema, with an Edit dialog for its cron). |
 | Config | `/config` | `read_config` | `create_config`, `edit_config`, `delete_config`, `import_config` | Projects, schemas, tables and rules from the `config` profile, with audit history and import preview. |
-| Access | `/access` | `read_policy` | `create_policy`, `edit_policy`, `delete_policy` | `access.policy` and `access.log` of one scope. |
+| Access | `/access` | `read_policy` | `create_policy`, `edit_policy`, `delete_policy` | `access.policies` and `access.audit` of one scope. |
 | Query | `/query` | `read_files` | None | The file lists of a table and the signed links. |
 
 The app has these routes besides the tab pages. Every route sits under the path `/console` of the API host, so `/healthz` is `/console/healthz`. Every request that changes data also needs the console origin, as described above.
@@ -28,10 +28,10 @@ The app has these routes besides the tab pages. Every route sits under the path 
 | Route | Method | Sign-in | Work |
 | --- | --- | --- | --- |
 | `/auth/login` | GET | No | Makes a PKCE pair and a `state`, stores them in a cookie for ten minutes, and redirects to the identity provider. The query `next` names the page to open after the sign-in. The default is `/sync`. |
-| `/auth/callback` | GET | No | Checks the `state`, exchanges the code, writes the session cookie, and redirects to `next`. The cookies use the path `/console`, so the browser doesn't send them to the API. It accepts only a path on the console. It answers 400 when the answer doesn't match the request. |
+| `/auth/callback` | GET | No | Checks the `state`, exchanges the code, writes the session cookie, and redirects to `next`. The cookies use the path `/console`, so the browser does not send them to the API. It accepts only a path on the console. It answers 400 when the answer does not match the request. |
 | `/auth/logout` | POST | No | Deletes the session cookie. It redirects to the end-session address of the identity provider, or to `/auth/login` when the provider has none. |
-| `/config/export` | GET | Yes | Downloads `sync.json`, which `config.config()` builds from the rows that the user may read. |
-| `/query/grant` | POST | Yes | Takes `{schema, tables}` and returns the signed links for the files of those tables. It needs `read_files` and the schema, which `console.files()` checks. It answers 503 when the query tab isn't set up. |
+| `/config/export` | GET | Yes | Downloads `sync.json`, which `config.current()` builds from the rows that the user may read. |
+| `/query/grant` | POST | Yes | Takes `{schema, tables}` and returns the signed links for the files of those tables. It needs `read_files` and the schema, which `api.files()` checks. It answers 503 when the query tab lacks configuration. |
 | `/sync/runs/<id>/logs` | GET | Yes | Streams the status and the new log lines of the run as server-sent events. It reads each second until the sync run finishes or the page leaves. The query `after`, or the header `Last-Event-ID` of a reconnect, limits the lines to a later time. The query `settle` keeps the stream open for 30 seconds after the status finishes, because a resume or a retry may follow. It answers 404 for an unknown run. |
 | `/healthz` | GET | No | Answers `ok`. The probes of the Deployment use it. |
 
@@ -44,18 +44,18 @@ The Config page edits a row in a dialog:
 
 - A project groups schemas and has a unique name.
 - A schema has a `claim` and `encrypted`.
-- A table has a strategy, `n`, `fallback`, a cache TTL (time to live) and sort columns.
+- A table has a strategy, `n`, a cache TTL (time to live) and sort columns.
 - The row rules of a table open in one dialog. A condition has a column and a unit type. A card needs all of its conditions. A panel explains the rules for one subject.
 
-The page doesn't edit `partitioning`. Change it with an import of the document.
+The page does not edit `partitioning`. Change it with an import of the document.
 
 The Access page supports exact grants and typed range grants. See [Range grants](../security/ranges.md) for types, bounds and compatibility.
 
 For exact grants:
 
 - Write one unit id, or a list of ids separated by a comma or a new line. A space after the comma is optional, so `north,south` and `north, south` mean the same.
-- The page writes one row for each id. A row that exists is skipped, and the message says how many.
-- The wildcard grant is the single pair `*` and `*`. A list can't mix `*` with other ids.
+- The page writes one row for each id. The page skips duplicate rows and reports their count.
+- The wildcard grant is the single pair `*` and `*`. A list cannot mix `*` with other ids.
 - A list has at most 100 ids. The Edit dialog changes one row.
 
 ## Live data

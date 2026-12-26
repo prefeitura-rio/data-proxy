@@ -20,7 +20,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	}
 
 	const client = api(locals.session);
-	const permissions = need(await client.get('/rpc/permissions', v.array(v.string())));
+	const permissions = need(await client.get('/rpc/permissions', v.array(v.string()), CONFIG));
 
 	if (!can(permissions, 'read_policy')) {
 		error(403, "You aren't allowed to do this.");
@@ -44,7 +44,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		.join(',');
 	const rows = need(
 		await client.get(
-			`/policy?subject=eq.${encodeURIComponent(subject)}&scope=in.(${scopes})&order=unit_type,unit_id&limit=${MAX_GRANTS}`,
+			`/policies?subject=eq.${encodeURIComponent(subject)}&scope=in.(${scopes})&order=unit_type,unit_id&limit=${MAX_GRANTS}`,
 			v.array(PolicyRow),
 			'access'
 		)

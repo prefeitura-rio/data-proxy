@@ -1,0 +1,4 @@
+\set ECHO none
+ok - policies preserve groups, values and ranges under a pushed OR true
+ok - unknown keys and malformed policies fail closed
+pg_data_proxy policy renderer passed

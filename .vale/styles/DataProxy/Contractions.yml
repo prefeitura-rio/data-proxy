@@ -1,0 +1,8 @@
+extends: existence
+message: "Write the full form of '%s'."
+level: error
+scope: text
+ignorecase: true
+tokens:
+  - "(?:aren|can|couldn|daren|didn|doesn|don|hadn|hasn|haven|isn|mayn|mightn|mustn|needn|oughtn|shan|shouldn|wasn|weren|won|wouldn)['’]t"
+  - "(?:I|you|we|they|he|she|it|that|there|here|what|who|where|when|why|how|let)['’](?:s|d|ll|m|re|ve)"

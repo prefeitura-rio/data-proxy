@@ -1,0 +1,753 @@
+diff -ruN a/server/handler.go b/server/handler.go
+--- a/server/handler.go
++++ b/server/handler.go
+@@ -1784,6 +1784,44 @@
+ }
+ 
+ func syncCatalog(ctx context.Context, server *Server, cat *googlesqlite.ChangedCatalog) error {
++	for _, spec := range cat.Table.Updated {
++		if len(spec.NamePath) != 3 {
++			return fmt.Errorf("unexpected ALTER TABLE path")
++		}
++		project, dataset, name := spec.NamePath[0], spec.NamePath[1], spec.NamePath[2]
++		table, err := server.metaRepo.FindTable(ctx, project, dataset, name)
++		if err != nil {
++			return err
++		}
++		if table == nil {
++			return fmt.Errorf("missing table metadata")
++		}
++		fields := []*bigqueryv2.TableFieldSchema{}
++		for _, column := range spec.Columns {
++			fields = append(fields, types.TableFieldSchemaFromColumnType(column.Name, column.Type))
++		}
++		conn, err := server.connMgr.Connection(ctx, project, dataset)
++		if err != nil {
++			return err
++		}
++		tx, err := conn.Begin(ctx)
++		if err != nil {
++			return err
++		}
++		defer tx.RollbackIfNotCommitted()
++		if err := tx.MetadataRepoMode(); err != nil {
++			return err
++		}
++		if err := table.Patch(ctx, tx.Tx(), map[string]interface{}{
++			"schema":           &bigqueryv2.TableSchema{Fields: fields},
++			"lastModifiedTime": fmt.Sprint(time.Now().UnixMilli()),
++		}); err != nil {
++			return err
++		}
++		if err := tx.Commit(); err != nil {
++			return err
++		}
++	}
+ 	for _, table := range cat.Table.Added {
+ 		if err := addTableMetadata(ctx, server, table); err != nil {
+ 			return err
+@@ -2991,7 +3029,7 @@
+ )
+ 
+ func createTableMetadata(ctx context.Context, tx *connection.Tx, server *Server, project *metadata.Project, dataset *metadata.Dataset, table *bigqueryv2.Table) (*bigqueryv2.Table, *ServerError) {
+-	now := time.Now().Unix()
++	now := time.Now().UnixMilli()
+ 	table.Id = fmt.Sprintf("%s:%s.%s", project.ID, dataset.ID, table.TableReference.TableId)
+ 	table.CreationTime = now
+ 	table.LastModifiedTime = uint64(now)
+@@ -3230,7 +3268,7 @@
+ 	project := projectFromContext(ctx)
+ 	dataset := datasetFromContext(ctx)
+ 	table := tableFromContext(ctx)
+-	var newTable bigqueryv2.Table
++	var newTable map[string]interface{}
+ 	if err := json.NewDecoder(r.Body).Decode(&newTable); err != nil {
+ 		errorResponse(ctx, w, errInvalid(err.Error()))
+ 		return
+@@ -3240,7 +3278,7 @@
+ 		project:  project,
+ 		dataset:  dataset,
+ 		table:    table,
+-		newTable: &newTable,
++		newTable: newTable,
+ 	})
+ 	if err != nil {
+ 		errorResponse(ctx, w, errInternalError(err.Error()))
+@@ -3254,18 +3292,11 @@
+ 	project  *metadata.Project
+ 	dataset  *metadata.Dataset
+ 	table    *metadata.Table
+-	newTable *bigqueryv2.Table
++	newTable map[string]interface{}
+ }
+ 
+ func (h *tablesPatchHandler) Handle(ctx context.Context, r *tablesPatchRequest) (*bigqueryv2.Table, error) {
+-	encodedTableData, err := json.Marshal(r.newTable)
+-	if err != nil {
+-		return nil, err
+-	}
+-	var tableMetadata map[string]interface{}
+-	if err := json.Unmarshal(encodedTableData, &tableMetadata); err != nil {
+-		return nil, err
+-	}
++	tableMetadata := r.newTable
+ 
+ 	conn, err := r.server.connMgr.Connection(ctx, r.project.ID, r.dataset.ID)
+ 	if err != nil {
+diff -ruN a/server/storage_handler.go b/server/storage_handler.go
+--- a/server/storage_handler.go
++++ b/server/storage_handler.go
+@@ -85,9 +85,6 @@
+ 	// returns at least one stream when data is available; the emulator only
+ 	// supports a single stream, so treat any non-1 request (including the
+ 	// unset 0) as 1 rather than producing a session with zero streams.
+-	if req.MaxStreamCount > 1 {
+-		return nil, fmt.Errorf("currently supported only one stream")
+-	}
+ 	streamID := randomID()
+ 	streamName := fmt.Sprintf("%s/streams/%s", sessionName, streamID)
+ 	streams := []*storagepb.ReadStream{{Name: streamName}}
+@@ -118,6 +115,18 @@
+ 	for _, outputColumn := range outputColumns {
+ 		outputColumnMap[outputColumn] = struct{}{}
+ 	}
++
++	if len(outputColumnMap) != 0 {
++		outputColumns = nil
++		for _, field := range tableMetadata.Schema.Fields {
++			if _, ok := outputColumnMap[field.Name]; ok {
++				outputColumns = append(outputColumns, field.Name)
++			}
++		}
++		if len(outputColumns) != len(outputColumnMap) {
++			return nil, fmt.Errorf("unknown selected field")
++		}
++	}
+ 	status := &readStreamStatus{
+ 		projectID:     projectID,
+ 		datasetID:     datasetID,
+@@ -173,8 +182,17 @@
+ 			return err
+ 		}
+ 	case storagepb.DataFormat_ARROW:
+-		if err := s.sendARROWRows(status, response, stream); err != nil {
+-			return err
++		for lower := 0; ; lower += 10000 {
++			upper := min(lower+10000, len(response.Rows))
++			batch := *response
++			batch.Rows = response.Rows[lower:upper]
++			batch.TotalRows = uint64(upper - lower)
++			if err := s.sendARROWRows(status, &batch, stream); err != nil {
++				return err
++			}
++			if upper == len(response.Rows) {
++				break
++			}
+ 		}
+ 	}
+ 	return nil
+@@ -317,17 +335,10 @@
+ }
+ 
+ func (s *storageReadServer) getSerializedARROWSchema(schema *arrow.Schema) ([]byte, error) {
+-	mem := memory.NewGoAllocator()
++	payload := ipc.GetSchemaPayload(schema, memory.NewGoAllocator())
++	defer payload.Release()
+ 	buf := new(bytes.Buffer)
+-	writer := ipc.NewWriter(buf, ipc.WithAllocator(mem), ipc.WithSchema(schema))
+-	builder := array.NewRecordBuilder(mem, schema)
+-	defer builder.Release()
+-	record := builder.NewRecord()
+-	if err := writer.Write(record); err != nil {
+-		return nil, err
+-	}
+-	record.Release()
+-	if err := writer.Close(); err != nil {
++	if _, err := payload.WritePayload(buf); err != nil {
+ 		return nil, err
+ 	}
+ 	return buf.Bytes(), nil
+@@ -346,14 +357,16 @@
+ 			return err
+ 		}
+ 	}
++
+ 	record := builder.NewRecord()
+-	buf := new(bytes.Buffer)
+-	writer := ipc.NewWriter(buf, ipc.WithAllocator(mem), ipc.WithSchema(status.arrowSchema))
+-	if err := writer.Write(record); err != nil {
++	defer record.Release()
++	payload, err := ipc.GetRecordBatchPayload(record, ipc.WithAllocator(mem))
++	if err != nil {
+ 		return err
+ 	}
+-	record.Release()
+-	if err := writer.Close(); err != nil {
++	defer payload.Release()
++	buf := new(bytes.Buffer)
++	if _, err := payload.WritePayload(buf); err != nil {
+ 		return err
+ 	}
+ 	rows := &storagepb.ReadRowsResponse_ArrowRecordBatch{
+diff -ruN a/types/types.go b/types/types.go
+--- a/types/types.go
++++ b/types/types.go
+@@ -38,7 +38,7 @@
+ 	for i, col := range t.Columns {
+ 		fields[i] = col.TableFieldSchema()
+ 	}
+-	now := time.Now().Unix()
++	now := time.Now().UnixMilli()
+ 	return &bigqueryv2.Table{
+ 		Type: "TABLE",
+ 		Kind: "bigquery#table",
+@@ -61,6 +61,9 @@
+ 	encodedTableData, _ := json.Marshal(t.ToBigqueryV2(projectID, datasetID))
+ 	var tableMetadata map[string]interface{}
+ 	_ = json.Unmarshal(encodedTableData, &tableMetadata)
++	for key, value := range t.Metadata {
++		tableMetadata[key] = value
++	}
+ 	t.Metadata = tableMetadata
+ }
+ 
+diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/analyzer.go b/vendor/github.com/goccy/googlesqlite/internal/analyzer.go
+--- a/vendor/github.com/goccy/googlesqlite/internal/analyzer.go
++++ b/vendor/github.com/goccy/googlesqlite/internal/analyzer.go
+@@ -1823,8 +1823,9 @@
+ 		return a.newAssignmentStmtAction(ctx, query, args, node.(*googlesql.ResolvedAssignmentStmt))
+ 	case googlesql.ResolvedNodeKindResolvedCreatePropertyGraphStmt:
+ 		return a.newCreatePropertyGraphStmtAction(ctx, node.(*googlesql.ResolvedCreatePropertyGraphStmt))
++	case googlesql.ResolvedNodeKindResolvedAlterTableStmt:
++		return a.emulatorAlter(ctx, node.(*googlesql.ResolvedAlterTableStmt))
+ 	case
+-		googlesql.ResolvedNodeKindResolvedAlterTableStmt,
+ 		googlesql.ResolvedNodeKindResolvedCreateSchemaStmt,
+ 		googlesql.ResolvedNodeKindResolvedGrantStmt,
+ 		googlesql.ResolvedNodeKindResolvedRevokeStmt,
+diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/emulator.go b/vendor/github.com/goccy/googlesqlite/internal/emulator.go
+--- a/vendor/github.com/goccy/googlesqlite/internal/emulator.go
++++ b/vendor/github.com/goccy/googlesqlite/internal/emulator.go
+@@ -0,0 +1,399 @@
++package internal
++
++import (
++	"context"
++	"database/sql/driver"
++	"encoding/json"
++	"fmt"
++	googlesql "github.com/goccy/go-googlesql"
++	"strconv"
++	"strings"
++	"time"
++
++	"github.com/goccy/googlesqlite/internal/value"
++	sqlite3 "github.com/ncruces/go-sqlite3"
++)
++
++func emulatorText(raw string) (string, error) {
++	v, err := DecodeValue(raw)
++	if err != nil {
++		return "", err
++	}
++	if v == nil {
++		return "", fmt.Errorf("NULL emulator metadata")
++	}
++	return v.ToString()
++}
++
++func emulatorModified(ctx context.Context, conn *Conn, query string) error {
++	rows, err := conn.QueryContext(ctx, "SELECT projectID, datasetID, id, metadata FROM tables")
++	if err != nil {
++		return err
++	}
++	type update struct{ project, dataset, id, metadata, table string }
++	updates := []update{}
++	for rows.Next() {
++		var p, d, t, m string
++		if err := rows.Scan(&p, &d, &t, &m); err != nil {
++			rows.Close()
++			return err
++		}
++		project, err := emulatorText(p)
++		if err != nil {
++			rows.Close()
++			return err
++		}
++		dataset, err := emulatorText(d)
++		if err != nil {
++			rows.Close()
++			return err
++		}
++		table, err := emulatorText(t)
++		if err != nil {
++			rows.Close()
++			return err
++		}
++		name := formatPath([]string{project, dataset, table})
++		if !strings.Contains(query, "`"+name+"`") {
++			continue
++		}
++		metadata, err := emulatorText(m)
++		if err != nil {
++			rows.Close()
++			return err
++		}
++		updates = append(updates, update{p, d, t, metadata, name})
++	}
++	err = rows.Err()
++	rows.Close()
++	if err != nil {
++		return err
++	}
++	for _, u := range updates {
++		var m map[string]json.RawMessage
++		if err := json.Unmarshal([]byte(u.metadata), &m); err != nil {
++			return err
++		}
++		var previous string
++		if err := json.Unmarshal(m["lastModifiedTime"], &previous); err != nil {
++			return err
++		}
++		before, err := strconv.ParseInt(previous, 10, 64)
++		if err != nil {
++			return err
++		}
++		now := max(time.Now().UnixMilli(), before+1)
++		m["lastModifiedTime"] = json.RawMessage(strconv.Quote(strconv.FormatInt(now, 10)))
++		count, err := conn.QueryContext(ctx, "SELECT COUNT(*) FROM `"+strings.ReplaceAll(u.table, "`", "``")+"`")
++		if err != nil {
++			return err
++		}
++		var n int64
++		if !count.Next() {
++			err := count.Err()
++			count.Close()
++			if err != nil {
++				return err
++			}
++			return fmt.Errorf("missing row count")
++		}
++		err = count.Scan(&n)
++		count.Close()
++		if err != nil {
++			return err
++		}
++		m["numRows"] = json.RawMessage(strconv.Quote(strconv.FormatInt(n, 10)))
++		raw, err := json.Marshal(m)
++		if err != nil {
++			return err
++		}
++		encoded, err := EncodeValue(value.StringValue(raw))
++		if err != nil {
++			return err
++		}
++		if _, err := conn.ExecContext(ctx, "UPDATE tables SET metadata = ? WHERE projectID = ? AND datasetID = ? AND id = ?",
++			encoded, u.project, u.dataset, u.id); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func emulatorPartitions(conn *sqlite3.Conn, catalog *Catalog, schema string) ([]map[string]value.Value, error) {
++	metadata, _, err := conn.Prepare("SELECT metadata FROM tables")
++	if err != nil {
++		return nil, err
++	}
++	type tableMetadata struct {
++		TableReference struct {
++			ProjectID string
++			DatasetID string
++			TableID   string
++		}
++		TimePartitioning *struct {
++			Field string
++			Type  string
++		}
++		RangePartitioning *struct {
++			Field string
++			Range struct {
++				Start    int64 `json:"start,string"`
++				End      int64 `json:"end,string"`
++				Interval int64 `json:"interval,string"`
++			}
++		}
++		LastModifiedTime uint64 `json:"lastModifiedTime,string"`
++	}
++	tables := map[string]tableMetadata{}
++	for metadata.Step() {
++		raw, err := emulatorText(metadata.ColumnText(0))
++		if err != nil {
++			metadata.Close()
++			return nil, err
++		}
++		var table tableMetadata
++		if err := json.Unmarshal([]byte(raw), &table); err != nil {
++			metadata.Close()
++			return nil, err
++		}
++		ref := table.TableReference
++		tables[formatPath([]string{ref.ProjectID, ref.DatasetID, ref.TableID})] = table
++	}
++	err = metadata.Err()
++	metadata.Close()
++	if err != nil {
++		return nil, err
++	}
++	out := []map[string]value.Value{}
++	for _, spec := range catalog.tables {
++		project, dataset, ok := matchesSchema(spec.NamePath, schema)
++		if !ok || spec.IsView {
++			continue
++		}
++		meta, ok := tables[spec.TableName()]
++		if !ok {
++			continue
++		}
++		partitionColumn := -1
++		layout := ""
++		if part := meta.RangePartitioning; part != nil {
++			if part.Range.Interval <= 0 || part.Range.Start >= part.Range.End {
++				return nil, fmt.Errorf("invalid range partition bounds")
++			}
++			for i, column := range spec.Columns {
++				if strings.EqualFold(column.Name, part.Field) {
++					partitionColumn = i
++				}
++			}
++			if partitionColumn == -1 {
++				return nil, fmt.Errorf("missing partition field %q", part.Field)
++			}
++		}
++		if part := meta.TimePartitioning; part != nil {
++			for i, column := range spec.Columns {
++				if column.Name == part.Field {
++					partitionColumn = i
++				}
++			}
++			if partitionColumn == -1 {
++				return nil, fmt.Errorf("missing partition field %q", part.Field)
++			}
++			if part.Type != "DAY" {
++				return nil, fmt.Errorf("unsupported partition granularity %q", part.Type)
++			}
++			layout = "20060102"
++		}
++		stmt, _, err := conn.Prepare("SELECT * FROM `" + strings.ReplaceAll(spec.TableName(), "`", "``") + "`")
++		if err != nil {
++			return nil, err
++		}
++		sizes := map[string]int64{}
++		if partitionColumn == -1 {
++			sizes[""] = 0
++		}
++		for stmt.Step() {
++			id := ""
++			var bytes int64
++			for i := range spec.Columns {
++				var v value.Value
++				switch stmt.ColumnType(i) {
++				case sqlite3.NULL:
++				case sqlite3.INTEGER:
++					v = value.IntValue(stmt.ColumnInt64(i))
++				case sqlite3.FLOAT:
++					v = value.FloatValue(stmt.ColumnFloat(i))
++				case sqlite3.TEXT:
++					v, err = DecodeValue(stmt.ColumnText(i))
++					if err != nil {
++						stmt.Close()
++						return nil, err
++					}
++				default:
++					stmt.Close()
++					return nil, fmt.Errorf("unexpected SQLite column type")
++				}
++				if i == partitionColumn {
++					id = "__NULL__"
++					if v != nil {
++						if part := meta.RangePartitioning; part != nil {
++							number, err := v.ToInt64()
++							if err != nil {
++								stmt.Close()
++								return nil, err
++							}
++							id = "__UNPARTITIONED__"
++							if number >= part.Range.Start && number < part.Range.End {
++								offset := uint64(number) - uint64(part.Range.Start)
++								bucket := part.Range.Start + int64(offset/uint64(part.Range.Interval)*uint64(part.Range.Interval))
++								id = strconv.FormatInt(bucket, 10)
++							}
++						} else {
++							day, err := v.ToTime()
++							if err != nil {
++								stmt.Close()
++								return nil, err
++							}
++							id = day.UTC().Format(layout)
++						}
++					}
++				}
++				if v != nil {
++					raw, err := json.Marshal(v.Interface())
++					if err != nil {
++						stmt.Close()
++						return nil, err
++					}
++					bytes += int64(len(raw))
++				}
++			}
++			sizes[id] += bytes
++		}
++		err = stmt.Err()
++		stmt.Close()
++		if err != nil {
++			return nil, err
++		}
++		for id, bytes := range sizes {
++			var partition value.Value
++			if partitionColumn != -1 {
++				partition = value.StringValue(id)
++			}
++			out = append(out, map[string]value.Value{
++				"table_catalog":       value.StringValue(project),
++				"table_schema":        value.StringValue(dataset),
++				"table_name":          value.StringValue(spec.NamePath[len(spec.NamePath)-1]),
++				"partition_id":        partition,
++				"last_modified_time":  value.TimestampValue(time.UnixMilli(int64(meta.LastModifiedTime))),
++				"total_logical_bytes": value.IntValue(bytes),
++			})
++		}
++	}
++	return out, nil
++}
++
++type emulatorAlterAction struct {
++	NoopStmtAction
++	statements []string
++	spec       *TableSpec
++	catalog    *Catalog
++}
++
++func (a *Analyzer) emulatorAlter(ctx context.Context, node *googlesql.ResolvedAlterTableStmt) (StmtAction, error) {
++	path, err := node.NamePath()
++	if err != nil {
++		return nil, err
++	}
++	path = a.namePath.mergePath(path)
++	a.catalog.mu.Lock()
++	original := a.catalog.tableMap[formatPath(path)]
++	if original == nil {
++		a.catalog.mu.Unlock()
++		return nil, fmt.Errorf("unknown ALTER TABLE target")
++	}
++	spec := *original
++	spec.Columns = append([]*ColumnSpec(nil), original.Columns...)
++	a.catalog.mu.Unlock()
++	actions, err := node.AlterActionList()
++	if err != nil {
++		return nil, err
++	}
++	statements := []string{}
++	table := "`" + strings.ReplaceAll(spec.TableName(), "`", "``") + "`"
++	for _, action := range actions {
++		switch item := action.(type) {
++		case *googlesql.ResolvedAddColumnAction:
++			definition, err := item.ColumnDefinition()
++			if err != nil {
++				return nil, err
++			}
++			columns := newColumnsFromDef(ctx, []*googlesql.ResolvedColumnDefinition{definition})
++			column := columns[0]
++			if spec.Column(column.Name) != nil {
++				skip, _ := item.IsIfNotExists()
++				if skip {
++					continue
++				}
++				return nil, fmt.Errorf("column already exists")
++			}
++			spec.Columns = append(spec.Columns, column)
++			statements = append(statements, "ALTER TABLE "+table+" ADD COLUMN "+column.SQLiteSchema())
++		case *googlesql.ResolvedDropColumnAction:
++			name, err := item.Name()
++			if err != nil {
++				return nil, err
++			}
++			if spec.Column(name) == nil {
++				skip, _ := item.IsIfExists()
++				if skip {
++					continue
++				}
++				return nil, fmt.Errorf("unknown column")
++			}
++			columns := []*ColumnSpec{}
++			for _, column := range spec.Columns {
++				if column.Name != name {
++					columns = append(columns, column)
++				}
++			}
++			spec.Columns = columns
++			statements = append(statements, "ALTER TABLE "+table+" DROP COLUMN `"+strings.ReplaceAll(name, "`", "``")+"`")
++		default:
++			return nil, fmt.Errorf("unsupported ALTER TABLE action")
++		}
++	}
++	spec.UpdatedAt = time.Now()
++	return &emulatorAlterAction{statements: statements, spec: &spec, catalog: a.catalog}, nil
++}
++
++func (a *emulatorAlterAction) exec(ctx context.Context, conn *Conn) error {
++	for _, statement := range a.statements {
++		if _, err := conn.ExecContext(ctx, statement); err != nil {
++			return err
++		}
++	}
++	if err := a.catalog.AddNewTableSpec(ctx, conn, a.spec); err != nil {
++		return err
++	}
++	a.catalog.mu.Lock()
++	err := a.catalog.resetCatalog(a.catalog.tables, a.catalog.functions, a.catalog.tvfs)
++	a.catalog.mu.Unlock()
++	if err != nil {
++		return err
++	}
++	conn.updateTable(a.spec)
++	return nil
++}
++
++func (a *emulatorAlterAction) ExecContext(ctx context.Context, conn *Conn) (driver.Result, error) {
++	if err := a.exec(ctx, conn); err != nil {
++		return nil, err
++	}
++	return &Result{conn: conn}, nil
++}
++
++func (a *emulatorAlterAction) QueryContext(ctx context.Context, conn *Conn) (*Rows, error) {
++	if err := a.exec(ctx, conn); err != nil {
++		return nil, err
++	}
++	return &Rows{conn: conn}, nil
++}
+diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/info_schema.go b/vendor/github.com/goccy/googlesqlite/internal/info_schema.go
+--- a/vendor/github.com/goccy/googlesqlite/internal/info_schema.go
++++ b/vendor/github.com/goccy/googlesqlite/internal/info_schema.go
+@@ -41,6 +41,14 @@
+ // infoSchemaViews enumerates every supported view. New views append
+ // here; the vtab registrar walks this slice on each connection.
+ var infoSchemaViews = []*infoSchemaView{
++	{Name: "PARTITIONS", Module: "googlesqlite_info_schema_partitions", Columns: []*infoSchemaColumn{
++		{Name: "table_catalog", Type: "STRING"},
++		{Name: "table_schema", Type: "STRING"},
++		{Name: "table_name", Type: "STRING"},
++		{Name: "partition_id", Type: "STRING"},
++		{Name: "last_modified_time", Type: "TIMESTAMP"},
++		{Name: "total_logical_bytes", Type: "INT64"},
++	}},
+ 	{
+ 		Name:   "SCHEMATA",
+ 		Module: "googlesqlite_info_schema_schemata",
+@@ -75,7 +83,7 @@
+ 			{Name: "table_catalog", Type: "STRING"},
+ 			{Name: "table_schema", Type: "STRING"},
+ 			{Name: "table_name", Type: "STRING"},
+-			{Name: "column_name", Type: "STRING"},
++			{Name: "column_name", Type: "STRING"}, {Name: "column_default", Type: "STRING"},
+ 			{Name: "ordinal_position", Type: "INT64"},
+ 			{Name: "is_nullable", Type: "STRING"},
+ 			{Name: "data_type", Type: "STRING"},
+diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/info_schema_vtab.go b/vendor/github.com/goccy/googlesqlite/internal/info_schema_vtab.go
+--- a/vendor/github.com/goccy/googlesqlite/internal/info_schema_vtab.go
++++ b/vendor/github.com/goccy/googlesqlite/internal/info_schema_vtab.go
+@@ -36,6 +36,7 @@
+ // carries the dataset filter that the formatter pushes down via
+ // `WHERE __schema = '<dataset>'`.
+ type infoSchemaTable struct {
++	conn    *sqlite3.Conn
+ 	view    *infoSchemaView
+ 	catalog *Catalog
+ }
+@@ -50,7 +51,7 @@
+ 	if err := conn.DeclareVTab(declSQL); err != nil {
+ 		return nil, err
+ 	}
+-	return &infoSchemaTable{view: view, catalog: catalog}, nil
++	return &infoSchemaTable{view: view, catalog: catalog, conn: conn}, nil
+ }
+ 
+ // schemaConstraintColumn is the index (0-based) of the hidden
+@@ -103,7 +104,17 @@
+ 		schema = args[0].Text()
+ 	}
+ 	c.table.catalog.mu.Lock()
+-	rows := c.table.view.BuildRows(c.table.catalog, schema)
++	var rows []map[string]value.Value
++	if c.table.view.Name == "PARTITIONS" {
++		var err error
++		rows, err = emulatorPartitions(c.table.conn, c.table.catalog, schema)
++		if err != nil {
++			c.table.catalog.mu.Unlock()
++			return err
++		}
++	} else {
++		rows = c.table.view.BuildRows(c.table.catalog, schema)
++	}
+ 	c.table.catalog.mu.Unlock()
+ 	c.rows = rows
+ 	return nil
+diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/stmt.go b/vendor/github.com/goccy/googlesqlite/internal/stmt.go
+--- a/vendor/github.com/goccy/googlesqlite/internal/stmt.go
++++ b/vendor/github.com/goccy/googlesqlite/internal/stmt.go
+@@ -208,6 +208,7 @@
+ }
+ 
+ type DMLStmt struct {
++	conn           *Conn
+ 	stmt           *sql.Stmt
+ 	args           []*googlesql.ResolvedParameter
+ 	colTypes       []googlesql.Googlesql_TypeNode
+@@ -269,6 +270,9 @@
+ 			err,
+ 		)
+ 	}
++	if err := emulatorModified(context.Background(), s.conn, s.formattedQuery); err != nil {
++		return nil, err
++	}
+ 	return result, nil
+ }
+ 
+diff -ruN a/vendor/github.com/goccy/googlesqlite/internal/stmt_action.go b/vendor/github.com/goccy/googlesqlite/internal/stmt_action.go
+--- a/vendor/github.com/goccy/googlesqlite/internal/stmt_action.go
++++ b/vendor/github.com/goccy/googlesqlite/internal/stmt_action.go
+@@ -396,7 +396,9 @@
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to prepare %s: %w", a.query, err)
+ 	}
+-	return newDMLStmt(s, a.params, a.colTypes, a.formattedQuery), nil
++	stmt := newDMLStmt(s, a.params, a.colTypes, a.formattedQuery)
++	stmt.conn = conn
++	return stmt, nil
+ }
+ 
+ func (a *DMLStmtAction) exec(ctx context.Context, conn *Conn) (driver.Result, error) {
+@@ -404,6 +406,9 @@
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to exec %s: %w", a.formattedQuery, err)
+ 	}
++	if err := emulatorModified(ctx, conn, a.formattedQuery); err != nil {
++		return nil, err
++	}
+ 	return result, nil
+ }
+ 
+diff -ruN a/vendor/google.golang.org/grpc/internal/transport/handler_server.go b/vendor/google.golang.org/grpc/internal/transport/handler_server.go
+--- a/vendor/google.golang.org/grpc/internal/transport/handler_server.go
++++ b/vendor/google.golang.org/grpc/internal/transport/handler_server.go
+@@ -268,7 +268,7 @@
+ 				for _, v := range vv {
+ 					// http2 ResponseWriter mechanism to send undeclared Trailers after
+ 					// the headers have possibly been written.
+-					h.Add(http2.TrailerPrefix+k, encodeMetadataHeader(k, v))
++					h.Add(http.TrailerPrefix+k, encodeMetadataHeader(k, v))
+ 				}
+ 			}
+ 		}

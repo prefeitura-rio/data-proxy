@@ -1,50 +1,24 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "data-proxy.fullname" . }}-configure-db-script
+  name: {{ include "data-proxy.fullname" . }}-db-scripts
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "data-proxy.labels" . | nindent 4 }}
-    app.kubernetes.io/component: configure-db
+    app.kubernetes.io/component: db-scripts
 data:
-  configure-db.nu: |
-{{ .Files.Get "files/scripts/configure-db.nu" | nindent 4 }}
   lib.nu: |
 {{ .Files.Get "files/scripts/lib.nu" | nindent 4 }}
-  wait-for-postgres.nu: |
-{{ .Files.Get "files/scripts/wait-for-postgres.nu" | nindent 4 }}
-  wait-for-relation.nu: |
-{{ .Files.Get "files/scripts/wait-for-relation.nu" | nindent 4 }}
-  wait-for-sql.nu: |
-{{ .Files.Get "files/scripts/wait-for-sql.nu" | nindent 4 }}
+  wait.nu: |
+{{ .Files.Get "files/scripts/wait.nu" | nindent 4 }}
   provision.nu: |
 {{ .Files.Get "files/scripts/provision.nu" | nindent 4 }}
+  configure-ducklake.nu: |
+{{ .Files.Get "files/scripts/configure-ducklake.nu" | nindent 4 }}
+  import-config.nu: |
+{{ .Files.Get "files/scripts/import-config.nu" | nindent 4 }}
   fetch-jwks.nu: |
 {{ .Files.Get "files/scripts/fetch-jwks.nu" | nindent 4 }}
-  rbac.toml: |
-{{ .Files.Get "files/config/rbac.toml" | nindent 4 }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "data-proxy.fullname" . }}-configure-db-sql
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "data-proxy.labels" . | nindent 4 }}
-    app.kubernetes.io/component: configure-db
-data:
-{{- range $path, $_ := .Files.Glob "files/templates/*.sql" }}
-  {{ base $path }}: |
-{{ $.Files.Get $path | nindent 4 }}
-{{- end }}
-{{- range $path, $_ := .Files.Glob "files/templates/**/*.sql" }}
-  {{ base (dir $path) }}_{{ base $path }}: |
-{{ $.Files.Get $path | nindent 4 }}
-{{- end }}
----
-{{ include "data-proxy.revisionJob" (dict "root" . "name" "configure-db" "podSpec" (include "data-proxy.configureDbPodSpec" .)) }}
----
-{{ include "data-proxy.templateCronJob" (dict "root" . "name" "configure-db" "deadline" 900 "podSpec" (include "data-proxy.configureDbPodSpec" .)) }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -70,13 +44,13 @@ spec:
           image: {{ .Values.jobs.image | quote }}
           {{- include "data-proxy.containerSecurity" (dict "root" $ "component" "jobs") | nindent 10 }}
           imagePullPolicy: {{ .Values.sync.imagePullPolicy }}
-          command: [nu, /scripts/wait-for-sql.nu]
+          command: [nu, /scripts/wait.nu, sql]
           workingDir: /scripts
           env:
             - name: PROBE_NAME
               value: the request roles
             - name: PROBE
-              value: {{ printf "SELECT count(*) = 3 FROM pg_roles WHERE rolname IN (%s, %s, %s)" (squote .Values.auth.anonRole) (squote .Values.auth.userRole) (squote .Values.auth.signerRole) | quote }}
+              value: {{ printf "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rbac')" | quote }}
             {{- include "data-proxy.pgEnv" . | nindent 12 }}
           volumeMounts:
             - name: scripts
@@ -90,11 +64,23 @@ spec:
           command:
             - sh
             - -c
-            - ': "${AUTH_ANON_ROLE:?}" "${AUTH_USER_ROLE:?}" "${AUTH_SIGNER_ROLE:?}" "${PGUSER:?}" && dbos migrate --sys-db-url "$DBOS_SYSTEM_DATABASE_URL" --schema "$DBOS_SYSTEM_SCHEMA" && goose -dir /app/migrations/console postgres "$PG_DATABASE_URL" up && goose -dir /app/migrations/ducklake postgres "$DUCKLAKE_ADMIN_URL" up'
+            - ': "${AUTH_ANON_ROLE:?}" "${AUTH_USER_ROLE:?}" "${AUTH_SERVING_ROLE:?}" "${AUTH_SIGNER_ROLE:?}" "${SERVING_PASSWORD:?}" "${SIGNER_PASSWORD:?}" "${PGUSER:?}" && goose -dir /app/migrations/bootstrap -table goose_bootstrap postgres "$PG_DATABASE_URL" up && dbos migrate --sys-db-url "$DBOS_SYSTEM_DATABASE_URL" --schema "$DBOS_SYSTEM_SCHEMA" && RBAC_RULES="$(base64 --wrap=0 /app/migrations/rbac.json)" goose -dir /app/migrations/console postgres "$PG_DATABASE_URL" up && goose -dir /app/migrations/ducklake postgres "$DUCKLAKE_ADMIN_URL" up'
           env:
             {{- include "data-proxy.appEnv" . | nindent 12 }}
+            - name: AUTH_SERVING_ROLE
+              value: {{ .Values.auth.servingRole | quote }}
             - name: AUTH_SIGNER_ROLE
               value: {{ .Values.auth.signerRole | quote }}
+            - name: SERVING_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "data-proxy.servingSecretName" . }}
+                  key: password
+            - name: SIGNER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "data-proxy.signerSecretName" . }}
+                  key: password
             - name: PGUSER
               value: {{ .Values.cnpg.db.user | quote }}
             - name: DUCKLAKE_ADMIN_URL
@@ -102,7 +88,7 @@ spec:
       volumes:
         - name: scripts
           configMap:
-            name: {{ include "data-proxy.fullname" . }}-configure-db-script
+            name: {{ include "data-proxy.fullname" . }}-db-scripts
 ---
 apiVersion: batch/v1
 kind: Job
@@ -126,7 +112,7 @@ spec:
         - name: bootstrap
           image: {{ .Values.jobs.image | quote }}
           {{- include "data-proxy.containerSecurity" (dict "root" $ "component" "jobs") | nindent 10 }}
-          command: [nu, /s3-bootstrap/ensure-s3-bucket.nu, {{ if .Values.s3.bootstrap.createIfMissing }}--create{{ else }}--wait{{ end }}]
+          command: {{ if .Values.s3.bootstrap.createIfMissing }}[nu, /s3-bootstrap/create-s3-bucket.nu]{{ else }}[nu, /s3-bootstrap/wait.nu, s3]{{ end }}
           env:
             {{- include "data-proxy.s3BootstrapEnv" . | nindent 12 }}
             {{- with .Values.s3.bootstrap.corsOrigins }}
@@ -138,9 +124,11 @@ spec:
               mountPath: /s3-bootstrap
               readOnly: true
             {{- include "data-proxy.gcpVolumeMount" . | nindent 12 }}
+            {{- include "data-proxy.trustedCaMount" . | nindent 12 }}
       volumes:
         {{- include "data-proxy.s3BootstrapVolume" . | nindent 8 }}
         {{- include "data-proxy.gcpVolume" . | nindent 8 }}
+        {{- include "data-proxy.trustedCaVolume" . | nindent 8 }}
 
 ---
 {{- if .Values.jobs.backup.enabled }}
@@ -186,6 +174,8 @@ spec:
                 {{- include "data-proxy.pgEnv" $root | nindent 16 }}
                 - name: PG_DATABASE_URL
                   value: {{ printf "postgresql://%s@%s-rw:5432/%s" $root.Values.cnpg.db.user (include "data-proxy.fullname" $root) $root.Values.cnpg.db.name | quote }}
+                - name: DUCKLAKE_ADMIN_URL
+                  value: {{ printf "postgresql://%s@%s-rw:5432/ducklake" $root.Values.cnpg.db.user (include "data-proxy.fullname" $root) | quote }}
                 - name: BACKUP_PREFIX
                   value: {{ $root.Values.jobs.backup.prefix | quote }}
                 - name: S3_BUCKET
@@ -206,8 +196,6 @@ spec:
                       key: S3_SECRET_KEY
                 - name: ACCESS_LOG_RETENTION_DAYS
                   value: {{ $root.Values.jobs.backup.accessLog.retentionDays | quote }}
-                - name: SQL_TEMPLATE_DIR
-                  value: /scripts
                 {{- if $root.Values.gcp.existingSecret }}
                 - name: GOOGLE_APPLICATION_CREDENTIALS
                   value: {{ $root.Values.gcp.mountPath | quote }}
@@ -217,6 +205,7 @@ spec:
                   mountPath: /scripts
                   readOnly: true
                 {{- include "data-proxy.gcpVolumeMount" $root | nindent 16 }}
+                {{- include "data-proxy.trustedCaMount" $root | nindent 16 }}
           volumes:
             - name: scripts
               configMap:
@@ -225,17 +214,12 @@ spec:
                 items:
                   - key: backup.nu
                     path: backup.nu
+                  - key: backup.nuon
+                    path: backup.nuon
                   - key: lib.nu
                     path: lib.nu
-{{- range $path, $_ := $root.Files.Glob "files/templates/*.sql" }}
-                  - key: {{ base $path }}
-                    path: {{ base $path }}
-{{- end }}
-{{- range $path, $_ := $root.Files.Glob "files/templates/**/*.sql" }}
-                  - key: {{ base (dir $path) }}_{{ base $path }}
-                    path: {{ base (dir $path) }}/{{ base $path }}
-{{- end }}
             {{- include "data-proxy.gcpVolume" $root | nindent 12 }}
+            {{- include "data-proxy.trustedCaVolume" $root | nindent 12 }}
             {{- include "data-proxy.s3BootstrapVolume" $root | nindent 12 }}
 {{- end }}
 ---
@@ -281,12 +265,8 @@ spec:
                       key: password
                 - name: PG_DATABASE_URL
                   value: {{ include "data-proxy.appPgDsn" $root | quote }}
-                - name: DBOS_APP_SCHEMA
-                  value: {{ $root.Values.sync.dbos.appSchema | quote }}
                 - name: WORKFLOW_RETENTION_DAYS
                   value: {{ $root.Values.jobs.maintenance.workflowRetentionDays | quote }}
-                - name: SQL_TEMPLATE_DIR
-                  value: /scripts
               volumeMounts:
                 - name: scripts
                   mountPath: /scripts
@@ -301,14 +281,6 @@ spec:
                     path: maintenance.nu
                   - key: lib.nu
                     path: lib.nu
-{{- range $path, $_ := $root.Files.Glob "files/templates/*.sql" }}
-                  - key: {{ base $path }}
-                    path: {{ base $path }}
-{{- end }}
-{{- range $path, $_ := $root.Files.Glob "files/templates/**/*.sql" }}
-                  - key: {{ base (dir $path) }}_{{ base $path }}
-                    path: {{ base (dir $path) }}/{{ base $path }}
-{{- end }}
 {{- end }}
 ---
 {{ include "data-proxy.revisionJob" (dict "root" . "name" "provision" "podSpec" (include "data-proxy.provisionPodSpec" (dict "root" . "all" true))) }}

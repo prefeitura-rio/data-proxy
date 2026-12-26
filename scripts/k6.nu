@@ -1,7 +1,7 @@
 use std/log
 use lib.nu [
     read-data
-    apply-gcp-secret
+    bigquery-endpoint
     build-k6-image
     build-local-images
     fail
@@ -167,17 +167,7 @@ def k6-run [
     testrun: string
     yaml_path: path
     --set: record = {}
-    --with-trigger # Put trigger.py and mutate.py in the ConfigMap that the E2E scenarios mount into their Jobs.
 ]: nothing -> nothing {
-    if $with_trigger {
-        log info 'Creating configmap data-proxy-e2e...'
-        (wrap-kubectl $kubecfg -n $NAMESPACE create configmap data-proxy-e2e
-            --from-file=trigger.py=k3d/manifests/files/trigger.py
-            --from-file=mutate.py=k3d/manifests/files/mutate.py
-            --dry-run=client -o yaml)
-        | wrap-kubectl $kubecfg apply -f -
-    }
-
     let image_tag = build-k6-image
 
     log info $'Deleting previous testrun ($testrun)...'
@@ -237,7 +227,6 @@ def k6-run [
 # The k6 setting of each traffic share.
 const SHARE_SETTINGS = {
     bottleneck: K6_BOTTLENECK_SHARE
-    fallback: K6_FALLBACK_SHARE
 }
 
 # Parse one traffic share in the form bottleneck=0.01 into the name of its setting and its value.
@@ -245,13 +234,13 @@ def parse-share [share: string]: nothing -> record<setting: string, value: float
     let parts = $share | split row '='
 
     if ($parts | length) != 2 {
-        fail $'Invalid share: ($share). Use bottleneck=0.01 or fallback=0.01.'
+        fail $'Invalid share: ($share). Use bottleneck=0.1.'
     }
 
     let setting = $SHARE_SETTINGS | get --optional ($parts | first)
 
     if $setting == null {
-        fail $'Unknown share: ($parts | first). Use bottleneck or fallback.'
+        fail $'Unknown share: ($parts | first). Use bottleneck.'
     }
 
     let value = try {
@@ -263,7 +252,7 @@ def parse-share [share: string]: nothing -> record<setting: string, value: float
     {setting: $setting, value: $value}
 }
 
-# Parse traffic shares in the form bottleneck=0.01 fallback=0.01.
+# Parse traffic shares in the form bottleneck=0.1.
 def parse-shares [...shares: string]: nothing -> record {
     let parsed = $shares | each {|share| parse-share $share }
 
@@ -289,10 +278,14 @@ def run-profile [
             data-proxy/data-proxy-sync
         ] | wait-for deployment $kubecfg
     }
+    devenv tasks run bigquery:load
     run-cronjob $kubecfg manifests-cleanup 'test cleanup Job'
     run-cronjob $kubecfg manifests-sync-trigger 'normal sync Job'
 
-    let run_settings = {K6_PROFILE: $profile} | merge $settings
+    let run_settings = {
+        K6_PROFILE: $profile
+        PG_IMAGE: $'($IMAGE_REGISTRY)/data-proxy-postgres:18.0.0-(local-image-tag)'
+    } | merge $settings
 
     k6-run $kubecfg data-proxy-load k6/load.yaml --set $run_settings
 }
@@ -306,11 +299,12 @@ export def "main k6 smoke" []: nothing -> nothing {
 # Run the standard k6 load profile.
 @example "Run capacity load tests" { nu --no-config-file scripts/cluster.nu k6 load --capacity --peak-rate 25 }
 export def "main k6 load" [
+    --short # Run the ten-minute profile.
     --capacity # Use capacity thresholds and extra VU headroom.
-    --report-only # Do not gate fallback and heavy-route thresholds.
+    --report-only # Do not gate heavy and selective latency thresholds.
     --peak-rate: int = 25 # Peak iterations per second.
     --cache-ttl: int = 300 # Proxy cache TTL used for this run.
-    --shares: string = '' # First traffic share, for example: --shares bottleneck=0.01 fallback=0.01.
+    --shares: string = '' # First traffic share, for example: --shares bottleneck=0.1.
     ...share_values: string
 ]: nothing -> nothing {
     let share_args = [$shares ...$share_values]
@@ -325,14 +319,14 @@ export def "main k6 load" [
             K6_MAX_VUS_MULTIPLIER: $max_vus_multiplier
             K6_GATE_CLIENT_RISK: (if $report_only { 'false' } else { 'true' })
         }
-    run-profile (local-kubeconfig) load $settings --cache-ttl $cache_ttl
+    run-profile (local-kubeconfig) (if $short { 'load10' } else { 'load' }) $settings --cache-ttl $cache_ttl
 }
 
 # Run the full E2E suite against the deployed release.
-@example "Run selected cluster scenarios" { nu --no-config-file scripts/cluster.nu k6 e2e --scenarios cache,access }
+@example "Run selected cluster scenarios" { nu --no-config-file scripts/cluster.nu k6 e2e --scenarios serving,access }
 export def "main k6 e2e" [
     --build # Build and deploy fresh local images before the E2E run.
-    --scenarios: string = '' # Comma-separated scenarios to run, such as `cache,access`. Empty runs all.
+    --scenarios: string = '' # Comma-separated scenarios to run, such as `serving,access`. Empty runs all.
 ]: nothing -> nothing {
     let kubecfg = local-kubeconfig
     let repo = git-root
@@ -351,17 +345,10 @@ export def "main k6 e2e" [
     log info 'Clearing test resources...'
     run-cronjob $kubecfg manifests-cleanup 'test cleanup Job'
 
-    apply-gcp-secret $kubecfg --required
+    bigquery-endpoint | ignore
 
     let image_tag = if $build {
         let tag = build-local-images
-
-        log info 'Deleting configure-db Jobs so they recreate PostgreSQL setup...'
-        let old_configure_jobs = wrap-kubectl $kubecfg -n $NAMESPACE get jobs -l app.kubernetes.io/component=configure-db -o name
-        | lines
-        if ($old_configure_jobs | is-not-empty) {
-            wrap-kubectl $kubecfg -n $NAMESPACE delete ...$old_configure_jobs --ignore-not-found
-        }
 
         log info 'Syncing local Helmfile releases with fresh images...'
         wrap-helmfile $kubecfg --image-tag $tag sync
@@ -376,5 +363,5 @@ export def "main k6 e2e" [
     k6-run $kubecfg data-proxy-e2e k6/e2e.yaml --set {
         PG_IMAGE: $'($IMAGE_REGISTRY)/data-proxy-postgres:18.0.0-($image_tag)'
         E2E_SCENARIOS: $scenarios
-    } --with-trigger
+    }
 }

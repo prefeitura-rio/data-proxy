@@ -1,6 +1,6 @@
 # Proxy
 
-The proxy stands before PostgREST in the request path. It forwards requests and caches read responses. It doesn't choose where data comes from: PostgreSQL decides that for every request.
+The proxy stands before PostgREST in the request path. It forwards requests and caches read responses. It does not choose where data comes from: PostgreSQL decides that for every request.
 
 The chart deploys the proxy as OpenResty and connects directly to Redis. Configure it under `proxy` in [Helm Chart](../operations/helm.md#proxy).
 
@@ -10,15 +10,14 @@ The proxy checks Redis first, calls PostgREST on a miss and stores the answer. [
 
 ## Choosing the source
 
-The table view calls one function that applies these rules in order:
+Each table declares an ordered `backends` list. PostgreSQL resolves authorized source coverage from publication metadata and sync state.
+The core dispatches typed requests to the registered backends. The proxy does not choose a storage engine.
 
-1. PostgreSQL reads a request that pins a snapshot from DuckLake only.
-2. A partitioned table that's not in `data_proxy.state` reads its configured source when `fallback` is true. Without fallback, the request receives a `404`.
-3. A table in `data_proxy.state` reads DuckLake. A partitioned table with `fallback: true` also reads uncovered partitions from its configured source.
+The built-in DuckDB backend reads DuckLake. It rejects other source types.
+A missing or disabled backend fails the request. An empty result does not select another source.
 
-Row-level security runs first. A request that RLS stops reads no source and gets an empty list without `X-Source`.
-
-An empty DuckLake result never triggers fallback. With `fallback: true`, the planner includes uncovered partitions from the configured source. Supported request filters can reduce the scan, but a request can still query the source. Keep fallback disabled when that cost is unacceptable. See [Query pushdown](pushdown.md).
+The backend applies row policy before reading data. PostgreSQL retains predicate rechecks, joins, sorting and pagination.
+See [Query pushdown](pushdown.md) and the [Backend registry](../backends.md).
 
 ## Settings
 
@@ -33,7 +32,7 @@ Lua code reads settings only through the table that `config.load` returns:
 - A missing required variable, a value of the wrong type or a value outside the limits stops nginx from starting. The error names the setting.
 - The variable is `PROXY_` and the upper-case name of the setting.
 
-`sync.json` sets only the cache time of each table and the paths that are never cached. The proxy checks it with a schema when it starts. The proxy checks other data that it doesn't create in the same way. This data is the entries that it reads from Redis and the claims of a bearer token.
+`sync.json` sets only the cache time of each table and the paths that are never cached. The proxy checks it with a schema when it starts. The proxy checks other data that it does not create in the same way. This data is the entries that it reads from Redis and the claims of a bearer token.
 
 The schema code works like this:
 
@@ -44,7 +43,7 @@ The schema code works like this:
 
 ## Pages
 
-- [Query pushdown](pushdown.md) — what the proxy sends to PostgreSQL besides the filter.
+- [Query pushdown](pushdown.md) — typed FDW pushdown and PostgreSQL-local execution.
 - [Cache](cache.md) — what the proxy stores, the cache key and the lock.
 - [Retries and limits](limits.md) — retries of a read, the load limit and the time limits.
 - [Table settings](reload.md) — how the proxy takes the table settings from the configuration.

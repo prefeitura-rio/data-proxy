@@ -60,7 +60,7 @@ tests:
       jobs.backup.s3.bucket: backup-bucket
       jobs.backup.s3.endpointURL: https://storage.googleapis.com
       jobs.backup.s3.existingSecret: backup-s3-creds
-      sync.config.schemas:
+      sync.config.projects.default.schemas:
         alpha:
           tables: []
         beta:
@@ -243,19 +243,37 @@ tests:
             value: "30"
         template: jobs.yaml
 
-  - it: mounts the call of the workflow pruning in the maintenance job
+  - it: does not mount SQL in the maintenance job
     set:
       jobs.maintenance.enabled: true
     documentSelector:
       path: metadata.name
       value: data-proxy-maintenance
     asserts:
-      - contains:
+      - equal:
           path: spec.jobTemplate.spec.template.spec.volumes[0].configMap.items
-          content:
-            key: postgres_call_prune_workflows.sql
-            path: postgres/call_prune_workflows.sql
+          value:
+            - key: maintenance.nu
+              path: maintenance.nu
+            - key: lib.nu
+              path: lib.nu
         template: jobs.yaml
+
+  - it: gives the backup job the URL of the catalog database for the signer keys
+    set:
+      jobs.backup.enabled: true
+      jobs.backup.s3.bucket: backup-bucket
+      jobs.backup.s3.endpointURL: http://storage:8333
+      jobs.backup.s3.existingSecret: backup-s3-creds
+    asserts:
+      - documentSelector:
+          path: metadata.name
+          value: data-proxy-backup
+        contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: DUCKLAKE_ADMIN_URL
+            value: postgresql://ops@data-proxy-rw:5432/ducklake
 
   - it: gives the maintenance job the password that its database URL expands
     set:
@@ -273,7 +291,7 @@ tests:
                 name: data-proxy-cnpg-ops
                 key: password
 
-  - it: gives the backup job the database URL that execute-sql reads
+  - it: gives the backup job the database URL that SQL reads
     set:
       jobs.backup.enabled: true
       jobs.backup.s3.bucket: backup-bucket
@@ -301,7 +319,7 @@ tests:
         template: jobs.yaml
       - lengthEqual:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
-          count: 5
+          count: 3
         template: jobs.yaml
       - lengthEqual:
           path: spec.jobTemplate.spec.template.spec.volumes

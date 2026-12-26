@@ -6,6 +6,7 @@
       cosign
       gh
       gnupg
+      go-containerregistry
     ];
   };
 }

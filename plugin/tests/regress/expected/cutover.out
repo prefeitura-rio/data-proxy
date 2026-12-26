@@ -1,0 +1,7 @@
+\set ECHO none
+ok - a single source returns 8 rows, keeps JSONB and computes filters, order, limits and counts in PostgreSQL
+ok - a merged source and its aggregates equal the native table
+ok - subject restricted sees 1 row of the merged source
+ok - subject denied sees 0 rows of the merged source
+ok - no legacy RPC function remains in default__plugin
+pg_data_proxy coordinated cutover passed

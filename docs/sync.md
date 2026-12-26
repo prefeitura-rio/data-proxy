@@ -1,8 +1,8 @@
 # Sync
 
-This page is the reference for the sync configuration. The sync configuration is a JSON document that declares PostgreSQL schemas, their ingestion sources and source tables. The field `source.type` names the source adapter, and `bigquery` is the only adapter today. Each sync run loads the document once, at its start, so a change never reaches a sync run that already started.
+This page is the reference for the sync configuration. The sync configuration is a JSON document that declares PostgreSQL schemas, their ingestion sources and source tables. The field `source.type` names the source adapter, and `bigquery` is the only source adapter. Each sync run loads the document once, at its start, so a change never reaches a sync run that already started.
 
-The tables of the `config` schema contain the configuration ([Console](console/configuration.md#configuration-tables)), and the engine reads it with `config.config()`. An empty configuration means there is nothing to sync.
+The tables of the `config` schema contain the configuration ([Console](console/configuration.md#configuration-tables)), and the engine reads it with `config.current()`. An empty configuration means there is nothing to sync.
 
 ```json
 {
@@ -33,24 +33,24 @@ The tables of the `config` schema contain the configuration ([Console](console/c
 | Field      | Required                | Meaning                                                                                   |
 | ---------- | ----------------------- | ----------------------------------------------------------------------------------------- |
 | `source`   | No                      | One external source for every table in this schema. Defaults to `{ "type": "bigquery" }`. |
-| `claim`    | When a table uses `rls` | JSON Web Token (JWT) claim matched against `access.policy.subject`.                       |
+| `claim`    | When a table uses `rls` | JSON Web Token (JWT) claim matched against `access.policies.subject`.                       |
 | `tables`   | No                      | Tables in this PostgreSQL schema. Defaults to `[]`.                                       |
 | `ducklake` | No                      | Schema-level DuckLake settings, including `encrypted`.                                    |
 
 The schema key is its short name inside a project. The engine resolves `sales.orders` to the physical schema `sales__orders`. Do not add a schema field to a table entry.
 
-The console export, Terraform and the engine read this same project-grouped document through `config.config()`. Empty projects remain in exports. Imports also accept a top-level `schemas` object, where keys identify physical schemas. A key without a project prefix belongs to `default`.
+The console export, Terraform and the engine read this same project-grouped document through `config.current()`. Empty projects remain in exports. Imports require a top-level `projects` object. Each project contains a `schemas` object keyed by short schema name.
 
 ## Table fields
 
-These fields describe one table of a schema in `sync.json`. The table says which fields are required.
+These fields describe one table of a schema in `sync.json`. The table identifies required fields.
 
 | Field       | Required         | Meaning                                                                                                    |
 | ----------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
 | `name`      | Yes              | Reference validated by the schema source. BigQuery uses `project.dataset.table`.                           |
 | `strategy`  | Yes              | `full` replaces the DuckLake table, and `partitioned` updates physical partitions.                         |
 | `n`         | No               | Keep the newest `n` time partitions.                                                                       |
-| `fallback`  | Partitioned only | Allow the configured source to serve uncovered partitions when it has fallback metadata. Default: `false`. |
+| `backends`  | No               | Ordered read backends. Default: `[{"backend":"duckdb","source":"ducklake"}]`. Ingestion uses the schema `source`. |
 | `cache_ttl` | No               | Proxy cache lifetime in seconds.                                                                           |
 | `rls`       | No               | Rules, each `{"conditions": [...]}`. A table with no rules returns no row, except to a wildcard claim or a `*` grant. See [Security](security/index.md). |
 | `ducklake`  | No               | Table-level DuckLake settings, including `sort` and `partitioning`.                                        |
@@ -87,19 +87,25 @@ A rename appears as removal of the old column and addition of a new column. The 
 
 The sync workers write the catalog as `ops` through the primary, and every PostgreSQL pod reads it as `duckdb` from its own instance. The Parquet files are at `s3://<bucket>/ducklake/<schema>/<table>/`. See [Serving layer](architecture/serving.md#ducklake-read-path).
 
-## Partition fallback
+## Read backends
 
-Set `fallback: true` on a partitioned table to let its configured schema source serve data that DuckLake doesn't store. For a BigQuery schema, the table function reads published partitions from DuckLake and every other partition from BigQuery.
+The table's `backends` list controls reads independently of ingestion.
+Entries on the same backend share one request. Each entry receives disjoint include and exclude selections.
 
 ```json
 {
   "name": "project.dataset.events",
   "strategy": "partitioned",
-  "fallback": true
+  "backends": [
+    {"backend": "duckdb", "source": "ducklake"},
+    {"backend": "crm", "reference": "events"}
+  ]
 }
 ```
 
-`fallback` is invalid on full tables. It's also invalid when the configured source has no fallback metadata. Without it, the table function reads DuckLake only. See [Proxy](proxy/index.md).
+The owner must register custom backends before a request uses them. A disabled or unavailable selected backend fails the whole request.
+The DuckDB composer accepts DuckLake sources and rejects other source types.
+See the [backend guide](backends.md).
 
 ## Adding a source
 
@@ -109,7 +115,7 @@ Register the source in `sync/src/sync/sources/registry.py`.
 
 Each PostgreSQL schema has exactly one source. Add `source.settings` only when a source requires non-secret settings. Put credentials in environment variables or Kubernetes Secrets, not in `sync.json`.
 
-DuckLake is the fixed local primary source. The configured schema source is the only possible partition fallback.
+The schema source controls ingestion only. It does not automatically become a read backend.
 
 ## Partitions
 
@@ -120,11 +126,11 @@ A `full` table creates one dump task. A partitioned table creates one extraction
 | Time partitioned  | Supported | Ignored                           |
 | Range partitioned | Rejected  | Synced as the remainder partition |
 
-`__UNPARTITIONED__` is unsupported and stops planning.
+The planner rejects `__UNPARTITIONED__`.
 
 ## Schema initialization
 
-The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policy`, `access.log`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
+The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policies`, `access.audit`, their row policies and their triggers. The job does not create application data tables in PostgreSQL. The sync workflow creates the views.
 
 Application table names are PostgreSQL views over DuckLake functions.
 
@@ -137,7 +143,7 @@ DuckLake maintenance enforces both a count cap and an age cap for each schema ca
 
 Maintenance expires a snapshot when it exceeds either limit, except the current snapshot. Compaction and rewriting run first, so their commits count toward the cap too. Five snapshots means five DuckLake commits, not five sync runs. A busy sync can consume that history window.
 
-Maintenance runs after publication and at minutes 0 and 30 through the internal `ducklake-maintenance` DBOS schedule. Scheduled maintenance shares each schema's publish queue partition, so it cannot overlap publication for that schema. It skips removed schemas and uninitialized catalogs. User-managed sync schedules and the separate PostgreSQL cleanup CronJob remain unchanged.
+Maintenance runs after publication and at minutes 0 and 30 through the internal `ducklake-maintenance` DBOS schedule. Scheduled maintenance shares each schema's publish queue partition, so it cannot overlap publication for that schema. It skips removed schemas and uninitialized catalogs. User-managed sync schedules and the PostgreSQL cleanup CronJob run independently.
 
 The cap applies after successful maintenance, not after every individual commit. Existing catalogs can exceed it before maintenance runs. Expiration uses the actual retained snapshot list, not differences between snapshot IDs. Physical-file cleanup keeps its existing age policy, so metadata expiration does not guarantee immediate disk savings.
 

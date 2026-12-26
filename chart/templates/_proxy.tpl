@@ -29,7 +29,7 @@
 - name: PROXY_MAX_INFLIGHT
   value: {{ toString .Values.proxy.maxInflight | quote }}
 - name: PROXY_CONFIG_URL
-  value: {{ printf "%s/rpc/config" $address | quote }}
+  value: {{ printf "%s/rpc/current" $address | quote }}
 - name: PROXY_CONFIG_REFRESH_SECONDS
   value: {{ toString .Values.proxy.configRefreshSeconds | quote }}
 {{- end }}

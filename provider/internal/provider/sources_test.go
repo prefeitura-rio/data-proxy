@@ -138,7 +138,6 @@ func TestTableDataSource(t *testing.T) {
 		Schema:       types.StringNull(),
 		Strategy:     types.StringNull(),
 		N:            types.Int64Null(),
-		Fallback:     types.BoolNull(),
 		CacheTTL:     types.Int64Null(),
 		Partitioning: types.StringNull(),
 		Sort:         types.ListNull(types.StringType),
@@ -172,7 +171,7 @@ func TestDocumentDataSources(t *testing.T) {
 		{
 			name:     "config",
 			source:   provider.NewConfigDataSource,
-			uri:      "/rpc/config",
+			uri:      "/rpc/current",
 			response: `{"projects":{}}`,
 		},
 	}

@@ -175,7 +175,7 @@ tests:
           value: ghcr.io/example/console:test
       - equal:
           path: spec.template.spec.containers[0].command
-          value: [node, notebooks/server.ts]
+          value: [node, notebooks/serve.ts]
       - contains:
           path: spec.template.spec.containers[0].env
           content:

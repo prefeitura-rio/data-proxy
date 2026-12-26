@@ -1,0 +1,8 @@
+\set ECHO none
+ok - the four bound flags of a number keep the expected rows and match the old one
+ok - decimals do not round, integers above 2^53 stay exact, and zeros, signs and floats work
+ok - a date, an open timestamp, a timestamptz, microseconds and infinite values keep the expected rows and match the old one
+ok - DateStyle and TimeZone of the session do not change the condition
+ok - a column that cannot hold the grant, a bound that is not finite and a grant without a bound fail with 22023
+ok - PUBLIC and the request roles have no EXECUTE on the renderer
+pg_data_proxy range renderer passed

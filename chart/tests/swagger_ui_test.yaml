@@ -57,13 +57,13 @@ tests:
   - it: seeds the schema list of the page from the values, in its own ConfigMap
     set:
       swaggerUi.enabled: true
-      sync.config.schemas:
+      sync.config.projects.default.schemas:
         b: {}
         a: {}
     asserts:
       - matchRegex:
           path: data["schemas.js"]
-          pattern: 'window.dataProxySchemas = \["a","b"\];'
+          pattern: 'window.dataProxySchemas = \["default__a","default__b"\];'
         documentSelector:
           path: metadata.name
           value: data-proxy-swagger-ui-schemas

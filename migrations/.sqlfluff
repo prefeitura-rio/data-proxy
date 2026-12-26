@@ -1,3 +1,23 @@
 [sqlfluff]
 # Check full function definitions and rollback bodies instead of skipping large files.
 large_file_skip_byte_limit = 0
+# Goose substitutes only braced environment names, not PostgreSQL dollar quotes.
+templater = placeholder
+
+[sqlfluff:templater:placeholder]
+param_regex = \$\{(?P<param_name>[A-Z_]+)\}
+# Reserved-word fixtures exercise the identifier quotes that deployment roles need.
+AUTH_USER_ROLE = select
+AUTH_ANON_ROLE = from
+AUTH_SIGNER_ROLE = where
+PGUSER = order
+
+[sqlfluff:rules:layout.long_lines]
+# Migration comments include Goose/Squawk directives and catalog documentation.
+# Keep SQL statement line-length checks, without reflowing those metadata strings.
+ignore_comment_lines = True
+ignore_comment_clauses = True
+
+[sqlfluff:rules:references.quoting]
+# PostgreSQL requires quotes for an OUT column named table in RETURNS TABLE.
+ignore_words = table

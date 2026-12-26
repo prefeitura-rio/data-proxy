@@ -1,0 +1,6 @@
+\set ECHO none
+ok - composed exact predicates preserve scalar, pattern, array and NULL semantics
+ok - a source scan applies top-N and keeps injected text literal
+ok - unknown selection keys fail instead of changing the source contract
+ok - DuckDB aggregates through the upper scan and finalizes average in PostgreSQL
+pg_data_proxy backend composer passed

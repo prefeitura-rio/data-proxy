@@ -1,21 +1,9 @@
-{#
-{
-  "kind": "template",
-  "description": "Create the pg_duckdb secrets that point the DuckLake catalog attachment at the catalog database.",
-  "inputs": {
-    "host": "Catalog database host.",
-    "port": "Catalog database port.",
-    "database": "Catalog database name.",
-    "user": "Catalog reader role.",
-    "password": "Catalog reader password."
-  }
-}
-#}
+{# Create the pg_duckdb secrets that point the DuckLake attachment at the catalog. #}
 -- noqa: disable=LT05
 SELECT duckdb.raw_query(
     'CREATE OR REPLACE PERSISTENT SECRET ducklake_catalog_pg ('
-    || 'TYPE postgres, HOST ''{{ host }}'', PORT {{ port }}, DATABASE ''{{ database }}'', '
-    || 'USER ''{{ user }}'', PASSWORD ''{{ password }}'')'
+    || 'TYPE postgres, HOST ''{{ catalog_host }}'', PORT {{ catalog_port }}, DATABASE ''{{ catalog_database }}'', '
+    || 'USER ''{{ catalog_user }}'', PASSWORD ''{{ catalog_password }}'')'
 );
 SELECT duckdb.raw_query(
     'CREATE OR REPLACE PERSISTENT SECRET ducklake_catalog ('

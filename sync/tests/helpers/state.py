@@ -6,11 +6,13 @@ import pytest
 from psycopg.sql import SQL, Identifier, Literal
 
 from sync.models import (
+    BackendConfig,
     DumpTask,
     FullTable,
     PartitionChange,
     PartitionedTable,
     PartitionedTablePlan,
+    ProjectConfig,
     SchemaConfig,
     Strategy,
     SyncConfig,
@@ -36,7 +38,6 @@ from sync.types import (
 from sync.views import stages
 from sync.views.reconcile import reconcile_views
 from tests.fixtures.types import Postgres
-from tests.helpers.core import helm_sql
 
 type Selection = RangeSelection | TimeRangeSelection | RemainderSelection
 
@@ -47,11 +48,21 @@ DEFAULT_MODIFIED: Final = datetime(2025, 1, 1, tzinfo=UTC)
 def sync_config(
     tables: list[TableConfig],
     *,
-    schema_name: str = "app",
+    schema_name: str = "default__app",
     claim: NonEmptyString | None = None,
 ) -> SyncConfig:
     """Build one single-schema synchronization config."""
-    return SyncConfig(schemas={schema_name: SchemaConfig(tables=tables, claim=claim)})
+    return SyncConfig(
+        projects={
+            schema_name.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    schema_name.split("__", 1)[1]: SchemaConfig(
+                        tables=tables, claim=claim
+                    )
+                }
+            )
+        }
+    )
 
 
 def dump_task(
@@ -66,7 +77,7 @@ def dump_task(
         run_id=run_id,
         table=table,
         source="bigquery",
-        target_schema="app",
+        target_schema="default__app",
         bucket_path=bucket_path,
         selections=[AllSelection()] if selections is None else selections,
     )
@@ -131,7 +142,7 @@ def metadata_row(
 def partitioned_table() -> PartitionedTable:
     """Build the partitioned table p.d.t of the schema app, from the source bigquery."""
     return PartitionedTable(
-        name="p.d.t", resolved_schema="app", resolved_source="bigquery"
+        name="p.d.t", resolved_schema="default__app", resolved_source="bigquery"
     )
 
 
@@ -199,7 +210,11 @@ def remove_change(partition_id: str, previous: PhysicalPartition) -> PartitionCh
 
 
 DOCUMENT = SyncConfig(
-    schemas={name: SchemaConfig() for name in ("app", "one", "other", "two")}
+    projects={
+        "default": ProjectConfig(
+            schemas={name: SchemaConfig() for name in ("app", "one", "other", "two")}
+        )
+    }
 ).model_dump_json()
 
 
@@ -208,7 +223,7 @@ async def put_state(pg: Postgres, table: str, state: TableState | None) -> None:
     if state is None:
         await pg.connection.execute(
             SQL("DELETE FROM {}.state WHERE table_name = {}").format(
-                Identifier(settings.DBOS_APP_SCHEMA),
+                Identifier("data_proxy"),
                 Literal(table),
             )
         )
@@ -221,13 +236,12 @@ async def initialize_schemas(pg_conn: PgConnection, config: SyncConfig) -> bool:
     """Create each application schema, as the provision job does. The migrations made the shared objects."""
     for schema_name in config.schemas:
         await pg_conn.connection.execute(
-            helm_sql(
-                "create_schema",
-                {
-                    "schema": Identifier(schema_name),
-                    "user_role": Identifier(settings.AUTH_USER_ROLE),
-                },
-            ).encode()
+            SQL("SELECT schemas.add({schema}, {user_role})")
+            .format(
+                schema=Literal(schema_name), user_role=Literal(settings.AUTH_USER_ROLE)
+            )
+            .as_string(None)
+            .encode()
         )
 
     await pg_conn.commit()
@@ -239,17 +253,21 @@ async def reconcile_one_table(
     monkeypatch: pytest.MonkeyPatch,
     columns: list[tuple[str, str]],
     *,
-    fallback: bool = False,
+    backends: list[BackendConfig] | None = None,
 ) -> None:
     """Reconcile the views of one table whose BigQuery source reports the given columns."""
     schema = postgres.namespace.schema
-    table: TableConfig = (
-        PartitionedTable(name=f"p.{schema}.people", fallback=True)
-        if fallback
-        else FullTable(name=f"p.{schema}.people")
-    )
+    table = FullTable(name=f"p.{schema}.people")
+    if backends is not None:
+        table.backends = backends
 
-    config = SyncConfig(schemas={schema: SchemaConfig(tables=[table])})
+    config = SyncConfig(
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={schema.split("__", 1)[1]: SchemaConfig(tables=[table])}
+            )
+        }
+    )
 
     async def source_columns(
         _pg_conn: PgBackend, _table: TableConfig

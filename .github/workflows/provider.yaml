@@ -13,8 +13,6 @@ on:
       - chart/files/scripts/**
       - chart/files/templates/**
       - migrations/**
-      - Containerfile.postgres
-      - Containerfile.kc
       - k3d/values/data-proxy.yaml
       - k3d/values/keycloak.yaml
       - nix/**
@@ -63,7 +61,7 @@ jobs:
         uses: ./.github/actions/cache-packages
       - name: Cache Go dependencies and builds
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with: &go_cache
+        with:
           path: |
             .devenv/cache/go-mod
             .devenv/cache/go-build
@@ -98,10 +96,6 @@ jobs:
         run: .github/workflows/scripts/prepare-provider-release.nu
         env:
           PROVIDER_RELEASE_TAG: ${{ inputs.release_tag || '' }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}
-          TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
-          TERRAFORM_REGISTRY_BUCKET: ${{ vars.TERRAFORM_REGISTRY_BUCKET }}
   release:
     name: Verify and release provider
     environment: release
@@ -124,20 +118,6 @@ jobs:
         run: git merge-base --is-ancestor HEAD origin/main
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
-      - name: Cache the package downloads
-        uses: ./.github/actions/cache-packages
-      - name: Cache Go dependencies and builds
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with: *go_cache
-      - name: Validate the release tag and version
-        shell: devenv --profile ci shell -- nu --no-config-file {0}
-        run: .github/workflows/scripts/validate-provider-release.nu
-        env:
-          PROVIDER_TAG: ${{ needs.prepare.outputs.tag }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}
-          TERRAFORM_REGISTRY_NAMESPACE: ${{ vars.TERRAFORM_REGISTRY_NAMESPACE }}
-          TERRAFORM_REGISTRY_BUCKET: ${{ vars.TERRAFORM_REGISTRY_BUCKET }}
       - name: Prepare provider release notes
         shell: devenv --profile ci shell -- nu --no-config-file {0}
         env:
@@ -151,12 +131,12 @@ jobs:
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
-      - name: Publish with GoReleaser from nixpkgs
+      - name: Build, sign and publish the provider
         shell: devenv --profile provider shell -- nu --no-config-file {0}
-        run: goreleaser release --clean --config provider/.goreleaser.yaml --release-notes packaged/provider-notes.md
+        run: .github/workflows/scripts/publish-provider-release.nu
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ needs.prepare.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROVIDER_TAG: ${{ needs.prepare.outputs.tag }}
           GPG_FINGERPRINT: ${{ steps.signing.outputs.fingerprint }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
           TERRAFORM_REGISTRY_HOST: ${{ vars.TERRAFORM_REGISTRY_HOST }}

@@ -1,5 +1,5 @@
 /**
- * @file Swagger UI for /docs/<project>/<schema>/ and legacy query links.
+ * @file Swagger UI for /docs/<project>/<schema>/.
  *
  * Helm supplies window.dataProxyApiUrl. The sync worker supplies
  * window.dataProxySchemas as project__schema names.
@@ -92,12 +92,7 @@ function initializeSwagger() {
 
     var url = new URL(window.location.href);
     var parts = url.pathname.split('/').filter(Boolean);
-    var selectedSchema = null;
-    if (parts.length === 1) {
-        selectedSchema = url.searchParams.get('schema') || schemas[0];
-    } else if (parts.length === 3) {
-        selectedSchema = parts[1] + '__' + parts[2];
-    }
+    var selectedSchema = parts.length === 3 ? parts[1] + '__' + parts[2] : null;
     if (parts[0] !== 'docs' || !schemas.includes(selectedSchema)) {
         document.getElementById('swagger-ui').textContent = 'Unknown project or schema.';
         return;
@@ -108,13 +103,11 @@ function initializeSwagger() {
     var openapiUrl = apiUrl + schemaPrefix;
 
     url.pathname = '/docs/' + schemaPrefix;
-    url.searchParams.delete('schema');
     window.history.replaceState(null, '', url.toString());
 
     var selectSchema = function(schema) {
         var url = new URL(window.location.href);
         url.pathname = '/docs/' + schema.replace('__', '/') + '/';
-        url.searchParams.delete('schema');
         url.hash = '';
         window.location.href = url.toString();
     };

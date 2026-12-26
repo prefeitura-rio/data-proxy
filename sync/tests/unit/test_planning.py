@@ -13,6 +13,7 @@ from sync.models import (
     FullTable,
     PartitionChange,
     PartitionedTable,
+    ProjectConfig,
     RlsRule,
     SchemaConfig,
     Strategy,
@@ -32,7 +33,6 @@ from sync.planning import (
 from sync.postgres import Postgres
 from sync.sources.partitions import (
     RangeSelection,
-    order_partition_ids,
     partition_sort_key,
 )
 from sync.sources.source import Source
@@ -232,9 +232,17 @@ class TestDetectChanges:
             name="p.d.changed", resolved_schema="app", resolved_source="bigquery"
         )
         config = SyncConfig(
-            schemas={
-                "app": SchemaConfig(
-                    tables=[unchanged, changed, PartitionedTable(name="p.d.part")]
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            tables=[
+                                unchanged,
+                                changed,
+                                PartitionedTable(name="p.d.part"),
+                            ]
+                        )
+                    }
                 )
             }
         )
@@ -329,7 +337,15 @@ class TestSourceCapabilities:
     ) -> None:
         """Fail before querying an source that lacks partition support."""
         config = SyncConfig(
-            schemas={"app": SchemaConfig(tables=[PartitionedTable(name="p.d.events")])}
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            tables=[PartitionedTable(name="p.d.events")]
+                        )
+                    }
+                )
+            }
         )
         monkeypatch.setattr(
             source_registry.sources,
@@ -365,7 +381,8 @@ class TestPartitionBatching:
         )
 
         assert {pid: change.path for pid, change in changes.items()} == dict.fromkeys(
-            ("0", "10", "20", "30"), "s3://bucket/tmp/app/t/batches/0/data.parquet"
+            ("0", "10", "20", "30"),
+            "s3://bucket/tmp/default__app/t/batches/0/data.parquet",
         )
         assert [task.selections for task in tasks] == [
             [RangeSelection(partition_id="0", column="cpf", lower=0, upper=40)]
@@ -398,7 +415,7 @@ class TestPartitionBatching:
             for task in tasks
         ] == expected_sizes
         assert [task.bucket_path for task in tasks] == [
-            f"s3://bucket/tmp/app/t/batches/{index}/data.parquet"
+            f"s3://bucket/tmp/default__app/t/batches/{index}/data.parquet"
             for index in range(len(expected_sizes))
         ]
         assert all(len(task.selections) == 1 for task in tasks)
@@ -520,25 +537,6 @@ class TestTableSignature:
 
 
 class TestPartitionOrdering:
-    @given(
-        partition_ids=st.lists(
-            st.integers(0, 10_000).map(str), min_size=0, max_size=12, unique=True
-        ),
-        include_remainder=st.booleans(),
-    )
-    def test_orders_numeric_ids_before_remainder(
-        self, partition_ids: list[str], include_remainder: bool
-    ) -> None:
-        """Order numeric IDs ascending and place the remainder last."""
-        changed = set(partition_ids)
-        if include_remainder:
-            changed.add("__NULL__")
-        ordered = order_partition_ids(changed)
-        numeric = [value for value in ordered if value != "__NULL__"]
-        assert numeric == sorted(numeric, key=int)
-        if "__NULL__" in changed:
-            assert ordered[-1] == "__NULL__"
-
     @pytest.mark.parametrize(
         ("ids", "expected"),
         [
@@ -578,9 +576,13 @@ class TestSchemaPlanGrouping:
             if enabled
         ]
         config = SyncConfig(
-            schemas={
-                "one": SchemaConfig(tables=[tables[0]]),
-                "two": SchemaConfig(tables=[tables[1]]),
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "one": SchemaConfig(tables=[tables[0]]),
+                        "two": SchemaConfig(tables=[tables[1]]),
+                    }
+                )
             }
         )
         signatures = {table.name: "signature" for table in selected}

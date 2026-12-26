@@ -12,7 +12,7 @@ A project groups schemas under one name. Each console session belongs to the tok
 
 ## Choose a project
 
-The header shows the project that the page works in. A token that has one project sees it as a fixed label. A `dp_operator` token has the project `*`, and the header then shows a menu of every project that the operator can read. The first project is the default. The choice is in the address as `?project=crm`, so a link keeps it.
+The header shows the project that the page works in. A token that has one project sees it as a fixed label. A `dp_platform` token has the project `*`, and the header then shows a menu of every project that the operator can read. The first project is the default. The choice is in the address as `?project=crm`, so a link keeps it.
 
 Every tab shows only the chosen project. Schemas appear by their short name, for example `dashboard_crm_whatsapp`. The Queues list stays global, because the queues belong to the system. The menu only narrows the view, and the database still decides what a token can read and change.
 

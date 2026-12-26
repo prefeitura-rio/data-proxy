@@ -33,7 +33,14 @@ describe('physicalName', () => {
 
 describe('schemaPayload', () => {
 	it('sends the project and the short name, and not the physical name', () => {
-		const body = schemaPayload(form({ project: 'sales', short_name: ' orders ', claim: 'cpf', encrypted: 'on' }));
+		const body = schemaPayload(
+			form({
+				project: 'sales',
+				short_name: ' orders ',
+				claim: 'cpf',
+				encrypted: 'on'
+			})
+		);
 
 		expect(body).toEqual({
 			project: 'sales',
@@ -92,6 +99,9 @@ describe('projectProblem', () => {
 	it.each([
 		['a reserved name', 'access', 'The project name access is reserved.'],
 		['the name of a console route', 'docs', 'The project name docs is reserved.'],
+		['the schema of the configuration tooling', 'schemas', 'The project name schemas is reserved.'],
+		['the schema of the PostgREST hooks', 'postgrest', 'The project name postgrest is reserved.'],
+		['the schema of the shared RPCs', 'api', 'The project name api is reserved.'],
 		['a free name', 'sales', null],
 		['a name that only starts like a reserved one', 'accessx', null]
 	])('%s', (_name, name, expected) => {

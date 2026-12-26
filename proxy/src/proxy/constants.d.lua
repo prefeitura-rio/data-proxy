@@ -17,9 +17,6 @@
 ---@field jwt JwtConstants Reading the bearer token.
 ---@field time TimeConstants Units of time.
 ---@field settings SettingsConstants Limits for the call to the console that gives proxy configuration.
----@field filter FilterConstants Reading the filter parameters of a query.
----@field aggregate AggregateConstants Calling the aggregate function of a table.
----@field count CountConstants Answering a count of rows with a count in DuckDB.
 ---@field config ConfigConstants Reading the config from the environment.
 
 --- Names of HTTP headers.
@@ -27,7 +24,6 @@
 ---@field forwarded string[] Request headers that are passed on to PostgREST. The proxy drops all others.
 ---@field response string[] PostgREST response headers that go to the client. The proxy drops all others.
 ---@field cached string[] Response headers stored together with a cached body.
----@field filter string Name of the header that carries the filter for PostgreSQL.
 
 --- HTTP methods, statuses, media types and the 502 answer.
 ---@class HttpConstants
@@ -107,37 +103,6 @@
 --- Values for reading the bearer token.
 ---@class JwtConstants
 ---@field anonymous_sub string
-
---- Values for reading the filter parameters of a query.
----@class FilterConstants
----@field group_keys table<string, boolean> Parameter keys that start a group: and, or, not.and, not.or.
----@field non_filter_keys table<string, boolean> Query keys that are not filters (PostgREST uses them for other tasks).
----@field skipped ParameterResult The result for a parameter that is no filter. The code never changes it.
----@field unreadable ParameterResult The result for a parameter with an invalid percent escape.
----@field reserved_keys table<string, boolean> The query keys that the parser pushes: select, order, limit, and offset.
----@field max_limit_digits integer Most digits of a limit or an offset that the parser pushes.
----@field order_modifiers table<string, table> The fields that each word after a column in an order item sets.
----@field scalar_operators string[] Operators that take one scalar value, longest name first.
----@field aggregate_functions AggregateFunction[] The aggregate functions that the parser pushes to DuckDB.
----@field is_keywords string[]
----@field query_parameter_separator string
----@field list_separator string Separates the items of a list in a value, for example in select and order.
----@field part_separator string Separates the parts of a value, for example id.desc, and the key from the value.
----@field first_modifier_index integer The position of the first modifier in an order item.
----@field percent_escape_digits integer How many hexadecimal digits follow a percent sign in an escape.
-
---- Values for calling the aggregate function that runs a group by in DuckDB.
----@class AggregateConstants
----@field path string Path of the function of the schema that runs the aggregate of any table.
----@field table_argument string Name of the argument of the function that holds the name of the table.
----@field empty_body string The body that tells the proxy to send the original request.
-
---- Values for answering `Prefer: count=exact` with a count in DuckDB and a page of rows.
----@class CountConstants
----@field prefers string[] The Prefer values that the proxy answers with an exact count in DuckDB.
----@field exact string The Prefer value that PostgREST gets for a planned or estimated count that the proxy cannot do.
----@field alias string The name of the count in the answer of the aggregate function.
----@field item FilterAggregateItem The aggregate that counts the rows.
 
 --- Values for reading the config from the environment.
 ---@class ConfigConstants

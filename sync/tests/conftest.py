@@ -4,5 +4,5 @@ pytest_plugins = [
     "tests.fixtures.db",
     "tests.fixtures.dbos",
     "tests.fixtures.pipeline",
-    "tests.fixtures.routing",
+    "tests.fixtures.rbac",
 ]

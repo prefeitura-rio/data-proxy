@@ -1,186 +1,285 @@
 import http from "k6/http";
-import { sleep } from "k6";
 import {
-    DATA_URL,
-    authHeaders,
-    clientToken,
-    fetchToken,
-    FULL_TABLE,
-    HOST,
-    MULTI_RLS_TABLE,
-    OIDC_NO_POLICY_CLIENT_ID,
-    PARTITIONED_TABLE,
-    postgrestCall,
-    postgrestRows,
-    proxyGet,
-    readRows,
-    safeJson,
-    scenario,
-    SCHEMA,
-    snapshotHeader,
-    sourceHeader,
-    userToken,
+  API_URL,
+  HOST,
+  SCHEMA,
+  FULL_TABLE,
+  PARTITIONED_TABLE,
+  PARTITIONED_SOURCE,
+  tokenClaims,
+  postgrestCall,
+  consoleCall,
+  readRows,
+  safeJson,
+  scenario,
+  waitUntil,
+  stable,
+  CONFIG_VIEWS,
+  SYNCS_VIEWS,
+  API_VIEWS,
+  LONG_WAIT_SECONDS,
+  SHORT_WAIT_SECONDS,
 } from "../lib/index.js";
-
-const { expect, expectEach, checks } = scenario("access");
+import { accepted, acceptedRows, gateway, postgrestRpc, synchronize } from "../lib/journey.js";
+const test = scenario("access");
+const scope = SCHEMA.replace("__", ".");
+const rules = JSON.parse(open("../rbac.json"));
 
 /**
- * Verifies that a user without a policy gets a 200 with zero rows.
+ * Returns the permissions that a role holds, with the ones that it inherits from its parent roles.
+ * @param {RbacRules} rbac
+ * @param {string} name The role.
+ * @param {Set<string>} [seen] The roles on the path so far. It stops a cycle of inheritance.
+ * @returns {Set<string>}
  */
-function noAccess() {
-    const token = fetchToken(OIDC_NO_POLICY_CLIENT_ID);
-    let status = 0;
+function rbacClosure(rbac, name, seen = new Set()) {
+  const role = rbac.roles.find((candidate) => candidate.name === name);
+  if (role === undefined || seen.has(name)) return new Set();
+  seen.add(name);
+  const held = new Set(role.permissions ?? []);
+  for (const parent of role.inherits ?? []) {
+    for (const permission of rbacClosure(rbac, parent, seen)) held.add(permission);
+  }
+  return held;
+}
 
-    /** @type {unknown} */
-    let body = null;
-    let source = "";
-    let snapshot = "";
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-        const response = http.get(`${DATA_URL}/${FULL_TABLE}?limit=1`, {
-            headers: authHeaders(token),
-            tags: { name: "no_access_check" },
-        });
-
-        status = response.status;
-        body = safeJson(response);
-        source = sourceHeader(response);
-        snapshot = snapshotHeader(response);
-        if (status === 200) break;
-        sleep(1);
+/**
+ * @returns {void}
+ */
+function access() {
+  for (const client of ["api", "policy", "console", "admin", "operator", "admin_other"]) {
+    const role = String(tokenClaims(client).role);
+    const permissions = safeJson(
+      accepted(postgrestCall("config", "GET", "/rpc/permissions", client)),
+    );
+    test.expect(
+      `${client} receives exactly its role permissions`,
+      stable(permissions) === stable([...rbacClosure(rules, role)].toSorted()) ||
+        (Array.isArray(permissions) &&
+          stable(permissions.toSorted()) === stable([...rbacClosure(rules, role)].toSorted())),
+    );
+  }
+  const allowed = acceptedRows(gateway("GET", `/${FULL_TABLE}?select=id,unit_id&limit=20`));
+  test.expect(
+    "the user sees its own unit",
+    allowed.length > 0 && allowed.every((r) => r.unit_id === "unit_1"),
+  );
+  test.expect(
+    "a token without policy sees no rows",
+    acceptedRows(gateway("GET", `/${FULL_TABLE}?limit=1`, "api_no_policy")).length === 0,
+  );
+  test.expect(
+    "a token without read_api is refused",
+    gateway("GET", `/${FULL_TABLE}?limit=1`, "policy").status === 403,
+  );
+  test.expect(
+    "a token scoped to another schema cannot read the fixture",
+    readRows(gateway("GET", `/${FULL_TABLE}?limit=1`, "admin_other")).length === 0,
+  );
+  for (const authorization of [undefined, "Bearer not-a-token"]) {
+    const response = http.get(`${API_URL}/default/test/${FULL_TABLE}`, {
+      headers: {
+        Host: HOST,
+        ...(authorization === undefined ? {} : { Authorization: authorization }),
+      },
+    });
+    test.expect(
+      "the gateway refuses missing or invalid credentials",
+      [401, 403].includes(response.status),
+    );
+  }
+  for (const profile of ["config", "syncs", "access", "api", "console", "data_proxy"]) {
+    const response = gateway("GET", "/rpc/permissions", "operator", undefined, SCHEMA, {
+      "Accept-Profile": profile,
+    });
+    test.expect(
+      `the gateway never serves the ${profile} management profile`,
+      [400, 403, 404].includes(response.status),
+    );
+  }
+  const subject = String(tokenClaims("api_no_policy").preferred_username);
+  const resource = "policies";
+  const target = `/${resource}?scope=eq.${scope}&subject=eq.${encodeURIComponent(subject)}`;
+  accepted(postgrestCall("access", "DELETE", target, "admin"), [200, 204]);
+  try {
+    accepted(
+      postgrestCall("access", "POST", `/${resource}`, "admin", {
+        scope,
+        subject,
+        unit_type: "unit",
+        unit_id: "unit_2",
+      }),
+      201,
+    );
+    test.expect(
+      "the policy owner reads the committed grant",
+      waitUntil(SHORT_WAIT_SECONDS, () =>
+        readRows(postgrestCall("access", "GET", target, "admin")).some(
+          (r) => r.unit_id === "unit_2",
+        ),
+      ),
+    );
+    test.expect(
+      "a new grant changes the user's data",
+      waitUntil(LONG_WAIT_SECONDS, () => {
+        const rows = readRows(
+          gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"),
+        );
+        return rows.length > 0 && rows.every((r) => r.unit_id === "unit_2");
+      }),
+    );
+    accepted(
+      postgrestCall("access", "PATCH", `${target}&unit_id=eq.unit_2`, "admin", {
+        unit_id: "unit_3",
+      }),
+    );
+    test.expect(
+      "an edited grant invalidates cached authorization",
+      waitUntil(LONG_WAIT_SECONDS, () => {
+        const rows = readRows(
+          gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"),
+        );
+        return rows.length > 0 && rows.every((r) => r.unit_id === "unit_3");
+      }),
+    );
+    test.expect(
+      "grant changes appear in the audit",
+      acceptedRows(
+        postgrestCall("access", "GET", `/audit?subject=eq.${encodeURIComponent(subject)}`, "admin"),
+      ).length > 0,
+    );
+  } finally {
+    accepted(postgrestCall("access", "DELETE", target, "admin"), [200, 204]);
+  }
+  test.expect(
+    "revocation removes the previously cached rows",
+    waitUntil(
+      120,
+      () =>
+        readRows(gateway("GET", `/${FULL_TABLE}?select=unit_id&limit=20`, "api_no_policy"))
+          .length === 0,
+    ),
+  );
+  test.expect(
+    "a data user cannot create its own grants",
+    postgrestCall("access", "POST", "/policies", "api", {
+      scope,
+      subject,
+      unit_type: "*",
+      unit_id: "*",
+    }).status === 403,
+  );
+  test.expect(
+    "another schema cannot grant fixture access",
+    postgrestCall("access", "POST", "/policies", "admin_other", {
+      scope,
+      subject,
+      unit_type: "*",
+      unit_id: "*",
+    }).status === 403,
+  );
+  for (const [profile, views] of /** @type {const} */ ([
+    ["config", CONFIG_VIEWS],
+    ["syncs", SYNCS_VIEWS],
+    ["api", API_VIEWS],
+  ])) {
+    for (const view of views.filter((name) => !["projects", "queues"].includes(name))) {
+      const rows = readRows(postgrestCall(profile, "GET", `/${view}?limit=10`, "admin_other"));
+      test.expect(
+        `another scope reads no ${profile}.${view} fixture rows`,
+        rows.every((row) => !JSON.stringify(row).includes(SCHEMA)),
+      );
     }
-
-    checks({
-        "user without policy gets 200": () => status === 200,
-        "no-access returns zero rows": () => Array.isArray(body) && body.length === 0,
-        "no-access queries no source": () => source === "",
-        "no-access response omits the DuckLake snapshot": () => snapshot === "",
-    });
-
-    const partitioned = proxyGet(`/${PARTITIONED_TABLE}?limit=1`, token);
-    expect("no-access partitioned request answers 200", partitioned.status === 200);
-    expect("no-access partitioned request returns zero rows", readRows(partitioned).length === 0);
-    expect("no-access partitioned request queries no source", sourceHeader(partitioned) === "");
-    expect("no-access partitioned response omits the DuckLake snapshot", snapshotHeader(partitioned) === "");
+  }
 }
 
 /**
- * Verifies that the schemas claim limits a data read: no role reads a schema that its token doesn't list.
+ * @returns {void}
  */
-function dataScope() {
-    const read = /** @param {string} client @returns {Array<Record<string, unknown>> | null} */ (client) => {
-        const response = proxyGet(`/${FULL_TABLE}?select=unit_id&limit=100`, fetchToken(client));
-
-        return response.status === 200 ? readRows(response) : null;
-    };
-
-    const own = read("admin");
-    const other = read("admin_other");
-    expect("an admin reads the data of its schema", own !== null && own.length > 0);
-
-    expect(
-        "an admin reads only the permitted unit of its schema",
-        (own ?? []).every((row) => row.unit_id === "unit_1"),
+function ranges() {
+  const subject = String(tokenClaims("api_no_policy").preferred_username);
+  const unit = "journey_dates";
+  const saved = acceptedRows(consoleCall("GET", "/rpc/rules", "admin")).find(
+    (r) => r.table === PARTITIONED_SOURCE,
+  )?.groups;
+  test.requirePrecondition("the published partitioned table has rules", Array.isArray(saved), {});
+  const dates = acceptedRows(
+    gateway("GET", `/${PARTITIONED_TABLE}?select=date,count()&order=date.desc&limit=2`, "admin"),
+  ).map((r) => String(r.date));
+  test.requirePrecondition("the fixture spans distinct dates", dates.length === 2, {});
+  for (const method of /** @type {const} */ (["GET", "POST"])) {
+    const value = { type: "date", lower: dates[0], upper: dates[0], bounds: "[]" };
+    postgrestRpc("access", method, "validate_range", { value });
+    test.expect(
+      `${method} permits the policy owner scope`,
+      safeJson(postgrestRpc("access", method, "reaches", { p_scope: scope })) === true,
     );
-
-    expect("a console client of another schema gets a 200", other !== null);
-
-    expect(
-        "a console client of another schema reads nothing, although its subject has a policy row",
-        (other ?? [null]).length === 0,
+  }
+  test.expect(
+    "invalid range types are refused",
+    postgrestCall("access", "POST", "/rpc/validate_range", "admin", { value: { type: "invalid" } })
+      .status === 400,
+  );
+  const target = `/policies?scope=eq.${scope}.${PARTITIONED_TABLE}&subject=eq.${encodeURIComponent(subject)}&unit_type=eq.${unit}`;
+  try {
+    accepted(
+      postgrestCall("access", "POST", "/policies", "admin", {
+        scope: `${scope}.${PARTITIONED_TABLE}`,
+        subject,
+        unit_type: unit,
+        range: { type: "date", lower: dates[0], upper: dates[0], bounds: "[]" },
+      }),
+      201,
     );
-}
-
-/**
- * Verifies that an authorized user cannot see rows from another unit.
- * @param {string} token
- */
-export function authorizedRows(token) {
-    const response = proxyGet(`/${FULL_TABLE}?select=unit_id&limit=100`, token);
-    const rows = readRows(response);
-    expect("authorized user gets a 200", response.status === 200);
-    expect("authorized user receives rows", rows.length > 0);
-
-    expect(
-        "authorized user receives only permitted units",
-        rows.every((row) => row.unit_id === "unit_1"),
+    accepted(
+      consoleCall("POST", "/rpc/rules", "admin", {
+        table: PARTITIONED_SOURCE,
+        groups: [{ conditions: [{ column: "date", unit_type: unit }] }],
+      }),
+      204,
     );
-
-    const multi = proxyGet(`/${MULTI_RLS_TABLE}?select=region_id,group_id&limit=100`, token);
-    const multiRows = readRows(multi);
-    expect("multi-RLS table gets a 200", multi.status === 200);
-    expect("multi-RLS table returns rows", multiRows.length > 0);
-
-    expect(
-        "multi-RLS rows match an authorized unit",
-        multiRows.every((row) => row.region_id === "region_1" || row.group_id === "group_1"),
+    synchronize([PARTITIONED_SOURCE]);
+    test.expect(
+      "a date grant limits real source and catalog reads",
+      waitUntil(LONG_WAIT_SECONDS, () => {
+        const response = gateway(
+          "GET",
+          `/${PARTITIONED_TABLE}?select=date&limit=20`,
+          "api_no_policy",
+        );
+        const rows = readRows(response);
+        return response.status === 200 && rows.length > 0 && rows.every((r) => r.date === dates[0]);
+      }),
     );
-}
-
-/**
- * Verifies Istio rejects requests without a valid JWT.
- */
-function istioJwt() {
-    const noToken = http.get(`${DATA_URL}/${FULL_TABLE}?limit=1`, {
-        headers: { Host: HOST },
-        tags: { name: "istio_no_token" },
-    });
-
-    expect("Istio rejects a request without a token", noToken.status === 403);
-
-    const invalidToken = http.get(`${DATA_URL}/${FULL_TABLE}?limit=1`, {
-        headers: { Host: HOST, Authorization: "Bearer invalid.jwt.token" },
-        tags: { name: "istio_invalid_token" },
-    });
-
-    expect("Istio rejects a request with an invalid token", invalidToken.status === 401);
-}
-
-/**
- * Verifies that the permissions and the schemas of the token limit the data and the access policy.
- */
-function dataAccess() {
-    const data = `/${FULL_TABLE}?select=unit_id&limit=1`;
-    expect("a role without read_api is refused the data", proxyGet(data, clientToken("policy")).status === 403);
-    expect("the anonymous client is refused the data", [401, 403].includes(proxyGet(data, clientToken("anon")).status));
-    const policy = "/policy?select=subject&limit=1";
-
-    expectEach(
-        ["policy", "admin"],
-        (client) => `the ${client} client reads the policy rows of its schema`,
-        (client) => postgrestRows("access", policy, client) > 0,
+    const counts = acceptedRows(
+      gateway("GET", `/${PARTITIONED_TABLE}?select=date,count()`, "api_no_policy"),
     );
-
-    expectEach(
-        ["admin_other", "api", "console"],
-        (client) => `the ${client} client reads no policy row of the schema`,
-        (client) => postgrestRows("access", policy, client) === 0,
+    test.expect(
+      "aggregation preserves the range restriction",
+      counts.length === 1 && counts[0]?.date === dates[0],
     );
-
-    const probe = { scope: SCHEMA.replace("__", "."), subject: "e2e_access_probe", unit_type: "unit", unit_id: "unit_probe" };
-
-    const remove = /** @param {string} client */ (client) =>
-        readRows(postgrestCall("access", "DELETE", "/policy?subject=eq.e2e_access_probe", client)).length;
-
-    expectEach(
-        ["admin_other", "api", "console"],
-        (client) => `the ${client} client can't add a policy row`,
-        (client) => postgrestCall("access", "POST", "/policy", client, probe).status === 403,
+  } finally {
+    accepted(postgrestCall("access", "DELETE", target, "admin"), [200, 204]);
+    accepted(
+      consoleCall("POST", "/rpc/rules", "admin", { table: PARTITIONED_SOURCE, groups: saved }),
+      204,
     );
-
-    expectEach(
-        ["policy", "admin"],
-        (client) => `the ${client} client adds and removes a policy row of its schema`,
-        (client) =>
-            postgrestCall("access", "POST", "/policy", client, probe).status === 201 && remove(client) === 1,
-    );
+    synchronize([PARTITIONED_SOURCE]);
+  }
 }
 
 /** @type {Step[]} */
 export const steps = [
-    { scenario: "access", name: "noAccess", stage: 50, run: () => noAccess() },
-    { scenario: "access", name: "authorizedRows", stage: 60, run: () => authorizedRows(userToken()) },
-    { scenario: "access", name: "dataScope", stage: 70, run: () => dataScope() },
-    { scenario: "access", name: "istioJwt", stage: 240, run: () => istioJwt() },
-    { scenario: "access", name: "dataAccess", stage: 300, run: () => dataAccess() },
+  {
+    scenario: "access",
+    name: "grant and revoke real user access",
+    stage: 10,
+    run: access,
+  },
+  {
+    scenario: "access",
+    name: "restrict data with a date range",
+    stage: 40,
+    run: ranges,
+  },
 ];

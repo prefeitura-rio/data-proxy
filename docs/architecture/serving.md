@@ -7,26 +7,36 @@ The serving layer answers API reads. It checks the token, uses the cache and rea
 | Part | Work |
 | --- | --- |
 | Istio gateway | Checks the JSON Web Token (JWT) signature, issuer and audience. |
-| Proxy | Looks up the cache, sends the filter to the database, and retries a failed read. See [Proxy](../proxy/index.md). |
+| Proxy | Checks the cache, forwards the request unchanged, and retries a failed read. See [Proxy](../proxy/index.md). |
 | Redis | Stores the cached answers. Redis is a cache and never a source of truth. |
-| PostgREST | Switches to the database role of the token, runs `pre_request`, and reads one view for each table. |
+| PostgREST | Switches to the database role of the token, runs `postgrest.pre_request`, and reads one foreign table for each source table. |
 | PgDog | Pools the connections and routes each transaction. See [What PgDog does](#what-pgdog-does). |
-| PostgreSQL standby | Runs the table views and the `SECURITY DEFINER` functions. |
+| PostgreSQL primary/standby | Executes SQL, local rechecks, joins and pagination. |
+| `pg_data_proxy` | Selects compatible foreign paths, validates the trusted callback boundary and reads through SPI. |
+| `pg_data_proxy_duckdb` | Renders authorized DuckLake scans and returns typed rows through the backend ABI. |
 | `pg_duckdb` | Runs DuckDB inside PostgreSQL. It reads the DuckLake catalog and the Parquet files. |
 
 ## Request sequence
 
-The diagram shows one API read, from the JWT check at the gateway to the cached answer. It covers the cache, the role switch, the row-level security checks, the DuckLake scan and the fallback to the source.
+The diagram shows one API read, from the JWT check at the gateway to the cached answer. It covers the cache, the role switch, row authorization, backend dispatch and the DuckLake scan.
 
 ```mermaid
 {{#include ../diagrams/api-read-sequence.mmd}}
 ```
 
-The table view calls a function that checks the access policy. The function plans DuckLake and the optional partition fallback from `data_proxy.state`, and it reads them in order. It passes the access policy predicate to DuckDB, so the Parquet scan returns only authorized rows. It also pushes supported request filters into the source queries. PostgreSQL rechecks the returned rows through PostgREST.
+The core checks access and resolves source coverage from publication metadata and `data_proxy.state`. It dispatches authorized requests in the extension-owner context.
+The DuckDB backend applies row policy before reading DuckLake. PostgreSQL retains predicate rechecks, joins, sorting and pagination.
 
 Unsupported expressions retain the PostgreSQL path. See [Query pushdown](../proxy/pushdown.md).
 
-An aggregate select is the exception: the proxy calls the aggregate function of the table, and DuckDB runs the `GROUP BY`. See [Query pushdown](../proxy/pushdown.md#aggregates).
+The planner can execute compatible single-source aggregates in DuckDB. Multiple-backend requests retain local ordering and aggregation. See [Query pushdown](../proxy/pushdown.md#aggregates).
+
+## Planning and operations
+
+The FDW sends typed predicate and aggregate requests, not PostgREST grammar or client SQL.
+The core resolves authorization, and the backend renders the row-policy predicate. The planner never derives estimates from the caller's authorized cardinality.
+Ordinary EXPLAIN shows a foreign scan with `pg_data_proxy execution: owner backend SPI`.
+Compatible aggregate paths report complete DuckDB groups. PostgreSQL handles unsupported shapes and global aggregation.
 
 ## What PgDog does
 
@@ -39,7 +49,7 @@ PgDog is a connection pooler between PostgREST and PostgreSQL. It runs `pgdog.re
 | The `LISTEN` connection of PostgREST | The primary | PgDog never gives a read/write session, so PostgREST connects to the `-rw` Service itself. |
 | A read while no standby can serve | The primary | The read still succeeds. |
 
-PgDog pools transactions, so many PostgREST connections share a few PostgreSQL backends. The pool uses the `serving` login. PgDog reads the log position of each standby and sends no read to a standby that's more than 16 MiB behind. CNPG removes the same standby from the `-ro` Service. See [Topology](../operations/topology.md) for the failure behavior.
+PgDog pools transactions, so many PostgREST connections share a few PostgreSQL backends. The pool uses the `serving` login. PgDog reads the log position of each standby and sends no read to a standby that is more than 16 MiB behind. CNPG removes the same standby from the `-ro` Service. See [Topology](../operations/topology.md) for the failure behavior.
 
 ## DuckLake read path
 
@@ -48,7 +58,7 @@ Each PostgreSQL schema has one DuckLake catalog. The catalog is a metadata schem
 | Role | Used by | Access |
 | --- | --- | --- |
 | `ops` | The sync workers, through the `-rw` Service. | Owns the database and creates the metadata schemas. |
-| `duckdb` | `pg_duckdb` in every PostgreSQL instance. | Reads every metadata schema. Can't write. |
+| `duckdb` | `pg_duckdb` in every PostgreSQL instance. | Reads every metadata schema. Cannot write. |
 
 A catalog reaches the readers in this order:
 
@@ -58,6 +68,6 @@ A catalog reaches the readers in this order:
 
 A backend that attached earlier sees a new snapshot at the start of its next query. Nothing refreshes the readers, and nothing restarts PgDog.
 
-The DuckDB secrets `ducklake_catalog_pg` (the PostgreSQL login of the catalog) and `ducklake_catalog` (the catalog itself) contain the address and the credentials. The `configure-db` Job writes them as persistent secrets to the shared volume. The same Job sets default privileges, so `duckdb` can read every metadata schema that `ops` creates later.
+The DuckDB secrets `ducklake_catalog_pg` (the PostgreSQL login of the catalog) and `ducklake_catalog` (the catalog itself) contain the address and the credentials. The `configure-ducklake` step of the `provision` Job writes them as persistent secrets to the shared volume. The same Job sets default privileges, so `duckdb` can read every metadata schema that `ops` creates later.
 
 The writer writes the Parquet files before it commits the snapshot, so a catalog never points at a missing file. A standby can be a few seconds behind the primary. Snapshot expiration keeps the files that an older snapshot uses. See [Sync layer](sync.md#ducklake-write-path).

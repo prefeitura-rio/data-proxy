@@ -4,6 +4,7 @@ import { text } from '#lib/forms.js';
 import { can } from '#lib/permissions.js';
 import { inProject, schemaPattern } from '#lib/projects.js';
 import { api, need } from '#lib/server/api.js';
+import { SYNCS } from '#lib/server/postgrest.js';
 import { containsFilter, parsePage, rangeQuery } from '#lib/list.js';
 import { startRunMessage, writeMessage } from '#lib/messages.js';
 import { runFilters } from '#lib/runs.js';
@@ -25,21 +26,24 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 	const page = parsePage(url.searchParams, PAGE);
 	const errorsPage = parsePage(url.searchParams, ERRORS_PAGE, 'errors_page');
 	const inside = project === null ? '' : `&name=like.${schemaPattern(project)}`;
-	const overview = await client.get(`/overview?order=name${inside}`, v.array(Overview));
+	const overview = await client.get(`/overview?order=name${inside}`, v.array(Overview), SYNCS);
 	const names = need(overview).map((card) => card.name);
 	const [runs, queues, schedules, errors] = await Promise.all([
 		client.page(
-			`/rpc/sync?order=created_at.desc&${rangeQuery(page)}${runFilters(url.searchParams, project === null ? null : names)}`,
-			v.array(Run)
+			`/rpc/run?order=created_at.desc&${rangeQuery(page)}${runFilters(url.searchParams, project === null ? null : names)}`,
+			v.array(Run),
+			SYNCS
 		),
-		client.get('/queues?order=name', v.array(Queue)),
+		client.get('/queues?order=name', v.array(Queue), SYNCS),
 		client.get(
 			`/rpc/schedule?order=name${project === null ? '' : `&schema=like.${schemaPattern(project)}`}`,
-			v.array(Schedule)
+			v.array(Schedule),
+			SYNCS
 		),
 		client.page(
 			`/errors?${rangeQuery(errorsPage)}${containsFilter(['reason'], url.searchParams.get('reason') ?? '')}${project === null ? '' : `&fields->>schema=like.${schemaPattern(project)}`}`,
-			v.array(ErrorRow)
+			v.array(ErrorRow),
+			SYNCS
 		)
 	]);
 	const runRows = need(runs);
@@ -64,10 +68,12 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 const schedule =
 	(action: 'pause' | 'resume', done: string): Actions[string] =>
 	async ({ locals, request }) => {
-		const result = await api(locals.session).rpc('schedule', v.unknown(), {
-			action,
-			name: text(await request.formData(), 'name')
-		});
+		const result = await api(locals.session).rpc(
+			'schedule',
+			v.unknown(),
+			{ action, name: text(await request.formData(), 'name') },
+			SYNCS
+		);
 
 		return result.ok ? { toast: done } : fail(result.status, { scheduleMessage: result.message });
 	};
@@ -77,11 +83,16 @@ export const actions: Actions = {
 	resume: schedule('resume', 'Resume requested.'),
 	set: async ({ locals, request }) => {
 		const form = await request.formData();
-		const result = await api(locals.session).rpc('schedule', v.unknown(), {
-			action: 'set',
-			name: text(form, 'name'),
-			cron: text(form, 'cron').trim()
-		});
+		const result = await api(locals.session).rpc(
+			'schedule',
+			v.unknown(),
+			{
+				action: 'set',
+				name: text(form, 'name'),
+				cron: text(form, 'cron').trim()
+			},
+			SYNCS
+		);
 
 		return result.ok ? { toast: 'Change requested.' } : fail(result.status, { message: writeMessage(result) });
 	},
@@ -96,14 +107,17 @@ export const actions: Actions = {
 			.map((line) => line.trim())
 			.filter(Boolean);
 
-		const result = await api(locals.session).rpc('sync', v.object({ action: v.string(), id: v.string() }), {
-			action: 'start',
-			schemas,
-			tables
-		});
+		const result = await api(locals.session).rpc(
+			'run',
+			v.object({ action: v.string(), id: v.string() }),
+			{ action: 'start', schemas, tables },
+			SYNCS
+		);
 
 		return result.ok
 			? { toast: `Run ${result.data.id} started.`, run: result.data.id }
-			: fail(result.status, { message: startRunMessage(result) ?? result.message });
+			: fail(result.status, {
+					message: startRunMessage(result) ?? result.message
+				});
 	}
 };

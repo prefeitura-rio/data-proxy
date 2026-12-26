@@ -5,7 +5,6 @@ export const IMAGE_TAG_FILE = 'k3d/.tmp/tag'
 export const CLUSTER_NAME = 'data-proxy'
 export const PROFILE = 'k3d-data-proxy'
 export const NAMESPACE = 'data-proxy'
-export const TEST_SCHEMA = 'default__test'
 
 # Project images shared by CI and local builds.
 export const IMAGES = [
@@ -13,10 +12,9 @@ export const IMAGES = [
         id: sync
         label: Sync
         name: data-proxy-sync
-        containerfile: Containerfile.sync
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^Containerfile\.sync$|^sync/(src/|pyproject\.toml$|uv\.lock$)|^migrations/'
+        change_pattern: '^sync/(src/|package\.nix$|pyproject\.toml$|uv\.lock$)|^migrations/|^nix/(lib/|extensions/duckdb/)|^devenv\.(lock|yaml)$'
         values_pattern: '^  image: .*data-proxy-sync:'
         sha_env: SYNC_SHA
         fallback: latest
@@ -25,10 +23,9 @@ export const IMAGES = [
         id: proxy
         label: Proxy
         name: data-proxy-proxy
-        containerfile: Containerfile.proxy
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^proxy/(src/|lux\.toml$|lux\.lock$)|^Containerfile\.proxy$'
+        change_pattern: '^proxy/(src/|package\.nix$|devenv\.nix$)|^nix/lib/|^devenv\.lock$'
         values_pattern: '^  image: .*data-proxy-proxy:'
         sha_env: PROXY_SHA
         fallback: latest
@@ -37,10 +34,9 @@ export const IMAGES = [
         id: jobs
         label: Jobs
         name: data-proxy-jobs
-        containerfile: Containerfile.jobs
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: ^Containerfile\.jobs$
+        change_pattern: '^chart/(devenv|package)\.nix$|^nix/lib/'
         values_pattern: '^\s+image: .*data-proxy-jobs:'
         sha_env: NU_SHA
         fallback: latest
@@ -49,22 +45,31 @@ export const IMAGES = [
         id: postgres
         label: PostgreSQL
         name: data-proxy-postgres
-        containerfile: Containerfile.postgres
         tag_prefix: 18-
         local_tag_prefix: 18.0.0-
-        change_pattern: ^Containerfile\.postgres$
+        change_pattern: '^nix/(lib/|extensions/)|^devenv\.lock$|^plugin/(pg_duckdb/|Makefile$|package\.nix$|[^/]+\.(control|sql)$|src/|include/|extensions/)'
         values_pattern: '^  image: .*data-proxy-postgres:'
         sha_env: PG_SHA
+        fallback: ''
+    }
+    {
+        id: duckdb
+        label: 'DuckDB plugin'
+        name: data-proxy-pg_data_proxy_duckdb
+        tag_prefix: ''
+        local_tag_prefix: ''
+        change_pattern: '^nix/extensions/postgres\.nix$|^plugin/(include/|extensions/duckdb/)'
+        values_pattern: '^\s+image: .*data-proxy-pg_data_proxy_duckdb:'
+        sha_env: DUCKDB_SHA
         fallback: ''
     }
     {
         id: console
         label: Console
         name: data-proxy-console
-        containerfile: Containerfile.console
         tag_prefix: ''
         local_tag_prefix: ''
-        change_pattern: '^console/(ui|notebooks)/|^Containerfile\.console$'
+        change_pattern: '^console/(ui/|notebooks/|package\.nix$|devenv\.nix$)|^nix/lib/|^devenv\.(lock|yaml)$'
         values_pattern: '^  image: .*data-proxy-console:'
         sha_env: CONSOLE_SHA
         fallback: latest
@@ -158,42 +163,46 @@ export def poll [check: closure, config: record<interval: duration, max_attempts
     false
 }
 
-# Build and publish configured images using existing files from the working tree.
-@example "Build and publish an image" { [
-    {
-    image: 'localhost:5000/data-proxy-sync:example'
-    containerfile: Containerfile.sync
+# The images that Nix builds: every directory of plugin/extensions, and the postgres, jobs, proxy, console and sync images.
+def nix-images []: nothing -> list<record<profile: string, output: string, name: string, prefix: string>> {
+    let extensions = glob --no-file plugin/extensions/* | path basename
+    let plugins = $extensions | each {|plugin| {profile: plugin output: $'images.pg_data_proxy_($plugin)' name: $'data-proxy-pg_data_proxy_($plugin)' prefix: ''} }
+
+    $plugins | append [
+        {profile: plugin output: images.postgres name: data-proxy-postgres prefix: 18.0.0-}
+        {profile: chart output: images.jobs name: data-proxy-jobs prefix: ''}
+        {profile: proxy output: images.proxy name: data-proxy-proxy prefix: ''}
+        {profile: console output: images.console name: data-proxy-console prefix: ''}
+        {profile: sync output: images.sync name: data-proxy-sync prefix: ''}
+    ]
 }
-] | build-images }
-export def build-images []: list<record<image: string, containerfile: string>> -> nothing {
-    let images = $in
-    let context = $"/tmp/data-proxy-build-(random uuid)"
 
+# Build the image outputs of one profile and return their OCI layout paths by output name.
+def build-outputs [profile: string, ...outputs: string]: nothing -> table<key: string, path: string> {
     try {
-        mkdir $context
-
-        for file in (
-            git ls-files --cached --others --exclude-standard
-            | lines
-            | where ($it | path exists)
-        ) {
-            let destination = $context | path join $file
-            mkdir ($destination | path dirname)
-            cp $file $destination
-        }
-
-        for image in $images {
-            log info $'Building ($image.image)...'
-            podman build --format docker --ignorefile ($context | path join .dockerignore) --tag $image.image --file $image.containerfile $context
-
-            log info $'Pushing ($image.image)...'
-            podman push --tls-verify=false $image.image
-        }
+        (checked
+            $'Build the ($profile) images'
+            devenv
+            --profile
+            $profile
+            build
+            ...($outputs | each {|output| $'outputs.($output)' })
+        )
+        | from json
+        | transpose key path
     } catch {|err|
-        fail $'Could not build local images: ($err.msg)'
-    } finally {
-        rm --recursive --force $context
+        fail $'Could not build the ($profile) images: ($err.msg)'
     }
+}
+
+# Push one built OCI layout to the local registry.
+def push-layout [outputs: table<key: string, path: string>, output: string, reference: string]: nothing -> nothing {
+    let layout = $outputs | where key == $'outputs.($output)' | get --optional 0.path
+
+    if $layout == null { fail $'The build returned no path for ($output)' }
+
+    log info $'Pushing ($reference)...'
+    checked $'Push ($reference)' crane push --insecure $layout $reference | ignore
 }
 
 # Return the repository git root.
@@ -216,12 +225,21 @@ export def local-image-tag []: nothing -> string {
     read-text $tag_file | str trim
 }
 
-# Return local registry images for one immutable tag.
-def local-images [tag: string]: nothing -> list<record<image: string, containerfile: string>> {
-    $IMAGES | each {|image|
-        {
-            image: $'($IMAGE_REGISTRY)/($image.name):($image.local_tag_prefix)($tag)'
-            containerfile: $image.containerfile
+# Build the Nix images and push them to the local registry with one tag.
+@example "Publish the Nix images" { push-nix-images local-20260101000000 }
+export def push-nix-images [tag: string]: nothing -> nothing {
+    let images = nix-images
+
+    for profile in ($images | get profile | uniq) {
+        let selected = $images | where profile == $profile
+        let outputs = build-outputs $profile ...($selected | get output)
+
+        for image in $selected {
+            (push-layout
+                $outputs
+                $image.output
+                $'($IMAGE_REGISTRY)/($image.name):($image.prefix)($tag)'
+            )
         }
     }
 }
@@ -230,14 +248,9 @@ def local-images [tag: string]: nothing -> list<record<image: string, containerf
 @example "Build and publish a k6 image" { build-k6-image }
 export def build-k6-image []: nothing -> string {
     let tag = $"k6-(date now | format date %Y%m%d%H%M%S)"
+    let outputs = build-outputs default images.k6
 
-    [
-        {
-            image: $"($IMAGE_REGISTRY)/k6:($tag)"
-            containerfile: Containerfile.k6
-        }
-    ]
-    | build-images
+    push-layout $outputs images.k6 $'($IMAGE_REGISTRY)/k6:($tag)'
 
     $tag
 }
@@ -249,97 +262,85 @@ export def build-local-images []: nothing -> string {
     let tag_file = git-root | path join $IMAGE_TAG_FILE
 
     log info $"Building local images with tag ($tag)..."
-    local-images $tag | build-images
+    push-nix-images $tag
 
     $tag | write-text $tag_file --force
 
     $tag
 }
 
-# Return a credential validation error or nothing when credentials work or cannot be checked.
-@example "Skip a service-account credential check" { gcp-credentials-problem {type: service_account} {|| {} } } --result null
-export def gcp-credentials-problem [credentials: record, exchange: closure]: nothing -> oneof<string, nothing> {
-    if $credentials.type? != authorized_user {
-        return null
+# Check the host BigQuery emulator and its dummy credentials, start the relay for the cluster, and return the relay address.
+export def bigquery-endpoint []: nothing -> record<address: string, port: int> {
+    let endpoint = $env.BIGQUERY_EMULATOR_HOST?
+    let ca = $env.REQUESTS_CA_BUNDLE?
+    let credentials = $env.GOOGLE_APPLICATION_CREDENTIALS?
+    if ($endpoint | is-empty) or ($ca | is-empty) or ($credentials | is-empty) {
+        fail 'Start the host emulator first: devenv up bigquery'
     }
-
-    let form = {
-        client_id: $credentials.client_id
-        client_secret: $credentials.client_secret
-        refresh_token: $credentials.refresh_token
-        grant_type: refresh_token
+    let probe = curl --fail --silent --show-error --max-time 5 --cacert $ca $'($endpoint)/bigquery/v2/projects/test/datasets' | complete
+    if $probe.exit_code != 0 { fail 'The host emulator is unavailable. Run: devenv up bigquery' }
+    let adc = read-data $credentials
+    if $adc.type? != authorized_user or $adc.client_id? != emulator or $adc.refresh_token? != emulator {
+        fail 'Local tests require the dummy credentials from devenv up bigquery'
     }
-    let answer = do $exchange $form
-
-    if $answer.error? in [invalid_grant invalid_rapt] {
-        'GCP application-default credentials expired. Run: gcloud auth application-default login'
-    }
-}
-
-# Apply the local GCP application-default-credentials Secret.
-@example "Install local cluster credentials" { apply-gcp-secret '.kube/config' --required }
-export def apply-gcp-secret [
-    kubecfg: path
-    --required # Fail when application-default credentials are absent.
-]: nothing -> nothing {
-    let credentials = $env.HOME | path join .config/gcloud/application_default_credentials.json
-
-    if not ($credentials | path exists) {
-        if $required {
-            fail 'GCP application-default credentials are required. Run: gcloud auth application-default login'
+    let port = $env.BIGQUERY_EMULATOR_PORT | into int
+    let target = $'TCP:host.containers.internal:($port)'
+    let name = 'data-proxy-bigquery'
+    if (podman container exists $name | complete).exit_code == 0 {
+        let current = try {
+            podman inspect $name | from json | first
+        } catch {
+            fail 'Could not inspect the emulator relay'
         }
-
-        log warning 'GCP credentials not found, skipping secret'
-        return
+        if not $current.State.Running or ($current.Config.Cmd | last) != $target {
+            (checked
+                'Replace the emulator relay'
+                podman
+                rm
+                --force
+                --volumes
+                $name
+            ) | ignore
+        }
     }
-
-    let problem = gcp-credentials-problem (read-data $credentials) {|form|
-        try { http post --allow-errors --content-type application/x-www-form-urlencoded https://oauth2.googleapis.com/token $form } catch { {} }
+    if (podman container exists $name | complete).exit_code != 0 {
+        let binary = which socat | first | get path
+        let package = $binary | path dirname | path dirname
+        let image = read-data (git-root | path join k3d k3d.yaml) | get image
+        (checked
+            'Start the external emulator relay'
+            podman
+            run
+            --detach
+            --name
+            $name
+            --network
+            $CLUSTER_NAME
+            --read-only
+            --image-volume=ignore
+            --cap-drop
+            all
+            --security-opt
+            no-new-privileges
+            --user
+            65534
+            --volume
+            $'($package):/relay:ro'
+            --entrypoint
+            /relay/bin/socat
+            $image
+            $'TCP-LISTEN:($port),fork,reuseaddr'
+            $target
+        ) | ignore
     }
-
-    if $problem != null {
-        fail $problem
+    let relay = try {
+        podman inspect $name | from json | first
+    } catch {
+        fail 'Could not inspect the emulator relay'
     }
-
-    log info 'Ensuring Kubernetes namespace for the GCP secret...'
-    (wrap-kubectl
-        $kubecfg
-        create
-        namespace
-        $NAMESPACE
-        --dry-run=client
-        -o
-        yaml
-    )
-    | wrap-kubectl $kubecfg apply -f -
-    | ignore
-
-    log info 'Applying GCP secret...'
-    (wrap-kubectl
-        $kubecfg
-        -n
-        $NAMESPACE
-        create
-        secret
-        generic
-        gcp
-        $'--from-file=key.json=($credentials)'
-        --dry-run=client
-        -o
-        yaml
-    )
-    | wrap-kubectl $kubecfg apply -f -
-    | ignore
-
-    let secret = try {
-        wrap-kubectl $kubecfg -n $NAMESPACE get secret gcp -o json | from json
-    } catch {|err| fail $'Cannot read the GCP Secret: ($err.msg)' }
-
-    if ($secret.data | get --optional 'key.json') == null {
-        fail 'GCP secret was created without key.json'
-    }
-
-    log info 'GCP secret is ready'
+    let address = $relay.NetworkSettings.Networks | get --optional $CLUSTER_NAME | get IPAddress
+    if not $relay.State.Running or ($address | is-empty) { fail 'The external emulator relay did not start' }
+    {address: $address, port: $port}
 }
 
 # Run kubectl against the local k3d context.
@@ -354,11 +355,25 @@ export def --wrapped wrap-kubectl [kubecfg: path, ...rest: string]: string -> st
 # Run Helmfile against the local k3d kubeconfig and optional image tag.
 @example "Preview the local deployment" { wrap-helmfile '.kube/config' diff }
 export def --wrapped wrap-helmfile [kubecfg: path, --image-tag: string, ...rest: string]: nothing -> string, nothing -> nothing {
-    let helm_env = {KUBECONFIG: $kubecfg}
+    let emulator = bigquery-endpoint
+    let helm_env = {
+        KUBECONFIG: $kubecfg
+        BIGQUERY_EMULATOR_ADDRESS: $emulator.address
+        BIGQUERY_EMULATOR_PORT: ($emulator.port | into string)
+    }
     | if $image_tag == null { } else { upsert LOCAL_IMAGE_TAG $image_tag }
 
     with-env $helm_env {
-        checked helmfile helmfile --file (git-root | path join k3d helmfile.yaml) ...$rest
+        let file = git-root | path join k3d helmfile.yaml.gotmpl
+        if 'sync' in $rest {
+            let current = wrap-kubectl $kubecfg -n kube-system get configmap coredns-custom --ignore-not-found -o json
+            if ($current | str trim | is-empty) {
+                checked helmfile helmfile --file $file --selector name=manifests sync | print
+                wrap-kubectl $kubecfg -n kube-system rollout restart deployment/coredns | print
+                wrap-kubectl $kubecfg -n kube-system rollout status deployment/coredns --timeout=2m | print
+            }
+        }
+        checked helmfile helmfile --file $file ...$rest
     }
 }
 
@@ -382,7 +397,13 @@ export def wait-for [kind: string, kubecfg: path]: list<string> -> nothing {
 }
 
 # Render one SQL template with minijinja-cli and a JSON context, and return the SQL.
-@example "Render a test SQL template" { render-template 'sync/tests/templates/postgres/create_ducklake_catalog_secret.sql' {host: localhost, port: 5432, database: ducklake, user: test, password: test} }
+@example "Render a test SQL template" { render-template 'sync/tests/templates/postgres/create_ducklake_catalog_secret.sql' {
+    catalog_host: localhost
+    catalog_port: 5432
+    catalog_database: ducklake
+    catalog_user: test
+    catalog_password: test
+} }
 export def render-template [template: path, context: record = {}]: nothing -> string {
     $context
     | to json
@@ -409,9 +430,26 @@ export def run-sql [url: string]: string -> nothing {
 # Default chart roles for migration grants in tests.
 export const MIGRATION_ROLES = {
     AUTH_ANON_ROLE: anon
+    AUTH_SERVING_ROLE: serving
     AUTH_USER_ROLE: dp_api
     AUTH_SIGNER_ROLE: migration_signer
     PGUSER: test
+}
+
+# Create the logins and the request roles that the production migrations expect, unless they exist.
+@example "Create the roles of a test server" { create-roles postgresql://test:test@127.0.0.1:5432/postgres }
+export def create-roles [url: string]: nothing -> nothing {
+    let rules = open (git-root | path join migrations rbac.json)
+    let create = {|name: string, options: string|
+        "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + $name + "') THEN CREATE ROLE \"" + $name + "\" " + $options + "; END IF; END $$;"
+    }
+
+    [
+        ...([serving migration_signer] | each {|name| do $create $name "LOGIN NOINHERIT PASSWORD 'test'" })
+        ...($rules.roles | get name | prepend [duckdb user anon] | each {|name| do $create $name NOLOGIN })
+    ]
+    | str join (char nl)
+    | run-sql $url
 }
 
 # Apply migrations to a database, optionally stopping at --to.
@@ -432,7 +470,13 @@ export def goose-up [
         ]
     }
 
-    with-env ($MIGRATION_ROLES | merge $roles) {
+    let rules = try {
+        open --raw (git-root | path join migrations rbac.json) | encode base64
+    } catch {|err|
+        fail $'Cannot read migrations/rbac.json: ($err.msg)'
+    }
+
+    with-env ($MIGRATION_ROLES | merge $roles | merge {RBAC_RULES: $rules}) {
         goose -dir $dir postgres $url ...$command
     }
     | complete

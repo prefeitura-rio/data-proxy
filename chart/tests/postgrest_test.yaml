@@ -17,7 +17,7 @@ tests:
           value: ghcr.io/prefeitura-rio/data-proxy-jobs:latest
       - equal:
           path: spec.template.spec.initContainers[0].command
-          value: [/usr/local/bin/nu, /scripts/fetch-jwks.nu]
+          value: [nu, /scripts/fetch-jwks.nu]
       - equal:
           path: spec.template.spec.initContainers[0].env[0]
           value:
@@ -34,13 +34,13 @@ tests:
           value: /etc/postgrest
       - equal:
           path: spec.template.spec.initContainers[1].command
-          value: [/usr/local/bin/nu, /scripts/wait-for-postgres.nu]
+          value: [nu, /scripts/wait.nu, postgres]
       - equal:
           path: spec.template.spec.initContainers[1].volumeMounts[0].mountPath
           value: /scripts
       - equal:
           path: spec.template.spec.volumes[0].configMap.name
-          value: data-proxy-configure-db-script
+          value: data-proxy-db-scripts
 
   - it: uses TCP readiness probe for authenticated PostgREST
     asserts:
@@ -54,13 +54,13 @@ tests:
 
   - it: starts PostgREST with the config and console schemas, and the provision job adds the others
     set:
-      sync.config.schemas.test.tables: []
+      sync.config.projects.default.schemas.test.tables: []
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: PGRST_DB_SCHEMAS
-            value: config,console
+            value: config,syncs,api
 
   - it: configures a bounded and persistent PostgREST database pool
     asserts:
@@ -104,7 +104,7 @@ tests:
             name: PGRST_OPENAPI_MODE
             value: ignore-privileges
 
-  - it: ignores privileges in the OpenAPI output when swagger-ui is enabled
+  - it: follows caller privileges when swagger-ui is enabled
     set:
       swaggerUi.enabled: true
     asserts:
@@ -112,7 +112,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: PGRST_OPENAPI_MODE
-            value: ignore-privileges
+            value: follow-privileges
 
   - it: keeps the sidecar when sidecarInject is enabled
     asserts:

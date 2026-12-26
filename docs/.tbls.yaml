@@ -16,10 +16,13 @@ application:
         - config.rls
         - config.audit
         - data_proxy.*
+        - backends.*
+        - syncs.scope
+        - syncs.errors
         - rbac.*
         - access.*
   relations:
-    - table: data_proxy.scope
+    - table: syncs.scope
       columns:
         - schema_name
       parentTable: config.schemas

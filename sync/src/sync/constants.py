@@ -5,7 +5,6 @@ from types import MappingProxyType
 from typing import Final
 
 SQL_DIR = Path(__file__).parent / "templates"
-DUCKDB_VIEW_PREFIX = "source_"
 PROTECTED_VIEW_NAMES = frozenset({"access_policy", "access_log", "state"})
 DEFAULT_SOURCE: Final = "bigquery"
 
@@ -33,11 +32,9 @@ PROVISION_QUEUE = "provision"
 CONTROL_QUEUE = "control"
 SCHEDULES_QUEUE = "schedules"
 
-# Keep this prefix aligned with data_proxy.guard_schedule.
+# Keep this prefix aligned with syncs.guard_schedule.
 # SQL cannot read the pickled DBOS context.
 SCHEDULE_PREFIX: Final = "sync-"
-# The global schedule of the old design. Remove it after every deployment has run one reconcile.
-LEGACY_SCHEDULE: Final = "sync"
 MAINTENANCE_SCHEDULE: Final = "ducklake-maintenance"
 
 PROJECT_PATH: Final = "/data_proxy/"
@@ -47,5 +44,3 @@ PUBLISH_QUEUE: Final = "publish"
 
 # The proxy reads this key: proxy/src/proxy/constants.lua repeats it as `data_generation_prefix`.
 CACHE_GENERATION_PREFIX: Final = "cache:generation:"
-
-MAX_IDENTIFIER_BYTES: Final = 63

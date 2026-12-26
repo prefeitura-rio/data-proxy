@@ -1,31 +1,35 @@
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from asyncio import to_thread
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+from functools import partial
+from os import environ
+from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
+from uuid import uuid4
 
-import duckdb
 import psycopg
 import pytest
-from google.cloud.bigquery import Client, Table
+from google.api_core.client_options import ClientOptions
+from google.api_core.retry import Retry
+from google.auth.credentials import AnonymousCredentials
+from google.cloud.bigquery import Client, DatasetReference
 from minio import Minio
 from psycopg.sql import SQL, Identifier
 from pydantic import SecretStr
 
 from sync import identities
 from sync.settings import settings
+from sync.sources.bigquery import clients as bigquery_clients
 from sync.sources.bigquery.clients import BigQuery
-from sync.templates import render_template
 from tests.constants import (
     FILES,
     POSTGRES_URL,
     S3_ACCESS_KEY,
     S3_ENDPOINT,
     S3_SECRET_KEY,
-    TEST_SQL_DIR,
 )
-from tests.fixtures.types import BigQueryQueryResult, Storage
+from tests.fixtures.types import Storage
 from tests.helpers.core import one_worker_at_a_time
-from tests.models import BigQueryMetadataRow, BigQueryPartitionRow
-from tests.protocols import BigQueryQueryConfig
 
 
 @pytest.fixture
@@ -37,72 +41,51 @@ async def dbos_conn(
     monkeypatch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(url))
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
         await conn.execute(
-            SQL("TRUNCATE {}.state, {}.errors").format(
-                Identifier(settings.DBOS_APP_SCHEMA),
-                Identifier(settings.DBOS_APP_SCHEMA),
+            SQL("TRUNCATE {}.state, syncs.error_log").format(
+                Identifier("data_proxy"),
             )
         )
         yield conn
 
 
 @pytest.fixture
-def bigquery() -> Iterator[BigQuery]:
-    """Provide a deterministic DuckDB-backed BigQuery API mock.
-
-    This fixture does not call GCP and does not validate the Google API service.
-    """
-    database = duckdb.connect(":memory:")
-    database.read_csv(FILES / "partitions.csv", all_varchar=True).create_view(
-        "partition_metadata"
+async def bigquery(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[BigQuery]:
+    endpoint = environ["BIGQUERY_EMULATOR_HOST"]
+    address = urlsplit(endpoint)
+    if address.scheme != "https" or address.hostname not in {"localhost", "127.0.0.1"}:
+        raise ValueError("BigQuery tests require the local TLS emulator")
+    factory = partial(
+        Client,
+        credentials=AnonymousCredentials(),
+        client_options=ClientOptions(api_endpoint=endpoint),
     )
-    database.read_csv(FILES / "metadata.csv", all_varchar=True).create_view(
-        "table_metadata"
+    monkeypatch.setattr(bigquery_clients, "Client", factory)
+    connection = await BigQuery.create("test")
+    client = connection.client
+    monkeypatch.setattr(
+        client,
+        "query",
+        partial(client.query, retry=Retry(timeout=5), job_retry=None, timeout=5),
     )
-
-    client = MagicMock(spec=Client)
-
-    def get_table(table: str) -> Table:
-        """Return metadata for one preseeded table."""
-        name = table.replace(":", ".")
-        row = database.execute(
-            render_template("bigquery/table_metadata", {}, root=TEST_SQL_DIR), [name]
-        ).fetchone()
-
-        if row is None:
-            raise KeyError(f"BigQuery table is not preseeded: {name}")
-
-        metadata = BigQueryMetadataRow.model_validate(row[0])
-
-        return metadata.to_table()
-
-    def query(
-        sql: str, job_config: BigQueryQueryConfig | None = None
-    ) -> BigQueryQueryResult:
-        """Return validated partition rows for the requested preseeded table."""
-        name = (
-            job_config.query_parameters[0].value
-            if job_config is not None and len(job_config.query_parameters) > 0
-            else ""
-        )
-
-        rows = database.execute(
-            render_template("bigquery/partitions", {}, root=TEST_SQL_DIR),
-            [f"test.dataset.{name}" if len(name) > 0 else ""],
-        ).fetchall()
-
-        partitions = [BigQueryPartitionRow.model_validate(row[0]) for row in rows]
-
-        return BigQueryQueryResult(
-            rows=[partition.model_dump() for partition in partitions]
-        )
-
-    client.get_table.side_effect = get_table
-    client.query.side_effect = query
-
     try:
-        yield BigQuery(client=client)
+        yield connection
     finally:
-        database.close()
+        await connection.close()
+
+
+@pytest.fixture
+async def bigquery_dataset(bigquery: BigQuery) -> AsyncIterator[DatasetReference]:
+    dataset = DatasetReference("test", f"case_{uuid4().hex}")
+    await to_thread(bigquery.client.create_dataset, dataset)
+    try:
+        yield dataset
+    finally:
+        await to_thread(
+            bigquery.client.delete_dataset,
+            dataset,
+            delete_contents=True,
+            not_found_ok=True,
+        )
 
 
 @pytest.fixture(scope="session")

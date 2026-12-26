@@ -1,12 +1,11 @@
 import pytest
 
-from sync.conditions import partition_condition
+from sync.conditions import selection_condition
 from sync.sources.partitions import (
     RangeSelection,
     RemainderSelection,
     TimeRangeSelection,
 )
-from tests.helpers.state import partition
 
 
 class TestSelectionConditions:
@@ -36,6 +35,4 @@ class TestSelectionConditions:
         expected: str,
     ) -> None:
         """Render the exact predicate for each selection type."""
-        assert (
-            partition_condition(partition("10", selection)).as_string(None) == expected
-        )
+        assert selection_condition(selection).as_string(None) == expected

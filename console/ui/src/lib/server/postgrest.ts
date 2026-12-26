@@ -3,7 +3,12 @@ import { parseTotal } from '../list';
 
 /** The schemas that PostgREST serves for the console: the configuration, and the runs with their controls. */
 export const CONFIG = 'config';
-export const CONSOLE = 'console';
+
+/** The schema that PostgREST serves for the sync: the runs, the schedules, the logs, the queues and the errors. */
+export const SYNCS = 'syncs';
+
+/** The schema that PostgREST serves for the views health and synced and for the files of a table. */
+export const API = 'api';
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
 
@@ -43,7 +48,12 @@ export async function toResult<T>(response: Response, schema: v.GenericSchema<un
 
 export function requestHeaders(
 	token: string,
-	options: { profile: string; write: boolean; count?: boolean; skipDuplicates?: boolean }
+	options: {
+		profile: string;
+		write: boolean;
+		count?: boolean;
+		skipDuplicates?: boolean;
+	}
 ): Headers {
 	const headers = new Headers({
 		Authorization: `Bearer ${token}`,
@@ -73,8 +83,8 @@ export function postgrest(baseUrl: string, token: string, fetchFn: typeof fetch 
 		method: string,
 		path: string,
 		schema: v.GenericSchema<unknown, T>,
-		body?: unknown,
-		profile = 'console',
+		body: unknown,
+		profile: string,
 		skipDuplicates?: string[]
 	): Promise<Result<T>> {
 		const write = method !== 'GET';
@@ -83,7 +93,11 @@ export function postgrest(baseUrl: string, token: string, fetchFn: typeof fetch 
 			: path;
 		const response = await fetchFn(`${baseUrl}${target}`, {
 			method,
-			headers: requestHeaders(token, { profile, write, skipDuplicates: skipDuplicates !== undefined }),
+			headers: requestHeaders(token, {
+				profile,
+				write,
+				skipDuplicates: skipDuplicates !== undefined
+			}),
 			body: body === undefined ? undefined : JSON.stringify(body)
 		});
 
@@ -93,7 +107,7 @@ export function postgrest(baseUrl: string, token: string, fetchFn: typeof fetch 
 	async function page<T>(
 		path: string,
 		schema: v.GenericSchema<unknown, T>,
-		profile = 'console'
+		profile: string
 	): Promise<Result<{ rows: T; total: number | null }>> {
 		const response = await fetchFn(`${baseUrl}${path}`, {
 			method: 'GET',
@@ -108,14 +122,14 @@ export function postgrest(baseUrl: string, token: string, fetchFn: typeof fetch 
 	const any = v.unknown();
 
 	return {
-		get: <T>(path: string, schema: v.GenericSchema<unknown, T>, profile?: string) =>
+		get: <T>(path: string, schema: v.GenericSchema<unknown, T>, profile: string) =>
 			send('GET', path, schema, undefined, profile),
 		page,
-		post: (path: string, body: unknown, profile?: string, options?: { skipDuplicates?: string[] }) =>
+		post: (path: string, body: unknown, profile: string, options?: { skipDuplicates?: string[] }) =>
 			send('POST', path, any, body, profile, options?.skipDuplicates),
-		patch: (path: string, body: unknown, profile?: string) => send('PATCH', path, any, body, profile),
-		delete: (path: string, profile?: string) => send('DELETE', path, any, undefined, profile),
-		rpc: <T>(name: string, schema: v.GenericSchema<unknown, T>, body?: unknown, profile?: string) =>
+		patch: (path: string, body: unknown, profile: string) => send('PATCH', path, any, body, profile),
+		delete: (path: string, profile: string) => send('DELETE', path, any, undefined, profile),
+		rpc: <T>(name: string, schema: v.GenericSchema<unknown, T>, body: unknown, profile: string) =>
 			send('POST', `/rpc/${name}`, schema, body ?? {}, profile)
 	};
 }

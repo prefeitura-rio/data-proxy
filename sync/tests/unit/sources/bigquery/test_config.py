@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 
 from sync.sources.bigquery.config import (
     partition_kind_config,
+    partitioned_table_signature,
     range_config,
     time_config,
 )
@@ -182,3 +183,12 @@ class TestPartitionKindConfiguration:
             match=exactly("partitioned requires a physically partitioned table: p.d.t"),
         ):
             partition_kind_config(metadata, "p.d.t")
+
+
+def test_preserves_the_partition_signature_vector() -> None:
+    metadata = Table("test.dataset.time_day")
+    config = TimeConfig(field="data_particao", granularity=TimeGranularity.DAY)
+
+    assert partitioned_table_signature(metadata, "{}", config) == (
+        "bc77326b756fb34943a572b0fd2722497d8f20365cc522b66f44c9b0d826f890"
+    )

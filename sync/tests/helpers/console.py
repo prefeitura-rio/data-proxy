@@ -27,26 +27,9 @@ Document = dict[str, JsonValue]
 
 
 async def export(pg: Postgres) -> Document:
-    """Return the configuration that the console exports."""
-    document = await scalar(pg, "SELECT config.config()")
+    """Return the project-grouped configuration document."""
+    document = await scalar(pg, "SELECT config.current()")
     assert isinstance(document, dict)
-    projects = document["projects"]
-    assert isinstance(projects, dict)
-    schemas: Document = {}
-    for project, body in projects.items():
-        assert isinstance(body, dict)
-        members = body["schemas"]
-        assert isinstance(members, dict)
-        for name, schema in members.items():
-            schemas[f"{project}__{name}"] = schema
-    return {"schemas": schemas}
-
-
-async def export_config(pg: Postgres) -> Document:
-    """Return the configuration that the console exports by project."""
-    document = await scalar(pg, "SELECT config.config()")
-    assert isinstance(document, dict)
-
     return document
 
 
@@ -54,7 +37,7 @@ async def preview(pg: Postgres, document: Document) -> list[tuple[str, str, str,
     """Return what an import of the document would do, as (object, schema, key, action)."""
     result = await scalar(
         pg,
-        "SELECT config.config(document => %s, preview => true)",
+        "SELECT config.current(document => %s, preview => true)",
         json.dumps(document),
     )
     assert isinstance(result, dict)
@@ -79,7 +62,10 @@ EVENTS: Document = {
     "name": "p.d.events",
     "strategy": "partitioned",
     "n": 4,
-    "fallback": True,
+    "backends": [
+        {"backend": "duckdb", "source": "ducklake"},
+        {"backend": "duckdb", "source": "bigquery"},
+    ],
     "ducklake": {"partitioning": [{"column": "dt"}], "sort": ["dt", "id"]},
 }
 
@@ -114,12 +100,12 @@ def exported(
 ) -> Document:
     """Build the document that the console exports for the seed rows, with the given changes."""
     schemas: Document = {
-        "default__hr": hr_schema(hr_claim),
-        "default__sales": sales_schema(ttl, rules),
+        "hr": hr_schema(hr_claim),
+        "sales": sales_schema(ttl, rules),
         **({} if more is None else more),
     }
 
-    return {"schemas": schemas}
+    return {"projects": {"default": {"schemas": schemas}}}
 
 
 async def role_setting(pg: Postgres, role: str) -> str | None:
@@ -200,9 +186,9 @@ async def load_claims(
 
 
 async def names_of_scopes(pg: Postgres, prefix: str) -> list[str]:
-    """Return the scopes of access.policy that start with the prefix."""
+    """Return the scopes of access.policies that start with the prefix."""
     cursor = await pg.connection.execute(
-        b"SELECT scope::text FROM access.policy WHERE scope::text LIKE %s ORDER BY 1",
+        b"SELECT scope::text FROM access.policies WHERE scope::text LIKE %s ORDER BY 1",
         (f"{prefix}%",),
     )
 

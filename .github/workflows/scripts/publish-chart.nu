@@ -1,26 +1,22 @@
 #!/usr/bin/env nu
 
-use lib.nu [checked fail release-notes]
+# Copy the chart OCI artifact to the registry and extract the committed release notes.
+
+use lib.nu [checked fail registry-context release-notes]
 
 try {
-    let repository = $env.CI_REPOSITORY? | default ($env.GITHUB_REPOSITORY?)
-
-    if ($repository | is-empty) { fail 'The repository is required' }
-
-    let owner = $repository | parse '{owner}/{repository}' | get 0.owner
-
-    let registry = $env.CI_REGISTRY? | default ghcr.io
-
-    let registry_user = $env.CI_REGISTRY_USER? | default ($env.GITHUB_ACTOR?)
+    let context = registry-context
 
     let tag = $env.RELEASE_TAG
 
-    $env.CI_REGISTRY_TOKEN?
-    | default ($env.GITHUB_TOKEN?)
-    | checked 'Authenticate chart registry' helm registry login $registry --username $registry_user --password-stdin
+    let chart = open chart/Chart.yaml
+    let version = $chart.version | into string | str replace --all + _
+
+    $context.token
+    | checked 'Authenticate chart registry' oras login $context.registry --username $context.user --password-stdin
     | ignore
 
-    checked 'Publish chart' helm push (glob packaged/*.tgz | first) $'oci://($registry)/($owner)/charts' | ignore
+    checked 'Publish chart' oras copy --from-oci-layout $'packaged/chart:($version)' $'($context.registry)/($context.owner)/charts/($chart.name):($version)' | ignore
 
     release-notes CHANGELOG.md $tag packaged/notes.md
 } catch {|err|

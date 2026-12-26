@@ -371,7 +371,10 @@ class TestDucklakeMaintenance:
 
         expired = await executor.query(
             "duckdb/expired_snapshots",
-            mapping={"interval": Literal("0 seconds"), "max_snapshots": Literal(1)},
+            mapping={
+                "retention_interval": Literal("0 seconds"),
+                "max_snapshots": Literal(1),
+            },
             expect=tuple[int],
         )
         assert len(expired) > 0
@@ -379,7 +382,7 @@ class TestDucklakeMaintenance:
             "duckdb/expire_snapshots", params=[[row[0] for row in expired]]
         )
         await executor.execute(
-            "duckdb/cleanup_files", mapping={"interval": Literal("0 seconds")}
+            "duckdb/cleanup_files", mapping={"grace_interval": Literal("0 seconds")}
         )
 
         assert await snapshot_count(duckdb) < snapshots_before

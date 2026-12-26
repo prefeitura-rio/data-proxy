@@ -173,7 +173,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: PROXY_CONFIG_URL
-            value: http://data-proxy-postgrest.NAMESPACE.svc.cluster.local:3000/rpc/config
+            value: http://data-proxy-postgrest.NAMESPACE.svc.cluster.local:3000/rpc/current
         template: deployment-proxy.yaml
       - contains:
           path: spec.template.spec.containers[0].env

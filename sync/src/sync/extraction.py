@@ -35,8 +35,10 @@ def build_extraction_query(
 ) -> tuple[str, dict[str, TemplateValue]]:
     """Return one extraction template and its values."""
     mapping: dict[str, TemplateValue] = {
-        "source": sources.configure(task.source, task.source_settings).scan(task.table),
-        "path": Literal(path),
+        "source_expression": sources.configure(task.source, task.source_settings).scan(
+            task.table
+        ),
+        "parquet_path": Literal(path),
         "json_columns": [
             Identifier(column).as_string(None) for column in task.json_columns
         ],
@@ -50,16 +52,16 @@ def build_extraction_query(
             | TimeRangeSelection(column=column, lower=lower, upper=upper)
         ):
             mapping |= {
-                "column": Identifier(column),
-                "lower": Literal(lower),
-                "upper": Literal(upper),
+                "partition_column": Identifier(column),
+                "lower_bound": Literal(lower),
+                "upper_bound": Literal(upper),
             }
             return "duckdb/write_partition", mapping
         case RemainderSelection(column=column, start=start, end=end):
             mapping |= {
-                "column": Identifier(column),
-                "lower": Literal(start),
-                "upper": Literal(end),
+                "partition_column": Identifier(column),
+                "lower_bound": Literal(start),
+                "upper_bound": Literal(end),
             }
             return "duckdb/write_remainder", mapping
         case _:  # pragma: no cover
@@ -81,7 +83,7 @@ async def run_extraction(duckdb_conn: DuckDB, task: DumpTask, report: Report) ->
     try:
         columns = await executor.query(
             "duckdb/describe_source",
-            {"source": scan},
+            {"source_expression": scan},
             expect=DescribeRow,
         )
     finally:

@@ -14,48 +14,55 @@ sync:
     intervalSeconds: 30
     graceSeconds: 120
   config:
-    schemas:
-      test:
-        source:
-          type: bigquery
-        claim: preferred_username
-        tables:
-          - name: rj-ia-desenvolvimento.dev.full_table
-            strategy: full
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.snapshot_table
-            strategy: full
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.big_table
-            strategy: partitioned
-            "n": 30
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.multi_rls_table
-            strategy: full
-            rls:
-              - column: region_id
-                unit_type: region
-              - column: group_id
-                unit_type: group
-          - name: rj-ia-desenvolvimento.dev.failing_table
-            strategy: full
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.partitioned_table
-            strategy: partitioned
-            fallback: true
-            "n": 4
-            cache_ttl: 600
-            rls:
-              - column: unit_id
-                unit_type: unit
+    projects:
+      default:
+        schemas:
+          test:
+            source:
+              type: bigquery
+            claim: preferred_username
+            tables:
+              - name: test.datasets.full_table
+                strategy: full
+                rls:
+                  - column: unit_id
+                    unit_type: unit
+              - name: test.datasets.snapshot_table
+                strategy: full
+                rls:
+                  - column: unit_id
+                    unit_type: unit
+              - name: test.datasets.big_table
+                strategy: partitioned
+                "n": 30
+                rls:
+                  - column: unit_id
+                    unit_type: unit
+              - name: test.datasets.multi_rls_table
+                strategy: full
+                rls:
+                  - column: region_id
+                    unit_type: region
+                  - column: group_id
+                    unit_type: group
+              - name: test.datasets.failing_table
+                strategy: full
+                rls:
+                  - column: unit_id
+                    unit_type: unit
+              - name: test.datasets.partitioned_table
+                strategy: partitioned
+                backends:
+                  - backend: duckdb
+                    source: ducklake
+                    coverage: synced
+                  - backend: duckdb
+                    source: bigquery
+                "n": 4
+                cache_ttl: 600
+                rls:
+                  - column: unit_id
+                    unit_type: unit
 jobs:
   image: registry.localhost:5001/data-proxy-jobs:local
   backup:
@@ -106,8 +113,6 @@ redis:
   existingSecret: data-proxy-redis
   host: data-proxy-valkey-0.data-proxy-valkey-headless.data-proxy.svc.cluster.local
   writerAddress: data-proxy-valkey-0.data-proxy-valkey-headless.data-proxy.svc.cluster.local:6379
-  writerHost: data-proxy-valkey-0.data-proxy-valkey-headless.data-proxy.svc.cluster.local
-  writerPort: 6379
 gcp:
   existingSecret: gcp
 swaggerUi:
@@ -119,6 +124,9 @@ ducklake:
 proxy:
   cacheTtl: 5
   image: registry.localhost:5001/data-proxy-proxy:local
+plugins:
+  - name: pg_data_proxy_duckdb
+    image: registry.localhost:5001/data-proxy-pg_data_proxy_duckdb:local
 cnpg:
   db:
     name: data-proxy
@@ -151,7 +159,7 @@ ingress:
   retries:
     attempts: 2
     perTryTimeout: 30s
-    retryOn: "503"
+    retryOn: "reset,connect-failure"
   auth:
     enabled: true
     issuer: http://keycloak.keycloak.svc.cluster.local:8080/realms/dev
@@ -169,3 +177,6 @@ console:
 notebooks:
   enabled: true
   host: notebooks.localhost
+
+trustedCa:
+  existingSecret: bigquery-ca

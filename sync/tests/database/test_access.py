@@ -9,7 +9,6 @@ from tests.helpers.core import scalar
 from tests.helpers.rbac import act_as, revision, seed_grants
 
 
-@pytest.mark.postgres
 class TestRangeGrants:
     """Typed grants compare values, not their text representations."""
 
@@ -45,7 +44,7 @@ class TestRangeGrants:
         assert (
             await refusal(
                 console_api,
-                "INSERT INTO access.policy (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
+                "INSERT INTO access.policies (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
                 Jsonb(grant),
             )
             == "23514"
@@ -57,12 +56,12 @@ class TestRangeGrants:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         grant = {"type": "number", "lower": "1", "upper": "1000", "bounds": "[)"}
         await console_api.connection.execute(
-            "INSERT INTO access.policy (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
             (Jsonb(grant),),
         )
         assert (
             await scalar(
-                console_api, "SELECT \"range\" FROM access.log WHERE subject = 'u'"
+                console_api, "SELECT \"range\" FROM access.audit WHERE subject = 'u'"
             )
             == grant
         )
@@ -112,7 +111,6 @@ CASES = [
 ]
 
 
-@pytest.mark.postgres
 class TestPolicyRows:
     """A token acts on a grant when it has the permission of the action and reaches the scope of the grant."""
 
@@ -126,7 +124,7 @@ class TestPolicyRows:
 
         seen = await scalar(
             console_api,
-            "SELECT count(*) FROM access.policy WHERE scope = %s::ltree",
+            "SELECT count(*) FROM access.policies WHERE scope = %s::ltree",
             scope,
         )
 
@@ -141,7 +139,7 @@ class TestPolicyRows:
 
         state = await refusal(
             console_api,
-            "INSERT INTO access.policy VALUES ('bia', %s::ltree, 'cpf', '2')",
+            "INSERT INTO access.policies VALUES ('bia', %s::ltree, 'cpf', '2')",
             scope,
         )
 
@@ -156,7 +154,7 @@ class TestPolicyRows:
         await act_as(console_api, *TOKENS[token])
 
         cursor = await console_api.connection.execute(
-            b"UPDATE access.policy SET unit_id = '9' WHERE scope = %s::ltree",
+            b"UPDATE access.policies SET unit_id = '9' WHERE scope = %s::ltree",
             (scope,),
         )
 
@@ -171,7 +169,7 @@ class TestPolicyRows:
         await act_as(console_api, *TOKENS[token])
 
         cursor = await console_api.connection.execute(
-            b"DELETE FROM access.policy WHERE scope = %s::ltree", (scope,)
+            b"DELETE FROM access.policies WHERE scope = %s::ltree", (scope,)
         )
 
         assert cursor.rowcount == (1 if reaches else 0)
@@ -185,13 +183,12 @@ class TestPolicyRows:
 
         state = await refusal(
             console_api,
-            "UPDATE access.policy SET scope = 'hr.staff' WHERE scope = 'sales.orders'",
+            "UPDATE access.policies SET scope = 'hr.staff' WHERE scope = 'sales.orders'",
         )
 
         assert state == INSUFFICIENT
 
 
-@pytest.mark.postgres
 class TestPolicyColumns:
     """The columns refuse what no grant can mean."""
 
@@ -199,27 +196,27 @@ class TestPolicyColumns:
         ("statement", "state"),
         [
             pytest.param(
-                "INSERT INTO access.policy VALUES ('a', 'p.s.t', 'cpf', '1')",
+                "INSERT INTO access.policies VALUES ('a', 'p.s.t', 'cpf', '1')",
                 None,
                 id="a-table-scope",
             ),
             pytest.param(
-                "INSERT INTO access.policy VALUES ('a', 'p.s.t.u', 'cpf', '1')",
+                "INSERT INTO access.policies VALUES ('a', 'p.s.t.u', 'cpf', '1')",
                 CHECK_VIOLATION,
                 id="a-scope-of-four-labels",
             ),
             pytest.param(
-                "INSERT INTO access.policy VALUES ('a', 'p', NULL, '1')",
+                "INSERT INTO access.policies VALUES ('a', 'p', NULL, '1')",
                 NOT_NULL_VIOLATION,
                 id="no-unit-type",
             ),
             pytest.param(
-                "INSERT INTO access.policy VALUES ('a', 'p', 'cpf', NULL)",
+                "INSERT INTO access.policies VALUES ('a', 'p', 'cpf', NULL)",
                 CHECK_VIOLATION,
                 id="no-unit-id",
             ),
             pytest.param(
-                "INSERT INTO access.policy VALUES ('', 'p', 'cpf', '1')",
+                "INSERT INTO access.policies VALUES ('', 'p', 'cpf', '1')",
                 CHECK_VIOLATION,
                 id="an-empty-subject",
             ),
@@ -236,13 +233,13 @@ class TestPolicyColumns:
         await seed_grants(console_api, SCOPES)
 
         state = await refusal(
-            console_api, "INSERT INTO access.policy VALUES ('ana', 'sales', 'cpf', '1')"
+            console_api,
+            "INSERT INTO access.policies VALUES ('ana', 'sales', 'cpf', '1')",
         )
 
         assert state == UNIQUE_VIOLATION
 
 
-@pytest.mark.postgres
 class TestPolicyLog:
     """The log has one row for each change, and only the prune function removes rows."""
 
@@ -251,13 +248,15 @@ class TestPolicyLog:
     ) -> None:
         """Write the new row of an insert and the old row of an update and a delete."""
         await console_api.connection.execute(
-            b"INSERT INTO access.policy VALUES ('ana', 'sales.orders', 'unit', 'u1')"
+            b"INSERT INTO access.policies VALUES ('ana', 'sales.orders', 'unit', 'u1')"
         )
-        await console_api.connection.execute(b"UPDATE access.policy SET unit_id = 'u2'")
-        await console_api.connection.execute(b"DELETE FROM access.policy")
+        await console_api.connection.execute(
+            b"UPDATE access.policies SET unit_id = 'u2'"
+        )
+        await console_api.connection.execute(b"DELETE FROM access.policies")
 
         cursor = await console_api.connection.execute(
-            b"SELECT subject, scope::text, unit_type, unit_id, action FROM access.log ORDER BY changed_at, action"
+            b"SELECT subject, scope::text, unit_type, unit_id, action FROM access.audit ORDER BY changed_at, action"
         )
 
         assert sorted(await cursor.fetchall()) == [
@@ -276,7 +275,7 @@ class TestPolicyLog:
 
         seen = await scalar(
             console_api,
-            "SELECT count(*) FROM access.log WHERE scope = %s::ltree",
+            "SELECT count(*) FROM access.audit WHERE scope = %s::ltree",
             scope,
         )
 
@@ -289,10 +288,10 @@ class TestPolicyLog:
         await seed_grants(console_api, SCOPES)
 
         assert (
-            await refusal(console_api, "UPDATE access.log SET subject = 'eve'")
+            await refusal(console_api, "UPDATE access.audit SET subject = 'eve'")
             == INSUFFICIENT
         )
-        assert await refusal(console_api, "DELETE FROM access.log") == INSUFFICIENT
+        assert await refusal(console_api, "DELETE FROM access.audit") == INSUFFICIENT
 
     async def test_a_token_with_no_grant_on_the_log_writes_none(
         self, console_api: Postgres
@@ -302,7 +301,7 @@ class TestPolicyLog:
 
         state = await refusal(
             console_api,
-            "INSERT INTO access.log VALUES ('eve', 'sales', 'cpf', '1', 'insert', now())",
+            "INSERT INTO access.audit VALUES ('eve', 'sales', 'cpf', '1', 'insert', now())",
         )
 
         assert state == INSUFFICIENT
@@ -312,17 +311,18 @@ class TestPolicyLog:
     ) -> None:
         """Keep the recent rows, and stop only when the procedure runs."""
         await console_api.connection.execute(
-            b"INSERT INTO access.log VALUES ('old', 'sales', 'cpf', '1', 'insert', now() - '100 days'::interval),"
+            b"INSERT INTO access.audit VALUES ('old', 'sales', 'cpf', '1', 'insert', now() - '100 days'::interval),"
             b" ('new', 'sales', 'cpf', '1', 'insert', now() - '1 day'::interval)"
         )
 
         await console_api.connection.execute(b"CALL access.prune_log('90 days')")
 
-        cursor = await console_api.connection.execute(b"SELECT subject FROM access.log")
+        cursor = await console_api.connection.execute(
+            b"SELECT subject FROM access.audit"
+        )
         assert await cursor.fetchall() == [("new",)]
 
 
-@pytest.mark.postgres
 class TestPolicyCommit:
     """A write to the policy moves the revision once and waits for the standbys."""
 
@@ -333,9 +333,9 @@ class TestPolicyCommit:
         revisions = [await revision(console_api)]
 
         for statement in (
-            "INSERT INTO access.policy VALUES ('ana', 'sales', 'unit', 'u1'), ('bia', 'sales', 'unit', 'u2')",
-            "UPDATE access.policy SET unit_id = 'u3'",
-            "DELETE FROM access.policy",
+            "INSERT INTO access.policies VALUES ('ana', 'sales', 'unit', 'u1'), ('bia', 'sales', 'unit', 'u2')",
+            "UPDATE access.policies SET unit_id = 'u3'",
+            "DELETE FROM access.policies",
         ):
             await console_api.connection.execute(statement.encode())
             revisions.append(await revision(console_api))
@@ -354,7 +354,7 @@ class TestPolicyCommit:
             console_api, "SELECT current_setting('synchronous_commit')"
         )
         await console_api.connection.execute(
-            b"INSERT INTO access.policy VALUES ('ana', 'sales', 'unit', 'u1')"
+            b"INSERT INTO access.policies VALUES ('ana', 'sales', 'unit', 'u1')"
         )
         during = await scalar(
             console_api, "SELECT current_setting('synchronous_commit')"
@@ -374,7 +374,6 @@ async def add_history_row(pg: Postgres) -> None:
     )
 
 
-@pytest.mark.postgres
 class TestAppendOnlyTables:
     """The configuration history and the access log only grow, also for the owner."""
 
@@ -419,13 +418,47 @@ class TestAppendOnlyTables:
 
         assert await scalar(console_api, "SELECT count(*) FROM config.audit") == 0
 
+    @pytest.mark.parametrize("table", ["config.audit", "access.audit"])
+    @pytest.mark.parametrize("privilege", ["UPDATE", "DELETE", "TRUNCATE"])
+    @pytest.mark.parametrize(
+        "role", ["dp_api", "dp_policy", "dp_console", "dp_admin", "dp_platform"]
+    )
+    async def test_no_request_role_holds_a_write_privilege_on_the_history(
+        self, console_api: Postgres, role: str, privilege: str, table: str
+    ) -> None:
+        """The triggers stop the owner, who is a superuser and ignores privileges. The request roles stop at the privilege."""
+        assert (
+            await scalar(
+                console_api,
+                "SELECT has_table_privilege(%s, %s, %s)",
+                role,
+                table,
+                privilege,
+            )
+            is False
+        )
+
+    async def test_the_retention_job_of_the_owner_still_prunes_the_access_log(
+        self, console_api: Postgres
+    ) -> None:
+        """The owner path is the procedure access.prune_log, which lifts the trigger for one transaction."""
+        await console_api.connection.execute(
+            b"INSERT INTO access.audit VALUES ('old', 'sales', 'unit', 'u1', 'insert', now() - interval '100 days')"
+        )
+
+        await console_api.connection.execute(b"CALL access.prune_log('90 days')")
+
+        assert (
+            await scalar(
+                console_api, "SELECT count(*) FROM access.audit WHERE subject = 'old'"
+            )
+            == 0
+        )
+
     async def test_the_access_log_refuses_a_truncate(
         self, console_api: Postgres
     ) -> None:
         """A row trigger does not see TRUNCATE, so the log needs its own guard."""
         await seed_grants(console_api, SCOPES)
 
-        assert await refusal(console_api, "TRUNCATE access.log") == INSUFFICIENT
-
-
-pytestmark = pytest.mark.postgres
+        assert await refusal(console_api, "TRUNCATE access.audit") == INSUFFICIENT

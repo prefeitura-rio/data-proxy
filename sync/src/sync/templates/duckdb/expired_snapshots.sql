@@ -1,13 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Select old or excess snapshots after compaction, retaining the current snapshot.",
-  "inputs": {
-    "interval": "SQL literal of the retention interval.",
-    "max_snapshots": "SQL literal of the positive snapshot count cap."
-  }
-}
-#}
+{# Select old or excess snapshots after compaction, retaining the current snapshot. #}
 SELECT snapshot_id FROM (
     SELECT
         snapshot_id,
@@ -18,6 +9,6 @@ SELECT snapshot_id FROM (
 WHERE snapshot_id <> (SELECT current.id FROM dl.current_snapshot() AS current)
     AND (
         position > {{ max_snapshots }}
-        OR snapshot_time < now() - INTERVAL {{ interval }}
+        OR snapshot_time < now() - INTERVAL {{ retention_interval }}
     )
 ORDER BY snapshot_id;

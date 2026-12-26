@@ -9,9 +9,18 @@ trigger:
   image: registry.localhost:5001/data-proxy-jobs:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
 proxy:
   image: registry.localhost:5001/data-proxy-proxy:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
+plugins:
+  - name: pg_data_proxy_duckdb
+    image: registry.localhost:5001/data-proxy-pg_data_proxy_duckdb:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
 cnpg:
   init:
     image: registry.localhost:5001/data-proxy-jobs:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
   image: registry.localhost:5001/data-proxy-postgres:18.0.0-{{ env "LOCAL_IMAGE_TAG" | default "local" }}
 console:
   image: registry.localhost:5001/data-proxy-console:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
+bigquery:
+  enabled: true
+  address: {{ requiredEnv "BIGQUERY_EMULATOR_ADDRESS" | quote }}
+  port: {{ requiredEnv "BIGQUERY_EMULATOR_PORT" }}
+  ca: {{ readFile (requiredEnv "REQUESTS_CA_BUNDLE") | quote }}
+  credentials: {{ readFile (requiredEnv "GOOGLE_APPLICATION_CREDENTIALS") | quote }}

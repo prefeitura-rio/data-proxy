@@ -6,25 +6,22 @@ on:
       - sync/**
       - console/**
       - k3d/**
+      - k6/**
       - nix/**
+      - plugin/**
       - proxy/**
       - chart/**
-      - k6/**
       - migrations/**
-      - Containerfile.*
+      - scripts/**
       - cog.toml
       - .sqlfluff
       - .sqlfluffignore
-      - .hadolint.yaml
       - .nu-lint.toml
       - devenv.nix
       - devenv.lock
       - devenv.yaml
       - .gitignore
       - "*/devenv.nix"
-      - scripts/chart.nu
-      - scripts/db.nu
-      - scripts/lib.nu
       - .github/actions/**
       - .github/filters.yaml
       - .github/workflows/ci.yaml
@@ -47,13 +44,11 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      chart: ${{ steps.filter.outputs.chart }}
-      sync: ${{ steps.filter.outputs.sync }}
-      console: ${{ steps.filter.outputs.console }}
-      proxy: ${{ steps.filter.outputs.proxy }}
+      profiles: ${{ steps.profiles.outputs.profiles }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
       - name: Detect changed components
         id: filter
         if: github.event_name != 'workflow_dispatch'
@@ -61,12 +56,36 @@ jobs:
         with:
           filters: .github/filters.yaml
 
-  test-chart:
-    name: Chart tests
+      - name: List the selected profiles
+        id: profiles
+        env:
+          EVENT: ${{ github.event_name }}
+          FILTER_CHART: ${{ steps.filter.outputs.chart }}
+          FILTER_CONSOLE: ${{ steps.filter.outputs.console }}
+          FILTER_DB: ${{ steps.filter.outputs.db }}
+          FILTER_PLUGIN: ${{ steps.filter.outputs.plugin }}
+          FILTER_PROXY: ${{ steps.filter.outputs.proxy }}
+          FILTER_SYNC: ${{ steps.filter.outputs.sync }}
+        run: |
+          selected=""
+          for profile in chart console db plugin proxy sync; do
+            variable="FILTER_${profile^^}"
+            if [ "$EVENT" = workflow_dispatch ] || [ "${!variable}" = true ]; then
+              selected="$selected\"$profile\","
+            fi
+          done
+          echo "profiles=[${selected%,}]" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test ${{ matrix.profile }}
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.chart == 'true'
+    if: needs.changes.outputs.profiles != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(needs.changes.outputs.profiles) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -76,38 +95,20 @@ jobs:
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
-          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
-
-      - name: Run chart tests
-        run: devenv --profile chart test
-
-  test-sync:
-    name: Sync tests
-    needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.sync == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Setup devenv
-        uses: ./.github/actions/setup-devenv
-        with:
-          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+          cachix-auth-token: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && secrets.CACHIX_AUTH_TOKEN || '' }}
 
       - name: Cache the package downloads
         uses: ./.github/actions/cache-packages
 
-      - name: Run sync tests
-        run: devenv --profile sync test
+      - name: Run ${{ matrix.profile }} tests
+        run: devenv --profile ${{ matrix.profile }} test
 
-  test-console:
-    name: Console tests
-    needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.console == 'true'
+  images:
+    name: List the images
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.list.outputs.images }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -115,65 +116,53 @@ jobs:
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
-          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+          cachix-auth-token: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && secrets.CACHIX_AUTH_TOKEN || '' }}
 
-      - name: Cache the package downloads
-        uses: ./.github/actions/cache-packages
+      - name: List the Nix images
+        id: list
+        shell: devenv --profile ci shell -- nu --no-config-file {0}
+        run: |
+          let extensions = glob --no-file plugin/extensions/* | path basename | each {|name| {id: $'pg_data_proxy_($name)' profile: plugin prefix: ''} }
 
-      - name: Run console tests
-        run: devenv --profile console test
+          let images = $extensions | append [
+            {id: postgres profile: plugin prefix: 18-}
+            {id: jobs profile: chart prefix: ''}
+            {id: proxy profile: proxy prefix: ''}
+            {id: console profile: console prefix: ''}
+            {id: sync profile: sync prefix: ''}
+          ]
+          $'images=($images | to json --raw)(char nl)' | save --append $env.GITHUB_OUTPUT
 
-  test-proxy:
-    name: Proxy tests
-    needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.proxy == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Setup devenv
-        uses: ./.github/actions/setup-devenv
-        with:
-          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
-      - name: Run proxy tests
-        run: devenv --profile proxy test
-
-  push-images:
-    name: Push ${{ matrix.name }} image
-    needs: [changes, test-chart, test-sync, test-proxy, test-console]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - id: sync
-            name: Sync
-          - id: proxy
-            name: Proxy
-          - id: jobs
-            name: Jobs
-          - id: postgres
-            name: PostgreSQL
-            tag_prefix: 18-
-          - id: console
-            name: Console
+  push:
+    name: Push ${{ matrix.id }} image
+    needs: [changes, test, images]
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main'
           && needs.changes.result == 'success'
+          && needs.images.result == 'success'
           && !contains(needs.*.result, 'failure')
           && !contains(needs.*.result, 'cancelled') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.images.outputs.images) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.id }}
     permissions:
       contents: read
       packages: write
       id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Docker Setup Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Setup devenv
+        uses: ./.github/actions/setup-devenv
+        with:
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       - name: Docker Login
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -182,41 +171,33 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker Metadata action
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository }}-${{ matrix.id }}
-          tags: |
-            type=sha,prefix=${{ matrix.tag_prefix || '' }},format=short
-            type=raw,value=latest
-
-      - name: Build and push Docker images
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: build
-        with:
-          file: Containerfile.${{ matrix.id }}
-          push: true
-          provenance: mode=max
-          sbom: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Push the image
+        id: push
+        run: |
+          export TAG="${{ matrix.prefix }}${GITHUB_SHA:0:7}"
+          export CI_OUTPUT_FILE="$GITHUB_OUTPUT"
+          devenv --profile ${{ matrix.profile }} tasks run ${{ matrix.profile }}:push:${{ matrix.id }}
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign the image
-        shell: bash
         env:
-          IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.id }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   plan-chart:
     name: Plan Helm release
-    needs: push-images
+    needs: push
+    # Implicit success() would also require the intentionally skipped test jobs.
+    if: ${{ !cancelled() && needs.push.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -250,7 +231,9 @@ jobs:
     outputs:
       tag: ${{ steps.plan.outputs.skip != 'true' && steps.plan.outputs.tag || '' }}
     needs: plan-chart
-    if: needs.plan-chart.outputs.skip == 'false'
+    if: >-
+      ${{ !cancelled() && needs.plan-chart.result == 'success'
+          && needs.plan-chart.outputs.skip == 'false' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -279,13 +262,16 @@ jobs:
           NU_SHA: ${{ steps.plan.outputs.jobs }}
           PROXY_SHA: ${{ steps.plan.outputs.proxy }}
           CONSOLE_SHA: ${{ steps.plan.outputs.console }}
-          CI_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CI_REGISTRY_USER: ${{ github.actor }}
+          DUCKDB_SHA: ${{ steps.plan.outputs.duckdb }}
         run: nu --no-config-file .github/workflows/scripts/bump-chart.nu
 
       - name: Package chart
         if: steps.plan.outputs.skip != 'true'
-        run: helm package chart/ --destination packaged
+        run: |
+          let package = devenv --profile chart build outputs.chart | from json | get 'outputs.chart'
+          mkdir packaged
+          cp --recursive $package packaged/chart
+          glob ($package | path join '*.tgz') | each {|archive| cp $archive packaged/ }
 
       - name: Push the release commit and tag
         if: steps.plan.outputs.skip != 'true'
@@ -308,7 +294,10 @@ jobs:
   publish-docs:
     name: Documentation
     needs: release-chart
-    if: github.ref == 'refs/heads/main' && needs.release-chart.outputs.tag != ''
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+          && needs.release-chart.result == 'success'
+          && needs.release-chart.outputs.tag != '' }}
     uses: ./.github/workflows/docs.yaml
     with:
       release_tag: ${{ needs.release-chart.outputs.tag }}

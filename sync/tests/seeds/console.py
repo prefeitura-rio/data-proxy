@@ -1,6 +1,6 @@
 import duckdb
 from psycopg import connect
-from psycopg.sql import Identifier, Literal
+from psycopg.sql import Literal
 
 from sync.ducklake import DuckLakePaths
 from sync.settings import settings
@@ -36,7 +36,7 @@ db.execute(
     render_template(
         "duckdb/attach",
         {
-            "catalog": Literal(paths.catalog),
+            "catalog_uri": Literal(paths.catalog),
             "data_path": Literal(paths.data),
             "metadata_schema": Literal(paths.metadata_schema),
             "encrypted": False,
@@ -57,17 +57,15 @@ db.execute(
 with connect(
     settings.PG_DATABASE_URL.get_secret_value(), autocommit=True
 ) as connection:
-    connection.execute(
-        render_template(
-            "postgres/create_table_files_function",
-            {
-                "schema": Identifier(SCHEMA),
-                "function": Identifier("files"),
-                "metadata_schema": SCHEMA,
-                "data_path": paths.data,
-            },
+    for table in ("full_table", "snapshot_table"):
+        connection.execute(
+            "SELECT data_proxy.publish(%s,%s,jsonb_build_object("
+            "'source',(SELECT name FROM config.tables WHERE schema=%s AND split_part(name,'.',-1)=%s),"
+            "'scope',%s::text,'claim','app.claim_sub','settings',jsonb_build_object('data_path',%s::text),"
+            '\'columns\',\'[{"name":"n","type":"bigint","source_type":"BIGINT"}]\'::jsonb,'
+            "'rls','[]'::jsonb,'backends','[{\"backend\":\"duckdb\",\"source\":\"ducklake\"}]'::jsonb))",
+            (SCHEMA, table, SCHEMA, table, f"default.test.{table}", paths.data),
         )
-    )
 
     connection.execute(
         """
@@ -82,7 +80,7 @@ with connect(
             ) AS id
             FROM generate_series(1, 30)
         )
-        INSERT INTO data_proxy.scope (workflow_id, run_id, schema_name)
+        INSERT INTO syncs.scope (workflow_id, run_id, schema_name)
         SELECT id, id, 'default__test' FROM runs
         """
     )
@@ -101,14 +99,14 @@ with connect(
     )
     connection.execute(
         """
-        INSERT INTO access.policy (subject, scope, unit_type, unit_id)
+        INSERT INTO access.policies (subject, scope, unit_type, unit_id)
         SELECT 'seed-subject-' || lpad(n::text, 2, '0'), 'default.test', 'cpf', '9000' || lpad(n::text, 2, '0')
         FROM generate_series(1, 60) AS n
         """
     )
     connection.execute(
         """
-        INSERT INTO data_proxy.errors (reason, fields)
+        INSERT INTO syncs.error_log (reason, fields)
         SELECT 'seed error ' || n, jsonb_build_object('schema', 'default__test', 'table', 'full_table')
         FROM generate_series(1, 15) AS n
         """
@@ -137,7 +135,7 @@ with connect(
         {"run": RUN_ID},
     )
     connection.execute(
-        "INSERT INTO data_proxy.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
+        "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
         (RUN_ID, RUN_ID),
     )
     connection.execute(
@@ -187,7 +185,7 @@ with connect(
         (BIG_LOG_RUN_ID,),
     )
     connection.execute(
-        "INSERT INTO data_proxy.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
+        "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES (%s, %s, 'default__test')",
         (BIG_LOG_RUN_ID, BIG_LOG_RUN_ID),
     )
     connection.execute(

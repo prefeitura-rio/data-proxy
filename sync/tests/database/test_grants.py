@@ -7,28 +7,25 @@ from tests.helpers.rbac import relations_with
 CONSOLE_WRITES = {"projects", "schemas", "tables"}
 
 
-@pytest.mark.postgres
 class TestGrantsOfTheMigrations:
     """The grants of the migrations give each request role its rights, and no more."""
 
     async def test_the_role_of_the_tokens_reads_the_console_and_writes_only_its_configuration(
         self, rbac: Postgres, dbos_schema: str
     ) -> None:
-        """Every token has this role, so it reads the console and changes the configuration tables, and no other table."""
+        """Every token has this role, so it reads config and api and changes the configuration tables, and no other table."""
         cursor = await rbac.connection.execute(
             b"""
             SELECT count(*) FROM pg_class AS c
             INNER JOIN pg_namespace AS n ON c.relnamespace = n.oid
-            WHERE n.nspname IN ('console', 'config') AND c.relkind IN ('r', 'p', 'v')
+            WHERE n.nspname IN ('config', 'api') AND c.relkind IN ('r', 'p', 'v')
                 AND c.relname <> 'rls'
                 AND NOT has_table_privilege('dp_api', c.oid, 'SELECT')
             """
         )
         assert await cursor.fetchone() == (0,)
         assert (
-            await scalar(
-                rbac, "SELECT has_schema_privilege('dp_api', 'console', 'USAGE')"
-            )
+            await scalar(rbac, "SELECT has_schema_privilege('dp_api', 'api', 'USAGE')")
             is True
         )
         assert (
@@ -52,11 +49,11 @@ class TestGrantsOfTheMigrations:
     async def test_the_role_of_the_tokens_runs_the_function_that_filters_the_workflows(
         self, rbac: Postgres
     ) -> None:
-        """The console views call data_proxy.sees with the rights of the caller."""
+        """The console views call syncs.sees with the rights of the caller."""
         assert (
             await scalar(
                 rbac,
-                "SELECT has_function_privilege('dp_api', 'data_proxy.sees(text, text)', 'EXECUTE')",
+                "SELECT has_function_privilege('dp_api', 'syncs.sees(text, text)', 'EXECUTE')",
             )
             is True
         )
@@ -69,7 +66,7 @@ class TestGrantsOfTheMigrations:
         assert (
             await scalar(
                 rbac,
-                "SELECT has_function_privilege(%s, 'data_proxy.pre_request()', 'EXECUTE')",
+                "SELECT has_function_privilege(%s, 'postgrest.pre_request()', 'EXECUTE')",
                 role,
             )
             is True
@@ -77,9 +74,12 @@ class TestGrantsOfTheMigrations:
 
     @pytest.mark.parametrize(
         "function",
-        ["reload_postgrest()", "wait_for_standbys(interval)"],
+        [
+            "postgrest.reload()",
+            "postgrest.wait_for_standbys(interval)",
+        ],
     )
-    async def test_no_request_role_runs_the_reload_functions(
+    async def test_the_reload_functions_are_closed(
         self, rbac: Postgres, function: str
     ) -> None:
         """Only the jobs and the sync reload PostgREST, so the public role and the request roles can't."""
@@ -89,33 +89,35 @@ class TestGrantsOfTheMigrations:
                     rbac,
                     "SELECT has_function_privilege(%s, %s, 'EXECUTE')",
                     role,
-                    f"data_proxy.{function}",
+                    function,
                 )
                 is False
             )
 
+    @pytest.mark.parametrize("schema", ["config", "syncs", "api"])
     async def test_a_table_and_a_function_of_a_later_migration_reach_the_role_of_the_tokens(
-        self, rbac: Postgres
+        self, rbac: Postgres, schema: str
     ) -> None:
-        """A migration that adds a console object needs no grant of its own, because of the default privileges."""
+        """A migration that adds an object to a served schema needs no grant of its own, because of the default privileges."""
         await rbac.connection.execute(
-            b"CREATE TABLE console.later (id integer); "
-            b"CREATE FUNCTION console.later_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1'"
+            f"CREATE TABLE {schema}.later (id integer); "
+            f"CREATE FUNCTION {schema}.later_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1'".encode()
         )
 
         assert (
             await scalar(
-                rbac, "SELECT has_table_privilege('dp_api', 'console.later', 'SELECT')"
+                rbac,
+                "SELECT has_table_privilege('dp_api', %s, 'SELECT')",
+                f"{schema}.later",
             )
             is True
         )
         assert (
             await scalar(
                 rbac,
-                "SELECT has_function_privilege('dp_api', 'console.later_fn()', 'EXECUTE')",
+                "SELECT EXISTS (SELECT FROM pg_proc p, aclexplode(p.proacl) a "
+                "WHERE p.oid = %s::regprocedure AND a.grantee = 'dp_api'::regrole)",
+                f"{schema}.later_fn()",
             )
             is True
         )
-
-
-pytestmark = pytest.mark.postgres

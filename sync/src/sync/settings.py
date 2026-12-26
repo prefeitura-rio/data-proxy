@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     AUTH_USER_ROLE: str = "dp_api"
     DBOS_APPLICATION_NAME: str = "data-proxy-sync"
     DBOS_APPLICATION_VERSION: str = "9.0.0"
-    DBOS_APP_SCHEMA: str = "data_proxy"
     DBOS_SHUTDOWN_TIMEOUT_SECONDS: int = Field(default=300, gt=0)
     DBOS_SYSTEM_DATABASE_URL: SecretStr = Field(default=...)
     DBOS_SYSTEM_SCHEMA: str = "dbos"
@@ -43,7 +42,6 @@ class Settings(BaseSettings):
     DUMP_QUEUE_MAX_ATTEMPTS: int = Field(default=3, gt=0)
     DUMP_QUEUE_RATE_LIMIT: int = Field(default=0, ge=0)
     DUMP_QUEUE_WORKER_CONCURRENCY: int = Field(default=2, gt=0)
-    AGGREGATE_MAX_ROWS: int = Field(default=1000, gt=0)
     LISTEN_QUEUES: str = ""
     MAX_REMOVALS: int = Field(default=10, gt=0)
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"

@@ -1,42 +1,44 @@
+#!/usr/bin/env nu
+
+# Look for orphaned DBOS workflows on a timer, and stop with an error when a scan fails.
+
 use std/log
-use ./lib.nu [check-result execute-sql fail live-executor-ids  quote-literal]
+use lib.nu [check-result fail live-executor-ids run-sql]
 
-# Return sync pod identifiers for live DBOS executors.
+# Return the identifiers of the sync pods that are alive.
 def current-executor-ids []: nothing -> list<string> {
-    kubectl get pods --namespace $env.KUBERNETES_NAMESPACE --selector app.kubernetes.io/component=sync --output json
-    | complete
-    | check-result 'Listing of the sync pods'
-    | from json
-    | live-executor-ids
-}
-
-# Run one orphaned-workflow recovery scan.
-def recover-orphaned-workflows []: nothing -> nothing {
-    let executor_ids = current-executor-ids
-    log info $'Workflow recovery scan started: live_executors=($executor_ids | length) executor_ids=($executor_ids | to json) grace=($env.DBOS_RECOVERY_GRACE_SECONDS)sec'
-
-    execute-sql postgres/call_recover_orphaned_workflows.sql {
-        schema: $env.DBOS_APP_SCHEMA
-        live_executor_ids: (quote-literal ($executor_ids | to json))
-        grace_seconds: $env.DBOS_RECOVERY_GRACE_SECONDS
+    try {
+        kubectl get pods --namespace $env.KUBERNETES_NAMESPACE --selector app.kubernetes.io/component=sync --output json
+        | complete
+        | check-result 'Listing of the sync pods'
+        | from json
+        | live-executor-ids
+    } catch {|err|
+        fail $'Cannot list the sync pods: ($err.msg)'
     }
-
-    log info $'Workflow recovery scan completed: live_executors=($executor_ids | length)'
 }
 
-# Look for orphaned workflows on a timer, and stop with an error when a scan fails.
-def main []: nothing -> nothing {
+try {
     let interval = $'($env.DBOS_RECOVERY_INTERVAL_SECONDS)sec' | into duration
+    let grace = $env.DBOS_RECOVERY_GRACE_SECONDS
+    let application = $env.DBOS_APPLICATION_NAME? | default data-proxy-sync
 
-    log info $'Workflow recovery started: interval=($interval) grace=($env.DBOS_RECOVERY_GRACE_SECONDS)sec'
+    log info $'Workflow recovery started: interval=($interval) grace=($grace)sec'
 
     loop {
-        try {
-            recover-orphaned-workflows
-        } catch {|err|
-            fail $'Workflow recovery failed: exiting=true error=($err.msg)'
+        let executor_ids = current-executor-ids
+
+        log info $'Workflow recovery scan started: live_executors=($executor_ids | length) executor_ids=($executor_ids | to json) grace=($grace)sec'
+
+        run-sql "CALL syncs.recover_orphaned_workflows(:'live'::jsonb, :'grace'::integer * interval '1 second', :'application')" --vars {
+            live: ($executor_ids | to json --raw)
+            grace: $grace
+            application: $application
         }
+
         log info $'Workflow recovery is waiting: sleep=($interval)'
         sleep $interval
     }
+} catch {|err|
+    fail $'Workflow recovery failed: exiting=true error=($err.msg)'
 }

@@ -1,8 +1,8 @@
 """Data models for the sync service."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Annotated, ClassVar, Literal, Self, cast, override
+from typing import Annotated, ClassVar, Literal, Self, override
 
 from pydantic import (
     BaseModel,
@@ -51,12 +51,6 @@ class RlsRule(BaseModel):
         if isinstance(data, dict) and "conditions" not in data:
             return {"conditions": [data]}
         return data
-
-    def signature_fields(self) -> JsonValue:
-        """Return the rule as the signature always held it: flat for one condition, so no table rebuilds."""
-        if len(self.conditions) == 1:
-            return self.conditions[0].model_dump()
-        return self.model_dump()
 
 
 class DuckLakePartitionTransform(StrEnum):
@@ -116,15 +110,41 @@ class DuckLakeTableConfig(BaseModel):
         return self
 
 
+class BackendConfig(BaseModel):
+    """One owner-configured read backend, independent of the ingestion source."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
+
+    backend: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    source: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+    coverage: Literal["synced"] | None = None
+    reference: NonEmptyString | None = None
+
+    @model_validator(mode="after")
+    def validate_source(self) -> Self:
+        """Require the configured DuckDB source. Other backends may define source names."""
+        if self.backend == "duckdb" and self.source is None:
+            raise ValueError("DuckDB backends require a source")
+        return self
+
+
 class Table(BaseModel):
     """Common configuration shared by every synced table strategy."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
     name: NonEmptyString
+    backends: list[BackendConfig] = Field(
+        default_factory=lambda: [
+            BackendConfig(backend="duckdb", source="ducklake", coverage="synced")
+        ],
+        min_length=1,
+    )
     rls: list[RlsRule] | None = None
     cache_ttl: int | None = None
     """Lifetime of a proxy cache entry for this table, in seconds."""
+    unique_key: NonEmptyString | None = None
+    """A column that is unique and never NULL. The plugin pushes LIMIT only for an order that ends with it."""
     ducklake: DuckLakeTableConfig = Field(default_factory=DuckLakeTableConfig)
     resolved_schema: str = ""
     """The schema this table is nested under. Stamped by SyncConfig, never user input."""
@@ -146,7 +166,7 @@ class Table(BaseModel):
         return {
             "name": self.name,
             "source": source,
-            "rls": [r.signature_fields() for r in self.rls]
+            "rls": [r.model_dump() for r in self.rls]
             if self.rls is not None and len(self.rls) > 0
             else None,
             "ducklake": self.ducklake.model_dump(),
@@ -203,7 +223,6 @@ class PartitionedTable(Table):
 
     strategy: Literal[Strategy.PARTITIONED] = Strategy.PARTITIONED
     n: PositiveInt | None = None
-    fallback: bool = False
     """Keep only the last N time partitions. Time-partitioned tables only."""
 
     @override
@@ -212,7 +231,6 @@ class PartitionedTable(Table):
         fields = super().config_signature_fields()
         fields["strategy"] = self.strategy
         fields["n"] = self.n
-        fields["fallback"] = self.fallback
         return fields
 
 
@@ -256,27 +274,29 @@ class SyncScope(BaseModel):
     )
 
 
+class ProjectConfig(BaseModel):
+    """The schemas of one project."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
+
+    schemas: dict[str, SchemaConfig]
+
+
 class SyncConfig(BaseModel):
-    """The full set of schemas and their nested tables a synchronization run manages."""
+    """The projects, schemas and tables a synchronization run manages."""
 
-    schemas: dict[str, SchemaConfig] = Field(default_factory=dict)
+    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
-    @model_validator(mode="before")
-    @classmethod
-    def read_projects(cls, data: object) -> object:
-        """Resolve the project-grouped export at the sync boundary, retaining legacy flat inputs."""
-        if not isinstance(data, dict) or "projects" not in data:
-            return data
-        projects = cast(dict[str, object], data)["projects"]
-        if not isinstance(projects, dict) or "schemas" in data:
-            raise ValueError("Use a projects object or a schemas object, not both")
-        schemas: dict[str, object] = {}
-        for project, body in cast(dict[str, object], projects).items():
-            if not isinstance(body, dict) or not isinstance(body.get("schemas"), dict):
-                raise ValueError("Each project needs a schemas object")
-            for name, schema in cast(dict[str, object], body["schemas"]).items():
-                schemas[f"{project}__{name}"] = schema
-        return {"schemas": schemas}
+    projects: dict[str, ProjectConfig]
+
+    @property
+    def schemas(self) -> dict[str, SchemaConfig]:
+        """Index schemas by their physical PostgreSQL names."""
+        return {
+            f"{project}__{name}": schema
+            for project, body in self.projects.items()
+            for name, schema in body.schemas.items()
+        }
 
     def scoped(self, scope: SyncScope) -> SyncConfig:
         """Return the config reduced to the tables in scope, without schemas that have none."""
@@ -296,7 +316,19 @@ class SyncConfig(BaseModel):
             )
             > 0
         }
-        return SyncConfig(schemas=schemas)
+        return SyncConfig(
+            projects={
+                project: ProjectConfig(
+                    schemas={
+                        name: schemas[f"{project}__{name}"]
+                        for name in body.schemas
+                        if f"{project}__{name}" in schemas
+                    }
+                )
+                for project, body in self.projects.items()
+                if any(f"{project}__{name}" in schemas for name in body.schemas)
+            }
+        )
 
     @property
     def tables(self) -> list[TableConfig]:
@@ -346,21 +378,6 @@ class SyncConfig(BaseModel):
         )
         if len(duplicates) > 0:
             raise ValueError(f"Duplicate destination table names: {duplicates}")
-        return self
-
-    @model_validator(mode="after")
-    def validate_partition_fallbacks(self) -> Self:
-        """Allow partition fallback only when the schema source supports it."""
-        for table in self.tables:
-            if not isinstance(table, PartitionedTable) or not table.fallback:
-                continue
-            source = sources.configure(
-                table.resolved_source, table.resolved_source_settings
-            )
-            if source.fallback is None:
-                raise ValueError(
-                    f"Source {source.name!r} does not support partition fallback"
-                )
         return self
 
     @model_validator(mode="after")
@@ -509,6 +526,7 @@ class SyncWork:
 
     plans: list[SyncPlan]
     tasks: list[DumpTask]
+    failed_tables: set[str] = field(default_factory=set)
 
 
 class LoadedConfig(BaseModel):

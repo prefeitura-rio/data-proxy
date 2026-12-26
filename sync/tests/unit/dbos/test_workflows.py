@@ -13,6 +13,7 @@ from sync.models import (
     DumpResult,
     DumpStatus,
     LoadedConfig,
+    ProjectConfig,
     SchemaConfig,
     SyncConfig,
     SyncPlan,
@@ -67,7 +68,7 @@ class TestRunSyncReloadsPostgrest:
         await run_sync()
 
         assert calls == expected
-        assert events == ["enqueue:app", "wait:app"]
+        assert events == ["enqueue:default__app", "wait:default__app"]
 
     @pytest.mark.asyncio
     async def test_waits_for_every_schema_publisher_before_it_reloads(
@@ -77,14 +78,22 @@ class TestRunSyncReloadsPostgrest:
         calls, events = stub_sync_run(
             monkeypatch,
             postgrest_reload_required=True,
-            snapshot_ids={"one": 3, "two": None},
-            plans=[SyncPlan(schema_name="one"), SyncPlan(schema_name="two")],
+            snapshot_ids={"default__one": 3, "default__two": None},
+            plans=[
+                SyncPlan(schema_name="default__one"),
+                SyncPlan(schema_name="default__two"),
+            ],
         )
 
         await run_sync()
 
         assert calls == ["reload_postgrest"]
-        assert events == ["enqueue:one", "enqueue:two", "wait:one", "wait:two"]
+        assert events == [
+            "enqueue:default__one",
+            "enqueue:default__two",
+            "wait:default__one",
+            "wait:default__two",
+        ]
 
     @pytest.mark.asyncio
     async def test_gives_the_cached_answers_of_the_planned_schemas_a_new_key(
@@ -95,14 +104,17 @@ class TestRunSyncReloadsPostgrest:
             monkeypatch,
             postgrest_reload_required=False,
             snapshot_id=None,
-            plans=[SyncPlan(schema_name="two"), SyncPlan(schema_name="one")],
+            plans=[
+                SyncPlan(schema_name="default__two"),
+                SyncPlan(schema_name="default__one"),
+            ],
         )
         finalize = AsyncMock()
         monkeypatch.setattr(workflows, "finalize_run", finalize)
 
         await run_sync()
 
-        finalize.assert_awaited_once_with(["one", "two"])
+        finalize.assert_awaited_once_with(["default__one", "default__two"])
 
     @pytest.mark.asyncio
     async def test_enqueues_all_dumps_before_waiting_for_results(
@@ -126,13 +138,29 @@ class TestRunSyncReloadsPostgrest:
             "enqueue:p.d.second",
             "wait:p.d.first",
             "wait:p.d.second",
-            "enqueue:app",
-            "wait:app",
+            "enqueue:default__app",
+            "wait:default__app",
         ]
 
 
 class TestRunSyncRecordsItsScope:
     """The run tells the database which schemas it covers, so the console can scope it."""
+
+    async def test_records_an_unchanged_scheduled_schema(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stub_sync_run(monkeypatch, postgrest_reload_required=False, snapshot_id=None)
+        monkeypatch.setattr(
+            workflows,
+            "build_sync_work",
+            AsyncMock(return_value=SyncWork(plans=[], tasks=[])),
+        )
+        record = AsyncMock()
+        monkeypatch.setattr(workflows, "record_scope", record)
+
+        await run_sync({"schemas": ["default__app"]})
+
+        record.assert_awaited_once_with("run", ["default__app"], [])
 
     @pytest.mark.asyncio
     async def test_records_the_schemas_of_the_plans_and_each_dump_task(
@@ -143,7 +171,10 @@ class TestRunSyncRecordsItsScope:
             monkeypatch,
             postgrest_reload_required=False,
             snapshot_id=None,
-            plans=[SyncPlan(schema_name="app"), SyncPlan(schema_name="other")],
+            plans=[
+                SyncPlan(schema_name="default__app"),
+                SyncPlan(schema_name="default__other"),
+            ],
             tasks=[dump_task(table="p.d.first"), dump_task(table="p.d.second")],
         )
         record = AsyncMock()
@@ -151,12 +182,18 @@ class TestRunSyncRecordsItsScope:
 
         await run_sync()
 
-        record.assert_awaited_once_with(
+        assert record.await_count == 2
+        assert record.await_args_list[0].args == (
             "run",
-            ["app", "other"],
+            ["default__app", "default__one", "default__other", "default__two"],
+            [],
+        )
+        record.assert_awaited_with(
+            "run",
+            ["default__app", "default__other"],
             [
-                ("workflow:p.d.first", "app", "p.d.first"),
-                ("workflow:p.d.second", "app", "p.d.second"),
+                ("workflow:p.d.first", "default__app", "p.d.first"),
+                ("workflow:p.d.second", "default__app", "p.d.second"),
             ],
         )
 
@@ -169,7 +206,7 @@ class TestRunSyncUsesOneConfig:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Pass the document that the first step returned, never a second copy."""
-        plan = SyncPlan(schema_name="app")
+        plan = SyncPlan(schema_name="default__app")
         publishes: list[tuple[str, object]] = []
         stub_sync_run(
             monkeypatch,
@@ -198,10 +235,17 @@ class TestRunSyncUsesOneConfig:
         stub_sync_run(
             monkeypatch,
             postgrest_reload_required=False,
-            plans=[SyncPlan(schema_name="one"), SyncPlan(schema_name="two")],
+            plans=[
+                SyncPlan(schema_name="default__one"),
+                SyncPlan(schema_name="default__two"),
+            ],
             tasks=[
-                dump_task(table="one.t").model_copy(update={"target_schema": "one"}),
-                dump_task(table="two.t").model_copy(update={"target_schema": "two"}),
+                dump_task(table="default__one.t").model_copy(
+                    update={"target_schema": "default__one"}
+                ),
+                dump_task(table="default__two.t").model_copy(
+                    update={"target_schema": "default__two"}
+                ),
             ],
         )
         published: dict[str, tuple[object, object]] = {}
@@ -214,7 +258,7 @@ class TestRunSyncUsesOneConfig:
 
             if workflow is workflows.publish_schema:
                 published[label] = (args[2], args[3])
-            elif label == "one.t":
+            elif label == "default__one.t":
                 outcome = DumpResult(
                     status=DumpStatus.FAILURE, failed_paths={"s3://b/one"}
                 )
@@ -230,29 +274,31 @@ class TestRunSyncUsesOneConfig:
         await run_sync()
 
         assert {name: failed for name, (failed, _) in published.items()} == {
-            "one": {"s3://b/one"},
-            "two": set(),
+            "default__one": {"s3://b/one"},
+            "default__two": set(),
         }
-        document = published["one"][1]
+        document = published["default__one"][1]
         assert isinstance(document, str)
-        assert set(SyncConfig.model_validate_json(document).schemas) == {"one"}
+        assert set(SyncConfig.model_validate_json(document).schemas) == {"default__one"}
 
     @pytest.mark.asyncio
     async def test_plans_only_the_scope_of_an_on_demand_run(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Hand the scope of the request to planning, and the whole document to seeding."""
-        plan = SyncPlan(schema_name="app")
+        plan = SyncPlan(schema_name="default__app")
         stub_sync_run(monkeypatch, postgrest_reload_required=False, snapshot_id=None)
         build = AsyncMock(return_value=SyncWork(plans=[plan], tasks=[]))
         seed = AsyncMock(return_value=False)
         monkeypatch.setattr(workflows, "build_sync_work", build)
         monkeypatch.setattr(workflows, "seed_schemas", seed)
 
-        await run_sync({"schemas": ["app"], "tables": ["other.t"]})
+        await run_sync({"schemas": ["default__app"], "tables": ["default__other.t"]})
 
         build.assert_awaited_once_with(
-            "run", DOCUMENT, SyncScope(schemas=["app"], tables=["other.t"])
+            "run",
+            DOCUMENT,
+            SyncScope(schemas=["default__app"], tables=["default__other.t"]),
         )
         seed.assert_awaited_once_with([plan], DOCUMENT)
 
@@ -265,14 +311,20 @@ class TestRunSyncUsesOneConfig:
         stub_sync_run(
             monkeypatch,
             postgrest_reload_required=False,
-            snapshot_ids={"one": None, "two": None},
-            plans=[SyncPlan(schema_name="one"), SyncPlan(schema_name="two")],
+            snapshot_ids={"default__one": None, "default__two": None},
+            plans=[
+                SyncPlan(schema_name="default__one"),
+                SyncPlan(schema_name="default__two"),
+            ],
             publishes=publishes,
         )
 
         await run_sync()
 
-        assert publishes == [(PUBLISH_QUEUE, "one"), (PUBLISH_QUEUE, "two")]
+        assert publishes == [
+            (PUBLISH_QUEUE, "default__one"),
+            (PUBLISH_QUEUE, "default__two"),
+        ]
 
 
 class TestRunSyncWithoutChanges:
@@ -297,9 +349,11 @@ class TestRunSyncWithoutChanges:
         monkeypatch.setattr(workflows, "reconcile_idle_schemas", reconcile)
         monkeypatch.setattr(workflows, "finalize_run", finalize)
 
-        await run_sync({"schemas": ["app"]})
+        await run_sync({"schemas": ["default__app"]})
 
-        reconcile.assert_awaited_once_with(DOCUMENT, SyncScope(schemas=["app"]))
+        reconcile.assert_awaited_once_with(
+            DOCUMENT, SyncScope(schemas=["default__app"])
+        )
         assert calls == (["reload_postgrest"] if reload_required else [])
         assert events == []
         finalize.assert_not_awaited()
@@ -388,7 +442,16 @@ def config(*schemas: str) -> LoadedConfig:
     return LoadedConfig(
         revision="r",
         document=SyncConfig(
-            schemas={schema: SchemaConfig() for schema in schemas}
+            projects={
+                project: ProjectConfig(
+                    schemas={
+                        schema.split("__", 1)[1]: SchemaConfig()
+                        for schema in schemas
+                        if schema.split("__", 1)[0] == project
+                    }
+                )
+                for project in {schema.split("__", 1)[0] for schema in schemas}
+            }
         ).model_dump_json(),
     )
 
@@ -422,7 +485,9 @@ async def test_dispatches_idle_schemas_on_their_publish_partitions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        workflows, "load_sync_config", AsyncMock(return_value=config("one", "two"))
+        workflows,
+        "load_sync_config",
+        AsyncMock(return_value=config("default__one", "default__two")),
     )
     options: list[dict[str, object]] = []
     enqueued: list[tuple[str, object, tuple[object, ...]]] = []
@@ -438,26 +503,29 @@ async def test_dispatches_idle_schemas_on_their_publish_partitions(
     await workflow_body(workflows.run_maintenance)(datetime.now(UTC), None)
 
     assert enqueued == [
-        ("publish", workflows.maintain_schema, ("one",)),
-        ("publish", workflows.maintain_schema, ("two",)),
+        ("publish", workflows.maintain_schema, ("default__one",)),
+        ("publish", workflows.maintain_schema, ("default__two",)),
     ]
-    assert options == [{"queue_partition_key": "one"}, {"queue_partition_key": "two"}]
+    assert options == [
+        {"queue_partition_key": "default__one"},
+        {"queue_partition_key": "default__two"},
+    ]
 
 
 @pytest.mark.parametrize("exists", [True, False], ids=["existing", "uninitialized"])
 async def test_maintains_only_existing_catalogs(
     monkeypatch: pytest.MonkeyPatch, exists: bool
 ) -> None:
-    loaded = config("one")
+    loaded = config("default__one")
     monkeypatch.setattr(workflows, "load_sync_config", AsyncMock(return_value=loaded))
     monkeypatch.setattr(workflows, "catalog_exists", AsyncMock(return_value=exists))
     maintain = AsyncMock()
     monkeypatch.setattr(workflows, "apply_ducklake_maintenance", maintain)
 
-    await workflow_body(workflows.maintain_schema)("one")
+    await workflow_body(workflows.maintain_schema)("default__one")
 
     if exists:
-        maintain.assert_awaited_once_with("one", loaded.document)
+        maintain.assert_awaited_once_with("default__one", loaded.document)
     else:
         maintain.assert_not_awaited()
 
@@ -478,7 +546,7 @@ async def test_a_catalog_failure_remains_a_failed_workflow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        workflows, "load_sync_config", AsyncMock(return_value=config("one"))
+        workflows, "load_sync_config", AsyncMock(return_value=config("default__one"))
     )
     monkeypatch.setattr(workflows, "catalog_exists", AsyncMock(return_value=True))
     monkeypatch.setattr(
@@ -488,7 +556,7 @@ async def test_a_catalog_failure_remains_a_failed_workflow(
     )
 
     with pytest.raises(RuntimeError, match="storage unavailable"):
-        await workflow_body(workflows.maintain_schema)("one")
+        await workflow_body(workflows.maintain_schema)("default__one")
 
 
 class TestControlWorkflows:
@@ -560,9 +628,7 @@ class TestScheduleWorkflows:
     @staticmethod
     def stub_config(monkeypatch: pytest.MonkeyPatch, schemas: list[str]) -> None:
         """Make the workflow read a configuration with these schemas."""
-        document = SyncConfig(
-            schemas={name: SchemaConfig() for name in schemas}
-        ).model_dump_json()
+        document = config(*schemas).document
         monkeypatch.setattr(
             workflows,
             "load_sync_config",
@@ -597,8 +663,8 @@ class TestScheduleWorkflows:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A failed ConfigMap update must not look like a successful reconciliation."""
-        self.stub_dbos(monkeypatch, [stored_schedule("sync-hr")])
-        self.stub_config(monkeypatch, ["hr"])
+        self.stub_dbos(monkeypatch, [stored_schedule("sync-default__hr")])
+        self.stub_config(monkeypatch, ["default__hr"])
         monkeypatch.setattr(
             workflows,
             "publish_swagger_schemas",
@@ -612,8 +678,8 @@ class TestScheduleWorkflows:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A new schema runs at the default cron, for its own tables, in the queue of the sync runs."""
-        calls = self.stub_dbos(monkeypatch, [stored_schedule("sync-hr")])
-        self.stub_config(monkeypatch, ["hr", "sales"])
+        calls = self.stub_dbos(monkeypatch, [stored_schedule("sync-default__hr")])
+        self.stub_config(monkeypatch, ["default__hr", "default__sales"])
         monkeypatch.setattr(settings, "SYNC_SCHEDULE", "30 3 * * *")
 
         await workflow_body(workflows.reconcile_schedules)()
@@ -622,16 +688,16 @@ class TestScheduleWorkflows:
             (
                 "create",
                 {
-                    "schedule_name": "sync-sales",
+                    "schedule_name": "sync-default__sales",
                     "workflow_fn": workflows.run_sync,
                     "schedule": "30 3 * * *",
-                    "context": {"schemas": ["sales"], "tables": []},
+                    "context": {"schemas": ["default__sales"], "tables": []},
                     "queue_name": "sync",
                 },
             )
         ]
 
-    async def test_reconcile_removes_the_old_global_schedule_and_that_of_a_removed_schema(
+    async def test_reconcile_removes_only_the_schedule_of_a_removed_schema(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Delete what no schema needs, and keep the schedule that matches."""
@@ -639,15 +705,15 @@ class TestScheduleWorkflows:
             monkeypatch,
             [
                 stored_schedule("sync"),
-                stored_schedule("sync-hr"),
-                stored_schedule("sync-gone"),
+                stored_schedule("sync-default__hr"),
+                stored_schedule("sync-default__gone"),
             ],
         )
-        self.stub_config(monkeypatch, ["hr"])
+        self.stub_config(monkeypatch, ["default__hr"])
 
         await workflow_body(workflows.reconcile_schedules)()
 
-        assert calls == [("delete", "sync"), ("delete", "sync-gone")]
+        assert calls == [("delete", "sync-default__gone")]
 
     async def test_reconcile_changes_nothing_when_the_schedules_match(
         self, monkeypatch: pytest.MonkeyPatch
@@ -655,9 +721,13 @@ class TestScheduleWorkflows:
         """Keep the cron and the paused state that a user set."""
         calls = self.stub_dbos(
             monkeypatch,
-            [stored_schedule("sync-hr", schedule="1 1 * * *", status="PAUSED")],
+            [
+                stored_schedule(
+                    "sync-default__hr", schedule="1 1 * * *", status="PAUSED"
+                )
+            ],
         )
-        self.stub_config(monkeypatch, ["hr"])
+        self.stub_config(monkeypatch, ["default__hr"])
 
         await workflow_body(workflows.reconcile_schedules)()
 
@@ -668,7 +738,7 @@ class TestScheduleWorkflows:
     ) -> None:
         """A real error is not a warning, so the workflow shows it."""
         self.stub_dbos(monkeypatch, [])
-        self.stub_config(monkeypatch, ["hr"])
+        self.stub_config(monkeypatch, ["default__hr"])
 
         async def refuse(**_: object) -> None:
             raise RuntimeError("Invalid cron schedule")
@@ -682,20 +752,20 @@ class TestScheduleWorkflows:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The new schedule has the same name, context and queue, and the new cron."""
-        stored = stored_schedule("sync-hr", cron_timezone="America/Sao_Paulo")
+        stored = stored_schedule("sync-default__hr", cron_timezone="America/Sao_Paulo")
         calls = self.stub_dbos(monkeypatch, [stored])
 
-        workflow_body(workflows.set_schedule)("sync-hr", "30 3 * * 1")
+        workflow_body(workflows.set_schedule)("sync-default__hr", "30 3 * * 1")
 
         assert calls == [
-            ("delete", "sync-hr"),
+            ("delete", "sync-default__hr"),
             (
                 "create",
                 {
-                    "schedule_name": "sync-hr",
+                    "schedule_name": "sync-default__hr",
                     "workflow_fn": workflows.run_sync,
                     "schedule": "30 3 * * 1",
-                    "context": {"schemas": ["hr"], "tables": []},
+                    "context": {"schemas": ["default__hr"], "tables": []},
                     "queue_name": "sync",
                     "cron_timezone": "America/Sao_Paulo",
                     "automatic_backfill": False,
@@ -708,10 +778,10 @@ class TestScheduleWorkflows:
     ) -> None:
         """A new schedule starts active, so the workflow pauses it again."""
         calls = self.stub_dbos(
-            monkeypatch, [stored_schedule("sync-hr", status="PAUSED")]
+            monkeypatch, [stored_schedule("sync-default__hr", status="PAUSED")]
         )
 
-        workflow_body(workflows.set_schedule)("sync-hr", "30 3 * * 1")
+        workflow_body(workflows.set_schedule)("sync-default__hr", "30 3 * * 1")
 
         assert [kind for kind, _ in calls] == ["delete", "create", "pause"]
 
@@ -721,12 +791,12 @@ class TestScheduleWorkflows:
         """A refused create must not leave the schema without a schedule, or without its pause."""
         calls = self.stub_dbos(
             monkeypatch,
-            [stored_schedule("sync-hr", status="PAUSED")],
+            [stored_schedule("sync-default__hr", status="PAUSED")],
             refused_cron="30 3 * * 1",
         )
 
         with pytest.raises(dbos_error.DBOSException, match="refused"):
-            workflow_body(workflows.set_schedule)("sync-hr", "30 3 * * 1")
+            workflow_body(workflows.set_schedule)("sync-default__hr", "30 3 * * 1")
 
         assert [kind for kind, _ in calls] == ["delete", "create", "create", "pause"]
         assert [
@@ -761,15 +831,15 @@ class TestScheduleWorkflows:
     ) -> None:
         calls = self.stub_dbos(
             monkeypatch,
-            [stored_schedule("sync-hr", status="PAUSED")],
+            [stored_schedule("sync-default__hr", status="PAUSED")],
             refused_cron=None if accepted else cron,
         )
         if accepted:
-            workflow_body(workflows.set_schedule)("sync-hr", cron)
+            workflow_body(workflows.set_schedule)("sync-default__hr", cron)
             assert [kind for kind, _ in calls] == ["delete", "create", "pause"]
         else:
             with pytest.raises(dbos_error.DBOSException, match="refused"):
-                workflow_body(workflows.set_schedule)("sync-hr", cron)
+                workflow_body(workflows.set_schedule)("sync-default__hr", cron)
             assert [
                 fields["schedule"] for _, fields in calls if isinstance(fields, dict)
             ] == [cron, "0 2 * * *"]
@@ -783,9 +853,11 @@ class TestScheduleWorkflows:
     def test_set_schedule_refuses_a_missing_schedule_before_deletion(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        calls = self.stub_dbos(monkeypatch, [stored_schedule("sync-hr")])
-        with pytest.raises(ValueError, match=exactly("No such schedule: sync-gone")):
-            workflow_body(workflows.set_schedule)("sync-gone", "30 3 * * 1")
+        calls = self.stub_dbos(monkeypatch, [stored_schedule("sync-default__hr")])
+        with pytest.raises(
+            ValueError, match=exactly("No such schedule: sync-default__gone")
+        ):
+            workflow_body(workflows.set_schedule)("sync-default__gone", "30 3 * * 1")
         assert calls == []
 
 
@@ -866,7 +938,7 @@ class TestPublishSchemaOrder:
         self, calls: Calls
     ) -> None:
         """Maintain the schema after the snapshot, and return the snapshot that the maintenance gives."""
-        snapshot_id = await publish(SyncPlan(schema_name="app"))
+        snapshot_id = await publish(SyncPlan(schema_name="default__app"))
 
         assert calls.names == [
             "commit_ducklake_snapshot",
@@ -879,7 +951,7 @@ class TestPublishSchemaOrder:
     ) -> None:
         calls.snapshot_id = None
 
-        assert await publish(SyncPlan(schema_name="app")) is None
+        assert await publish(SyncPlan(schema_name="default__app")) is None
         assert "apply_ducklake_maintenance" not in calls.names
 
     async def test_returns_the_published_snapshot_when_maintenance_fails(
@@ -887,7 +959,7 @@ class TestPublishSchemaOrder:
     ) -> None:
         calls.maintenance_error = RuntimeError("boom")
 
-        snapshot_id = await publish(SyncPlan(schema_name="app"))
+        snapshot_id = await publish(SyncPlan(schema_name="default__app"))
 
         assert calls.names[-1] == "apply_ducklake_maintenance"
         assert snapshot_id == 42

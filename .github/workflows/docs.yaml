@@ -2,14 +2,19 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: &docs_paths
-      - docs/**
-      - README.md
-      - AGENTS.md
+    paths:
       - STYLEGUIDE.md
+      - AGENTS.md
+      - scripts/docs.nu
+      - scripts/test-docs.nu
+      - scripts/test-prose.nu
+      - scripts/lib.nu
+      - chart/values.yaml
       - book.toml
-      - repomix.config.json
+      - migrations/rbac.json
+      - docs/**
       - lychee.toml
+      - repomix.config.json
       - .vale.ini
       - .vale/**
       - nix/**
@@ -21,10 +26,8 @@ on:
       - .gitignore
       - .github/actions/setup-devenv/**
       - .github/workflows/docs.yaml
-      - .github/workflows/scripts/docs-versions.nu
       - .github/pages/**
-  pull_request:
-    paths: *docs_paths
+  pull_request: {}
   workflow_dispatch:
     inputs:
       release_tag:
@@ -86,7 +89,6 @@ jobs:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           git show "$WORKFLOW_SHA:book.toml" > book.toml
-          git show "$WORKFLOW_SHA:docs/version-selector.js" > docs/version-selector.js
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
@@ -120,6 +122,7 @@ jobs:
           sparse-checkout: |
             .github/pages
             .github/workflows/scripts
+            scripts/lib.nu
       - name: Checkout published documentation
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -144,9 +147,6 @@ jobs:
           artifact-ids: ${{ needs.validate.outputs.artifact }}
           merge-multiple: true
           path: _site/${{ needs.validate.outputs.destination }}
-      - name: List published documentation versions
-        shell: nu --no-config-file {0}
-        run: .github/workflows/scripts/docs-versions.nu
       - name: Publish documentation
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
         with:

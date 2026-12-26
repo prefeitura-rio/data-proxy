@@ -1,0 +1,7 @@
+\set ECHO none
+ok - approximate counts run through the DuckDB request and preserve empty input
+ok - the filter parser handles wildcard aliases and IN and grouping retains native keys
+ok - approximate counts apply policy and do not invoke a backend for a denied policy
+ok - invalid precision, filter injection and unsupported backends fail closed
+ok - approximate counts dispatch to any backend that declares the capability
+pg_data_proxy approximate counts passed

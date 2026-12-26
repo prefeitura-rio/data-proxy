@@ -21,7 +21,7 @@ Feature: Scenarios that change data that other scenarios read
     And I preview the import of the exported file
     And I apply the previewed import
     Then I see the message "Saved."
-    And the table "rj-ia-desenvolvimento.dev.full_table" shows cache TTL "322"
+    And the table "test.datasets.full_table" shows cache TTL "322"
     When I use the remembered file
     And I preview the import of the exported file
     And I apply the previewed import

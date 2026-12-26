@@ -8,7 +8,7 @@ import { can } from '#lib/permissions.js';
 import { decodeIdentity } from '#lib/identity.js';
 import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
-import { CONFIG, type Result } from '#lib/server/postgrest.js';
+import { API, CONFIG, type Result } from '#lib/server/postgrest.js';
 import {
 	HistoryRow,
 	Health,
@@ -51,7 +51,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 		),
 		client.get(`/tables?select=name,schema&order=schema,name${like && `&schema=${like}`}`, v.array(TableName), CONFIG),
 		client.rpc('rules', v.array(RulesRow), undefined, CONFIG),
-		client.get(`/health?order=name${like && `&name=${like}`}`, v.array(Health))
+		client.get(`/health?order=name${like && `&name=${like}`}`, v.array(Health), API)
 	]);
 	const schemaRows = need(schemas);
 	const schemaFilter = schemaRows.some((row) => row.name === url.searchParams.get('table_schema'))
@@ -83,7 +83,8 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 			: need(
 					await client.get(
 						`/synced?name=in.(${shown.rows.map((row) => encodeURIComponent(`"${row.name}"`)).join(',')})&order=schema,name`,
-						v.array(Synced)
+						v.array(Synced),
+						API
 					)
 				);
 
@@ -194,7 +195,9 @@ export const actions: Actions = {
 		const name = text(form, 'name');
 
 		if (text(form, 'confirm') !== name) {
-			return fail(400, { message: 'Type the name of the schema to delete it.' });
+			return fail(400, {
+				message: 'Type the name of the schema to delete it.'
+			});
 		}
 
 		return done(await api(locals.session).delete(`/schemas?name=eq.${encodeURIComponent(name)}`, CONFIG));
@@ -209,8 +212,7 @@ export const actions: Actions = {
 				{
 					name: text(form, 'name'),
 					schema: text(form, 'schema'),
-					strategy,
-					fallback: form.get('fallback') === 'on'
+					strategy
 				},
 				CONFIG
 			)
@@ -226,7 +228,6 @@ export const actions: Actions = {
 				{
 					strategy: text(form, 'strategy') || 'full',
 					n: whole(form, 'n'),
-					fallback: form.get('fallback') === 'on',
 					cache_ttl: whole(form, 'cache_ttl'),
 					sort: list(form, 'sort')
 				},
@@ -273,7 +274,7 @@ export const actions: Actions = {
 		}
 
 		const result = await api(locals.session).rpc(
-			'config',
+			'current',
 			v.object({ preview: v.boolean(), changes: v.array(ImportChange) }),
 			{ document, preview: true },
 			CONFIG
@@ -296,6 +297,6 @@ export const actions: Actions = {
 			return fail(400, { message: 'The file is not valid JSON.' });
 		}
 
-		return done(await api(locals.session).rpc('config', v.unknown(), { document }, CONFIG));
+		return done(await api(locals.session).rpc('current', v.unknown(), { document }, CONFIG));
 	}
 };

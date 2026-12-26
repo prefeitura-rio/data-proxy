@@ -15,7 +15,7 @@ const (
 	projectRow = `{"name":"sales","updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
 	schemaRow  = `{"name":"sales_orders","project":"sales","short_name":"orders","source":"bigquery","settings":null,` +
 		`"claim":"preferred_username","encrypted":false,"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
-	tableRow = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
+	tableRow = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"backends":[{"backend":"duckdb","source":"ducklake"}],` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"t","updated_by":"u"}`
 )
 
@@ -135,7 +135,7 @@ func TestConfigOperations(t *testing.T) {
 					uri:            "/tables",
 					contentProfile: "config",
 					body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
-						`"fallback":false,"cache_ttl":60,"sort":["order_id"]}`,
+						`"cache_ttl":60,"sort":["order_id"]}`,
 					status:   201,
 					response: "[" + tableRow + "]",
 				},
@@ -163,7 +163,7 @@ func TestConfigOperations(t *testing.T) {
 					method:         "PATCH",
 					uri:            "/tables?name=eq.sales.orders",
 					contentProfile: "config",
-					body: `{"strategy":"partitioned","n":3,"fallback":false,"cache_ttl":null,"partitioning":null,` +
+					body: `{"strategy":"partitioned","n":3,"cache_ttl":null,"partitioning":null,` +
 						`"sort":["order_id"]}`,
 					response: "[" + tableRow + "]",
 				},
@@ -245,7 +245,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "read the health of a schema",
 			steps: []step{{
-				method: "GET", uri: "/health?name=eq.sales_orders", acceptProfile: "console",
+				method: "GET", uri: "/health?name=eq.sales_orders", acceptProfile: "api",
 				response: `[{"name":"sales_orders","schema_exists":true,"view_count":3}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
@@ -256,7 +256,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "read the sync state of a table",
 			steps: []step{{
-				method: "GET", uri: "/synced?name=eq.sales.orders",
+				method: "GET", uri: "/synced?name=eq.sales.orders", acceptProfile: "api",
 				response: `[{"schema":"sales_orders","name":"sales.orders","synced":true,"signature":"abc","partition_count":2}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
@@ -296,7 +296,7 @@ func TestConfigOperations(t *testing.T) {
 		},
 		{
 			name:  "export the configuration",
-			steps: []step{{method: "GET", uri: "/rpc/config", acceptProfile: "config", response: `{"projects":{}}`}},
+			steps: []step{{method: "GET", uri: "/rpc/current", acceptProfile: "config", response: `{"projects":{}}`}},
 			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.Config(ctx) },
 			want:  json.RawMessage(`{"projects":{}}`),
 		},

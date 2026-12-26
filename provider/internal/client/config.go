@@ -51,7 +51,6 @@ type Table struct {
 	Schema       string          `json:"schema"`
 	Strategy     string          `json:"strategy"`
 	N            *int            `json:"n"`
-	Fallback     bool            `json:"fallback"`
 	CacheTTL     *int            `json:"cache_ttl"`
 	Partitioning json.RawMessage `json:"partitioning"`
 	Sort         []string        `json:"sort"`
@@ -65,7 +64,6 @@ type TableInput struct {
 	Schema       string          `json:"schema"`
 	Strategy     string          `json:"strategy,omitempty"`
 	N            *int            `json:"n,omitempty"`
-	Fallback     bool            `json:"fallback"`
 	CacheTTL     *int            `json:"cache_ttl,omitempty"`
 	Partitioning json.RawMessage `json:"partitioning,omitempty"`
 	Sort         []string        `json:"sort,omitempty"`
@@ -75,7 +73,6 @@ type TableInput struct {
 type TableUpdate struct {
 	Strategy     string          `json:"strategy"`
 	N            *int            `json:"n"`
-	Fallback     bool            `json:"fallback"`
 	CacheTTL     *int            `json:"cache_ttl"`
 	Partitioning json.RawMessage `json:"partitioning"`
 	Sort         []string        `json:"sort"`
@@ -99,14 +96,14 @@ type rulesRow struct {
 	Groups    []RLSRule `json:"groups"`
 }
 
-// Health is a row of the view console.health.
+// Health is a row of the view api.health.
 type Health struct {
 	Name         string `json:"name"`
 	SchemaExists bool   `json:"schema_exists"`
 	ViewCount    int    `json:"view_count"`
 }
 
-// TableSyncState is a row of the view console.synced.
+// TableSyncState is a row of the view api.synced.
 type TableSyncState struct {
 	Schema         string  `json:"schema"`
 	Name           string  `json:"name"`
@@ -286,20 +283,20 @@ func (c *Client) ReplaceRLS(ctx context.Context, table string, rules []RLSRule) 
 	return nil
 }
 
-// GetHealth reads the view console.health for the schema. It wraps ErrNoRow when the schema doesn't exist.
+// GetHealth reads the view api.health for the schema. It wraps ErrNoRow when the schema doesn't exist.
 func (c *Client) GetHealth(ctx context.Context, schema string) (Health, error) {
 	var health Health
 
-	err := c.GetOne(ctx, ConsoleProfile, "health", []Filter{Eq("name", schema)}, &health)
+	err := c.GetOne(ctx, APIProfile, "health", []Filter{Eq("name", schema)}, &health)
 
 	return health, err
 }
 
-// GetSyncState reads the view console.synced for the table. It wraps ErrNoRow when the table doesn't exist.
+// GetSyncState reads the view api.synced for the table. It wraps ErrNoRow when the table doesn't exist.
 func (c *Client) GetSyncState(ctx context.Context, table string) (TableSyncState, error) {
 	var state TableSyncState
 
-	err := c.GetOne(ctx, ConsoleProfile, "synced", []Filter{Eq("name", table)}, &state)
+	err := c.GetOne(ctx, APIProfile, "synced", []Filter{Eq("name", table)}, &state)
 
 	return state, err
 }
@@ -325,7 +322,7 @@ func (c *Client) ListHistory(ctx context.Context, schema string, limit int) ([]H
 // Config returns the caller-scoped configuration grouped by project, including empty projects.
 func (c *Client) Config(ctx context.Context) (json.RawMessage, error) {
 	var document json.RawMessage
-	err := c.GetRPC(ctx, ConfigProfile, "config", &document)
+	err := c.GetRPC(ctx, ConfigProfile, "current", &document)
 	if err != nil {
 		return nil, fmt.Errorf("read the configuration: %w", err)
 	}

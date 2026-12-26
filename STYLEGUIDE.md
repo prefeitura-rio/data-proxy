@@ -8,7 +8,7 @@ Read the surrounding code and understand its constraints before changing it. Fol
 
 Use judgment when principles compete. Prefer the choice that makes behavior, ownership and failure easier to understand. Explain the tradeoff instead of adding a rule for each exception.
 
-Security, data integrity and compatibility protect users. Treat those constraints differently from preferences about naming or layout. The [development guide](docs/dev/index.md) describes project procedures and checks.
+Security, data integrity and explicit contracts protect users. Treat those constraints differently from preferences about naming or layout. The [development guide](docs/dev/index.md) describes project procedures and checks.
 
 Tool configuration owns formatting and static-analysis settings. A diagnostic is feedback, not permission to distort code. Propose a targeted configuration correction when a check conflicts with clear, correct code.
 
@@ -35,14 +35,16 @@ Comments explain intent, contracts and constraints beyond declarations and contr
 
 Respect language conventions and names that external interfaces require. Keep module interfaces deliberate and implementation details local to their owner.
 
-### Safety and compatibility
+### Safety and API changes
 
 - Keep credentials outside source, images, logs and exported artifacts. Require deliberate secret configuration and use identities with the permissions they need.
-- Validate data where it crosses a trust boundary. Choose unknown-field handling deliberately for security and compatibility rather than making every schema open or closed.
+- Validate data where it crosses a trust boundary. Reject unsupported input forms rather than accepting obsolete APIs.
 - Distinguish identity from authorization. Enforce access policy at the authoritative boundary rather than trusting client claims as permission state.
 - Parameterize SQL values and use dedicated quoting for identifiers. Keep elevated execution narrow and control its name-resolution context.
-- Preserve isolation between users, projects and representations in shared caches. Plan changes to formats that old and new processes can read during deployment.
-- Preserve applied migration history and published contracts. Introduce explicit migrations for incompatible data, interface or release changes.
+- Preserve isolation between users, projects and representations in shared caches. Deploy matching components together when their protocols change.
+- Break APIs when the design requires it. Update repository callers and tests in the same change. External clients must adjust.
+- Remove transitional code, compatibility wrappers, aliases and duplicate input formats. Do not retain an obsolete contract for an older client.
+- Preserve stored data and applied migration history. Edit unreleased migrations directly, but never rewrite deployed migrations.
 
 ### Errors and resources
 
@@ -72,7 +74,7 @@ Cover meaningful normal, failure and boundary cases. Include defaults when they 
 
 Choose assertions that prove the contract. Avoid coupling tests to incidental layout, private storage or an entire registry when only one behavior matters.
 
-Keep tests independent and deterministic. Control clocks, randomness and external boundaries. Use a real engine when its semantics are the behavior under test.
+Keep tests independent and deterministic. Control clocks and randomness. Test pure logic directly. Use real servers for service behavior, including PostgreSQL, PostgREST and Redis. Do not use mocks or fake backends.
 
 Wait for a condition that proves the current action completed. Avoid signals left by earlier actions and arbitrary delays. Use a deliberate observation window when absence is the behavior under test.
 
@@ -92,6 +94,8 @@ Follow Python conventions for imports, privacy and documentation. The project co
 
 ## Lua
 
+Apply this section to proxy Lua.
+
 Keep request decisions understandable without nginx state or network access where possible. Concentrate effects at explicit boundaries and inject them where isolation helps testing.
 
 Make shared mutable state deliberate. Keep coupled helpers local, and share values or utilities when they represent a real common concept.
@@ -104,6 +108,27 @@ Avoid blocking I/O in the request path. Preserve authorization and cache-isolati
 
 The [development guide](docs/dev/index.md) owns dependency and type-library setup. The [proxy architecture](docs/architecture/serving.md) describes request boundaries.
 
+## C
+
+Apply this section to the C code of the PostgreSQL plugin.
+
+Keep one internal header per library: `plugin/src/pg_data_proxy.h` for the core and `plugin/extensions/duckdb/src/pg_data_proxy_duckdb.h` for DuckDB.
+Keep the public backend and core-service ABIs in `plugin/include/pg_data_proxy_backend.h`. Backend libraries must not include core internal headers.
+
+Name public ABI types with the PgDataProxy prefix and entry points with the `pg_data_proxy_` prefix.
+Keep backend extension helpers in `backends` as `<extension>__<object>`. Reserve `__` for helpers, not backend registry names.
+
+The core contains no engine names, source type spellings, engine-specific RPCs or engine setting checks.
+Backend capabilities declare exact source representations. The core forwards opaque backend settings without interpretation.
+
+Use PostgreSQL facilities before writing a helper. Memory contexts, `List`, `Bitmapset`, `StringInfo`, the node macros and the built-in conversion functions already cover most needs. Use PostgreSQL macros instead of defining implementation macros.
+
+Iterate a `List` with `foreach_ptr`, `foreach_node`, `foreach_int` or `foreach_oid` first. Use `for_each_from` when the loop skips the head. Use a plain `for` loop only for data other than a `List`. Examples include arrays, `TupleDesc` attributes, `Bitmapset` members, strings and enum ranges.
+
+Keep every cast and every conversion visible. Write each comment for the contract of the function, and keep the lint settings in `plugin/.clang-tidy` and `plugin/package.nix` as the owner of formatting and warnings.
+
+The [plugin guide](docs/dev/plugin.md) describes the files and the checks.
+
 ## Nushell
 
 Use typed command contracts and structured pipelines to make transformations clear. Make ordering explicit for external side effects.
@@ -111,6 +136,10 @@ Use typed command contracts and structured pipelines to make transformations cle
 Use native file and parsing commands before adding wrappers. Handle missing values and deferred fallbacks deliberately, and preserve external command exit status.
 
 Keep command descriptions concise and examples useful to callers. Execute deterministic examples in isolation. Never execute publishing, credential or database operations merely to test documentation.
+
+Developer command modules such as `scripts/chart.nu` expose typed `def main` subcommands. Invoke them through Nushell. They need no shebang or single top-level `try`. Preserve external failures at each command boundary, and keep shared helpers in `lib.nu`.
+
+Write a deployed sequential script with a `#!/usr/bin/env nu` line and a one-line purpose comment. Let one script do one thing, with `wait.nu` as the exception. Wrap its body in one `try` whose catch ends in `fail`. A deployed `def main` command follows the same error-handling contract inside its entry point.
 
 Keep imports within the files that each deployment actually ships. Explain domain-specific SQL and orchestration contracts at their implementation boundary.
 
@@ -120,6 +149,10 @@ Keep environments reproducible through pinned inputs and explicit dependencies. 
 
 Keep component ownership, configuration and resource allocation clear. Prefer native module, task and process features over another orchestration layer.
 
+Keep component builds in `package.nix` and development environments in `devenv.nix`. Use plain modules for shared environment setup. Keep source pins in `devenv.yaml` and dependency hashes with their owning packages. Refresh `devenv.lock` through `devenv update`, not manual edits.
+
+Build every container image with Nix through `utils.mkImage`, not a `Containerfile` or a separate Docker build. Keep shared extension definitions in `nix/extensions/`. PostgreSQL extension packages use `nix/extensions/postgres.nix`. DuckDB consumers select names from the registry in `nix/extensions/duckdb/`.
+
 Use bindings when their names clarify intent. Prefer direct commands over generated wrappers when a wrapper adds no contract or behavior.
 
 Keep development and test initialization consistent. Make intentional interactive differences explicit, and keep checks free from source-file mutations.
@@ -127,6 +160,26 @@ Keep development and test initialization consistent. Make intentional interactiv
 Document useful module and function contracts with native [Nix documentation conventions](https://github.com/NixOS/rfcs/blob/master/rfcs/0145-doc-strings.md). Avoid headings and type descriptions that merely restate a declaration.
 
 The [environment guide](docs/dev/index.md) owns profile layout, task names, lifecycle dependencies and cache behavior.
+
+## Helm and k3d
+
+Keep chart defaults in `chart/values.yaml` and local cluster overrides in `k3d/values/`. Share template logic through named Helm helpers. Keep runtime scripts in `chart/files/scripts/`, not inline YAML bodies.
+
+Test rendered resources and configuration overrides, including disabled workloads and security settings. Set an explicit image in a test that verifies image forwarding, rather than repeating the default image tag. Preserve stored data and verify the deployment procedure.
+
+## k6
+
+Write scenarios in JavaScript with JSDoc types for shared contracts. Keep request, authentication and cluster helpers in `k6/lib/`. Let scenario checks prove observable service behavior.
+
+Wait for explicit readiness and completion conditions within bounded timeouts. Restore changed cluster settings and remove test resources during cleanup, including after failures. Keep load profiles separate from end-to-end journeys.
+
+The [test guide](docs/dev/tests.md#end-to-end-and-load-tests) owns k6 commands and execution requirements.
+
+## GitHub Actions
+
+Pin external actions to full commit hashes. Give each job only the permissions and credentials it needs. Keep secrets outside command arguments and logs, and restrict publishing to trusted events and branches.
+
+Update `.github/filters.yaml` when a component gains a dependency that affects its checks. Keep release gates explicit about successful prerequisites, intentional skips, failures and cancellation. Keep release scripts in `.github/workflows/scripts/` and let Cocogitto select versions.
 
 ## SQL
 
@@ -138,7 +191,7 @@ Keep elevated functions narrow and give them a controlled search path. Describe 
 
 Separate reusable domain logic from query-specific composition. Preserve applied migrations rather than changing history to match a new implementation.
 
-The [SQL template guide](docs/sql.md) describes rendering and input contracts. [Database documentation](docs/database.md) and [authorization documentation](docs/security/authorization.md) describe storage and access boundaries.
+Start each template with a plain Jinja comment, and document each persistent object with `COMMENT ON`. The [SQL template guide](docs/sql.md#documenting-sql) lists the rule for each file family and describes rendering and input contracts. [Database documentation](docs/database.md) and [authorization documentation](docs/security/authorization.md) describe storage and access boundaries.
 
 ## Go
 
@@ -182,7 +235,11 @@ Respect the notebook framework's data-flow constraints. The [notebook guide](doc
 
 Write for the reader's task. Use clear, focused prose, consistent terminology and realistic examples that expose no sensitive data.
 
-Verify claims, commands and links against actual behavior. Give each fact an authoritative home, and link or include it elsewhere instead of maintaining copies.
+Use Simplified Technical English. Use one term for one meaning and write full forms instead of contractions.
+
+Limit sentences to 25 words and paragraphs to six sentences. Use periods rather than semicolons. Use active voice and present tense. Do not use passive, perfect or progressive verb forms. Do not retain one-off cutover scripts or release notes in reference pages. Describe current behavior instead.
+
+Make documentation an exact reflection of the current codebase. Update docs with every contract change and remove outdated paths, commands and historical migration instructions. Verify claims, commands and links against actual behavior. Give each fact an authoritative home, and link or include it elsewhere instead of maintaining copies.
 
 Keep the path from a reader's question to the answer short. Separate explanation, procedures and reference material when they serve different needs.
 

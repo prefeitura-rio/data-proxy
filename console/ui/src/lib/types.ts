@@ -124,9 +124,11 @@ export const SchemaRow = v.object({
 	updated_by: v.string()
 });
 
-export const SchemaName = v.pick(SchemaRow, ['name']);
 export const CatalogPath = v.object({ path: v.string() });
-export const CatalogEntry = v.object({ table_name: nullableString, path: nullableString });
+export const CatalogEntry = v.object({
+	table_name: nullableString,
+	path: nullableString
+});
 export const SchemaFlags = v.pick(SchemaRow, ['name', 'encrypted']);
 
 export const TableRow = v.object({
@@ -134,7 +136,14 @@ export const TableRow = v.object({
 	schema: v.string(),
 	strategy: v.picklist(['full', 'partitioned']),
 	n: v.nullable(v.number()),
-	fallback: v.boolean(),
+	backends: v.array(
+		v.object({
+			backend: v.string(),
+			source: v.optional(nullableString),
+			reference: v.optional(nullableString),
+			coverage: v.optional(v.literal('synced'))
+		})
+	),
 	cache_ttl: v.nullable(v.number()),
 	partitioning: v.nullable(v.array(v.unknown())),
 	sort: v.nullable(v.array(v.string())),

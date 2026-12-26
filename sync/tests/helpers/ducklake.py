@@ -25,7 +25,7 @@ async def attach_ducklake(duckdb: DuckDB, tmp_path: Path) -> None:
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb).execute(
         "duckdb/attach",
         mapping={
-            "catalog": Literal(f"ducklake:sqlite:{tmp_path / 'catalog.sqlite'}"),
+            "catalog_uri": Literal(f"ducklake:sqlite:{tmp_path / 'catalog.sqlite'}"),
             "data_path": Literal(str(tmp_path / "data")),
             "encrypted": False,
         },
@@ -74,8 +74,8 @@ def publish_people_catalog(metadata_schema: str, data_path: str) -> None:
             "metadata_schema": metadata_schema,
             "data_path": data_path,
             **S3_SECRET_INPUTS,
-            "first": "s3://test-bucket/app/people/people_partition_10.parquet",
-            "second": "s3://test-bucket/app/people/people_partition_20.parquet",
+            "first_snapshot_path": "s3://test-bucket/app/people/people_partition_10.parquet",
+            "second_snapshot_path": "s3://test-bucket/app/people/people_partition_20.parquet",
         },
         root=TEST_SQL_DIR,
     )

@@ -220,3 +220,48 @@ tests:
             periodSeconds: 3
             failureThreshold: 2
         template: cluster-cnpg.yaml
+
+  - it: manages ops, rbac and duckdb, and leaves every other role to the bootstrap migration
+    asserts:
+      - lengthEqual:
+          path: spec.managed.roles
+          count: 3
+        template: cluster-cnpg.yaml
+      - contains:
+          path: spec.managed.roles
+          content:
+            name: rbac
+            ensure: present
+            login: false
+        template: cluster-cnpg.yaml
+      - equal:
+          path: spec.managed.roles[0].inRoles
+          value: [rbac]
+        template: cluster-cnpg.yaml
+
+  - it: mounts every plugin image as an extension of every instance
+    set:
+      plugins:
+        - name: pg_data_proxy_duckdb
+          image: ghcr.io/example/duckdb:abc1234
+        - name: pg_data_proxy_crm
+          image: ghcr.io/example/crm:def5678
+    asserts:
+      - equal:
+          path: spec.postgresql.extensions
+          value:
+            - name: pg_data_proxy_duckdb
+              image:
+                reference: ghcr.io/example/duckdb:abc1234
+            - name: pg_data_proxy_crm
+              image:
+                reference: ghcr.io/example/crm:def5678
+        template: cluster-cnpg.yaml
+
+  - it: declares no extension when the list of plugins is empty
+    set:
+      plugins: []
+    asserts:
+      - notExists:
+          path: spec.postgresql.extensions
+        template: cluster-cnpg.yaml

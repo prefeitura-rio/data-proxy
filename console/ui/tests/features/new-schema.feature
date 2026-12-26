@@ -46,13 +46,13 @@ Feature: Scenarios that add, change and delete a schema of their own
     And I try to add the table "p.d.dup" to the schema "default__other_dup"
     Then I see the alert "The row clashes"
 
-  Scenario: The partitioned strategy keeps n and fallback
+  Scenario: The partitioned strategy keeps its partition window
     Given I sign in as "web_root"
     When I open the "Config" tab
     And I add the schema "default__other_part"
     And I add the table "p.d.part" to the schema "default__other_part"
-    And I edit the table "p.d.part" to be partitioned with n "4" and fallback
-    Then the table "p.d.part" shows "partitioned, n=4, fallback"
+    And I edit the table "p.d.part" to be partitioned with n "4"
+    Then the table "p.d.part" shows "partitioned, n=4"
 
   Scenario: A full table refuses n
     Given I sign in as "web_root"

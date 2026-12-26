@@ -9,7 +9,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -101,11 +100,6 @@ func JsonValue(raw json.RawMessage, current types.String) types.String {
 	return jsonValue(raw, current)
 }
 
-// LegacySchemaName is legacySchemaName, for the tests.
-func LegacySchemaName(name string) string {
-	return legacySchemaName(name)
-}
-
 // NewAuditDataSource is newAuditDataSource, for the tests.
 func NewAuditDataSource() datasource.DataSource {
 	return newAuditDataSource()
@@ -134,11 +128,6 @@ func NewSchemaDataSource() datasource.DataSource {
 // NewSchemaHealthDataSource is newSchemaHealthDataSource, for the tests.
 func NewSchemaHealthDataSource() datasource.DataSource {
 	return newSchemaHealthDataSource()
-}
-
-// NewSchemaResource is newSchemaResource, for the tests.
-func NewSchemaResource() resource.Resource {
-	return newSchemaResource()
 }
 
 // NewTableDataSource is newTableDataSource, for the tests.
@@ -188,9 +177,6 @@ type ProviderModel = providerModel
 func ReadSettings(ctx context.Context, config providerModel, getenv func(string) string) (settings, diag.Diagnostics) {
 	return readSettings(ctx, config, getenv)
 }
-
-// RenamedSchema is renamedSchema, for the tests.
-func RenamedSchema(state, plan string) bool { return renamedSchema(state, plan) }
 
 // ReservedProjects is reservedProjects, for the tests.
 func ReservedProjects() []string {

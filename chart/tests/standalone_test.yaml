@@ -4,11 +4,11 @@ templates:
   - rbac.yaml
   - scaledobjects.yaml
 tests:
-  - it: manages only the ops and duckdb roles, because ops creates the request roles itself
+  - it: manages only the ops, rbac and duckdb roles
     asserts:
       - lengthEqual:
           path: spec.managed.roles
-          count: 2
+          count: 3
         template: cluster-cnpg.yaml
       - equal:
           path: spec.managed.roles[0].name
@@ -19,11 +19,11 @@ tests:
           value: true
         template: cluster-cnpg.yaml
       - equal:
-          path: spec.managed.roles[1].name
+          path: spec.managed.roles[2].name
           value: duckdb
         template: cluster-cnpg.yaml
       - equal:
-          path: spec.managed.roles[1].superuser
+          path: spec.managed.roles[2].superuser
           value: false
         template: cluster-cnpg.yaml
 
@@ -59,9 +59,11 @@ tests:
     set:
       gcp.existingSecret: gcp
       sync.config:
-        schemas:
-          app:
-            tables: []
+        projects:
+          default:
+            schemas:
+              app:
+                tables: []
       ducklake.secrets.storage.storageClass: k3d-rwx
     asserts:
       - matchRegex:

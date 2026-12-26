@@ -1,0 +1,9 @@
+\set ECHO none
+ok - all subjects share the public 1000-row estimate despite different authorized totals
+expect SQLSTATE PZ001: the configured estimate equals the private authorized count:
+ERROR:  PZ001
+ok - with rows 1000 restored, the guard passes again
+expect SQLSTATE PZ002: an intermediate LIMIT 1000 truncates the 2100 groups:
+ERROR:  PZ002
+ok - without an intermediate cap, 2100 groups come back complete
+pg_data_proxy counterexamples passed

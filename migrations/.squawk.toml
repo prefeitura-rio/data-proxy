@@ -1,0 +1,11 @@
+pg_version = "18"
+
+# Lint only the migrations that are new against main. Applied files never change, so they are not linted.
+# `nu scripts/migrations.nu lint squawk --history` counts the findings of every file for review.
+excluded_rules = [
+  "require-lock-timeout", # Goose commits each migration, so a plain SET would stay on the pooled session and leak to the next statement.
+  "require-statement-timeout", # Same reason as the lock timeout.
+  "ban-drop-table", # A Down part drops what its Up part created, and the rollback is the purpose of the statement.
+  "ban-drop-extension", # Same reason as ban-drop-table.
+  "ban-drop-schema", # Same reason as ban-drop-table.
+]

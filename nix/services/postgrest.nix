@@ -1,6 +1,6 @@
 {
   lib,
-  pkgs,
+  postgrestPackage,
   data,
   utils,
   ...
@@ -10,7 +10,7 @@ let
   jwks = utils.stateFile "jwks.json";
 in
 {
-  packages = [ pkgs.postgrest ];
+  packages = [ postgrestPackage ];
 
   tasks."pgrest:fetch:jwks" = {
     exec = lib.escapeShellArgs [
@@ -29,7 +29,7 @@ in
 
   processes.pgrest =
     utils.mkProcess {
-      command = [ "postgrest" ];
+      command = [ (lib.getExe postgrestPackage) ];
       env = {
         PGRST_DB_URI = utils.postgresUrl {
           database = "data_proxy";
@@ -37,10 +37,10 @@ in
           password = postgres.passwords.serving;
         };
         PGRST_SERVER_PORT = data.port "pgrest" "main";
-        PGRST_DB_SCHEMAS = "config,console";
+        PGRST_DB_SCHEMAS = "config,syncs,api";
         PGRST_DB_ANON_ROLE = postgres.roles.anon;
         PGRST_JWT_ROLE_CLAIM_KEY = ".role";
-        PGRST_DB_PRE_REQUEST = "data_proxy.pre_request";
+        PGRST_DB_PRE_REQUEST = "postgrest.pre_request";
         PGRST_DB_PREPARED_STATEMENTS = "false";
         PGRST_DB_CHANNEL_ENABLED = "true";
         PGRST_JWT_SECRET = "@${jwks}";

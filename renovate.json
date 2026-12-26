@@ -11,27 +11,69 @@
       "dependencyDashboardApproval": true
     },
     {
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["docker.io/pgduckdb/pgduckdb"],
-      "versioning": "regex:^(?<compatibility>18)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+      "description": "Propose only versions that pnpm (minimumReleaseAge) and uv (exclude-newer) accept to lock",
+      "matchDatasources": ["npm", "pypi"],
+      "minimumReleaseAge": "7 days"
     },
     {
-      "matchPackageNames": [
-        "docker.io/pgduckdb/pgduckdb",
-        "duckdb/pg_duckdb"
-      ],
-      "groupName": "pg_duckdb reader packages"
+      "description": "DuckDB engine upgrades require matching extension binaries and info files. Keep these upgrades manual.",
+      "matchPackageNames": ["duckdb", "duckdb/pg_duckdb", "@duckdb/duckdb-wasm"],
+      "enabled": false
+    },
+    {
+      "matchPackageNames": ["postgrest/postgrest", "PostgREST/postgrest"],
+      "groupName": "PostgREST server and development package"
     }
   ],
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^Containerfile\\.postgres$/"],
+      "description": "Update both version occurrences in the PostgREST archive URL. Refresh devenv.lock with devenv update postgrest.",
+      "managerFilePatterns": ["/^devenv\\.yaml$/"],
       "matchStrings": [
-        "ARG PG_DUCKDB_(?:AMD64|ARM64)=(?<currentValue>[^@\\s]+)@(?<currentDigest>[a-f0-9]{64})"
+        "postgrest:\\s+url: https://github\\.com/PostgREST/postgrest/releases/download/v(?<currentValue>[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)/postgrest-v[0-9.]+-linux-static-x86-64\\.tar\\.xz"
       ],
-      "datasourceTemplate": "github-release-attachments",
+      "autoReplaceStringTemplate": "postgrest:\n    url: https://github.com/PostgREST/postgrest/releases/download/v{{newValue}}/postgrest-v{{newValue}}-linux-static-x86-64.tar.xz",
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "PostgREST/postgrest",
+      "extractVersionTemplate": "^v(?<version>.*)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^nix/default\\.nix$/"],
+      "matchStrings": ["postgrest-(?<currentValue>[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "PostgREST/postgrest",
+      "extractVersionTemplate": "^v(?<version>.*)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^devenv\\.yaml$/"],
+      "matchStrings": [
+        "https://github\\.com/duckdb/pg_duckdb/releases/download/(?<currentValue>v[^/\\s]+)/"
+      ],
+      "datasourceTemplate": "github-releases",
       "depNameTemplate": "duckdb/pg_duckdb",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/actions/setup-devenv/action\\.yaml$/"],
+      "matchStrings": ["github:cachix/devenv/(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)#devenv"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "cachix/devenv",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "description": "Track versioned GitHub inputs without changing branch pins such as nixos-26.11. Refresh devenv.lock after an input update.",
+      "managerFilePatterns": ["/^devenv\\.yaml$/"],
+      "matchStrings": [
+        "url: github:(?<depName>[^/\\s]+/[^/\\s]+)/(?<currentValue>v[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+      ],
+      "datasourceTemplate": "github-tags",
       "versioningTemplate": "semver-coerced"
     }
   ]

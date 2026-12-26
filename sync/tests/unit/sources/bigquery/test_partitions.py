@@ -1,23 +1,14 @@
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
 
 import pytest
-from google.cloud.bigquery import (
-    Row,
-    Table,
-)
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from sync.sources.bigquery.clients import BigQuery
 from sync.sources.bigquery.partitions import (
     PartitionMetadata,
     PartitionNormalizer,
     parse_table_reference,
-    partition_rows,
-    physical_partitions,
-    table_modified,
 )
 from sync.sources.partitions import (
     RangeConfig,
@@ -29,8 +20,6 @@ from sync.sources.partitions import (
 )
 from tests.helpers.core import exactly
 from tests.helpers.state import metadata_row
-
-table_from_api = Table.from_api_repr
 
 
 class TestTimeBounds:
@@ -94,48 +83,7 @@ class TestTimeBounds:
             normalizer.time_bounds(partition_id, granularity)
 
 
-class TestTableModified:
-    @pytest.mark.parametrize(
-        ("modified", "expected"),
-        [
-            pytest.param(
-                datetime(2025, 1, 1, tzinfo=UTC), "1735689600000", id="whole-second"
-            ),
-            pytest.param(
-                datetime(2025, 1, 1, 0, 0, 0, 123_000, tzinfo=UTC),
-                "1735689600123",
-                id="milliseconds",
-            ),
-        ],
-    )
-    async def test_returns_epoch_milliseconds(
-        self, modified: datetime, expected: str
-    ) -> None:
-        """Return the modification time as epoch milliseconds in text."""
-        conn = AsyncMock(spec=BigQuery)
-        table = table_from_api(
-            {"tableReference": {"projectId": "p", "datasetId": "d", "tableId": "t"}}
-        )
-        conn.get_table.return_value = table
-        table._properties["lastModifiedTime"] = str(int(modified.timestamp() * 1000))
-
-        assert await table_modified(conn, "p.d.t") == expected
-
-    async def test_rejects_a_table_without_a_modification_time(self) -> None:
-        """Fail when BigQuery reports no modification time."""
-        conn = AsyncMock(spec=BigQuery)
-        conn.get_table.return_value = table_from_api(
-            {"tableReference": {"projectId": "p", "datasetId": "d", "tableId": "t"}}
-        )
-
-        with pytest.raises(
-            ValueError, match=exactly("Missing BigQuery modification time: p.d.t")
-        ):
-            await table_modified(conn, "p.d.t")
-
-
 class TestPartitionMetadata:
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("values", "field"),
         [
@@ -149,24 +97,19 @@ class TestPartitionMetadata:
             "bytes-is-not-int",
         ],
     )
-    async def test_rejects_invalid_partition_query_rows(
+    def test_rejects_invalid_partition_metadata(
         self, values: tuple[str | int | datetime, ...], field: str
     ) -> None:
-        """Reject driver rows with values that do not match the query schema."""
-        conn = AsyncMock(spec=BigQuery)
-        conn.query.return_value = [
-            Row(
+        row = dict(
+            zip(
+                ("partition_id", "last_modified_time", "logical_bytes"),
                 values,
-                {
-                    "partition_id": 0,
-                    "last_modified_time": 1,
-                    "logical_bytes": 2,
-                },
+                strict=True,
             )
-        ]
+        )
 
         with pytest.raises(ValidationError, match=field):
-            await partition_rows(conn, "project", "dataset", "table")
+            PartitionMetadata.model_validate(row)
 
     def test_defaults_missing_logical_bytes_to_zero(self) -> None:
         row = PartitionMetadata(
@@ -183,66 +126,18 @@ class TestPartitionMetadata:
         assert partition is not None
         assert partition.logical_bytes == 0
 
-    @pytest.mark.asyncio
-    async def test_partition_rows_validate_bigquery_rows(self) -> None:
-        """Convert a BigQuery row to its validated metadata model."""
-        conn = AsyncMock(spec=BigQuery)
-        conn.query.return_value = [
-            Row(
-                ("20250101", datetime(2025, 1, 1, tzinfo=UTC), 128),
-                {
-                    "partition_id": 0,
-                    "last_modified_time": 1,
-                    "logical_bytes": 2,
-                },
-            )
-        ]
+    def test_validates_partition_metadata(self) -> None:
+        row = {
+            "partition_id": "20250101",
+            "last_modified_time": datetime(2025, 1, 1, tzinfo=UTC),
+            "logical_bytes": 128,
+        }
 
-        rows = await partition_rows(conn, "project", "dataset", "table")
-
-        assert rows == [
-            PartitionMetadata(
-                partition_id="20250101",
-                last_modified_time=datetime(2025, 1, 1, tzinfo=UTC),
-                logical_bytes=128,
-            )
-        ]
-
-
-class TestPhysicalPartitions:
-    @pytest.mark.asyncio
-    async def test_limits_time_partitions_to_latest_n(self, bigquery: BigQuery) -> None:
-        """Keep only the latest time partitions and a stable table signature.
-
-        A signature change forces a full rebuild of every synced table.
-        """
-        signature, partitions = await physical_partitions(
-            bigquery,
-            "test.dataset.time_day",
-            "{}",
-            n=2,
+        assert PartitionMetadata.model_validate(row) == PartitionMetadata(
+            partition_id="20250101",
+            last_modified_time=datetime(2025, 1, 1, tzinfo=UTC),
+            logical_bytes=128,
         )
-
-        assert signature == (
-            "bc77326b756fb34943a572b0fd2722497d8f20365cc522b66f44c9b0d826f890"
-        )
-        assert set(partitions) == {"20250102", "20250103"}
-
-    @pytest.mark.asyncio
-    async def test_rejects_n_for_range_partitions(self, bigquery: BigQuery) -> None:
-        """Reject a retention count for range-partitioned tables."""
-        with pytest.raises(
-            ValueError,
-            match=exactly(
-                "n is only supported for time-partitioned tables: test.dataset.range_buckets"
-            ),
-        ):
-            await physical_partitions(
-                bigquery,
-                "test.dataset.range_buckets",
-                "{}",
-                n=1,
-            )
 
 
 class TestTableReference:

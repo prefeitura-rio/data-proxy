@@ -9,7 +9,7 @@
     - sh
     - -ec
     - |
-      for job in {{ include "data-proxy.fullname" . }}-configure-db-{{ .Release.Revision }} {{ include "data-proxy.fullname" . }}-migrate-db-{{ .Release.Revision }} {{ include "data-proxy.fullname" . }}-provision-{{ .Release.Revision }}; do
+      for job in {{ include "data-proxy.fullname" . }}-migrate-db-{{ .Release.Revision }} {{ include "data-proxy.fullname" . }}-provision-{{ .Release.Revision }}; do
         kubectl --namespace {{ .Release.Namespace | quote }} wait --for=create --timeout=15m "job/$job"
         kubectl --namespace {{ .Release.Namespace | quote }} wait --for=condition=complete --timeout=15m "job/$job"
       done
@@ -62,8 +62,6 @@
   value: {{ .Values.sync.dbos.applicationVersion | quote }}
 - name: DBOS_SYSTEM_SCHEMA
   value: {{ .Values.sync.dbos.systemSchema | quote }}
-- name: DBOS_APP_SCHEMA
-  value: {{ .Values.sync.dbos.appSchema | quote }}
 - name: OTLP_LOGS_ENDPOINT
   value: {{ .Values.observability.otlpLogsEndpoint | quote }}
 - name: OTLP_TRACES_ENDPOINT
@@ -110,94 +108,83 @@
   readOnly: true
 {{- end }}
 
-{{- /* The keys of the SQL ConfigMap are flat (dir_file.sql); items give them back their directory. */ -}}
-{{- define "data-proxy.sqlTemplateItems" -}}
-{{- range $path, $_ := .Files.Glob "files/templates/*.sql" }}
-- key: {{ base $path }}
-  path: {{ base $path }}
-{{- end }}
-{{- range $path, $_ := .Files.Glob "files/templates/**/*.sql" }}
-- key: {{ base (dir $path) }}_{{ base $path }}
-  path: {{ base (dir $path) }}/{{ base $path }}
-{{- end }}
-{{- end }}
-
-{{- /* Return the pod spec of the `configure-db` Job. It waits for S3, and then runs the script with the SQL templates. */ -}}
-{{- define "data-proxy.configureDbPodSpec" -}}
-restartPolicy: OnFailure
-automountServiceAccountToken: false
-{{- include "data-proxy.podSecurity" $ | nindent 0 }}
-initContainers:
-  {{- include "data-proxy.s3WaitInitContainer" . | nindent 2 }}
-containers:
-  - name: configure-db
-    image: {{ .Values.jobs.image | quote }}
-    {{- include "data-proxy.containerSecurity" (dict "root" $ "component" "jobs") | nindent 4 }}
-    imagePullPolicy: {{ .Values.sync.imagePullPolicy }}
-    command: [nu, /scripts/configure-db.nu]
-    workingDir: /scripts
-    env:
-      - name: PASSWORD
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.dbSecretName" . }}
-            key: password
-      - name: PG_DATABASE_URL
-        value: {{ printf "postgresql://%s@%s-rw:5432/%s" .Values.cnpg.db.user (include "data-proxy.fullname" .) .Values.cnpg.db.name | quote }}
-      {{- include "data-proxy.pgEnv" . | nindent 6 }}
-      - name: DUCKLAKE_ADMIN_URL
-        value: {{ printf "postgresql://%s@%s-rw:5432/ducklake" .Values.cnpg.db.user (include "data-proxy.fullname" .) | quote }}
-      - name: DUCKDB_PASSWORD
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.duckdbSecretName" . }}
-            key: password
-      - name: SERVING_PASSWORD
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.servingSecretName" . }}
-            key: password
-      - name: SIGNER_PASSWORD
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.signerSecretName" . }}
-            key: password
-      - name: AUTH_SIGNER_ROLE
-        value: {{ .Values.auth.signerRole | quote }}
-      - name: AUTH_ANON_ROLE
-        value: {{ .Values.auth.anonRole | quote }}
-      - name: AUTH_USER_ROLE
-        value: {{ .Values.auth.userRole | quote }}
-      - name: AUTH_SERVING_ROLE
-        value: {{ .Values.auth.servingRole | quote }}
-      - name: DBOS_APPLICATION_NAME
-        value: {{ .Values.sync.dbos.applicationName | quote }}
-      {{- include "data-proxy.s3Env" . | nindent 6 }}
-      - name: SQL_TEMPLATE_DIR
-        value: /templates
-    volumeMounts:
-      - name: configure-db-script
-        mountPath: /scripts
-        readOnly: true
-      - name: configure-db-sql
-        mountPath: /templates
-        readOnly: true
-volumes:
-  {{- include "data-proxy.s3BootstrapVolume" . | nindent 2 }}
-  {{- include "data-proxy.gcpVolume" . | nindent 2 }}
-  - name: configure-db-script
-    configMap:
-      name: {{ include "data-proxy.fullname" . }}-configure-db-script
-      defaultMode: 0555
-  - name: configure-db-sql
-    configMap:
-      name: {{ include "data-proxy.fullname" . }}-configure-db-sql
-      defaultMode: 0444
-      items:
-        {{- include "data-proxy.sqlTemplateItems" . | nindent 8 }}
+{{- /* Return one container of the `provision` Job. It takes `root`, `name`, `script` and `all`, which is true for the Job of a Helm revision. */ -}}
+{{- define "data-proxy.provisionContainer" -}}
+{{- $root := .root -}}
+- name: {{ .name }}
+  image: {{ $root.Values.jobs.image | quote }}
+  {{- include "data-proxy.containerSecurity" (dict "root" $root "component" "jobs") | nindent 2 }}
+  imagePullPolicy: {{ $root.Values.sync.imagePullPolicy }}
+  command: [nu, {{ printf "/scripts/%s" .script }}]
+  workingDir: /scripts
+  env:
+    - name: PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: {{ include "data-proxy.dbSecretName" $root }}
+          key: password
+    - name: PG_DATABASE_URL
+      value: {{ include "data-proxy.appPgDsn" $root | quote }}
+    - name: AUTH_USER_ROLE
+      value: {{ $root.Values.auth.userRole | quote }}
+    - name: AUTH_SERVING_ROLE
+      value: {{ $root.Values.auth.servingRole | quote }}
+    - name: AUTH_SIGNER_ROLE
+      value: {{ $root.Values.auth.signerRole | quote }}
+    - name: PGUSER
+      value: {{ $root.Values.cnpg.db.user | quote }}
+    - name: AUTH_ANON_ROLE
+      value: {{ $root.Values.auth.anonRole | quote }}
+    - name: PGPASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: {{ include "data-proxy.dbSecretName" $root }}
+          key: password
+    - name: DUCKDB_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: {{ include "data-proxy.duckdbSecretName" $root }}
+          key: password
+    - name: DUCKLAKE_ADMIN_URL
+      value: {{ printf "postgresql://%s@%s-rw:5432/ducklake" $root.Values.cnpg.db.user (include "data-proxy.fullname" $root) | quote }}
+    - name: DUCKLAKE_CATALOG_PATH
+      value: {{ $root.Values.ducklake.catalogPath | quote }}
+    - name: S3_BUCKET
+      value: {{ $root.Values.s3.bucket | quote }}
+    - name: S3_ENDPOINT
+      value: {{ include "data-proxy.s3Endpoint" $root | quote }}
+    - name: S3_USE_SSL
+      value: {{ $root.Values.s3.useSsl | quote }}
+    - name: AWS_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: {{ include "data-proxy.s3SecretName" $root }}
+          key: S3_ACCESS_KEY
+    - name: AWS_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: {{ include "data-proxy.s3SecretName" $root }}
+          key: S3_SECRET_KEY
+    {{- if $root.Values.gcp.existingSecret }}
+    - name: GOOGLE_APPLICATION_CREDENTIALS
+      value: {{ $root.Values.gcp.mountPath | quote }}
+    {{- end }}
+    - name: SYNC_CONFIG_PATH
+      value: /config/sync.json
+    {{- if .all }}
+    - name: PROVISION_ALL
+      value: "true"
+    {{- end }}
+  volumeMounts:
+    - name: scripts
+      mountPath: /scripts
+      readOnly: true
+    {{- include "data-proxy.syncConfigVolumeMount" $root | nindent 4 }}
+    {{- include "data-proxy.gcpVolumeMount" $root | nindent 4 }}
+    {{- include "data-proxy.trustedCaMount" $root | nindent 4 }}
 {{- end }}
 
-{{- /* Return the pod spec of the `provision` Job. It waits for the configuration, and then makes the database match it. It takes `root`. */ -}}
+{{- /* Return the pod spec of the `provision` Job. It waits for the configuration, and then makes the database match it. The Job of a revision also writes the DuckDB secrets and imports the values file first. It takes `root` and `all`. */ -}}
 {{- define "data-proxy.provisionPodSpec" -}}
 {{- $root := .root -}}
 restartPolicy: OnFailure
@@ -208,13 +195,13 @@ initContainers:
     image: {{ $root.Values.jobs.image | quote }}
     {{- include "data-proxy.containerSecurity" (dict "root" $root "component" "jobs") | nindent 4 }}
     imagePullPolicy: {{ $root.Values.sync.imagePullPolicy }}
-    command: [nu, /scripts/wait-for-sql.nu]
+    command: [nu, /scripts/wait.nu, sql]
     workingDir: /scripts
     env:
       - name: PROBE_NAME
         value: the migrations of the application database and the rules
       - name: PROBE
-        value: {{ printf "SELECT has_function_privilege(%s, 'config.config(jsonb)', 'EXECUTE') AND EXISTS (SELECT FROM rbac.roles)" (squote $root.Values.auth.anonRole) | quote }}
+        value: {{ printf "SELECT has_function_privilege(%s, 'config.current(jsonb)', 'EXECUTE') AND to_regprocedure('schemas.add(text,text)') IS NOT NULL AND EXISTS (SELECT FROM rbac.roles)" (squote $root.Values.auth.anonRole) | quote }}
       {{- include "data-proxy.pgEnv" $root | nindent 6 }}
     volumeMounts:
       - name: scripts
@@ -224,13 +211,13 @@ initContainers:
     image: {{ $root.Values.jobs.image | quote }}
     {{- include "data-proxy.containerSecurity" (dict "root" $root "component" "jobs") | nindent 4 }}
     imagePullPolicy: {{ $root.Values.sync.imagePullPolicy }}
-    command: [nu, /scripts/wait-for-sql.nu]
+    command: [nu, /scripts/wait.nu, sql]
     workingDir: /scripts
     env:
       - name: PROBE_NAME
         value: the migrations of the catalog database
       - name: PROBE
-        value: "SELECT to_regclass('signer.keys') IS NOT NULL"
+        value: "SELECT to_regprocedure('provision.create_reader(text,text,text)') IS NOT NULL"
       - name: PROBE_URL
         value: {{ printf "postgresql://%s@%s-rw:5432/ducklake" $root.Values.cnpg.db.user (include "data-proxy.fullname" $root) | quote }}
       {{- include "data-proxy.pgEnv" $root | nindent 6 }}
@@ -238,91 +225,22 @@ initContainers:
       - name: scripts
         mountPath: /scripts
         readOnly: true
+  {{- include "data-proxy.s3WaitInitContainer" $root | nindent 2 }}
+  {{- if .all }}
+  {{- include "data-proxy.provisionContainer" (dict "root" $root "name" "configure-ducklake" "script" "configure-ducklake.nu" "all" .all) | nindent 2 }}
+  {{- include "data-proxy.provisionContainer" (dict "root" $root "name" "import-config" "script" "import-config.nu" "all" .all) | nindent 2 }}
+  {{- end }}
 containers:
-  - name: provision
-    image: {{ $root.Values.jobs.image | quote }}
-    {{- include "data-proxy.containerSecurity" (dict "root" $root "component" "jobs") | nindent 4 }}
-    imagePullPolicy: {{ $root.Values.sync.imagePullPolicy }}
-    command: [nu, /scripts/provision.nu]
-    workingDir: /scripts
-    env:
-      - name: PASSWORD
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.dbSecretName" $root }}
-            key: password
-      - name: PG_DATABASE_URL
-        value: {{ include "data-proxy.appPgDsn" $root | quote }}
-      - name: AUTH_USER_ROLE
-        value: {{ $root.Values.auth.userRole | quote }}
-      - name: AUTH_SERVING_ROLE
-        value: {{ $root.Values.auth.servingRole | quote }}
-      - name: AUTH_SIGNER_ROLE
-        value: {{ $root.Values.auth.signerRole | quote }}
-      - name: PGUSER
-        value: {{ $root.Values.cnpg.db.user | quote }}
-      - name: DBOS_APP_SCHEMA
-        value: {{ $root.Values.sync.dbos.appSchema | quote }}
-      - name: AUTH_ANON_ROLE
-        value: {{ $root.Values.auth.anonRole | quote }}
-      - name: PGPASSWORD
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.dbSecretName" $root }}
-            key: password
-      - name: DUCKLAKE_ADMIN_URL
-        value: {{ printf "postgresql://%s@%s-rw:5432/ducklake" $root.Values.cnpg.db.user (include "data-proxy.fullname" $root) | quote }}
-      - name: DUCKLAKE_CATALOG_PATH
-        value: {{ $root.Values.ducklake.catalogPath | quote }}
-      - name: S3_BUCKET
-        value: {{ $root.Values.s3.bucket | quote }}
-      - name: S3_ENDPOINT
-        value: {{ include "data-proxy.s3Endpoint" $root | quote }}
-      - name: S3_USE_SSL
-        value: {{ $root.Values.s3.useSsl | quote }}
-      - name: AWS_ACCESS_KEY_ID
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.s3SecretName" $root }}
-            key: S3_ACCESS_KEY
-      - name: AWS_SECRET_ACCESS_KEY
-        valueFrom:
-          secretKeyRef:
-            name: {{ include "data-proxy.s3SecretName" $root }}
-            key: S3_SECRET_KEY
-      {{- if $root.Values.gcp.existingSecret }}
-      - name: GOOGLE_APPLICATION_CREDENTIALS
-        value: {{ $root.Values.gcp.mountPath | quote }}
-      {{- end }}
-      - name: SYNC_CONFIG_PATH
-        value: /config/sync.json
-      {{- if .all }}
-      - name: PROVISION_ALL
-        value: "true"
-      {{- end }}
-      - name: SQL_TEMPLATE_DIR
-        value: /templates
-    volumeMounts:
-      - name: scripts
-        mountPath: /scripts
-        readOnly: true
-      - name: templates
-        mountPath: /templates
-        readOnly: true
-      {{- include "data-proxy.syncConfigVolumeMount" $root | nindent 6 }}
-      {{- include "data-proxy.gcpVolumeMount" $root | nindent 6 }}
+  {{- include "data-proxy.provisionContainer" (dict "root" $root "name" "provision" "script" "provision.nu" "all" .all) | nindent 2 }}
 volumes:
+  {{- include "data-proxy.s3BootstrapVolume" $root | nindent 2 }}
   - name: scripts
     configMap:
-      name: {{ include "data-proxy.fullname" $root }}-configure-db-script
+      name: {{ include "data-proxy.fullname" $root }}-db-scripts
       defaultMode: 0555
-  - name: templates
-    configMap:
-      name: {{ include "data-proxy.fullname" $root }}-configure-db-sql
-      items:
-        {{- include "data-proxy.sqlTemplateItems" $root | nindent 8 }}
   {{- include "data-proxy.syncConfigVolume" $root | nindent 2 }}
   {{- include "data-proxy.gcpVolume" $root | nindent 2 }}
+  {{- include "data-proxy.trustedCaVolume" $root | nindent 2 }}
 {{- end }}
 
 {{- /* Return a Job that runs once for each Helm revision. It takes `root`, `name` and `podSpec`. */ -}}

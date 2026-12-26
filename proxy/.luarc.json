@@ -30,11 +30,9 @@
   "workspace.checkThirdParty": false,
   "workspace.ignoreDir": [
     ".git",
-    ".devenv",
-    ".lux"
+    ".devenv"
   ],
   "workspace.library": [
-    "${env:LPEG_TYPES}",
     "${env:PENLIGHT_TYPES}",
     "${env:OPENRESTY_TYPES}",
     "${env:BUSTED_TYPES}",

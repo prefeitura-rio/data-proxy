@@ -18,6 +18,7 @@ from sync.duckdb import DuckDB
 from sync.ducklake import DuckLakePaths, data_path
 from sync.models import (
     FullTable,
+    ProjectConfig,
     SchemaConfig,
     Strategy,
     SyncConfig,
@@ -46,9 +47,9 @@ from tests.fixtures.types import (
     Psql,
     Storage,
 )
+from tests.helpers.access import act_as_token, grant_everything
 from tests.helpers.core import clone_database, one_worker_at_a_time
 from tests.helpers.ducklake import publish_people_catalog
-from tests.helpers.routing import act_as_token, grant_everything
 from tests.helpers.state import initialize_schemas
 
 
@@ -140,7 +141,7 @@ async def drop_catalog_schema(name: str) -> None:
 @pytest.fixture
 async def catalog_paths(tmp_path: Path) -> AsyncIterator[DuckLakePaths]:
     """Give the test an empty metadata schema of its own in the catalog database."""
-    schema = f"app_{secrets.token_hex(4)}"
+    schema = f"default__app_{secrets.token_hex(4)}"
     await drop_catalog_schema(schema)
     try:
         yield DuckLakePaths(
@@ -194,7 +195,15 @@ async def ducklake_view(
     schema = ducklake_catalog.namespace.schema
     table = f"p.{schema}.people"
     config = SyncConfig(
-        schemas={schema: SchemaConfig(tables=[FullTable(name=f"p.{schema}.people")])}
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    schema.split("__", 1)[1]: SchemaConfig(
+                        tables=[FullTable(name=f"p.{schema}.people")]
+                    )
+                }
+            )
+        }
     )
 
     async def source_columns(pg_conn: Pg, table: TableConfig) -> list[tuple[str, str]]:
@@ -203,6 +212,13 @@ async def ducklake_view(
     monkeypatch.setattr(stages, "column_types_from_duckdb", source_columns)
     await initialize_schemas(ducklake_catalog.backend, config)
     await reconcile_views(ducklake_catalog.backend, config)
+    await ducklake_catalog.connection.execute(
+        "INSERT INTO config.schemas(project,short_name) VALUES ('default',%s)",
+        (schema.removeprefix("default__"),),
+    )
+    await ducklake_catalog.connection.execute(
+        "INSERT INTO config.tables(name,schema) VALUES (%s,%s)", (table, schema)
+    )
     await act_as_token(ducklake_catalog, "dp_api", schema)
     await grant_everything(ducklake_catalog)
     publisher = await psycopg.AsyncConnection.connect(
@@ -218,7 +234,7 @@ async def ducklake_view(
     finally:
         await publisher.execute(
             SQL("DELETE FROM {}.state WHERE table_name = {}").format(
-                Identifier(settings.DBOS_APP_SCHEMA), Literal(table)
+                Identifier("data_proxy"), Literal(table)
             )
         )
         await publisher.close()

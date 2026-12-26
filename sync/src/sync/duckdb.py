@@ -40,7 +40,7 @@ def limits_sql(spill: Path) -> str:
         "duckdb/limits",
         {
             "memory_limit": Literal(settings.DUCKDB_MEMORY_LIMIT),
-            "threads": Literal(settings.DUCKDB_THREADS),
+            "thread_count": Literal(settings.DUCKDB_THREADS),
             "temp_directory": Literal(str(spill)),
         },
     )

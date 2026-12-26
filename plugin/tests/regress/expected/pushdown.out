@@ -1,0 +1,6 @@
+\set ECHO none
+seed 20260101
+ok - the plan reports each pushed predicate, aggregate and kept-local shape, and the rows equal the native result
+ok - 300 generated queries match the native result
+ok - 300 generated predicate trees match the native result
+pg_data_proxy pushdown passed

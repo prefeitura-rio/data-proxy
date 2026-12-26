@@ -24,7 +24,7 @@ tests:
           value:
             - sh
             - -c
-            - ': "${AUTH_ANON_ROLE:?}" "${AUTH_USER_ROLE:?}" "${AUTH_SIGNER_ROLE:?}" "${PGUSER:?}" && dbos migrate --sys-db-url "$DBOS_SYSTEM_DATABASE_URL" --schema "$DBOS_SYSTEM_SCHEMA" && goose -dir /app/migrations/console postgres "$PG_DATABASE_URL" up && goose -dir /app/migrations/ducklake postgres "$DUCKLAKE_ADMIN_URL" up'
+            - ': "${AUTH_ANON_ROLE:?}" "${AUTH_USER_ROLE:?}" "${AUTH_SERVING_ROLE:?}" "${AUTH_SIGNER_ROLE:?}" "${SERVING_PASSWORD:?}" "${SIGNER_PASSWORD:?}" "${PGUSER:?}" && goose -dir /app/migrations/bootstrap -table goose_bootstrap postgres "$PG_DATABASE_URL" up && dbos migrate --sys-db-url "$DBOS_SYSTEM_DATABASE_URL" --schema "$DBOS_SYSTEM_SCHEMA" && RBAC_RULES="$(base64 --wrap=0 /app/migrations/rbac.json)" goose -dir /app/migrations/console postgres "$PG_DATABASE_URL" up && goose -dir /app/migrations/ducklake postgres "$DUCKLAKE_ADMIN_URL" up'
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: migrate-db
@@ -41,7 +41,7 @@ tests:
         template: jobs.yaml
       - equal:
           path: spec.template.spec.initContainers[0].command
-          value: [nu, /scripts/wait-for-sql.nu]
+          value: [nu, /scripts/wait.nu, sql]
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: migrate-db
@@ -50,7 +50,7 @@ tests:
           path: spec.template.spec.initContainers[0].env
           content:
             name: PROBE
-            value: "SELECT count(*) = 3 FROM pg_roles WHERE rolname IN ('anon', 'dp_api', 'console_signer')"
+            value: "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rbac')"
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: migrate-db

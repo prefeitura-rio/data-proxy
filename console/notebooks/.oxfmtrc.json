@@ -5,14 +5,5 @@
 	"printWidth": 120,
 	"trailingComma": "none",
 	"sortPackageJson": false,
-	"ignorePatterns": [
-		"**/*.toml",
-		"**/.venv",
-		"**/build",
-		"**/dist",
-		"**/node_modules",
-		"**/pnpm-lock.yaml",
-		"**/site",
-		"**/uv.lock"
-	]
+	"ignorePatterns": ["**/*.toml", "**/build", "**/dist", "**/node_modules", "**/pnpm-lock.yaml", "**/site"]
 }

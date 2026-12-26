@@ -1,13 +1,13 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from psycopg.sql import Composable
 from pydantic import ValidationError
 
 import sync.views.mappings as utils
 from sync.models import (
     FullTable,
     PartitionedTable,
+    ProjectConfig,
     SchemaConfig,
     SyncConfig,
 )
@@ -35,7 +35,7 @@ class TestCreateTableViews:
         ):
             await stages.create_table_views(
                 AsyncMock(),
-                "app",
+                "default__app",
                 FullTable(name="p.d.people"),
                 [],
                 None,
@@ -49,9 +49,56 @@ class TestCreateTableViews:
         executor = AsyncMock()
         monkeypatch.setattr(stages, "Executor", executor)
 
-        await stages.drop_removed_views(AsyncMock(), {("app", "access_policy")})
+        await stages.drop_removed_views(
+            AsyncMock(), {("default__app", "access_policy")}
+        )
 
         executor.assert_not_called()
+
+
+class TestMissingPublication:
+    async def test_publishes_missing_tables_even_without_a_source_update(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A partial sync still creates a missing configured foreign table."""
+        columns = AsyncMock(return_value=[("cpf", "BIGINT")])
+        create = AsyncMock()
+        monkeypatch.setattr(stages, "column_types_from_duckdb", columns)
+        monkeypatch.setattr(stages, "create_table_views", create)
+        config = SyncConfig(
+            projects={
+                "default": ProjectConfig(
+                    schemas={"app": SchemaConfig(tables=[FullTable(name="p.d.people")])}
+                )
+            }
+        )
+        changed = await stages.reconcile_schema(
+            AsyncMock(),
+            "default__app",
+            config,
+            {},
+            set(),
+        )
+        assert changed is True
+        create.assert_awaited_once()
+
+
+class TestSharedRpcPublication:
+    async def test_does_not_render_schema_read_rpcs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Shared RPCs come from migrations, never from a sync reconciliation."""
+        executor = AsyncMock()
+        factory = MagicMock()
+        factory.__getitem__.return_value.return_value = executor
+        monkeypatch.setattr(stages, "Executor", factory)
+        config = SyncConfig(
+            projects={
+                "default": ProjectConfig(schemas={"app": SchemaConfig(tables=[])})
+            }
+        )
+        await stages.reconcile_schema(AsyncMock(), "default__app", config, {}, None)
+        executor.execute.assert_not_called()
 
 
 class TestColumnTypesFromDuckdb:
@@ -101,44 +148,43 @@ class TestTableMetadata:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Delete the facts of a table with its view, so no generic function reads a table that is gone."""
-        executor = AsyncMock()
-        executor_class = MagicMock()
-        executor_class.__getitem__.return_value.return_value = executor
-        monkeypatch.setattr(stages, "Executor", executor_class)
-
-        await stages.drop_view_objects(AsyncMock(), "app", "people")
-
-        mapping: dict[str, Composable] = executor.execute.await_args.kwargs["mapping"]
-        assert executor.execute.await_args.args[0] == "postgres/drop_view_objects"
-        assert mapping["schema_name"].as_string(None) == "'app'"
-        assert mapping["table_name"].as_string(None) == "'people'"
+        connection = AsyncMock()
+        await stages.drop_view_objects(connection, "default__app", "people")
+        connection.execute.assert_awaited_once_with(
+            "SELECT data_proxy.unpublish(%s, %s)", params=("default__app", "people")
+        )
 
     @pytest.mark.asyncio
-    async def test_writes_the_row_of_meta_with_the_table(self) -> None:
-        """Write the facts when the view is made, so a generic function finds the table the moment PostgREST sees it."""
+    async def test_publishes_metadata_with_the_table(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Publish metadata and the foreign table through one SQL call."""
         executor = AsyncMock()
-
-        await stages.write_meta(
-            executor,
-            "app",
-            FullTable(name="p.d.people", resolved_source="bigquery"),
+        monkeypatch.setattr(stages, "Executor", MagicMock(return_value=executor))
+        await stages.create_table_views(
+            AsyncMock(),
+            "default__app",
+            FullTable(name="p.d.people"),
             [("qty", "BIGINT")],
             "sub",
         )
-
         assert [call.args[0] for call in executor.execute.await_args_list] == [
-            "postgres/write_meta"
+            "postgres/publish"
         ]
+        mapping: dict[str, str] = executor.execute.await_args.kwargs["params"]
+        definition = mapping["definition"]
+        assert '"source": "p.d.people"' in definition
+        assert '"claim": "app.claim_sub"' in definition
 
     def test_puts_the_row_of_meta_in_the_serving_signature(self) -> None:
         """Change the signature when a column or a rule changes, so the next reconcile writes the row again."""
         table = FullTable(name="p.d.people", resolved_source="bigquery")
 
         before = utils.serving_definition_signature(
-            "app", table, [("qty", "BIGINT")], "sub"
+            "default__app", table, [("qty", "BIGINT")], "sub"
         )
         after = utils.serving_definition_signature(
-            "app", table, [("qty", "DOUBLE")], "sub"
+            "default__app", table, [("qty", "DOUBLE")], "sub"
         )
 
         assert before != after
@@ -146,21 +192,25 @@ class TestTableMetadata:
 
 class TestViewDefinition:
     def test_desires_one_view_per_table(self) -> None:
-        """Serve every table through one view, with or without fallback."""
+        """Serve every configured table through one foreign table."""
         config = SyncConfig(
-            schemas={
-                "app": SchemaConfig(
-                    tables=[
-                        PartitionedTable(name="p.d.people", fallback=True),
-                        FullTable(name="p.d.private"),
-                    ]
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            tables=[
+                                PartitionedTable(name="p.d.people"),
+                                FullTable(name="p.d.private"),
+                            ]
+                        )
+                    }
                 )
             }
         )
 
         assert stages.desired_views(config) == {
-            ("app", "people"),
-            ("app", "private"),
+            ("default__app", "people"),
+            ("default__app", "private"),
         }
 
     def test_keeps_the_same_signature_for_equal_serving_definitions(self) -> None:
@@ -168,10 +218,48 @@ class TestViewDefinition:
         table = FullTable(name="p.d.people", resolved_source="bigquery")
 
         first = utils.serving_definition_signature(
-            "app", table, [("id", "BIGINT")], "sub"
+            "default__app", table, [("id", "BIGINT")], "sub"
         )
         second = utils.serving_definition_signature(
-            "app", table, [("id", "BIGINT")], "sub"
+            "default__app", table, [("id", "BIGINT")], "sub"
         )
 
         assert first == second
+
+
+async def test_retains_failed_publication_while_reconciling_its_neighbor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    columns = AsyncMock(return_value=[("id", "VARCHAR")])
+    create = AsyncMock()
+    monkeypatch.setattr(stages, "column_types_from_duckdb", columns)
+    monkeypatch.setattr(stages, "create_table_views", create)
+    config = SyncConfig(
+        projects={
+            "default": ProjectConfig(
+                schemas={
+                    "app": SchemaConfig(
+                        tables=[
+                            FullTable(name="p.d.missing"),
+                            FullTable(name="p.d.healthy"),
+                        ]
+                    )
+                }
+            )
+        }
+    )
+
+    changed = await stages.reconcile_schema(
+        AsyncMock(),
+        "default__app",
+        config,
+        {("default__app", "missing"): "previous"},
+        None,
+        {"p.d.missing"},
+    )
+
+    assert changed is True
+    columns.assert_awaited_once()
+    assert columns.await_args is not None
+    assert columns.await_args.args[1].name == "p.d.healthy"
+    create.assert_awaited_once()

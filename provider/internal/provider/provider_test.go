@@ -750,7 +750,7 @@ func TestConfigure(t *testing.T) {
 				wantRequest := apiRequest{
 					method:        http.MethodGet,
 					uri:           "/rpc/permissions",
-					acceptProfile: "console",
+					acceptProfile: "config",
 					authorization: "Bearer jwt-123",
 				}
 				if request != wantRequest {

@@ -48,6 +48,12 @@ data:
     {{- if and $live $live.data (index $live.data "schemas.js") }}
     {{ index $live.data "schemas.js" | trim }}
     {{- else }}
-    window.dataProxySchemas = {{ keys (.Values.sync.config.schemas | default dict) | sortAlpha | toJson }};
+    {{- $schemas := list }}
+    {{- range $project, $body := .Values.sync.config.projects }}
+    {{- range $name, $_ := $body.schemas }}
+    {{- $schemas = append $schemas (printf "%s__%s" $project $name) }}
+    {{- end }}
+    {{- end }}
+    window.dataProxySchemas = {{ $schemas | sortAlpha | toJson }};
     {{- end }}
 {{- end }}

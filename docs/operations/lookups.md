@@ -1,12 +1,12 @@
 # Lookup Layout
 
-These settings change how a DuckLake table is laid out in the bucket, so a lookup on one value reads fewer files. A table with no setting works, and the settings help a large table. Use them in the table configuration. The memory values are on the page [DuckDB Memory and Spill](duckdb.md).
+These settings control the layout of DuckLake files. A query for one value can then read fewer files. A table with no setting works, and the settings help a large table. Use them in the table configuration. The memory values are on the page [DuckDB Memory and Spill](duckdb.md).
 
 The measurements below describe one test dataset, not a current performance guarantee. Measure the layouts with your data, memory budget and engine version.
 
 ## Partition key of an integer range table
 
-An integer range table doesn't need a partition key for a table of a few gigabytes. The batches of a run are contiguous key ranges, so the minimum and maximum of each file already skip most files. A test with 2.75 million rows (2.4 GB) at a DuckDB memory limit of 2 GB gave these results.
+An integer range table does not need a partition key for a table of a few gigabytes. The batches of a run are contiguous key ranges, so the minimum and maximum of each file already skip most files. A test with 2.75 million rows (2.4 GB) at a DuckDB memory limit of 2 GB gave these results.
 
 | Layout | Files | Insert time | Peak memory | Files read by a lookup on one value |
 | --- | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ An integer range table doesn't need a partition key for a table of a few gigabyt
 | `bucket` with 16 | 16 | 38 s | 2.5 GB | 1 |
 | `SET SORTED BY` the column | none | none | out of memory | none |
 
-A `bucket` key reads every bucket for a range query, because it spreads neighbouring values. Set a `bucket` transform in the table configuration only when the table has hundreds of files and its queries look up one value.
+A `bucket` key reads every bucket for a range query, because it spreads neighbouring values. Set a `bucket` transform in the table configuration only when the table has hundreds of files and its queries select one value.
 
 Never use the `identity` transform on a column with a different value in each row. DuckLake makes one partition for each value, and the commit runs out of memory.
 

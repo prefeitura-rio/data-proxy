@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"reflect"
 	"regexp"
@@ -23,7 +24,7 @@ import (
 
 // The rows that the test server gives for the table sales.orders and its row policies.
 const (
-	tableRowJSON = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
+	tableRowJSON = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
 	rlsRowsJSON = `[{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
 		`{"conditions":[{"column":"region_id","unit_type":"region"}]}]}]`
@@ -53,7 +54,6 @@ func tableConfig(t *testing.T, rules ...provider.RlsModel) provider.TableModel {
 		Schema:       types.StringValue("sales_orders"),
 		Strategy:     types.StringValue("partitioned"),
 		N:            types.Int64Value(3),
-		Fallback:     types.BoolValue(false),
 		CacheTTL:     types.Int64Value(60),
 		Partitioning: types.StringNull(),
 		Sort:         sort,
@@ -184,7 +184,7 @@ func TestTableCreate(t *testing.T) {
 		profile:  "config",
 		status:   201,
 		response: "[" + tableRowJSON + "]",
-		body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
+		body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
 			`"cache_ttl":60,"sort":["order_id"]}`,
 	}
 	rulesStep := step{
@@ -339,7 +339,7 @@ func TestTableUpdate(t *testing.T) {
 
 	patch := step{
 		method: "PATCH", uri: "/tables?name=eq.sales.orders", profile: "config", response: "[" + tableRowJSON + "]",
-		body: `{"strategy":"partitioned","n":3,"fallback":false,"cache_ttl":60,"partitioning":null,"sort":["order_id"]}`,
+		body: `{"strategy":"partitioned","n":3,"cache_ttl":60,"partitioning":null,"sort":["order_id"]}`,
 	}
 	replaceRules := step{method: "POST", uri: "/rpc/rules", response: "null"}
 
@@ -467,40 +467,34 @@ func TestTableValidateConfig(t *testing.T) {
 		name     string
 		strategy types.String
 		n        types.Int64
-		fallback types.Bool
 		want     []string
 	}{
 		{
-			name:     "a partitioned table with n and fallback",
+			name:     "a partitioned table with n",
 			strategy: types.StringValue("partitioned"),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(true),
 		},
 		{
-			name:     "a full table without n and fallback",
+			name:     "a full table without n",
 			strategy: types.StringValue("full"),
 			n:        types.Int64Null(),
-			fallback: types.BoolValue(false),
 		},
 		{
 			name:     "a table without a strategy and with n",
 			strategy: types.StringNull(),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(false),
 			want:     []string{"Invalid n"},
 		},
 		{
-			name:     "a full table with n and fallback",
+			name:     "a full table with n",
 			strategy: types.StringValue("full"),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(true),
-			want:     []string{"Invalid n", "Invalid fallback"},
+			want:     []string{"Invalid n"},
 		},
 		{
 			name:     "an unknown strategy",
 			strategy: types.StringUnknown(),
 			n:        types.Int64Value(3),
-			fallback: types.BoolValue(true),
 		},
 	}
 
@@ -511,7 +505,7 @@ func TestTableValidateConfig(t *testing.T) {
 			res := newTestTable(t, nil)
 			s := resourceSchema(t, res)
 			model := tableConfig(t)
-			model.Strategy, model.N, model.Fallback = testCase.strategy, testCase.n, testCase.fallback
+			model.Strategy, model.N = testCase.strategy, testCase.n
 			config := tfsdk.Config{Schema: s, Raw: makePlan(t, s, model).Raw}
 			resp := resource.ValidateConfigResponse{}
 
@@ -834,8 +828,8 @@ func TestAccTableResource(t *testing.T) {
 	})
 }
 
-// TestAccRLSHelpersAreNotServed checks over HTTP that a token reaches the rules only through rules() and replace_rls().
-// The helpers write_rls and groups live in a schema that PostgREST does not serve, so each one is a 404.
+// TestAccRLSHelpersAreNotServed checks over HTTP that a token reaches the rules only through rules() and the helpers of the rls schema.
+// The helpers of rls live in a schema that PostgREST does not serve, so each one is a 404.
 //
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
 func TestAccRLSHelpersAreNotServed(t *testing.T) {
@@ -886,8 +880,8 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 		wantErr  error
 	}{
 		{
-			name:     "write_rls is not served",
-			function: "write_rls",
+			name:     "write is not served",
+			function: "write",
 			args:     map[string]any{"table": table, "groups": []any{}},
 			wantErr:  client.ErrNotFound,
 		},
@@ -910,6 +904,43 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 
 			if testCase.wantErr != nil && !errors.Is(err, testCase.wantErr) {
 				t.Fatalf("RPC(%s) = %v, want %v", testCase.function, err, testCase.wantErr)
+			}
+		})
+	}
+}
+
+// TestAccSchemasSchemaIsNotServed checks over HTTP that the schema schemas has no route. PostgREST serves only the
+// schemas of PGRST_DB_SCHEMAS, so a call with the profile schemas is refused as an unknown schema (PGRST106, HTTP 406)
+// and never reaches a function, whatever the token grants.
+//
+//nolint:paralleltest // Acceptance tests share one OpenTofu run.
+func TestAccSchemasSchemaIsNotServed(t *testing.T) {
+	if os.Getenv(acc.EnvTfAcc) == "" {
+		t.Skipf("set %s to run the acceptance tests", acc.EnvTfAcc)
+	}
+
+	testAccPreCheck(t)
+
+	t.Setenv(provider.EnvClientID, "terraform_project")
+
+	apiClient, err := testAccClient()
+	if err != nil {
+		t.Fatalf("testAccClient: %v", err)
+	}
+
+	ctx := context.Background()
+
+	for _, function := range []string{"export", "import", "parse", "rename"} {
+		t.Run(function, func(t *testing.T) { //nolint:paralleltest // Acceptance tests share one OpenTofu run.
+			err := apiClient.RPC(ctx, "schemas", function, map[string]any{}, nil)
+
+			var apiErr *client.Error
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("RPC(schemas.%s) = %v, want a PostgREST error", function, err)
+			}
+
+			if apiErr.Status != http.StatusNotAcceptable || apiErr.Code != "PGRST106" {
+				t.Fatalf("RPC(schemas.%s) = HTTP %d %s, want HTTP 406 PGRST106", function, apiErr.Status, apiErr.Code)
 			}
 		})
 	}

@@ -1,6 +1,8 @@
 # SQL Templates
 
-Sync templates live under `sync/src/sync/templates/<target>/`. Deployment templates live under `chart/files/templates/postgres/`. This page describes their rendering and input contracts.
+Migrations own PostgreSQL provisioning, state writes and reconciliation queries. The DuckDB extension owns engine-specific RPCs and secret configuration.
+
+Sync templates compose source queries and DuckDB operations under `sync/src/sync/templates/<target>/`. The chart keeps no SQL template. Chart scripts call migration functions with bound psql variables.
 
 ## How a request becomes SQL
 
@@ -10,31 +12,49 @@ Sync templates live under `sync/src/sync/templates/<target>/`. Deployment templa
 | Static function | PL/pgSQL | At each request | Reads request state and prepares the DuckDB query. |
 | Dynamic SQL | `format()` and bound parameters | At each request | Executes the prepared operation with explicit identifier and value semantics. |
 
-The [serving layer](architecture/serving.md) describes the request path. The [sync layer](architecture/sync.md) describes how synchronization installs generated functions.
+The [serving layer](architecture/serving.md) describes the request path. The [sync layer](architecture/sync.md) describes foreign-table publication.
 
-Keep logic in the layer that owns its inputs and execution lifetime. A table-specific template supplies schema information. A static function can share runtime behavior without generating another copy for every table.
+Keep logic in the layer that owns its inputs and execution lifetime. A source-query template supplies identifiers and column lists. Migration functions share PostgreSQL behavior without generating per-schema copies.
 
-## Template headers
+## Documenting SQL
 
-The current template checker reads metadata from a source comment:
+Each SQL file documents itself in two places. A header comment describes the file. A `COMMENT ON` statement describes each persistent object that the file creates. PostgreSQL stores the comment in the catalog, so `\d+`, `pg_dump` and PostgREST show it. PostgREST uses the first line as the OpenAPI summary.
+
+| Family | Header | Object comments |
+| --- | --- | --- |
+| Templates: `sync/src/sync/templates`, `sync/tests/templates` | A `{# ... #}` comment | `COMMENT ON` for each function, table and foreign table that persists |
+| Migrations: `migrations/` | At most three `--` lines that state the change and the reason | `COMMENT ON` for each new object. Never edit an applied migration |
+| Extension script: `plugin/*.sql` | A `--` purpose line before each statement | `COMMENT ON` for each function |
+| Regression tests: `plugin/tests/regress/sql` | A `--` block with the title, the checks, the needs and how to read the output | None. A `-- ==== Check: ... ====` banner starts each group, and an `ok - ...` line in the output states each result |
+| Test fixtures: `plugin/tests/postgrest/setup.sql` | At most six `--` lines and numbered banners | `COMMENT ON` for each object that tests read |
+
+### Template headers
+
+A template starts with one Jinja comment on one line. Jinja and minijinja use `{# ... #}`. Helm Go templates use `{{/* ... */}}`. The comment never reaches the rendered SQL.
 
 ```jinja
-{#
-{
-  "kind": "template",
-  "description": "Create a table from Parquet.",
-  "inputs": {
-    "schema": "Destination PostgreSQL schema.",
-    "table": "Destination PostgreSQL table.",
-    "path": "Parquet file path."
-  }
-}
-#}
+{# Describe an ingestion source table through DuckDB from PostgreSQL. #}
 ```
 
-The `inputs` record describes values that the caller supplies. Local assignments, loop variables and imported macros belong to the template rather than its external inputs. The checker compares external variable use with this record.
+- The comment is one sentence that says what the template does. It stays under 88 characters, because SQLFluff checks the length.
+- The template does not list its inputs. Name each input so that the name states what it contains, such as `schema_name`, `parquet_path` or `retention_interval`.
+- Give an input a suffix that states its form when the form matters, such as `_literal` for a SQL literal and `_name` for an identifier.
+- Put a longer explanation in a `{# ... #}` block that follows the header, next to the statement that it explains.
 
-Jinja and minijinja use `{# ... #}` comments. Helm Go templates use `{{/* ... */}}` comments. Metadata remains outside rendered SQL.
+### Object comments
+
+```sql
+COMMENT ON FUNCTION postgrest.pre_request() IS
+$$Check the request claims before PostgREST runs the query
+PostgREST calls it on every request.
+Raises 42501 when the role cannot reach the project.$$;
+```
+
+- Line 1 is a summary of at most ten words, with no final period.
+- Later lines state who may call the object, what it returns and what it raises.
+- Use `'...'` for one line and `$$...$$` for several lines.
+- Never write a secret in a comment. Every connected role can read it.
+- Keep each sentence under 25 words.
 
 ## Parameters and mappings
 
@@ -42,12 +62,28 @@ Keep the caller's context and the template's variables consistent. Distinguish S
 
 Use dedicated quoting for identifiers and bound parameters for data values. Dynamic PL/pgSQL uses `%I` for identifiers, `%L` for SQL literals and `USING` for bound values. Avoid assembling quoting rules through string replacement.
 
-Python prepares sync context mappings. Deployment scripts render a template with one context record and execute it through `execute-sql` in the deployment library. That boundary preserves SQL error handling and the template context.
+Python binds parameters when it calls migration functions. Source-query templates still need identifier mappings. Deployment scripts use `run-sql` with psql variables for function calls.
 
 ## Macros and helpers
 
 Reusable Jinja and minijinja macros live in `macros.*` files. Helm helpers live in `chart/templates/_*.tpl`. Keep their inputs and result semantics understandable to callers.
 
-The existing `sql_array` helper renders SQL literal lists, and `name_array` renders plain names. Use the representation that the receiving SQL operation expects.
+SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The lint task checks Jinja templates and Goose migrations separately. Migrations use the placeholder templater for `${ROLE}` syntax, with reserved-word role fixtures that require identifier quotes. The configured checks and [development commands](dev/index.md#run-the-checks) define current verification.
 
-SQLFluff configuration supplies parsing context for template families. Keep those examples valid for the family they describe. The configured checks and [development commands](dev/index.md#run-the-checks) define current verification.
+## Publication
+
+`postgres/publish.sql` calls `data_proxy.publish()` from migration 57. That function creates the foreign table and writes its serving metadata. The plugin implements the read path, not per-table SQL templates.
+
+Read the [executor contract](dev/plugin.md#executor-contract) before adding request fields or remote operations. Unsupported operations must fail, not become arbitrary SQL or silently incomplete results.
+
+## SQL ownership
+
+| Owner | Operations |
+| --- | --- |
+| `migrations/console/00063_sql_functions.sql` | RBAC loading and verification, application schema provisioning, workflow recovery, state writes and publication inspection. |
+| `migrations/ducklake/00004_schema_provisioning.sql` | Catalog schema creation, reader grants, reader renames and catalog removal. |
+| DuckDB extension SQL | Shared file listing and persistent DuckLake secret configuration. |
+| Chart role template | Request roles and credentials before migrations run. |
+| Sync templates | DuckDB operations, dynamic source queries and one-line PostgreSQL function calls. |
+
+Worker functions run with caller privileges and revoke request-role grants. Shared serving RPCs retain permission, project, schema and encryption checks.

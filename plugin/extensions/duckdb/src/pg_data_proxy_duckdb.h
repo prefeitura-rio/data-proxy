@@ -1,0 +1,16 @@
+#ifndef PG_DATA_PROXY_DUCKDB_H
+#define PG_DATA_PROXY_DUCKDB_H
+
+#include "postgres.h"
+#include "pg_data_proxy_backend.h"
+#include "utils/jsonb.h"
+
+const PgDataProxyCoreApi *duckdb_core(void);
+
+/** Private DuckDB renderers. No symbol in the core implements or calls these functions. */
+const char *pg_data_proxy_temporal_output(Oid output, Datum datum);
+const char *pg_data_proxy_render_range(Jsonb *range, const char *name, const char *type);
+const char *pg_data_proxy_render_policy(Jsonb *policy);
+const char *pg_data_proxy_compose_request(Jsonb *request);
+
+#endif

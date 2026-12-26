@@ -19,11 +19,11 @@ This page shows the parts of Data Proxy and how they depend on each other. Data 
 PostgreSQL stores metadata only:
 
 - Roles and grants
-- `access.policy` and `access.log`
+- `access.policies` and `access.audit`
 - PostgreSQL views and `SECURITY DEFINER` functions
 - DBOS workflow state
 
-The table data is in DuckLake. PostgreSQL doesn't contain application data rows.
+The table data is in DuckLake. PostgreSQL does not contain application data rows.
 
 ## Authentication
 
@@ -36,7 +36,7 @@ Each boundary has its own credential. The table lists who proves what, and where
 | Console server to PostgREST | The access token of the user. The browser never calls PostgREST.                                                                             | [Application](../console/app.md)               |
 | PostgREST to PostgreSQL     | PostgREST validates the signature with `postgrest.jwksUri`. It connects as the `serving` login.                                              | [Authorization flow](../security/flow.md)      |
 | Sync workers to PostgreSQL  | The `ops` login.                                                                                                                             | [Database Schema](../grants.md#roles)          |
-| PostgreSQL to SeaweedFS     | The DuckDB S3 secret, which `configure-db` writes.                                                                                           | [Serving layer](serving.md#ducklake-read-path) |
+| PostgreSQL to SeaweedFS     | The DuckDB S3 secret, which `provision` writes.                                                                                           | [Serving layer](serving.md#ducklake-read-path) |
 | Sync workers to the source  | The credentials of the source, such as `GOOGLE_APPLICATION_CREDENTIALS` for BigQuery or Workload Identity.                                   | [Environment](../operations/environment.md)    |
 | Notebook to SeaweedFS       | A signed link for one object, for `GET` only, valid for 5 minutes.                                                                           | [Query tab](../console/query.md)               |
 
@@ -48,9 +48,9 @@ The database decides what the caller may do, so no layer above it calculates per
 
 | Decision                   | What decides it                                                                                           | Details                                                      |
 | -------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| The role                   | PostgREST switches to the database role of the `role` claim. `rbac.toml` gives that role its permissions. | [Roles](../security/roles.md)                                |
+| The role                   | PostgREST switches to the database role of the `role` claim. `rbac.json` gives that role its permissions. | [Roles](../security/roles.md)                                |
 | The schemas                | The `schemas` claim limits the schemas that a token reaches.                                              | [Permissions](../security/permissions.md)                    |
-| The rows                   | The access policy matches the subject and the unit. The table function passes the predicate to DuckDB.    | [Schema and row authorization](../security/authorization.md) |
+| The rows                   | The access policy matches the subject and the unit. The DuckDB backend applies the authorized predicate.    | [Schema and row authorization](../security/authorization.md) |
 | A console action           | The database function checks the permission, the schemas and the status.                                  | [Control a run and a schedule](../console/runs.md)           |
 | The files of the query tab | `read_files`, the schema, a catalog role and a signed link.                                               | [Query tab](../console/query.md#what-scopes-the-links)                       |
 
@@ -63,10 +63,10 @@ DuckLake has six pieces. Each piece lives in one place, and one layer writes it.
 | Piece                 | Where it lives                                                            | Written by                                  | Read by                                                                                  |
 | --------------------- | ------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Catalog               | The `ducklake` database, with one metadata schema for each source schema. | The sync workers, as `ops`, on the primary. | `pg_duckdb` in every PostgreSQL instance, as `duckdb`. The console reads the file lists. |
-| Data files            | SeaweedFS, under `s3://<bucket>/ducklake/<schema>/`.                      | The sync workers.                           | `pg_duckdb`. The notebooks read them through signed links.                               |
-| `pg_duckdb`           | An extension inside every PostgreSQL instance.                            | The image installs it.                      | The table functions of PostgREST views.                                                  |
+| Data files            | S3 storage under the [configured catalog path](../database.md#ducklake-storage).                      | The sync workers.                           | `pg_duckdb`. The notebooks read them through signed links.                               |
+| `pg_duckdb`           | An extension inside every PostgreSQL instance.                            | The image installs it.                      | The DuckDB backend of API foreign tables.                                                  |
 | DuckDB in the workers | The sync worker process, with the DuckLake extension.                     | None.                                       | The publish step uses it to commit snapshots.                                            |
-| DuckDB secrets        | The shared volume `<release>-duckdb`, in `/duckdb/secrets`.               | The `configure-db` Job, on the primary.     | Every PostgreSQL instance.                                                               |
+| DuckDB secrets        | The shared volume `<release>-duckdb`, in `/duckdb/secrets`.               | The `provision` Job, on the primary.     | Every PostgreSQL instance.                                                               |
 | Signer keys           | The table `signer.keys` in the `ducklake` database.                       | The console.                                | The console, to sign file links.                                                         |
 
 See [Data model](../model.md) for the tables.

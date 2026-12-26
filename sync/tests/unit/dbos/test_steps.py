@@ -14,6 +14,7 @@ from sync.ducklake import DuckLakePaths, table_prefix
 from sync.models import (
     FullTable,
     LoadedConfig,
+    ProjectConfig,
     PublicationResult,
     SchemaConfig,
     SyncConfig,
@@ -54,14 +55,14 @@ class TestRecordScopeStep:
         monkeypatch.setattr(steps, "write_scope", stored)
 
         await workflow_body(steps.record_scope)(
-            "run", ["app"], [("task-1", "app", "p.d.first")]
+            "run", ["default__app"], [("task-1", "default__app", "p.d.first")]
         )
 
         stored.assert_awaited_once_with(
             connection,
             [
-                ScopeRow("run", "run", "app", ""),
-                ScopeRow("task-1", "run", "app", "p.d.first"),
+                ScopeRow("run", "run", "default__app", ""),
+                ScopeRow("task-1", "run", "default__app", "p.d.first"),
             ],
         )
 
@@ -231,12 +232,18 @@ class TestPublishSwaggerSchemas:
         publish = self.stub_cluster(monkeypatch)
         monkeypatch.setattr(settings, "SWAGGER_SCHEMAS_CONFIGMAP", "release-schemas")
         document = SyncConfig(
-            schemas={"b": SchemaConfig(), "a": SchemaConfig()}
+            projects={
+                "default": ProjectConfig(
+                    schemas={"b": SchemaConfig(), "a": SchemaConfig()}
+                )
+            }
         ).model_dump_json()
 
         await workflow_body(steps.publish_swagger_schemas)(document)
 
-        publish.assert_awaited_once_with("client", "release-schemas", ["a", "b"])
+        publish.assert_awaited_once_with(
+            "client", "release-schemas", ["default__a", "default__b"]
+        )
 
     async def test_does_nothing_without_the_name_of_the_configmap(
         self, monkeypatch: pytest.MonkeyPatch
@@ -290,8 +297,8 @@ class TestRemoveDroppedTables:
 
         removed = await workflow_body(steps.remove_dropped_tables)(document)
 
-        assert removed == ["app.old"]
-        purge.assert_awaited_once_with(table_prefix("app", "old"))
+        assert removed == ["default__app.old"]
+        purge.assert_awaited_once_with(table_prefix("default__app", "old"))
         forget.assert_awaited_once_with(connection, {"p.d.t"})
 
     @pytest.mark.asyncio
@@ -343,7 +350,7 @@ class TestCleanupS3CredentialsStep:
         removed = await workflow_body(steps.cleanup_s3_credentials)(document)
 
         assert removed == ["gone"]
-        remove.assert_awaited_once_with({"app"})
+        remove.assert_awaited_once_with({"default__app"})
 
     @pytest.mark.asyncio
     async def test_does_nothing_when_the_console_makes_no_identities(
@@ -369,20 +376,23 @@ class TestReconcileIdleSchemasStep:
         [
             pytest.param(
                 SyncScope(),
-                ["app", "other"],
-                {"app": {"p.app.a", "p.app.b"}, "other": {"p.other.c"}},
+                ["default__app", "default__other"],
+                {
+                    "default__app": {"p.app.a", "p.app.b"},
+                    "default__other": {"p.other.c"},
+                },
                 id="every-table",
             ),
             pytest.param(
-                SyncScope(schemas=["app"]),
-                ["app"],
-                {"app": {"p.app.a", "p.app.b"}},
+                SyncScope(schemas=["default__app"]),
+                ["default__app"],
+                {"default__app": {"p.app.a", "p.app.b"}},
                 id="one-schema",
             ),
             pytest.param(
-                SyncScope(tables=["app.a"]),
-                ["app"],
-                {"app": {"p.app.a"}},
+                SyncScope(tables=["default__app.a"]),
+                ["default__app"],
+                {"default__app": {"p.app.a"}},
                 id="one-table",
             ),
         ],
@@ -396,11 +406,18 @@ class TestReconcileIdleSchemasStep:
     ) -> None:
         """Hand the full config to the reconcile, so the cleanup never drops a table outside the scope."""
         config = SyncConfig(
-            schemas={
-                "app": SchemaConfig(
-                    tables=[FullTable(name="p.app.a"), FullTable(name="p.app.b")]
-                ),
-                "other": SchemaConfig(tables=[FullTable(name="p.other.c")]),
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            tables=[
+                                FullTable(name="p.app.a"),
+                                FullTable(name="p.app.b"),
+                            ]
+                        ),
+                        "other": SchemaConfig(tables=[FullTable(name="p.other.c")]),
+                    }
+                )
             }
         )
         connection = object()
@@ -423,7 +440,7 @@ class TestReconcileIdleSchemasStep:
         pg_conn, passed, schema_names, table_names = call.args
         assert isinstance(passed, SyncConfig)
         assert pg_conn is connection
-        assert sorted(passed.schemas) == ["app", "other"]
+        assert sorted(passed.schemas) == ["default__app", "default__other"]
         assert schema_names == schemas
         assert table_names == tables
         assert result is True
@@ -438,11 +455,18 @@ class TestSeedSchemasStep:
     ) -> None:
         """A plan that lists one table still reconciles the other tables of its schema, so one run applies a change of a template."""
         config = SyncConfig(
-            schemas={
-                "app": SchemaConfig(
-                    tables=[FullTable(name="p.app.a"), FullTable(name="p.app.b")]
-                ),
-                "other": SchemaConfig(tables=[FullTable(name="p.other.c")]),
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            tables=[
+                                FullTable(name="p.app.a"),
+                                FullTable(name="p.app.b"),
+                            ]
+                        ),
+                        "other": SchemaConfig(tables=[FullTable(name="p.other.c")]),
+                    }
+                )
             }
         )
         connection = object()
@@ -458,9 +482,9 @@ class TestSeedSchemasStep:
         result = await workflow_body(steps.seed_schemas)(
             [
                 SyncPlan(
-                    schema_name="app",
+                    schema_name="default__app",
                     signatures={"p.app.a": "s"},
-                    paths={"p.app.a": ["a.parquet"]},
+                    paths={"p.app.a": ["default__a.parquet"]},
                 )
             ],
             config.model_dump_json(),
@@ -472,9 +496,9 @@ class TestSeedSchemasStep:
         pg_conn, passed, schema_names, table_names = call.args
         assert isinstance(passed, SyncConfig)
         assert pg_conn is connection
-        assert sorted(passed.schemas) == ["app", "other"]
-        assert schema_names == ["app"]
-        assert table_names == {"app": {"p.app.a", "p.app.b"}}
+        assert sorted(passed.schemas) == ["default__app", "default__other"]
+        assert schema_names == ["default__app"]
+        assert table_names == {"default__app": {"p.app.a", "p.app.b"}}
         assert result is True
 
 
@@ -526,13 +550,13 @@ class TestApplyDucklakeMaintenanceStep:
         document = sync_config([FullTable(name="p.d.t")]).model_dump_json()
 
         snapshot_id = await workflow_body(steps.apply_ducklake_maintenance)(
-            "app", document
+            "default__app", document
         )
 
         assert snapshot_id == 9
         assert connections == [connection]
         maintain.assert_awaited_once_with(
-            connection, DuckLakePaths.for_schema("app"), False
+            connection, DuckLakePaths.for_schema("default__app"), False
         )
 
 
@@ -702,7 +726,7 @@ class TestStepMetrics:
         await workflow_body(steps.extract_task)(dump_task(table="p.d.t"))
 
         assert step_counters["dump_tasks_total"].adds == [
-            (1, {"table": "p.d.t", "schema": "app", "status": "success"})
+            (1, {"table": "p.d.t", "schema": "default__app", "status": "success"})
         ]
 
     @pytest.mark.asyncio
@@ -729,7 +753,7 @@ class TestStepMetrics:
         await workflow_body(steps.record_dump_failure)(dump_task(table="p.d.t"), "boom")
 
         assert step_counters["dump_tasks_total"].adds == [
-            (1, {"table": "p.d.t", "schema": "app", "status": "error"})
+            (1, {"table": "p.d.t", "schema": "default__app", "status": "error"})
         ]
 
     @pytest.mark.asyncio
@@ -740,12 +764,16 @@ class TestStepMetrics:
         monkeypatch.setattr(steps, "reconcile_views", AsyncMock(return_value=False))
 
         await workflow_body(steps.seed_schemas)(
-            [SyncPlan(schema_name="app"), SyncPlan(schema_name="one")], DOCUMENT
+            [
+                SyncPlan(schema_name="default__app"),
+                SyncPlan(schema_name="default__one"),
+            ],
+            DOCUMENT,
         )
 
         assert step_counters["seed_runs_total"].adds == [
-            (1, {"schema": "app", "status": "success"}),
-            (1, {"schema": "one", "status": "success"}),
+            (1, {"schema": "default__app", "status": "success"}),
+            (1, {"schema": "default__one", "status": "success"}),
         ]
 
     @pytest.mark.asyncio
@@ -754,16 +782,21 @@ class TestStepMetrics:
     ) -> None:
         """Two tables in the plan and one published give one success and one error."""
         plan = SyncPlan(
-            schema_name="app",
-            signatures={"a": "s", "b": "s"},
-            paths={"a": ["a.parquet"], "b": ["b.parquet"]},
+            schema_name="default__app",
+            signatures={"default__a": "s", "default__b": "s"},
+            paths={
+                "default__a": ["default__a.parquet"],
+                "default__b": ["default__b.parquet"],
+            },
         )
-        result = PublicationResult(plan=plan, published_tables={"a"}, snapshot_id=3)
+        result = PublicationResult(
+            plan=plan, published_tables={"default__a"}, snapshot_id=3
+        )
         monkeypatch.setattr(steps, "publish_schema", AsyncMock(return_value=result))
 
         await workflow_body(steps.commit_ducklake_snapshot)(plan, set(), DOCUMENT)
 
         assert step_counters["publish_tables_total"].adds == [
-            (1, {"schema": "app", "status": "success"}),
-            (1, {"schema": "app", "status": "error"}),
+            (1, {"schema": "default__app", "status": "success"}),
+            (1, {"schema": "default__app", "status": "error"}),
         ]

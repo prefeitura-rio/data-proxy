@@ -4,7 +4,7 @@ import { GrantRange, type PolicyRow } from './types';
 
 export const MAX_UNITS = 100;
 
-export type Unit = { unit_type: string; unit_id: string };
+type Unit = { unit_type: string; unit_id: string };
 export type Parsed = { ok: true; rows: Unit[] } | { ok: false; message: string };
 
 const WILDCARD = '*';

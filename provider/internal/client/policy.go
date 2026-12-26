@@ -12,7 +12,7 @@ import (
 // accessProfile is the profile of the schema access, which holds the grants.
 const accessProfile = "access"
 
-// Grant is a row of access.policy. The scope is `*` for every project, or `project`, `project.schema` or
+// Grant is a row of access.policies. The scope is `*` for every project, or `project`, `project.schema` or
 // `project.schema.table`.
 type Grant struct {
 	Scope    string `json:"scope"`
@@ -77,12 +77,12 @@ func grantFilters(grant Grant) ([]Filter, error) {
 	return append(filters, IsNull("unit_id"), Eq("range", string(encoded))), nil
 }
 
-// CreateGrant adds the row to access.policy.
+// CreateGrant adds the row to access.policies.
 func (c *Client) CreateGrant(ctx context.Context, grant Grant) error {
 	if grant.Range != nil && grant.UnitID != "" {
 		return fmt.Errorf("%w: choose unit_id or range", ErrInvalidRange)
 	}
-	return c.Insert(ctx, accessProfile, "policy", grantBody(grant), nil)
+	return c.Insert(ctx, accessProfile, "policies", grantBody(grant), nil)
 }
 
 // ListGrants returns the rows that match the grant. The unique key makes at most one.
@@ -93,7 +93,7 @@ func (c *Client) ListGrants(ctx context.Context, grant Grant) ([]Grant, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = c.Get(ctx, accessProfile, "policy", filters, &rows)
+	err = c.Get(ctx, accessProfile, "policies", filters, &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (c *Client) DeleteGrant(ctx context.Context, grant Grant) error {
 	if err != nil {
 		return err
 	}
-	return c.Delete(ctx, accessProfile, "policy", filters, nil)
+	return c.Delete(ctx, accessProfile, "policies", filters, nil)
 }
 
 // IsNotProvisioned reports whether the error says that PostgREST doesn't serve the profile: it doesn't know the
@@ -145,7 +145,7 @@ func (c *Client) served(ctx context.Context, schema string) (bool, error) {
 	}
 }
 
-// WaitProvisioned waits until the sync has created the schema: the view console.health shows it, and PostgREST
+// WaitProvisioned waits until the sync has created the schema: the view api.health shows it, and PostgREST
 // serves it. The context limits the wait.
 func (c *Client) WaitProvisioned(ctx context.Context, schema string) error {
 	return c.waitProvisioned(ctx, schema, waitFor)

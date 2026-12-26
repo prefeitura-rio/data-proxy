@@ -4,20 +4,14 @@ erDiagram
 "config.schemas" }o--|| "config.projects" : ""
 "config.tables" }o--|| "config.schemas" : ""
 "config.rls" }o--|| "config.tables" : ""
-"data_proxy.scope" }o--|| "config.schemas" : ""
+"syncs.scope" }o--|| "config.schemas" : ""
 "config.audit" }o--|| "config.schemas" : ""
 
 "data_proxy.state" {
   text table_name
   jsonb state
 }
-"data_proxy.errors" {
-  bigint id
-  text reason
-  jsonb fields
-  timestamp_with_time_zone recorded_at
-}
-"data_proxy.scope" {
+"syncs.scope" {
   text workflow_id
   text run_id
   text schema_name
@@ -30,7 +24,12 @@ erDiagram
 "rbac.roles" {
   text name
   text__ permissions
-  text wrapped
+}
+"syncs.errors" {
+  bigint id
+  text reason
+  jsonb fields
+  timestamp_with_time_zone recorded_at
 }
 "config.schemas" {
   text name
@@ -48,12 +47,12 @@ erDiagram
   text schema
   text strategy
   integer n
-  boolean fallback
   integer cache_ttl
   jsonb partitioning
   text__ sort
   timestamp_with_time_zone updated_at
   text updated_by
+  jsonb backends
 }
 "config.rls" {
   bigint id
@@ -81,14 +80,14 @@ erDiagram
   timestamp_with_time_zone updated_at
   text updated_by
 }
-"access.policy" {
+"access.policies" {
   text subject
   ltree scope
   text unit_type
   text unit_id
   jsonb range
 }
-"access.log" {
+"access.audit" {
   text subject
   ltree scope
   text unit_type
@@ -103,10 +102,24 @@ erDiagram
   text source_table
   text scope_path
   text claim_setting
-  text data_path
-  text view
-  bigint max_rows
-  jsonb columns
   jsonb rls_mappings
-  jsonb fallbacks
+  text__ column_names
+  jsonb backends
+  jsonb settings
+}
+"rbac.known" {
+  text permission
+}
+"data_proxy.backends" {
+  text name
+  regprocedure handler
+  integer protocol
+  jsonb capabilities
+  boolean enabled
+  jsonb options
+}
+"backends.duckdb__sources" {
+  text name
+  text load
+  text scan_function
 }

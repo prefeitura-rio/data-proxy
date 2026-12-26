@@ -2,6 +2,7 @@ import json
 from time import time
 from typing import Final
 
+import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier, Literal
 
@@ -14,7 +15,6 @@ from tests.helpers.core import (
     execute_sql,
     fetch_all,
     function_exists,
-    helm_sql,
     psql_script,
     relation_exists,
     scalar,
@@ -23,49 +23,54 @@ from tests.helpers.core import (
 HOUR_MS: Final = 3_600_000
 
 
-@pytest.mark.postgres
 class TestMaintenanceTemplates:
     """The templates that clean up stale objects, prune old rows and recover workflows."""
 
-    async def test_cleanup_stale_objects_drops_only_views_missing_from_the_config(
+    async def test_cleanup_drops_only_managed_tables_missing_from_the_config(
         self, postgres: Postgres, psql: Psql
     ) -> None:
-        """Drops only views missing from the config, with their table and aggregate functions."""
+        """Remove stale foreign tables and metadata without deleting unrelated objects."""
         schema = postgres.namespace.schema
         target = postgres.namespace.identifier
         try:
             psql.run(
                 psql_script(
-                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, data_path, view, max_rows, columns, rls_mappings, fallbacks) "
-                    f"SELECT '{schema}', t, t, t, 'c', 'p', 'v', 1, '[]', '[]', '[]' FROM unnest(ARRAY['stale', 'kept']) AS t",
-                    render_template(
-                        "postgres/create_view",
-                        {"schema": target, "view": Identifier("kept")},
-                        root=TEST_SQL_DIR,
-                    ),
-                    render_template(
-                        "postgres/create_view",
-                        {"schema": target, "view": Identifier("stale")},
-                        root=TEST_SQL_DIR,
-                    ),
+                    f"INSERT INTO data_proxy.meta (schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings, backends) "
+                    f"SELECT '{schema}', t, t, t, 'c', '{{}}', '{{}}', '[]', jsonb_build_array(jsonb_build_object('backend','test')) FROM unnest(ARRAY['stale', 'kept']) AS t",
+                    "CREATE SERVER IF NOT EXISTS data_proxy FOREIGN DATA WRAPPER pg_data_proxy",
+                    SQL(
+                        "CREATE FOREIGN TABLE {}.kept(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake')"
+                    )
+                    .format(target)
+                    .as_string(),
+                    SQL(
+                        "CREATE FOREIGN TABLE {}.stale(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake')"
+                    )
+                    .format(target)
+                    .as_string(),
+                    SQL("CREATE VIEW {}.custom AS SELECT 1 AS id")
+                    .format(target)
+                    .as_string(),
                     render_template(
                         "postgres/create_stub_function",
-                        {"schema": target, "function": Identifier("stale_fn")},
+                        {"schema": target, "function_name": Identifier("stale_fn")},
                         root=TEST_SQL_DIR,
                     ),
-                    helm_sql(
-                        "call_cleanup_stale_objects",
-                        {
-                            "schema": Identifier("data_proxy"),
-                            "schema_argument": Literal(schema),
-                        },
-                    ),
+                    SQL("CALL schemas.cleanup(:'config'::jsonb, {schema_argument})")
+                    .format(schema_argument=Literal(schema))
+                    .as_string(None),
                 ),
                 {
                     "config": json.dumps(
                         {
-                            "schemas": {
-                                schema: {"tables": [{"name": f"p.{schema}.kept"}]}
+                            "projects": {
+                                "default": {
+                                    "schemas": {
+                                        schema.split("__", 1)[1]: {
+                                            "tables": [{"name": f"p.{schema}.kept"}]
+                                        }
+                                    }
+                                }
                             }
                         }
                     )
@@ -76,11 +81,12 @@ class TestMaintenanceTemplates:
                 await relation_exists(postgres, schema, "kept"),
                 await relation_exists(postgres, schema, "stale"),
                 await function_exists(postgres, schema, "stale_fn()"),
+                await relation_exists(postgres, schema, "custom"),
                 await scalar(
                     postgres,
                     f"SELECT array_agg(table_name ORDER BY table_name) FROM data_proxy.meta WHERE schema_name = '{schema}'",
                 ),
-            ] == [True, False, False, ["kept"]]
+            ] == [True, False, True, True, ["kept"]]
 
         finally:
             psql.run(
@@ -89,23 +95,71 @@ class TestMaintenanceTemplates:
                 )
             )
 
+    async def test_cleanup_preserves_unmanaged_dependents(
+        self, postgres: Postgres
+    ) -> None:
+        """Cleanup must not cascade into a view that the user owns."""
+        await postgres.connection.execute(
+            SQL(
+                "CREATE SERVER IF NOT EXISTS data_proxy FOREIGN DATA WRAPPER pg_data_proxy; "
+                "CREATE FOREIGN TABLE {}.stale(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake'); "
+                "CREATE VIEW {}.dependent AS SELECT * FROM {}.stale"
+            ).format(
+                postgres.namespace.identifier,
+                postgres.namespace.identifier,
+                postgres.namespace.identifier,
+            )
+        )
+        with pytest.raises(psycopg.errors.DependentObjectsStillExist):
+            async with postgres.connection.transaction():
+                await postgres.connection.execute(
+                    "CALL schemas.cleanup(%s::jsonb, NULL)",
+                    (
+                        json.dumps(
+                            {
+                                "projects": {
+                                    "default": {
+                                        "schemas": {
+                                            postgres.namespace.schema.split("__", 1)[
+                                                1
+                                            ]: {"tables": []}
+                                        }
+                                    }
+                                }
+                            }
+                        ),
+                    ),
+                )
+        assert await relation_exists(postgres, postgres.namespace.schema, "stale")
+        assert await relation_exists(postgres, postgres.namespace.schema, "dependent")
+
     @pytest.mark.parametrize(
         "selected_only", [False, True], ids=["all-configured", "one-schema"]
     )
-    async def test_cleanup_respects_schema_selection_and_reserved_views(
+    async def test_cleanup_respects_schema_selection_and_unmanaged_views(
         self, postgres: Postgres, psql: Psql, selected_only: bool
     ) -> None:
         first = postgres.namespace.schema
         sibling, unconfigured = first + "_other", first + "_outside"
         schemas = [first, sibling, unconfigured]
-        statements: list[str] = []
+        statements: list[str] = [
+            "CREATE SERVER IF NOT EXISTS data_proxy FOREIGN DATA WRAPPER pg_data_proxy"
+        ]
         for schema in schemas:
             statements.append(
                 SQL("CREATE SCHEMA IF NOT EXISTS {}")
                 .format(Identifier(schema))
                 .as_string()
             )
-            for name in ["stale", "kept", "access_policy", "access_log"]:
+            for name in ["stale", "kept"]:
+                statements.append(
+                    SQL(
+                        "CREATE FOREIGN TABLE {}.{}(id bigint) SERVER data_proxy OPTIONS (backends 'duckdb:ducklake')"
+                    )
+                    .format(Identifier(schema), Identifier(name))
+                    .as_string()
+                )
+            for name in ["custom", "access_policy", "access_log"]:
                 statements.append(
                     SQL("CREATE VIEW {}.{} AS SELECT 1 AS id")
                     .format(Identifier(schema), Identifier(name))
@@ -119,14 +173,12 @@ class TestMaintenanceTemplates:
                 .as_string()
             )
             statements.append(
-                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,data_path,view,max_rows,columns,rls_mappings,fallbacks) SELECT '{schema}',t,t,t,'c','p','v',1,'[]','[]','[]' FROM unnest(ARRAY['stale','kept']) t"
+                f"INSERT INTO data_proxy.meta (schema_name,table_name,source_table,scope_path,claim_setting,settings,column_names,rls_mappings,backends) SELECT '{schema}',t,t,t,'c','{{}}','{{}}','[]',jsonb_build_array(jsonb_build_object('backend','test')) FROM unnest(ARRAY['stale','kept']) t"
             )
-        command = helm_sql(
-            "call_cleanup_stale_objects",
-            {
-                "schema": Identifier("data_proxy"),
-                "schema_argument": Literal(first if selected_only else None),
-            },
+        command = (
+            SQL("CALL schemas.cleanup(:'config'::jsonb, {schema_argument})")
+            .format(schema_argument=Literal(first if selected_only else None))
+            .as_string(None)
         )
         try:
             psql.run(
@@ -134,9 +186,15 @@ class TestMaintenanceTemplates:
                 {
                     "config": json.dumps(
                         {
-                            "schemas": {
-                                schema: {"tables": [{"name": "p.d.kept"}]}
-                                for schema in [first, sibling]
+                            "projects": {
+                                "default": {
+                                    "schemas": {
+                                        schema.split("__", 1)[1]: {
+                                            "tables": [{"name": "p.d.kept"}]
+                                        }
+                                        for schema in [first, sibling]
+                                    }
+                                }
                             }
                         }
                     )
@@ -145,10 +203,8 @@ class TestMaintenanceTemplates:
             for schema in schemas:
                 removed = schema == first or (schema == sibling and not selected_only)
                 assert await relation_exists(postgres, schema, "stale") is not removed
-                assert (
-                    await function_exists(postgres, schema, "stale_fn()") is not removed
-                )
-                for name in ["kept", "access_policy", "access_log"]:
+                assert await function_exists(postgres, schema, "stale_fn()") is True
+                for name in ["kept", "custom", "access_policy", "access_log"]:
                     assert await relation_exists(postgres, schema, name)
                 assert await scalar(
                     postgres,
@@ -176,14 +232,18 @@ class TestMaintenanceTemplates:
         """Keeps only the rows of the log that are newer than the retention."""
         for subject, age in (("stale", "100 days"), ("recent", "1 day")):
             await postgres.connection.execute(
-                b"INSERT INTO access.log VALUES (%s, 'sales', 'unit', 'unit_1', 'insert', now() - %s::interval)",
+                b"INSERT INTO access.audit VALUES (%s, 'sales', 'unit', 'unit_1', 'insert', now() - %s::interval)",
                 (subject, age),
             )
         await postgres.connection.commit()
 
         try:
             psql.run(
-                psql_script(helm_sql("call_prune_access_log", {})),
+                psql_script(
+                    SQL("CALL access.prune_log(:'retention'::interval)")
+                    .format()
+                    .as_string(None)
+                ),
                 {"retention": "90 days"},
             )
 
@@ -218,7 +278,6 @@ class TestMaintenanceTemplates:
         """Deletes a finished workflow older than the retention with its scope rows, and keeps the others."""
         postgres = isolated_postgres
         psql = Psql(postgres.connection.info.dbname)
-        target = postgres.namespace.identifier
         dbos = {"dbos_schema": Identifier("dbos")}
         workflow = f"{postgres.namespace.schema}-workflow"
         try:
@@ -233,16 +292,16 @@ class TestMaintenanceTemplates:
                 },
             )
             await postgres.connection.execute(
-                SQL(
-                    "INSERT INTO {}.scope (workflow_id, run_id, schema_name) VALUES (%s, 'r1', 's1')"
-                ).format(target),
+                "INSERT INTO syncs.scope (workflow_id, run_id, schema_name) VALUES (%s, 'r1', 's1')",
                 (workflow,),
             )
             await postgres.connection.commit()
 
             psql.run(
                 psql_script(
-                    helm_sql("call_prune_workflows", {"schema": target}),
+                    SQL("CALL syncs.prune_workflows(:'retention'::interval)")
+                    .format()
+                    .as_string(None),
                 ),
                 {"retention": "90 days"},
             )
@@ -255,7 +314,7 @@ class TestMaintenanceTemplates:
             ) == ([(workflow, status, True)] if kept else [])
             assert await scalar(
                 postgres,
-                SQL("SELECT count(*) FROM {}.scope").format(target).as_string(),
+                "SELECT count(*) FROM syncs.scope",
             ) == (1 if kept else 0)
         finally:
             await postgres.connection.rollback()
@@ -283,26 +342,30 @@ class TestMaintenanceTemplates:
         """The errors table has no other owner of its rows, so the same retention that ends a run ends its error."""
         postgres = isolated_postgres
         psql = Psql(postgres.connection.info.dbname)
-        target = postgres.namespace.identifier
         await postgres.connection.execute(
-            SQL(
-                "INSERT INTO {}.errors (reason, fields, recorded_at) "
-                "VALUES ('extraction_failed', '{{}}', now() - make_interval(days => %s))"
-            ).format(target),
+            "INSERT INTO syncs.error_log (reason, fields, recorded_at) "
+            "VALUES ('prune_probe', '{}', now() - make_interval(days => %s))",
             (age_days,),
         )
         await postgres.connection.commit()
 
         psql.run(
             psql_script(
-                helm_sql("call_prune_workflows", {"schema": target}),
+                SQL("CALL syncs.prune_workflows(:'retention'::interval)")
+                .format()
+                .as_string(None),
             ),
             {"retention": "90 days"},
         )
 
         assert await scalar(
-            postgres, SQL("SELECT count(*) FROM {}.errors").format(target).as_string()
+            postgres,
+            "SELECT count(*) FROM syncs.error_log WHERE reason = 'prune_probe'",
         ) == (1 if kept else 0)
+        await postgres.connection.execute(
+            "DELETE FROM syncs.error_log WHERE reason = 'prune_probe'"
+        )
+        await postgres.connection.commit()
 
     async def test_recover_orphaned_workflows_re_enqueues_only_orphaned_workflows(
         self, postgres: Postgres, psql: Psql, dbos_schema: str
@@ -337,21 +400,15 @@ class TestMaintenanceTemplates:
 
             psql.run(
                 psql_script(
-                    helm_sql(
-                        "recover_orphaned_workflows",
-                        {
-                            "schema": postgres.namespace.identifier,
-                            "application_name": Literal(schema),
-                        },
-                    ),
-                    helm_sql(
-                        "call_recover_orphaned_workflows",
-                        {
-                            "schema": postgres.namespace.identifier,
-                            "live_executor_ids": Literal(json.dumps(["live"])),
-                            "grace_seconds": "60",
-                        },
-                    ),
+                    SQL(
+                        "CALL syncs.recover_orphaned_workflows({live_executor_ids}::jsonb, {grace_seconds}::integer * interval '1 second', {application_name})"
+                    )
+                    .format(
+                        live_executor_ids=Literal(json.dumps(["live"])),
+                        grace_seconds=Literal("60"),
+                        application_name=Literal(schema),
+                    )
+                    .as_string(None),
                 )
             )
 
@@ -376,6 +433,3 @@ class TestMaintenanceTemplates:
                 params={"prefix": prefix},
             )
             await postgres.connection.commit()
-
-
-pytestmark = pytest.mark.postgres

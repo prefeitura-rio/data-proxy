@@ -1,0 +1,6 @@
+extends: occurrence
+message: "Use at most six sentences per paragraph."
+level: error
+scope: paragraph
+max: 6
+token: '[.!?]["”'')\]]*(?:\s|$)|[^.!?\s]$'

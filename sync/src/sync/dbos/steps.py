@@ -25,6 +25,7 @@ from sync.models import (
     DumpStatus,
     DumpTask,
     LoadedConfig,
+    ProjectConfig,
     PublicationResult,
     SyncConfig,
     SyncPlan,
@@ -78,8 +79,11 @@ def catalog_step[**P, R](step: Callable[P, R]) -> Callable[P, R]:
 
 def schema_config(document: str, schema: str) -> SyncConfig:
     """Return the config of a run, reduced to one schema."""
-    schemas = SyncConfig.model_validate_json(document).schemas
-    return SyncConfig(schemas={schema: schemas[schema]})
+    config = SyncConfig.model_validate_json(document)
+    project, name = schema.split("__", 1)
+    return SyncConfig(
+        projects={project: ProjectConfig(schemas={name: config.schemas[schema]})}
+    )
 
 
 @transient_step
@@ -136,7 +140,9 @@ async def record_run_status(status: RunStatus) -> None:
 
 
 @transient_step
-async def seed_schemas(plans: list[SyncPlan], document: str) -> bool:
+async def seed_schemas(
+    plans: list[SyncPlan], document: str, failed_tables: set[str] | None = None
+) -> bool:
     """Reconcile planned serving schemas and report a PostgREST reload need.
 
     The reconcile covers every table of a planned schema, and not only the tables of the plans.
@@ -154,7 +160,11 @@ async def seed_schemas(plans: list[SyncPlan], document: str) -> bool:
 
     async with Postgres.connect(settings.PG_DATABASE_URL.get_secret_value()) as pg_conn:
         postgrest_reload_required = await reconcile_views(
-            pg_conn, config, schema_names, table_names
+            pg_conn,
+            config,
+            schema_names,
+            table_names,
+            **({"failed_tables": failed_tables} if failed_tables is not None else {}),
         )
 
     for plan in plans:
@@ -171,7 +181,9 @@ async def seed_schemas(plans: list[SyncPlan], document: str) -> bool:
 
 
 @transient_step
-async def reconcile_idle_schemas(document: str, scope: SyncScope) -> bool:
+async def reconcile_idle_schemas(
+    document: str, scope: SyncScope, failed_tables: set[str] | None = None
+) -> bool:
     """Reconcile the serving views of a run that planned no change, and report a PostgREST reload need.
 
     A new release can change the generated definitions without a change in the data.
@@ -189,7 +201,11 @@ async def reconcile_idle_schemas(document: str, scope: SyncScope) -> bool:
 
     async with Postgres.connect(settings.PG_DATABASE_URL.get_secret_value()) as pg_conn:
         postgrest_reload_required = await reconcile_views(
-            pg_conn, config, sorted(table_names), table_names
+            pg_conn,
+            config,
+            sorted(table_names),
+            table_names,
+            **({"failed_tables": failed_tables} if failed_tables is not None else {}),
         )
 
     await logs.info(
@@ -264,7 +280,7 @@ async def extract_task(task: DumpTask) -> None:
 
 @transient_step
 async def record_dump_failure(task: DumpTask, error: str) -> None:
-    """Persist one dump error in the data_proxy.errors table."""
+    """Persist one dump error in the syncs.error_log table."""
     metrics.dump_tasks_total.add(
         1,
         {

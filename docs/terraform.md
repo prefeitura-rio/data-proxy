@@ -6,7 +6,11 @@ The provider has four resources and eight data sources. [Resources](#resources) 
 
 ## Configuration
 
-The registry address is `<host>/<namespace>/data-proxy`, and the build sets it, so the provider has no host name. A local name has no underscore, so it's `data-proxy`. The resources are `data_proxy_*`, so each one needs `provider = data-proxy`. [Releases](#releases) says where the registry is. Each attribute has an environment variable. The provider uses the variable when the block doesn't set the attribute. An attribute in the block takes precedence over its variable, also when its value is an empty string.
+The registry address is `<host>/<namespace>/data-proxy`, and the build sets it, so the provider has no host name. A local name has no underscore, so it is `data-proxy`. The resources are `data_proxy_*`, so each one needs `provider = data-proxy`.
+
+[Releases](#releases) says where the registry is. Each attribute has an environment variable. The provider uses the variable when the block does not set the attribute.
+
+An attribute in the block takes precedence over its variable, also when its value is an empty string.
 
 | Attribute | Variable | Type | Content |
 | --- | --- | --- | --- |
@@ -16,7 +20,7 @@ The registry address is `<host>/<namespace>/data-proxy`, and the build sets it, 
 | `client_secret` | `DATA_PROXY_CLIENT_SECRET` | string, required, sensitive | The client secret for the client credentials grant. Terraform hides it in the output. |
 | `scopes` | `DATA_PROXY_SCOPES` | list of strings | The scopes to request with the token. The variable separates them with commas or spaces. |
 
-A required value must come from the block or from its variable. The provider fails with one error for each value that's missing.
+A required value must come from the block or from its variable. The provider fails with one error for each value that is missing.
 
 When it starts, the provider gets a token and calls `GET /rpc/permissions`. It fails when the identity provider refuses the secret, when the API refuses the token, or when the token lacks `read_config`. Every resource and data source reads the configuration. The database checks the write permissions, such as `create_config`, `edit_config` and `delete_config`, on each request. The error of a refused request names the permission that it needed. The [roles page](security/roles.md) lists the permissions of each role.
 
@@ -37,14 +41,14 @@ provider "data-proxy" {
 }
 ```
 
-`terraform init` downloads the archive and checks the signature and the checksum. Don't write the client secret in a `.tf` file. Set `DATA_PROXY_CLIENT_SECRET`, or give it to Terraform as a variable from your secret store.
+`terraform init` downloads the archive and checks the signature and the checksum. Do not write the client secret in a `.tf` file. Set `DATA_PROXY_CLIENT_SECRET`, or give it to Terraform as a variable from your secret store.
 
 ## Resources
 
 Every resource of the provider needs `provider = data-proxy`. A refused write names the permission that it needed, such as `create_config`.
 
 
-A provider credential belongs to one project. Only a `dp_operator` credential can carry the project `*`, and the provider doesn't use it. Resource project fields must match its JWT `project`. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical `project__schema` names.
+A provider credential belongs to one project. Only a `dp_platform` credential can carry the project `*`, and the provider does not use it. Resource project fields must match its JWT `project`. Use provider aliases with distinct credentials to manage different projects. The token uses short schema names, while resource IDs retain physical `project__schema` names.
 
 ### `data_proxy_project`
 
@@ -82,7 +86,7 @@ resource "data_proxy_schema" "orders" {
 | `short_name` | The name inside the project. A change replaces the schema. |
 | `name` | The physical name: `<project>__<short_name>`, also in `default`. Tables use it. |
 | `source`, `settings`, `claim`, `encrypted` | The columns of the schema. `settings` is a JSON object, such as `jsonencode({...})`. |
-| `deletion_protection` | Refuses the delete while it's `true`, which is the default. Only Terraform reads it. |
+| `deletion_protection` | Refuses the delete while it is `true`, which is the default. Only Terraform reads it. |
 
 A create waits until the sync provisions the schema, for 5 minutes at most. A delete waits until the sync drops it, for 10 minutes. Set `timeouts { create = "0s" }` or `delete = "0s"` to skip the wait. A replace or a delete drops the data, so the plan shows it.
 
@@ -92,7 +96,7 @@ Import with the physical name. An imported schema has deletion protection.
 
 The console and provider validate new names before sending requests. The database also constrains project names and reserves `config`. Do not assume every client restriction has a matching database constraint.
 
-- A project name cannot be `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` or `v1`. A web address or a PostgreSQL schema of the system uses these names.
+- A project name cannot be `access`, `api`, `config`, `console`, `rbac`, `dbos`, `schemas`, `syncs`, `postgrest`, `public`, `duckdb`, `rpc`, `docs` or `v1`. A web address or a PostgreSQL schema of the system uses these names.
 - A schema short name has no two underscores in a row.
 - `<project>__<short_name>` has at most 56 bytes. The project `default` counts with its name, so a short name in `default` has at most 47 bytes.
 
@@ -126,10 +130,11 @@ resource "data_proxy_table" "orders" {
 ```
 
 - `name` and `schema`: a change replaces the table and syncs it again.
-- `strategy`: `full` (default) or `partitioned`. `n` and `fallback` need `partitioned`.
+- `strategy`: `full` (default) or `partitioned`. `n` needs `partitioned`.
+- Configure read `backends` through the configuration document. The provider does not manage backend registration or lists.
 - `cache_ttl`: the seconds that the proxy caches an answer.
 - `partitioning`: a JSON array of partition transforms. `sort`: a list of columns.
-- `rls`: a row policy. The schema needs a `claim`, or the database refuses it. Policies are alternatives. Write one condition as `column_name` and `unit_type`. Write two or more conditions that all must match as `condition` blocks. The two forms don't mix, and one `condition` block is refused. The order of the blocks stays the same.
+- `rls`: a row policy. The schema needs a `claim`, or the database refuses it. Policies are alternatives. Write one condition as `column_name` and `unit_type`. Write two or more conditions that all must match as `condition` blocks. The two forms do not mix, and the provider rejects a single `condition` block. The order of the blocks stays the same.
 
 A change of `rls` replaces the policies of the table in one call, so a failure leaves the old policies. A change of the strategy, the partitioning, the sort or the policies makes the next sync rebuild the table. Import with the name.
 
@@ -147,15 +152,15 @@ resource "data_proxy_grant" "reader" {
 }
 ```
 
-The scope is `project`, `project.schema` or `project.schema.table`, inside the credential’s bound project. JWT credentials cannot manage a global scope. A grant covers its scope and what's below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
+The scope is `project`, `project.schema` or `project.schema.table`, inside the credential’s bound project. JWT credentials cannot manage a global scope. A grant covers its scope and what is below it. The unit `*` of type `*` stands for every row. Every attribute replaces the row.
 
-Manage static grants only, such as the grants of service accounts. An application that registers its own grants would delete rows that it didn't write.
+Manage static grants only, such as the grants of service accounts. An application that registers its own grants would delete rows that it did not write.
 
 Import with `scope/subject/unit_type/unit_id`: `terraform import data_proxy_grant.reader default.orders/reader@example.org/unit/42`.
 
 ## Data sources
 
-Every data source needs `provider = data-proxy` too. A read fails when the object doesn't exist or the token can't see it.
+Every data source needs `provider = data-proxy` too. A read fails when the object does not exist or the token cannot see it.
 
 | Data source | Arguments | Content |
 | --- | --- | --- |
@@ -168,11 +173,9 @@ Every data source needs `provider = data-proxy` too. A read fails when the objec
 | `data_proxy_config` | none | The configuration as a JSON `document` grouped by project, with the empty projects. |
 | `data_proxy_audit` | `schema` and `limit`, both optional | The audit of the configuration: the newest changes in `entries`, newest first. The default `limit` is 100. |
 
-The data source `data_proxy_config` replaces `data_proxy_export_config` and `data_proxy_sync_config`. Update their declarations and references together.
-
 ### Examples
 
-Read a schema that Terraform doesn't manage, and use its physical name:
+Read a schema that Terraform does not manage, and use its physical name:
 
 ```hcl
 data "data_proxy_schema" "existing" {
@@ -187,7 +190,7 @@ resource "data_proxy_table" "orders" {
 }
 ```
 
-Start from an existing environment. The export has the same shape that the console exports and `POST /rpc/config` imports:
+Start from an existing environment. The export has the same shape that the console exports and `POST /rpc/current` imports:
 
 ```hcl
 data "data_proxy_config" "this" {
@@ -218,9 +221,22 @@ The provider is a Go module in `provider/`. This section says how to build, run 
 
 ### Build and test
 
-Run the commands in `provider/`. The module has its own `go.mod`, so the commands don't build the rest of the repository.
+Build all five release archives with Nix from the repository root:
 
 ```bash
+PROVIDER_VERSION=0.0.0 \
+TERRAFORM_REGISTRY_HOST=registry.example.com \
+TERRAFORM_REGISTRY_NAMESPACE=example \
+devenv --profile provider build outputs.provider
+```
+
+The output contains ZIP archives for Linux and macOS on amd64 and arm64, Windows on amd64, and a SHA256SUMS manifest.
+The build sets the version and registry address in every binary. Signing runs outside Nix so the key never enters the store.
+
+For direct Go commands, use the provider shell and enter `provider/`. The module has its own `go.mod`, so the commands do not build the rest of the repository.
+
+```bash
+devenv --profile provider shell
 cd provider
 go build ./...
 go vet ./...
@@ -257,19 +273,23 @@ Terraform downloads a provider from the registry. To test your local binary, add
    }
    ```
 
-3. Run `terraform validate` or `terraform plan` in a folder with a configuration that uses the provider. Don't run `terraform init` for this provider. Terraform prints a warning that says the override is active.
+3. Run `terraform validate` or `terraform plan` in a folder with a configuration that uses the provider. Do not run `terraform init` for this provider. Terraform prints a warning that says the override is active.
 
 The `direct {}` block keeps the normal download for every other provider. Build the binary again after each change. Terraform loads the new binary on the next command. To use the file only in one shell, set `TF_CLI_CONFIG_FILE` to its path. Remove the block when you want the registry version again.
 
 #### Acceptance tests
 
-An acceptance test runs the provider through Terraform against a real API. It's a `TestAcc` function in `provider/internal/provider/`. It runs only when `TF_ACC` is set, so `go test ./...` compiles it and skips it.
+An acceptance test runs the provider through Terraform against a real API. It is a `TestAcc` function in `provider/internal/provider/`. It runs only with `TF_ACC`, so `go test ./...` compiles it and skips it.
 
 ```bash
 devenv --profile provider test
 ```
 
-That profile starts the console stack: PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console. It sets `TF_ACC=1` and the `DATA_PROXY_*` variables. The provider calls the local PostgREST. It gets its token from the local Keycloak with the test client `terraform`. That client has `role: "dp_admin"`, `project: "default"` and `schemas: ["*"]`. The stack needs Podman, as the [tests page](dev/tests.md#the-test-stack) says.
+That profile starts the console stack: PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console. It sets `TF_ACC=1` and the `DATA_PROXY_*` variables. The provider calls the local PostgREST.
+
+It gets its token from the local Keycloak with the test client `terraform`. That client has `role: "dp_admin"`, `project: "default"` and `schemas: ["*"]`. The stack uses native Nix processes and needs no container runtime.
+
+See the [test stack](dev/tests.md#the-test-stack).
 
 To run one test, start the console stack and set the variables yourself. PostgREST listens on port 13000 and Keycloak on port 18180 when the ports are free. Run `go test` in the `provider` shell, because the tests call OpenTofu.
 
@@ -283,11 +303,13 @@ devenv --profile provider shell -- go -C provider test -count=1 -run TestAccPerm
 
 A new acceptance test uses the helpers in `provider_test.go`. Give `testAccPreCheck` to `PreCheck` and `testAccProviderFactories` to `ProtoV6ProviderFactories`. Name each object with `testAccName`, which returns `tfacc` and 10 random letters and digits. Register `testAccCleanup` for each object, so a failed step leaves no row behind. Register a parent before its children, because the cleanups run in reverse order.
 
-The client `terraform` manages the default project. Tests that create their own project use `terraform_project`, bound to `tfaccproject`. The stack runs no sync worker, so a schema never gets provisioned. Set `timeouts { create = "0s" }` on a schema to skip the wait. The schema `test` is provisioned at start, so use it for an access policy.
+The client `terraform` manages the default project. Tests that create their own project use `terraform_project`, bound to `tfaccproject`. Set `timeouts { create = "0s" }` on a schema to skip asynchronous provisioning waits. Setup provisions the `test` schema, so use it for an access policy.
 
 ## Releases
 
-Cocogitto manages provider versions, changelogs and tags. GoReleaser packages, signs and publishes the provider from standard `vX.Y.Z` tags. Both tools come from nixpkgs in the provider profile. Chart releases retain independent `helm-vX.Y.Z` tags. Registry commands use host-provided `gh` and `gcloud`, outside the provider package set.
+Cocogitto manages provider versions, changelogs and standard `vX.Y.Z` tags. Nix builds the release archives through `outputs.provider`.
+The release script signs the checksums with GPG and publishes the assets with `gh`. Chart releases retain independent `helm-vX.Y.Z` tags.
+Registry commands use host-provided `gh` and `gcloud`, outside the provider package set.
 
 ### Automatic releases
 
@@ -303,16 +325,19 @@ Cocogitto considers provider history only. A product feature cannot trigger a pr
 ### How publication works
 
 1. `provider.yaml` runs checks for provider changes on `main`. Manual runs on `main` use the same checks and release procedure.
-2. Preparation rejects an advanced main branch, invalid versions and versions that do not exceed every published provider version.
+2. Preparation requires the tested commit at the head of `main`. Cocogitto selects the next version from provider commits.
 3. Cocogitto updates `provider/CHANGELOG.md` and creates the release commit and `vX.Y.Z` tag. Only the changelog can differ from the tested commit.
 4. Preparation pushes the commit and tag atomically. It never rebases onto untested changes or publishes historical tag aliases.
-5. Publication checks the exact tag, its main ancestry, the registry configuration and the version again.
-6. GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64. It signs the checksums and publishes the GitHub Release.
+5. Publication checks that the tagged commit belongs to reviewed main history before evaluating Nix. The release script requires the registry configuration.
+6. `publish-provider-release.nu` builds `outputs.provider`, signs the checksum manifest and publishes the GitHub Release with `gh`.
 7. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
 
 Provider runs on `main` execute serially. Preparation and publication select the GitHub `release` environment to access deployment and signing credentials. Keep reviewer approval disabled on that environment to retain automatic publication. Provider publication never starts a product release.
 
-The GoReleaser project name is `data-proxy`. Binaries retain Terraform's required `terraform-provider-data-proxy` prefix. ZIP and checksum names follow GoReleaser defaults. Historical releases retain their original names and URLs.
+Each ZIP has the name `data-proxy_<version>_<os>_<arch>.zip` and contains `terraform-provider-data-proxy_v<version>` (`.exe` on Windows).
+The checksum file is `data-proxy_<version>_SHA256SUMS`, and its detached signature adds `.sig`. Historical releases retain their original names and URLs.
+
+`provider/package.nix` pins Go dependencies with `vendorHash`. After a Go dependency update, rebuild once and copy the expected hash from the mismatch diagnostic.
 
 ### The registry
 
@@ -328,7 +353,9 @@ The registry contains static JSON files, as the [registry protocol](https://deve
 | `RELEASE_DEPLOY_KEY` | GitHub `release` environment secret | The SSH deploy key that can push release commits to `main` and create provider tags. |
 | `ingress.registry.bucket` | Chart value | The bucket behind the registry routes. An empty value adds no route. |
 
-Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint. The registry publisher exports that public key. GoReleaser receives the passphrase through standard input. The action removes the imported key and stops the agent after the job.
+Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint.
+The registry publisher exports that public key. The release script passes the passphrase to GPG through standard input.
+The action removes the imported key and stops the agent after the job.
 
 ### Configure the registry
 
@@ -349,7 +376,11 @@ If publication code needs a correction, start the current **Provider** workflow 
 
 Recovery validates the version and main ancestry, then requires the tag's provider files to match the tested commit. It creates no commit or tag and never moves an existing tag. The publisher selects the tag explicitly and rejects versions that already exist in GitHub Releases.
 
-A bad release needs a new version. Merge a provider fix and let the workflow select that version. Preserve published tags and artifacts. If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`. The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
+A bad release needs a new version. Merge a provider fix and let the workflow select that version. Preserve published tags and artifacts.
+
+If GitHub publication succeeds but registry publication fails, rerun only the registry command from a trusted checkout. Install `gh` and `gcloud` on the recovery host. Provide Google Cloud credentials, `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`, the registry variables, `GNUPGHOME` and `GPG_FINGERPRINT`.
+
+The keyring must contain the existing public signing key. Never rebuild and overwrite a published version to repair registry metadata.
 
 ```bash
 devenv --profile ci shell -- .github/workflows/scripts/publish-provider-registry.nu
@@ -377,6 +408,6 @@ resource "data_proxy_grant" "accounts" {
 }
 ```
 
-The table's row rule still maps its column to `unit_type`. Set exactly one of `unit_id` and `range`. Either endpoint can be absent, but not both. Supported types are `number`, `date`, `timestamp` and `timestamptz`. Bounds default to `[]`. See [range grants](security/ranges.md) for precision, timezones and compatibility rules.
+The table's row rule maps its column to `unit_type`. Set exactly one of `unit_id` and `range`. Either endpoint can be absent, but not both. Supported types are `number`, `date`, `timestamp` and `timestamptz`. Bounds default to `[]`. See [range grants](security/ranges.md) for precision, timezones and compatibility rules.
 
-Every range attribute replaces the grant when it changes. Existing exact grants retain their four-part IDs and import syntax. Range IDs use an opaque `range:` prefix with an encoded grant. Use that computed ID for imports. Import and refresh preserve endpoint strings and boundary flags.
+Every range attribute replaces the grant when it changes. Exact grants use four-part IDs: `scope/subject/unit_type/unit_id`. Range IDs use an opaque `range:` prefix with an encoded grant. Use that computed ID for imports. Import and refresh preserve endpoint strings and boundary flags.
