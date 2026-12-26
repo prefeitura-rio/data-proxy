@@ -16,7 +16,6 @@
         proxyDir = "${config.devenv.root}/proxy";
 
         proxy = pkgs.callPackage ./package.nix {
-          inherit utils;
           tableshapeSource = inputs.tableshape;
         };
 
@@ -86,8 +85,6 @@
           OPENRESTY_TYPES = "${luaTypes}/OpenResty/library";
           PENLIGHT_TYPES = "${inputs.penlight-types}/library";
         };
-
-        images.proxy = proxy.image;
 
         tasks = checks.tasks // {
           "proxy:push:proxy" = utils.mkPushTask { image = "proxy"; };

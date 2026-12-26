@@ -18,6 +18,7 @@ credentials.json
 *.parquet
 !sync/tests/files/*.parquet
 .devenv/
+/*/devenv.lock
 .kube/
 k3d/.kubeconfig
 gke_gcloud_auth_plugin_cache

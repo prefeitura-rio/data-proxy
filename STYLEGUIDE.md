@@ -139,6 +139,7 @@ Keep command descriptions concise and examples useful to callers. Execute determ
 
 Developer command modules such as `scripts/chart.nu` expose typed `def main` subcommands. Invoke them through Nushell. They need no shebang or single top-level `try`. Preserve external failures at each command boundary, and keep shared helpers in `lib.nu`.
 
+Sequential scripts such as `scripts/backend.nu`, `scripts/db.nu` and `scripts/diagrams.nu` follow the deployed-script structure.
 Write a deployed sequential script with a `#!/usr/bin/env nu` line and a one-line purpose comment. Let one script do one thing, with `wait.nu` as the exception. Wrap its body in one `try` whose catch ends in `fail`. A deployed `def main` command follows the same error-handling contract inside its entry point.
 
 Keep imports within the files that each deployment actually ships. Explain domain-specific SQL and orchestration contracts at their implementation boundary.
@@ -151,7 +152,7 @@ Keep component ownership, configuration and resource allocation clear. Prefer na
 
 Keep component builds in `package.nix` and development environments in `devenv.nix`. Use plain modules for shared environment setup. Keep source pins in `devenv.yaml` and dependency hashes with their owning packages. Refresh `devenv.lock` through `devenv update`, not manual edits.
 
-Build every container image with Nix through `utils.mkImage`, not a `Containerfile` or a separate Docker build. Keep shared extension definitions in `nix/extensions/`. PostgreSQL extension packages use `nix/extensions/postgres.nix`. DuckDB consumers select names from the registry in `nix/extensions/duckdb/`.
+Assemble every container image in `nix/images.nix` through the shared builder in `nix/lib/image.nix`. Keep application packages independent of image assembly. Keep shared extension definitions in `nix/extensions/`. PostgreSQL extension packages use `nix/lib/plugin.nix`. DuckDB consumers select names from the registry in `nix/extensions/duckdb/`.
 
 Use bindings when their names clarify intent. Prefer direct commands over generated wrappers when a wrapper adds no contract or behavior.
 

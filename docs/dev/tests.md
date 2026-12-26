@@ -35,7 +35,8 @@ A lightweight job uses the pinned `dorny/paths-filter` action and `.github/filte
 | Sync unit tests | Sync |
 | Proxy source | Proxy |
 | Shared proxy fixtures | Proxy and sync |
-| SQL templates or RBAC rules in the chart | Chart, sync and console |
+| Chart configuration or job scripts | Chart, sync and console |
+| Backend setup or shared Nushell helpers | Console and the independent provider workflow |
 | Database migrations | Db, sync and console |
 | Shared Nix or product CI configuration | All six |
 
@@ -49,7 +50,7 @@ This selects work by changed paths rather than remembering earlier successful ru
 
 `devenv test` starts the processes and waits for their readiness checks and setup tasks. Native lint, format and type-check prerequisites must pass before `enterTest` runs the suites.
 
-Console and provider tests share the `backend` profile. Its sequential task, `backend:setup:stack`, starts after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, Goose, rules, provisioning and fixtures, in that order. PostgREST and the control worker wait for this task. The console also waits for PostgREST. A failed command stops setup before dependent services start.
+Console and provider tests share the `nix/services/backend.nix` module. Its sequential task, `backend:setup:stack`, starts after PostgreSQL and object storage become ready. It initializes databases, storage, roles, DBOS, Goose, rules, provisioning and fixtures, in that order. PostgREST and the control worker wait for this task. The console also waits for PostgREST. A failed command stops setup before dependent services start.
 
 | Profile | Processes |
 | --- | --- |

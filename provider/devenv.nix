@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.provider = {
-    extends = [ "base" ];
+    extends = [ "python" ];
     module =
       {
         config,

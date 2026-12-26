@@ -83,9 +83,14 @@ let
       rm terraform-provider-data-proxy_v${version}${extension}
     '';
 in
-runCommand "data-proxy-provider-${version}" { nativeBuildInputs = [ zip ]; } ''
-  mkdir -p $out
-  ${lib.concatMapStringsSep "\n" archive platforms}
-  cd $out
-  sha256sum *.zip > data-proxy_${version}_SHA256SUMS
-''
+runCommand "data-proxy-provider-${version}"
+  {
+    nativeBuildInputs = [ zip ];
+    passthru.binary = provider;
+  }
+  ''
+    mkdir -p $out
+    ${lib.concatMapStringsSep "\n" archive platforms}
+    cd $out
+    sha256sum *.zip > data-proxy_${version}_SHA256SUMS
+  ''

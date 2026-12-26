@@ -1,12 +1,11 @@
 { ... }:
 {
   profiles.sync = {
-    extends = [ "base" ];
+    extends = [ "python" ];
     module =
       {
         config,
         data,
-        inputs,
         lib,
         pkgs,
         postgrestPackage,
@@ -14,7 +13,6 @@
         ...
       }:
       let
-        sync = pkgs.callPackage ./package.nix { inherit inputs utils; };
         serverPort = config.processes.pg.ports.main.value or 15432;
         storagePort = config.processes.s3.ports.main.value or 18333;
         checks = utils.mkChecks {
@@ -77,7 +75,6 @@
       in
       {
         imports = [
-          ../nix/python.nix
           ../nix/services/bigquery
           ../nix/services/postgres.nix
           ../nix/services/seaweedfs.nix
@@ -111,8 +108,6 @@
           SCHEMA_WRITERS = ''{"writers":{"test":"postgresql://test"}}'';
           STREAM_INTERVAL_SECONDS = "0.01";
         };
-
-        images.sync = sync.image;
 
         inherit (checks) git-hooks;
 

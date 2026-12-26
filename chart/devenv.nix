@@ -33,7 +33,6 @@
               ".envrc"
               "devenv.lock"
               "devenv.nix"
-              "package.nix"
             ];
         };
 
@@ -74,8 +73,6 @@
         enterTest = ''
           HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 NO_PROXY= no_proxy= nu scripts/chart.nu test
         '';
-
-        images.jobs = pkgs.callPackage ./package.nix { inherit utils; };
 
         outputs = {
           chart = pkgs.runCommand "data-proxy-chart" {

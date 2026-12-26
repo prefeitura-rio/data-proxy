@@ -1,7 +1,6 @@
 {
   lib,
   pkgs,
-  utils,
   tableshapeSource,
 }:
 let
@@ -50,36 +49,7 @@ let
     }
   ];
 
-  nginxConf = "/usr/local/openresty/nginx/conf/nginx.conf";
 in
 {
-  inherit luaRuntime;
-
-  image = utils.mkImage {
-    name = "data-proxy-proxy";
-    uid = 10001;
-    user = "proxy";
-    packages = [
-      pkgs.openresty
-      layout
-    ];
-    rootCommands = ''
-      mkdir -p ${dirOf (lib.removePrefix "/" nginxConf)}
-      touch ${lib.removePrefix "/" nginxConf}
-    '';
-    config = {
-      Cmd = [
-        "openresty"
-        "-e"
-        "/dev/stderr"
-        "-p"
-        "/tmp/"
-        "-c"
-        nginxConf
-        "-g"
-        "daemon off;"
-      ];
-      ExposedPorts."8080/tcp" = { };
-    };
-  };
+  inherit luaRuntime layout;
 }

@@ -134,29 +134,9 @@ let
     }
   ) { };
 
-  image = utils.mkImage {
-    inherit name;
-    uid = 26;
-    user = "postgres";
-    rootCommands = ''
-      ${lib.concatMapStringsSep "\n" (check: "test -e ${check}") (lib.attrValues checks)}
-
-      mkdir -p lib share/extension
-
-      cp -rL ${build}/lib/. lib/
-      cp -rL ${build}/share/postgresql/extension/. share/extension/
-
-      if [ -d ${build}/include ]; then
-        cp -rL ${build}/include include
-      fi
-
-      chmod -R u+w .
-    '';
-
-  };
 in
 build.overrideAttrs (old: {
   passthru = (old.passthru or { }) // {
-    inherit checks image;
+    inherit checks;
   };
 })

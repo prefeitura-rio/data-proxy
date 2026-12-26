@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.db = {
-    extends = [ "base" ];
+    extends = [ "python" ];
     module =
       {
         config,
@@ -49,7 +49,6 @@
       in
       {
         imports = [
-          ../nix/python.nix
           ../nix/services/postgres.nix
         ];
 

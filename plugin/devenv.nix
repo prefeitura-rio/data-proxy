@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.plugin = {
-    extends = [ "base" ];
+    extends = [ "python" ];
     module =
       {
         config,
@@ -15,17 +15,16 @@
       let
         inherit (plugin) postgres;
         extensions = plugin.pg_data_proxy_extensions;
+        imageNames = [ "postgres" ] ++ map (name: "pg_data_proxy_${name}") (lib.attrNames extensions);
         regress = "nu scripts/plugin.nu regress";
         postgrest = "nu scripts/plugin.nu postgrest";
 
         checks = utils.mkChecks {
           profile = "plugin";
-          files = "^(plugin/(src/.*|extensions/.*|pg_duckdb/.*|include/.*|Makefile|package\\.nix|\\.clang-(format|tidy))|nix/extensions/.*)$";
+          files = "^(plugin/(src/.*|extensions/.*|pg_duckdb/.*|include/.*|Makefile|package\\.nix|\\.clang-(format|tidy))|nix/(extensions/.*|images\\.nix|lib/(image|plugin)\\.nix))$";
           checks.c = {
             description = "Build the images of the server and of every extension with independent C checks.";
-            exec = "devenv build ${
-              lib.concatMapStringsSep " " (name: "outputs.images.${name}") (lib.attrNames config.images)
-            }";
+            exec = "devenv build ${lib.concatMapStringsSep " " (name: "outputs.images.${name}") imageNames}";
             execIfModified = [
               "plugin/src/**"
               "plugin/extensions/**"
@@ -34,6 +33,9 @@
               "plugin/package.nix"
               "plugin/pg_duckdb/**"
               "nix/extensions/**"
+              "nix/images.nix"
+              "nix/lib/image.nix"
+              "nix/lib/plugin.nix"
               "plugin/.clang-format"
               "plugin/.clang-tidy"
             ];
@@ -44,7 +46,6 @@
         key = "data-proxy-plugin";
 
         imports = [
-          ../nix/python.nix
           ../nix/services/postgres.nix
           ../nix/services/seaweedfs.nix
         ];
@@ -95,17 +96,6 @@
           }) extensions;
 
         enterTest = "${regress}\n${postgrest}";
-
-        outputs = extensions // {
-          inherit postgres;
-        };
-
-        images = {
-          postgres = postgres.image;
-        }
-        // lib.mapAttrs' (
-          name: package: lib.nameValuePair "pg_data_proxy_${name}" package.image
-        ) extensions;
       };
   };
 }

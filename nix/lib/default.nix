@@ -156,9 +156,4 @@ in
         }
       '';
     };
-
-  /**
-    Build a zstd-compressed OCI layout with busybox, CA certificates and one non-root user.
-  */
-  mkImage = pkgs.callPackage ./image.nix { };
 }

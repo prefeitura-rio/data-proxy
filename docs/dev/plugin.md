@@ -232,15 +232,17 @@ Positive write semantics, pg-safeupdate, alternate test frameworks and productio
 
 ## Build and test
 
-`plugin/package.nix` exports two things: the PostgreSQL server `postgres` and the backend extensions `extensions`. The core is internal to the server. The profile exposes the PostgreSQL image as `outputs.images.postgres`. Each extension directory has a validated OCI image `outputs.images.pg_data_proxy_<name>`:
+`plugin/package.nix` exports the PostgreSQL server `postgres` and the backend packages `pg_data_proxy_extensions`. The core is internal to the server. The profile exposes the PostgreSQL image as `outputs.images.postgres`. Each extension directory has a validated OCI image `outputs.images.pg_data_proxy_<name>`:
 
 ```bash
 devenv --profile plugin build outputs.images.postgres outputs.images.pg_data_proxy_duckdb
 ```
 
-A new directory under `plugin/extensions` needs only a `package.nix` and no registry. `plugin/package.nix` calls the `package.nix` of every directory in `plugin/extensions`. The directory name is the plugin name.
+`plugin/package.nix` calls the `package.nix` of every directory in `plugin/extensions`. The directory name is the plugin name.
+Add one `IMAGES` entry in `scripts/lib.nu` for each published backend, with ID `pg_data_proxy_<name>` and profile `plugin`.
+Local builds and the CI matrix reject a backend directory without an entry. They share this list with chart release planning and image pins.
 
-`nix/default.nix` passes the result to the profiles as the module argument `plugin`.
+`nix/profiles/base.nix` passes the result to the profiles as the module argument `plugin`.
 Build outputs, lint checks and image push tasks derive from the extension list. Native PostgreSQL uses packages from the same build definitions.
 
 `scripts/plugin.nu` runs the suites in `plugin/tests/regress`, `plugin/tests/isolation` and `plugin/tests/postgrest`.
@@ -279,7 +281,7 @@ Run service-backed suites sequentially. Never direct these commands at an applic
 
 ## Build hardening
 
-Both libraries build with a stack protector, fortified `libc` calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `nix/extensions/postgres.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
+Both libraries build with a stack protector, fortified `libc` calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `nix/lib/plugin.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
 ## Planned and estimated counts
 
@@ -294,20 +296,21 @@ Use `count=exact` for an exact authorized total.
 
 ## Independent packages
 
-`plugin/package.nix` builds the core and the PostgreSQL image. `plugin/extensions/duckdb/package.nix` builds only DuckDB and consumes the public headers.
-`nix/extensions/postgres.nix` supplies their common builder, hardening, C checks and calls to `utils.mkImage`.
+`plugin/package.nix` builds the core and PostgreSQL. `plugin/extensions/duckdb/package.nix` builds only the DuckDB backend and consumes the public headers.
+`nix/lib/plugin.nix` supplies their common builder, hardening and C checks.
+`nix/images.nix` assembles the PostgreSQL and backend images from these packages.
 Each library has one internal header and its own standalone PGXS Makefile.
 The root Makefile never builds an extension.
 
-Every plugin image uses `utils.mkImage`, with `busybox`, CA certificates and the `postgres` user (`uid` 26). The output is an OCI layout with zstd-compressed layers. The registry and the node runtime must support zstd.
+Every plugin image uses `nix/lib/image.nix`, with `busybox`, CA certificates and the `postgres` user (`uid` 26). The output is an OCI layout with zstd-compressed layers. The registry and the node runtime must support zstd.
 
 Its `/lib` contains the library and the LLVM bitcode, and `/share/extension` contains the control and SQL files. These are real files, not Nix store links, because CloudNativePG mounts them as extension volumes.
 The image is the only way to distribute a plugin.
 
 No tarball and no release asset exist.
-The PostgreSQL image copies the core from its image. CloudNativePG mounts the DuckDB image as an extension.
+The PostgreSQL image includes the compiled core package. CloudNativePG mounts the DuckDB image as an extension.
 
-Neither build compiles anything.
+Image assembly uses the compiled libraries without recompiling them.
 The image loads both libraries. Migration 62 creates the DuckDB extension after its platform schemas and registry exist.
 
 ## CI and release

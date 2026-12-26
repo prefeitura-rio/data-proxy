@@ -46,19 +46,34 @@ Nix fetches checksum-pinned Istio charts from the matching GitHub release. Istio
 | `cluster`              | Lists every command.                                                                      |
 
 Nix builds all seven images: PostgreSQL, the DuckDB backend, proxy, jobs, console, sync and k6. `crane` pushes the OCI layouts.
-Profiles declare images through `images.<name>`. Build an image with `devenv build outputs.images.<name>`.
-Every image uses `utils.mkImage` and includes `busybox` for debugging. The registry and node runtime must support zstd-compressed OCI layers.
+`nix/images.nix` assembles every image from application packages and exposes them through `outputs.images` in all profiles.
+Build an image with `devenv build outputs.images.<name>`.
+
+`scripts/lib.nu` owns `IMAGES`, the published-image list for local builds, the CI push matrix and chart release pins.
+Each entry supplies the profile, release and local tag prefixes, change pattern and chart image pattern.
+Image names and release variable names derive from the image ID. PostgreSQL uses `18-` for release tags and `18.0.0-` for local tags.
+
+The shared builder in `nix/lib/image.nix` includes `busybox` for debugging. The registry and node runtime must support zstd-compressed OCI layers.
+
+| Output | Artifact | Profiles |
+| --- | --- | --- |
+| `outputs.images` | Seven OCI layouts: `postgres`, `pg_data_proxy_duckdb`, `proxy`, `jobs`, `console`, `sync` and `k6` | All profiles |
+| `outputs.chart` | Packaged Helm chart | `chart`, `ci` and `default` |
+| `outputs.provider` | Provider ZIP archives for five platforms and their checksum manifest | `provider` and `default` |
+
+Application package files expose only the derivations their callers need. Notebook development tools remain metadata on the notebook derivation.
+The notebook export stays private to its build. Native plugin tests use the package definitions without separate devenv build outputs.
 
 The k6 image uses the Go module in `k6/runner/`. `k6/package.nix` pins its dependencies with `vendorHash`.
 Update `go.mod` and run `go mod tidy` in that folder when changing dependencies.
-Set `vendorHash` to `lib.fakeHash`, rebuild, then copy the reported hash into `k6/package.nix`.
+Use the [hash refresh commands](#refresh-dependency-hashes) after a dependency change.
 
 The console image includes the SvelteKit app and notebook site. Their pnpm dependency hashes live in `console/ui/package.nix` and `console/notebooks/package.nix`.
 The notebook package also pins the marimo export output. This fixed-output build downloads Pyodide through Chromium.
 It uses Nixpkgs Python with `marimo`, `polars` and `playwright`.
 
-Refresh the relevant hash after changing a lockfile, notebook or export dependency. Set that hash to `lib.fakeHash` before rebuilding.
-Use `devenv --profile console build outputs.images.console` and copy the reported hash into its owning package file.
+Refresh pnpm hashes with `nix-update`. For notebook export changes, set its `outputHash` to `lib.fakeHash` before rebuilding.
+Run `devenv --profile console build outputs.images.console` and copy the reported export hash into `console/notebooks/package.nix`.
 The notebook Parquet extension version and hash also live in `console/notebooks/package.nix`. Update `duckdbVersion` there when changing the DuckDB-WASM engine.
 
 The sync image includes the environment that `uv2nix` builds from `sync/uv.lock`, Goose, migrations and the shared DuckDB extension bundle.
@@ -66,7 +81,44 @@ The bundle lives in `nix/extensions/duckdb/`. `uv.lock` pins the Python distribu
 
 `sync/` is one flat Python project. Its `pyproject.toml` has the settings of `ruff`, `pyrefly`, `vulture` and `pytest`. `uv sync` prepares `sync/.venv`.
 
+## Update dependencies
+
+Run the manual update task from the repository root:
+
+```bash
+devenv --profile ci tasks run ci:update
+```
+
+The task refreshes Nix inputs, Python and Node lockfiles, Go modules and the four application dependency hashes, in that order.
+Lua libraries follow the Nix inputs. The task respects declared version constraints and the Python and Node release-age limits.
+
+Fixed source URLs and exact version pins remain unchanged. Update those declarations explicitly when selecting a new version.
+
+The task uses the tools in the current CI profile. Review staged and unstaged changes, then run the affected suites before committing.
+It creates no commit, push or pull request.
+
+### Refresh dependency hashes
+
+`nix/update.nix` exposes the provider, k6 runner, console UI and notebook site to [nix-update](https://github.com/Mic92/nix-update).
+It reads the root `devenv.lock` and reuses the package definitions, including the console's pnpm selection.
+Run these commands from the repository root after a language lockfile change:
+
+```bash
+devenv --profile tools shell -- nix-update -f nix/update.nix provider --version=skip --no-src
+devenv --profile tools shell -- nix-update -f nix/update.nix k6 --version=skip --no-src
+devenv --profile tools shell -- nix-update -f nix/update.nix console.ui --version=skip --no-src
+devenv --profile tools shell -- nix-update -f nix/update.nix console.notebooks --version=skip --no-src
+```
+
+These commands refresh `vendorHash` and `pnpmDeps` hashes without changing dependency versions. Review both staged and unstaged changes after the refresh.
+Nix verifies aggregate dependency outputs against these hashes. Language lockfiles do not replace that verification.
+
+The update task does not refresh the notebook export `outputHash`, the notebook Parquet extension hash or the Istio archive hash.
+Refresh those hashes with their owning package or version changes. Run the affected component checks and image builds after any refresh.
+
 ## How devenv sets up the repository
+
+`nix/default.nix` uses `import-tree` to discover profile modules in `nix/profiles/`. Keep package functions and library helpers outside that directory.
 
 The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`, `provider/` and `plugin/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
 
@@ -78,7 +130,8 @@ The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`,
 | `plugin`                               | The PGXS package and its C checks. The default profile also inherits this profile. |
 | `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
 | `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                       |
-| `base`                                        | The part that the other profiles share, in `nix/default.nix`. The module `nix/python.nix` contains the Python and uv setup.                                                                                                                                                                                                                         |
+| `base` | The shared environment in `nix/profiles/base.nix`. |
+| `python` | Python 3.14 and uv in `nix/profiles/python.nix`. Extends `base`. The `sync`, `plugin`, `db`, `console` and `provider` profiles extend it. |
 
 The module `nix/services/backend.nix` supplies shared database, storage, authentication and API test services to `console` and `provider`. It contains no frontend tasks or processes.
 
@@ -95,8 +148,10 @@ PostgREST uses the pinned upstream 16.7 static binary, so tests need no Haskell 
 The extension name is `pg_data_proxy`. It serves API foreign tables through registered backend handlers. See [`pg_data_proxy` development](plugin.md) for its executor contract and backend regression gate.
 
 Nix builds each library independently. Each PGXS Makefile describes only its own extension.
-The core package and the PostgreSQL image live in `plugin/package.nix`, and DuckDB lives in `plugin/extensions/duckdb/package.nix`.
-`nix/extensions/postgres.nix` supplies their common build, hardening and checks.
+`plugin/package.nix` builds PostgreSQL and the core. `plugin/extensions/duckdb/package.nix` builds the DuckDB backend.
+`nix/images.nix` assembles their images and preserves their independent C checks.
+`nix/lib/plugin.nix` supplies their common build, hardening and checks.
+
 The images carry tested plugin builds rather than compiling C. See [plugin release](plugin.md#ci-and-release).
 
 ```bash

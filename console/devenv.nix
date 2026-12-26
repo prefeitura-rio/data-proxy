@@ -1,7 +1,7 @@
 { ... }:
 {
   profiles.console = {
-    extends = [ "base" ];
+    extends = [ "python" ];
     module =
       {
         config,
@@ -12,7 +12,7 @@
         ...
       }:
       let
-        console = pkgs.callPackage ./package.nix { inherit utils; };
+        console = pkgs.callPackage ./package.nix { };
         inherit (data.credentials) postgres storage;
         inherit (data) urls;
         appPort = data.port "console" "main";
@@ -123,7 +123,7 @@
         packages =
           with pkgs;
           [
-            console.python
+            console.notebooks.python
             tbls
           ]
           ++ lib.optionals stdenv.hostPlatform.isLinux [ xdg-utils ];
@@ -157,8 +157,6 @@
 
         inherit (checks) git-hooks;
 
-        images.console = console.image;
-
         tasks = checks.tasks // {
           "console:push:console" = utils.mkPushTask { image = "console"; };
           "console:install:ui" = {
@@ -182,13 +180,13 @@
           };
           "console:build:nb" = lib.mkIf (!config.devenv.isTesting) {
             description = "Build the notebook site.";
-            exec = "PATH=${console.uv}/bin:$PATH nu build.nu";
+            exec = "PATH=${console.notebooks.uv}/bin:$PATH nu build.nu";
             cwd = notebooksDir;
             env = {
               OUTPUT = "site";
-              PARQUET = "${console.parquet}";
-              DUCKDB_VERSION = console.duckdbVersion;
-              PLAYWRIGHT_BROWSERS_PATH = "${console.browsers}";
+              PARQUET = "${console.notebooks.parquet}";
+              DUCKDB_VERSION = console.notebooks.duckdbVersion;
+              PLAYWRIGHT_BROWSERS_PATH = "${console.notebooks.browsers}";
             };
             after = [ "console:install:nb" ];
             before = [ (utils.processTask "nb") ];

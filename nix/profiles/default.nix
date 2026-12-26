@@ -48,9 +48,10 @@
 
         inherit (k6Checks) git-hooks tasks;
 
-        images.k6 = pkgs.callPackage ../../k6/package.nix { inherit utils; };
-
         languages = {
+          helm.lsp.enable = true;
+          javascript.lsp.enable = true;
+          typescript.lsp.enable = true;
           go = {
             enable = true;
             delve.enable = true;
@@ -63,9 +64,6 @@
             enable = true;
             package = pkgs.pyrefly;
           };
-          javascript.lsp.enable = true;
-          typescript.lsp.enable = true;
-          helm.lsp.enable = true;
         };
 
         env = {

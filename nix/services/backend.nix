@@ -66,7 +66,6 @@ let
 in
 {
   imports = [
-    ../python.nix
     ./keycloak.nix
     ./postgres.nix
     ./postgrest.nix

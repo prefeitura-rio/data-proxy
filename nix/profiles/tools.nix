@@ -61,6 +61,7 @@
           actionlint
           cocogitto
           diffutils
+          nix-update
           nu-lint
           shellcheck
         ];

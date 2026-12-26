@@ -1,6 +1,5 @@
 {
   lib,
-  utils,
   buildGoModule,
   k6,
   linkFarm,
@@ -40,19 +39,6 @@ let
     ]
   );
 in
-utils.mkImage {
-  name = "k6";
-  uid = 10001;
-  user = "k6";
-  packages = [
-    binary
-    scripts
-  ];
-  config = {
-    WorkingDir = "/scripts";
-    Entrypoint = [
-      "k6"
-      "run"
-    ];
-  };
+{
+  inherit binary scripts;
 }

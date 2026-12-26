@@ -1,6 +1,8 @@
 profile: default
 
 inputs:
+  import-tree:
+    url: github:denful/import-tree
   git-hooks:
     url: github:cachix/git-hooks.nix
     inputs:

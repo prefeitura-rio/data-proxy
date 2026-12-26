@@ -122,14 +122,14 @@ let
     '';
   });
 in
-{
-  inherit
-    browsers
-    duckdbVersion
-    export
-    parquet
-    python
-    site
-    uv
-    ;
-}
+site.overrideAttrs (_: {
+  passthru = {
+    inherit
+      browsers
+      duckdbVersion
+      parquet
+      python
+      uv
+      ;
+  };
+})
