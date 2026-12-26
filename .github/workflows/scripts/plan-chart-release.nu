@@ -10,8 +10,6 @@ try {
 
     let sha = $source | str substring 0..<7
 
-    let current = open chart/Chart.yaml | get version
-
     let base = checked 'List release tags' git tag --sort=-v:refname
     | lines
     | where ($it | str starts-with helm-v)
@@ -32,8 +30,6 @@ try {
     } else { null }
 
     let outputs = {
-        current: $current
-        release: (($tag != null) | into string)
         skip: (($tag == null) | into string)
     }
     | merge (
@@ -42,7 +38,7 @@ try {
         }
     )
     | if $tag == null { } else {
-        insert tag $tag | insert next ($tag | str replace helm-v '')
+        insert tag $tag
     }
 
     $outputs | write-outputs

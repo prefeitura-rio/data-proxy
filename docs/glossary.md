@@ -49,7 +49,6 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | prek          | The tool that runs the Git hooks.                                                                                       |
 | mdBook        | The tool that builds these docs into a site. It also writes each page as Markdown.                                      |
 | Cocogitto     | The tool that validates Conventional Commits and manages component versions, changelogs and tags.                                              |
-| GoReleaser    | The nixpkgs tool that builds, signs and publishes tagged provider artifacts. |
 | Repomix       | The tool that packs the Markdown pages into one file, `llms.txt`, for an LLM.                                           |
 | Terraform     | The tool that manages infrastructure as code. The `data_proxy` provider lets it manage the configuration of Data Proxy. |
 

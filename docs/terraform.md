@@ -219,9 +219,22 @@ The provider is a Go module in `provider/`. This section says how to build, run 
 
 ### Build and test
 
-Run the commands in `provider/`. The module has its own `go.mod`, so the commands don't build the rest of the repository.
+Build all five release archives with Nix from the repository root:
 
 ```bash
+PROVIDER_VERSION=0.0.0 \
+TERRAFORM_REGISTRY_HOST=registry.example.com \
+TERRAFORM_REGISTRY_NAMESPACE=example \
+devenv --profile provider build outputs.provider
+```
+
+The output contains ZIPs for Linux and macOS on amd64 and arm64, Windows on amd64, and a SHA256SUMS manifest.
+The build sets the version and registry address in every binary. Signing runs outside Nix so the key never enters the store.
+
+For direct Go commands, use the provider shell and enter `provider/`. The module has its own `go.mod`, so the commands don't build the rest of the repository.
+
+```bash
+devenv --profile provider shell
 cd provider
 go build ./...
 go vet ./...
@@ -288,7 +301,9 @@ The client `terraform` manages the default project. Tests that create their own 
 
 ## Releases
 
-Cocogitto manages provider versions, changelogs and tags. GoReleaser packages, signs and publishes the provider from standard `vX.Y.Z` tags. Both tools come from nixpkgs in the provider profile. Chart releases retain independent `helm-vX.Y.Z` tags. Registry commands use host-provided `gh` and `gcloud`, outside the provider package set.
+Cocogitto manages provider versions, changelogs and standard `vX.Y.Z` tags. Nix builds the release archives through `outputs.provider`.
+The release script signs the checksums with GPG and publishes the assets with `gh`. Chart releases retain independent `helm-vX.Y.Z` tags.
+Registry commands use host-provided `gh` and `gcloud`, outside the provider package set.
 
 ### Automatic releases
 
@@ -304,16 +319,19 @@ Cocogitto considers provider history only. A product feature cannot trigger a pr
 ### How publication works
 
 1. `provider.yaml` runs checks for provider changes on `main`. Manual runs on `main` use the same checks and release procedure.
-2. Preparation rejects an advanced main branch, invalid versions and versions that do not exceed every published provider version.
+2. Preparation requires the tested commit at the head of `main`. Cocogitto selects the next version from provider commits.
 3. Cocogitto updates `provider/CHANGELOG.md` and creates the release commit and `vX.Y.Z` tag. Only the changelog can differ from the tested commit.
 4. Preparation pushes the commit and tag atomically. It never rebases onto untested changes or publishes historical tag aliases.
-5. Publication checks the exact tag, its main ancestry, the registry configuration and the version again.
-6. GoReleaser builds Linux and macOS binaries for amd64 and arm64, plus Windows on amd64. It signs the checksums and publishes the GitHub Release.
+5. Publication checks that the tagged commit belongs to reviewed main history before evaluating Nix. The release script requires the registry configuration.
+6. `publish-provider-release.nu` builds `outputs.provider`, signs the checksum manifest and publishes the GitHub Release with `gh`.
 7. `publish-provider-registry.nu` generates static registry documents from actual published assets and uploads them to the bucket.
 
 Provider runs on `main` execute serially. Preparation and publication select the GitHub `release` environment to access deployment and signing credentials. Keep reviewer approval disabled on that environment to retain automatic publication. Provider publication never starts a product release.
 
-The GoReleaser project name is `data-proxy`. Binaries retain Terraform's required `terraform-provider-data-proxy` prefix. ZIP and checksum names follow GoReleaser defaults. Historical releases retain their original names and URLs.
+Each ZIP has the name `data-proxy_<version>_<os>_<arch>.zip` and contains `terraform-provider-data-proxy_v<version>` (`.exe` on Windows).
+The checksum file is `data-proxy_<version>_SHA256SUMS`, and its detached signature adds `.sig`. Historical releases retain their original names and URLs.
+
+`provider/package.nix` pins Go dependencies with `vendorHash`. After a Go dependency update, rebuild once and copy the expected hash from the mismatch diagnostic.
 
 ### The registry
 
@@ -329,7 +347,9 @@ The registry contains static JSON files, as the [registry protocol](https://deve
 | `RELEASE_DEPLOY_KEY` | GitHub `release` environment secret | The SSH deploy key that can push release commits to `main` and create provider tags. |
 | `ingress.registry.bucket` | Chart value | The bucket behind the registry routes. An empty value adds no route. |
 
-Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint. The registry publisher exports that public key. GoReleaser receives the passphrase through standard input. The action removes the imported key and stops the agent after the job.
+Terraform and OpenTofu require signed checksums for registry providers. The GPG import action loads the signing key and supplies its fingerprint.
+The registry publisher exports that public key. The release script passes the passphrase to GPG through standard input.
+The action removes the imported key and stops the agent after the job.
 
 ### Configure the registry
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env nu
 
 export use ../../../scripts/lib.nu [checked fail]
-use ../../../scripts/lib.nu [checked fail]
 
 # Read a stable provider version, or return null for an unrelated or invalid tag.
 # nu-lint-ignore: missing_output_type
@@ -14,6 +13,11 @@ export def provider-version [tag: string]: any -> any {
         | into semver
         | if $in.pre == '' and $in.build == '' { $in } else { null }
     } catch { null }
+}
+
+# Sign provider checksums with the imported release key and keep the passphrase off the command line.
+export def sign-provider-checksums [manifest: path]: nothing -> nothing {
+    $env.GPG_PASSPHRASE | checked 'Sign provider checksums' gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --local-user $env.GPG_FINGERPRINT --output $'($manifest).sig' --detach-sign $manifest | ignore
 }
 
 # List the published stable provider releases with their semantic version, and reject duplicate versions.

@@ -14,11 +14,22 @@
       let
         checks = utils.mkChecks {
           profile = "provider";
-          files = "^provider/.*\\.(go|mod|sum|yaml)$";
+          files = "^provider/.*\\.(go|mod|sum|yaml|nix)$";
           checks = {
             release = {
-              description = "Validate the provider release configuration.";
-              exec = "goreleaser check --config provider/.goreleaser.yaml";
+              description = "Build the provider release archives.";
+              exec = "devenv build outputs.provider";
+              env = {
+                PROVIDER_VERSION = "0.0.0";
+                TERRAFORM_REGISTRY_HOST = "registry.example.com";
+                TERRAFORM_REGISTRY_NAMESPACE = "example";
+              };
+              execIfModified = [
+                "provider/**/*.go"
+                "provider/go.mod"
+                "provider/go.sum"
+                "provider/package.nix"
+              ];
             };
             go = {
               description = "Lint, type check and check Go formatting.";
@@ -59,9 +70,10 @@
           opentofu
           golangci-lint
           gnupg
-          goreleaser
           cocogitto
         ];
+
+        outputs.provider = pkgs.callPackage ./package.nix { };
 
         inherit (checks) git-hooks tasks;
 

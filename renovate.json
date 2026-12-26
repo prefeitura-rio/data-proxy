@@ -11,16 +11,9 @@
       "dependencyDashboardApproval": true
     },
     {
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["docker.io/pgduckdb/pgduckdb"],
-      "versioning": "regex:^(?<compatibility>18)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
-    },
-    {
-      "matchPackageNames": [
-        "docker.io/pgduckdb/pgduckdb",
-        "duckdb/pg_duckdb"
-      ],
-      "groupName": "pg_duckdb reader packages"
+      "description": "DuckDB engine upgrades require matching extension binaries and info files. Keep these upgrades manual.",
+      "matchPackageNames": ["duckdb", "duckdb/pg_duckdb", "@duckdb/duckdb-wasm"],
+      "enabled": false
     },
     {
       "matchPackageNames": ["postgrest/postgrest", "PostgREST/postgrest"],
@@ -30,13 +23,25 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Update both version occurrences in the PostgREST archive URL. Refresh devenv.lock with devenv update postgrest.",
       "managerFilePatterns": ["/^devenv\\.yaml$/"],
       "matchStrings": [
-        "postgrest:\\s+url: github:PostgREST/postgrest/(?<currentValue>v[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+        "postgrest:\\s+url: https://github\\.com/PostgREST/postgrest/releases/download/v(?<currentValue>[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)/postgrest-v[0-9.]+-linux-static-x86-64\\.tar\\.xz"
       ],
-      "datasourceTemplate": "github-tags",
+      "autoReplaceStringTemplate": "postgrest:\n    url: https://github.com/PostgREST/postgrest/releases/download/v{{newValue}}/postgrest-v{{newValue}}-linux-static-x86-64.tar.xz",
+      "datasourceTemplate": "github-releases",
       "depNameTemplate": "PostgREST/postgrest",
-      "versioningTemplate": "semver-coerced"
+      "extractVersionTemplate": "^v(?<version>.*)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^nix/default\\.nix$/"],
+      "matchStrings": ["postgrest-(?<currentValue>[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "PostgREST/postgrest",
+      "extractVersionTemplate": "^v(?<version>.*)$",
+      "versioningTemplate": "semver"
     },
     {
       "customType": "regex",
@@ -46,6 +51,24 @@
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "duckdb/pg_duckdb",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/actions/setup-devenv/action\\.yaml$/"],
+      "matchStrings": ["github:cachix/devenv/(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)#devenv"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "cachix/devenv",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "description": "Track versioned GitHub inputs without changing branch pins such as nixos-26.11. Refresh devenv.lock after an input update.",
+      "managerFilePatterns": ["/^devenv\\.yaml$/"],
+      "matchStrings": [
+        "url: github:(?<depName>[^/\\s]+/[^/\\s]+)/(?<currentValue>v[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+      ],
+      "datasourceTemplate": "github-tags",
       "versioningTemplate": "semver-coerced"
     }
   ]
