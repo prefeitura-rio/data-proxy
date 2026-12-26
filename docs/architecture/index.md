@@ -23,7 +23,7 @@ PostgreSQL stores metadata only:
 - PostgreSQL views and `SECURITY DEFINER` functions
 - DBOS workflow state
 
-The table data is in DuckLake. PostgreSQL doesn't contain application data rows.
+The table data is in DuckLake. PostgreSQL does not contain application data rows.
 
 ## Authentication
 
@@ -50,7 +50,7 @@ The database decides what the caller may do, so no layer above it calculates per
 | -------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | The role                   | PostgREST switches to the database role of the `role` claim. `rbac.json` gives that role its permissions. | [Roles](../security/roles.md)                                |
 | The schemas                | The `schemas` claim limits the schemas that a token reaches.                                              | [Permissions](../security/permissions.md)                    |
-| The rows                   | The access policy matches the subject and the unit. The private reader passes the predicate to DuckDB.    | [Schema and row authorization](../security/authorization.md) |
+| The rows                   | The access policy matches the subject and the unit. The DuckDB backend applies the authorized predicate.    | [Schema and row authorization](../security/authorization.md) |
 | A console action           | The database function checks the permission, the schemas and the status.                                  | [Control a run and a schedule](../console/runs.md)           |
 | The files of the query tab | `read_files`, the schema, a catalog role and a signed link.                                               | [Query tab](../console/query.md#what-scopes-the-links)                       |
 
@@ -63,8 +63,8 @@ DuckLake has six pieces. Each piece lives in one place, and one layer writes it.
 | Piece                 | Where it lives                                                            | Written by                                  | Read by                                                                                  |
 | --------------------- | ------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Catalog               | The `ducklake` database, with one metadata schema for each source schema. | The sync workers, as `ops`, on the primary. | `pg_duckdb` in every PostgreSQL instance, as `duckdb`. The console reads the file lists. |
-| Data files            | SeaweedFS, under `s3://<bucket>/ducklake/<schema>/`.                      | The sync workers.                           | `pg_duckdb`. The notebooks read them through signed links.                               |
-| `pg_duckdb`           | An extension inside every PostgreSQL instance.                            | The image installs it.                      | The private readers of API foreign tables.                                                  |
+| Data files            | S3 storage under the [configured catalog path](../database.md#ducklake-storage).                      | The sync workers.                           | `pg_duckdb`. The notebooks read them through signed links.                               |
+| `pg_duckdb`           | An extension inside every PostgreSQL instance.                            | The image installs it.                      | The DuckDB backend of API foreign tables.                                                  |
 | DuckDB in the workers | The sync worker process, with the DuckLake extension.                     | None.                                       | The publish step uses it to commit snapshots.                                            |
 | DuckDB secrets        | The shared volume `<release>-duckdb`, in `/duckdb/secrets`.               | The `provision` Job, on the primary.     | Every PostgreSQL instance.                                                               |
 | Signer keys           | The table `signer.keys` in the `ducklake` database.                       | The console.                                | The console, to sign file links.                                                         |

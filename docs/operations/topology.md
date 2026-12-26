@@ -21,19 +21,20 @@ PgDog finds the standbys through the `-ro` Service of the cluster, so it sees th
 
 The lag of a standby works like this:
 
-- CNPG takes a standby that's more than `cnpg.maxReplicaLag` behind out of the `-ro` Service until it catches up.
+- CNPG takes a standby that is more than `cnpg.maxReplicaLag` behind out of the `-ro` Service until it catches up.
 - After a pod change, CNPG updates the standbys first, then switches the primary to a standby (`cnpg.primaryUpdateMethod`).
 - A standby that stops answering leaves the Service within about six seconds.
-- PgDog reads the log position of each database every second. It bans a standby that's more than 16 MiB behind (`ban_replica_lag_bytes`) until the standby catches up. An idle primary has lag 0.
-- A pool that can't connect, or that keeps a read waiting for more than 20 seconds (`checkout_timeout`), gets no requests for 10 seconds. The next read goes to the primary.
+- PgDog reads the log position of each database every second. It bans a standby that is more than 16 MiB behind (`ban_replica_lag_bytes`) until the standby catches up. An idle primary has lag 0.
+- A pool that cannot connect, or that keeps a read waiting for more than 20 seconds (`checkout_timeout`), gets no requests for 10 seconds. The next read goes to the primary.
 
 The PostgREST connection address lists PgDog first and the `-rw` Service second. PostgREST asks for a read/write session for its `LISTEN` connection. PgDog never gives one, so the listener connects to the primary. A `NOTIFY` on the primary then reaches PostgREST.
 
-A read that follows a write can reach a standby that hasn't replayed it. The lag stays below `cnpg.maxReplicaLag`, and it's normally a few milliseconds. A caller that needs the new row reads it from the answer of the write (`Prefer: return=representation`).
+A read can reach a standby before that standby replays the preceding write.
+Use the write response with `Prefer: return=representation` when the caller needs the changed rows immediately.
 
 Only the primary keeps state. A scaled-down standby loses its volume.
 
-Kubernetes Event-driven Autoscaling (KEDA) sets the count of every workload except PgDog. Helm sets only `pgdog.replicas`, because each extra PgDog pod opens its own pools and adds connections to PostgreSQL. Helm never sets `replicas` or `instances` on any other workload, so an upgrade can't conflict with a scaler.
+Kubernetes Event-driven Autoscaling (KEDA) sets the count of every workload except PgDog. Helm sets only `pgdog.replicas`, because each extra PgDog pod opens its own pools and adds connections to PostgreSQL. Helm never sets `replicas` or `instances` on any other workload, so an upgrade cannot conflict with a scaler.
 
 Default scaling:
 
@@ -46,14 +47,14 @@ Default scaling:
 | PgDog | None. Helm sets `pgdog.replicas`. | 2 | 2 | Not applicable |
 | Redis | None, unless you supply custom triggers. | Not applicable | Not applicable | Not applicable |
 
-Set `triggers` in an `autoscaling` block to replace a default. KEDA can't scale a CNPG resource on CPU, because the resource has no pod selector.
+Set `triggers` in an `autoscaling` block to replace a default. KEDA cannot scale a CNPG resource on CPU, because the resource has no pod selector.
 
 Notes for the cluster:
 
 - Every instance has the same `cnpg.resources`.
 - The chart raises the instance floor to 2 (one primary and one standby). Raise it more with `cnpg.autoscaling.minReplicaCount`.
-- Replication is asynchronous, so a changed access policy can reach a standby a moment later. To make `access.policies` writes wait for a standby, set `cnpg.postgresql.synchronous` (for example `{method: any, number: 1, dataDurability: preferred}`) after the cluster has scaled up. CNPG rejects it on one instance, so it can't be a default. A trigger then uses `remote_apply` for access policy writes only.
-- The DuckDB secrets (the S3 secret `s3`, and the catalog secrets `ducklake_catalog_pg` and `ducklake_catalog`) are files in `/duckdb/secrets` on the shared `<release>-duckdb` volume. The chart creates the volume when `ducklake.secrets.storage.storageClass` is set. Set it before you serve data, because the console adds schemas after the install and the chart can't know them. Every instance mounts that folder at `~/.duckdb/stored_secrets`, and only the primary writes it. The catalogs aren't on this volume: they live in the `ducklake` database, and every standby gets its own copy through replication. After the first upgrade that adds a secret, run `helm upgrade` once more so `provision` writes it to the volume.
+- Replication is asynchronous, so a changed access policy can reach a standby a moment later. To make `access.policies` writes wait for a standby, set `cnpg.postgresql.synchronous` (for example `{method: any, number: 1, dataDurability: preferred}`) after the cluster reaches at least two instances. CNPG rejects it on one instance, so it cannot be a default. A trigger then uses `remote_apply` for access policy writes only.
+- The DuckDB secrets (the S3 secret `s3`, and the catalog secrets `ducklake_catalog_pg` and `ducklake_catalog`) are files in `/duckdb/secrets` on the shared `<release>-duckdb` volume. The chart creates the volume when `ducklake.secrets.storage.storageClass` names a StorageClass. Set it before you serve data, because the console adds schemas after the install and the chart cannot know them. Every instance mounts that folder at `~/.duckdb/stored_secrets`, and only the primary writes it. The catalogs are not on this volume: they live in the `ducklake` database, and every standby gets its own copy through replication. After the first upgrade that adds a secret, run `helm upgrade` once more so `provision` writes it to the volume.
 - Each PostgreSQL backend starts its own DuckDB. It attaches the catalog on its first aggregate, which takes about 160 ms. PgDog keeps a server connection for one hour. A backend then serves many requests at 10 to 15 ms each.
 - DuckDB reads the S3 secret once for each PostgreSQL backend. When the S3 keys change, `helm upgrade` rolls PgDog and the PostgREST pods, so every backend reloads the secret.
 

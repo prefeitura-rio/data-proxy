@@ -1,6 +1,6 @@
 # Metrics
 
-Sync workers send their metrics through OpenTelemetry when `OTLP_METRICS_ENDPOINT` is set. They use the OpenTelemetry Protocol (OTLP).
+Sync workers send their metrics through OpenTelemetry when `OTLP_METRICS_ENDPOINT` contains an address. They use the OpenTelemetry Protocol (OTLP).
 
 ## Worker metrics
 
@@ -22,13 +22,14 @@ The proxy writes one text log line per request, for example `Proxy request compl
 | `method`      | HTTP method.                                 |
 | `path`        | Request path.                                |
 | `status`      | HTTP status.                                 |
-| `source`      | `cache`, the `X-Source` value from PostgREST (`ducklake`, or `ducklake+<configured-fallback>`), `postgrest` when PostgREST sent none, or `none` when it was unreachable. |
+| `source`      | `cache` for a cache response, `postgrest` for an upstream response, or `none` without an upstream response. An upstream `X-Source` header overrides this field. |
 | `duration_ms` | Request duration in milliseconds.            |
 | `bytes`       | Response size.                               |
 
-A request with `source=cache` was a cache hit. A repeated request that always shows another source means that the cache doesn't store the answer.
+A request with `source=cache` was a cache hit. A repeated request that always shows another source means that the cache does not store the answer.
 
-The cache is optional, so a Redis failure doesn't fail a request. The proxy writes the warning `Redis cache <connection|read|write> failed: <reason>` at most once every 30 seconds in each worker. Alert on this warning: without it, every request goes to PostgREST.
+The cache is optional, so a Redis failure does not fail a request. The proxy writes `Proxy Redis cache failed: operation=<operation> error=<reason>` at most once every 30 seconds in each worker.
+Operations include `connection`, `read`, `encode` and `write`. Alert on these failures to detect cache outages.
 
 Use API response headers for client troubleshooting. Use logs for request analysis. See [Using the API](../using.md#response-source-and-cache).
 
@@ -44,7 +45,7 @@ The port is open to the pods in the cluster, and `/schema_cache` on it shows the
 | `pgrst_db_pool_available`       | Free connections in the pool.                                                         |
 | `pgrst_db_pool_timeouts_total`  | Requests that gave up after `dbPoolAcquisitionTimeout` seconds. A rising value means that clients get errors. |
 
-Alert when `pgrst_db_pool_waiting` stays above 0, and when the timeouts counter rises. Both point to a database that needs more capacity, or to a request mix that's too demanding.
+Alert when `pgrst_db_pool_waiting` stays above 0, and when the timeouts counter rises. Both point to a database that needs more capacity, or to a request mix that is too demanding.
 
 ## SeaweedFS metrics
 
@@ -56,7 +57,7 @@ The SeaweedFS master and volume pods serve Prometheus metrics on port 9327.
 | `SeaweedFS_volumeServer_volumes{collection}`            | Volumes on the volume server. Sum them over the collections.         |
 | `SeaweedFS_volumeServer_max_volumes`                    | Volume slots of the volume server. SeaweedFS sets it from the disk size when the chart sets `maxVolumes: 0`. |
 
-When every slot has a volume and no volume accepts a write, each upload fails with HTTP 500. The sync then records `extraction_failed` for every table, and the S3 gateway logs `No writable volumes and no free volumes left`. Deleted bytes that compaction didn't remove fill the volumes. Alert before this point.
+When every slot has a volume and no volume accepts a write, each upload fails with HTTP 500. The sync then records `extraction_failed` for every table, and the S3 gateway logs `No writable volumes and no free volumes left`. Deleted bytes that compaction did not remove fill the volumes. Alert before this point.
 
 ```promql
 sum(SeaweedFS_volumeServer_max_volumes) - sum(SeaweedFS_volumeServer_volumes) < 5
@@ -70,11 +71,11 @@ The first rule fires when fewer than 5 free slots remain. The second rule fires 
 
 ## Load profile limits
 
-The load test gates a run on latency bounds for the cache and for bounded DuckLake reads. It reports the heavy, selective and fallback routes. The header of `k6/load.js` lists the bounds, the traffic mix and the flags. [Load tests](../dev/tests.md#end-to-end-and-load-tests) shows the commands.
+The load test gates a run on latency bounds for the cache and for bounded DuckLake reads. It reports cache hits, heavy DuckLake reads and selective reads. The header of `k6/load.js` lists the bounds, the traffic mix and the flags. [Load tests](../dev/tests.md#end-to-end-and-load-tests) shows the commands.
 
 ## Capacity diagnosis
 
-Check these signals during a load run. Compare pool waits with DuckLake and configured-fallback latency in the same PostgREST instance.
+Check these signals during a load run. Compare pool waits with cache-miss latency in the same PostgREST instance.
 
 ```sql
 SELECT state, wait_event_type, wait_event, count(*)
@@ -93,13 +94,16 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-One PostgREST and one PgDog serve both DuckLake and configured fallback reads. The proxy logs separate cache hits, DuckLake reads and configured fallback reads. A rising `duration_ms` p95 for DuckLake reads with low PostgreSQL execution time indicates pool wait or request queueing. A rising fallback trend indicates external-source latency. Keep the local k3d result as a comparison only: the load generator and services share one host.
+PostgREST and PgDog serve the configured read backends. Use `X-Cache` to distinguish cache hits from misses.
+The load test groups latency by cache status and configured workload, not by an inferred storage engine.
+High request latency with low PostgreSQL execution time suggests pool waits or request queueing.
+Treat local k3d results as a comparison, because the load generator and services share one host.
 
 ## Scraping
 
 CloudNativePG (CNPG) exposes metrics on port 9187. SigNoz should scrape the CNPG pod metrics endpoint through its OpenTelemetry Collector. Select CNPG pods by their cluster labels and scrape the named `metrics` port.
 
-The external Redis platform runs the Redis exporter and its metrics endpoint. The data-proxy chart doesn't deploy Redis metrics resources or Prometheus Operator resources.
+The external Redis platform runs the Redis exporter and its metrics endpoint. The data-proxy chart does not deploy Redis metrics resources or Prometheus Operator resources.
 
 PostgREST and nginx use Metrics Server for their default CPU and memory autoscalers. Istio exposes their traffic metrics for custom Prometheus-based Kubernetes Event-driven Autoscaling (KEDA) triggers.
 

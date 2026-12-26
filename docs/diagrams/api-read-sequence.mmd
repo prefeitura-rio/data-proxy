@@ -6,40 +6,38 @@ sequenceDiagram
   participant r as Redis
   participant api as PostgREST
   participant db as PostgreSQL standby
-  participant s3 as SeaweedFS
-  participant src as Source
+  participant backend as DuckDB backend
+  participant s3 as S3 storage
   c->>gw: GET with Bearer JWT
-  gw->>gw: check the JWT
-  alt JWT not valid
+  gw->>gw: validate JWT
+  alt Invalid JWT
     gw-->>c: 401
-  else JWT valid
-    gw->>n: forward the request
-    n->>r: look up the cache key
-    alt cache hit
-      r-->>n: cached answer
+  else Valid JWT
+    gw->>n: forward request
+    n->>r: retrieve cache entry
+    alt Cache hit
+      r-->>n: cached response
       n-->>c: response (HIT)
-    else cache miss
-      n->>api: forward the JWT
-      api->>api: switch to the role
-      api->>db: foreign-table SQL (PgDog)
-      db->>db: pre_request, checks
-      db->>db: FDW path and private SQL reader
-      alt not allowed
-        db-->>c: 403
-      else no policy match
-        db-->>api: empty list
-      else allowed
-        db->>s3: scan Parquet (RLS)
-        s3-->>db: rows
-        opt fallback
-          db->>src: read other partitions
-          src-->>db: rows
-        end
-        db->>db: merge fallback rows, apply local SQL
-        db-->>api: rows
+    else Cache miss
+      n->>api: forward JWT
+      api->>api: select request role
+      api->>db: foreign-table SQL through PgDog
+      db->>db: pre_request and native planning
+      db->>db: resolve access and source coverage
+      alt Request denied
+        db-->>api: permission error
+      else No authorized rows
+        db-->>api: empty result
+      else Authorized scan
+        db->>backend: typed request in extension-owner context
+        backend->>s3: scan Parquet with row policy
+        s3-->>backend: rows
+        backend-->>db: typed tuples
+        db->>db: recheck, join, sort and paginate
+        db-->>api: result
       end
-      api-->>n: rows, native count headers
-      n->>r: store if not empty
+      api-->>n: response with native count headers
+      n->>r: cache eligible response
       n-->>c: response (MISS)
     end
   end

@@ -1,6 +1,6 @@
 # Backups
 
-A sync rebuilds application tables from the source. It doesn't rebuild access grants, the configuration or the storage keys of the schemas. The chart backs up the tables that nothing else rebuilds.
+A sync rebuilds application tables from the source. It does not rebuild access grants, the configuration or the storage keys of the schemas. The chart backs up the tables that nothing else rebuilds.
 
 ## Operation
 
@@ -35,7 +35,7 @@ The chart default prefix is:
 backups
 ```
 
-These dumps omit catalog metadata, workflow state and Parquet files. `signer.keys` holds sealed secrets, and the dump keeps them sealed. Enable the separate database backup to protect the whole PostgreSQL state.
+These dumps omit catalog metadata, workflow state and Parquet files. `signer.keys` stores sealed secrets, and the dump keeps them sealed. Enable the separate database backup to protect the whole PostgreSQL state.
 
 ## Configuration
 
@@ -55,7 +55,7 @@ jobs:
 
 `jobs.backup.s3.existingSecret` must name a Secret with `S3_ACCESS_KEY` and `S3_SECRET_KEY` for the separate backup service. The database Secret supplies the password of the `ops` role. The backup CronJob and the cleanup CronJob both connect as that role, like every other internal workload.
 
-The default schedule is daily at 03:00 UTC. Configure bucket lifecycle rules for retention. The chart doesn't delete backup objects.
+The default schedule is daily at 03:00 UTC. Configure bucket lifecycle rules for retention. The chart does not delete backup objects.
 
 ## Verify a backup
 
@@ -78,9 +78,9 @@ pg_restore --list access.policies.dump
 
 Restore the configuration tables in this order, because of their foreign keys: `projects`, `schemas`, `tables`, `rls`. `config.audit.dump` has no dependency.
 
-The tables of a backup are listed in `chart/files/config/backup.nuon`. Backups before this layout use the objects `policy.dump` and `log.dump` for the access tables.
+`chart/files/config/backup.nuon` lists the tables in each backup.
 
-Don't load an unreviewed backup into a live table.
+Do not load an unreviewed backup into a live table.
 
 ## Database backup
 
@@ -114,6 +114,6 @@ Restore the database with the recovery of the whole cluster. Create a new cluste
 
 ## Upgrade PostgreSQL to a new major version
 
-Don't change `cnpg.image` to a new major version in place. The image of `pg_duckdb` links `libduckdb.so` by an absolute path, so the CloudNativePG upgrade job can't start the old server. The job fails in seconds, and Helm rolls the release back.
+Do not change `cnpg.image` to a new major version in place. The image contains PostgreSQL and extensions for one major version. Build and verify an image for the target major version before migrating data.
 
 Create a new cluster that imports the old one instead, with `bootstrap.initdb.import` of the type `monolith`. See the [CloudNativePG import guide](https://cloudnative-pg.io/documentation/current/database_import/). Stop the writers first, because the import copies one snapshot. Run a base backup before you start, and check the row counts of both clusters before you delete the old one.

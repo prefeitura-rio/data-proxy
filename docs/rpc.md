@@ -2,7 +2,7 @@
 
 Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Content-Profile` for writes. The profiles are `config`, `syncs` and `api`. The public data proxy refuses these profiles.
 
-Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy. The foreign-table cutover removes `agg`, `hll` and per-table backing RPCs.
+Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy.
 Use `/rpc/approx_count_distinct` for policy-filtered approximate distinct counts.
 See [execution and authorization](proxy/pushdown.md#execution-and-authorization) for the serving contract.
 
@@ -26,7 +26,7 @@ See [execution and authorization](proxy/pushdown.md#execution-and-authorization)
 | `config`         | GET    | `/rpc/permissions` | None                                            | The caller's permission names.                                                      |
 | `api`            | GET    | `/rpc/files`       | `schema`, `table`                               | Paths, sizes and delete-file paths after authorization and encryption checks.       |
 | Data schema      | GET    | `/rpc/snapshot`    | None                                            | Current DuckLake snapshot ID.                                                       |
-| Data schema      | GET    | `/rpc/changes`     | `table`, `start`, optional `end`                | Changes between inclusive snapshot bounds. Existing response fields stay unchanged. |
+| Data schema      | GET    | `/rpc/changes`     | `table`, `start`, optional `end`                | Changes between inclusive snapshot bounds. |
 
 Rules and console files use the configured source table name, such as `project.dataset.orders`. Data-schema RPCs use the short served table name, such as `orders`.
 
@@ -40,9 +40,12 @@ Schema context never replaces token authorization. Cache generations and cache i
 The public `snapshot` route calls `api.current_snapshot`.
 
 `approx_count_distinct` accepts `table`, `column`, optional `group_by`, optional `precision` and optional `filter`.
-Precision defaults to 14 and ranges from 4 to 21. DuckDB datasketches uses that register precision.
+Precision defaults to 14 and ranges from 4 to 21. DuckDB `datasketches` uses that register precision.
+
 Each JSON result contains the group keys and `approx_count_distinct`. Counts are estimates, not exact totals.
-Every selected backend must declare `approx_count_distinct`; otherwise the core raises `PT409`. A denied ungrouped request returns zero without a backend call.
+Every selected backend must declare `approx_count_distinct`.
+
+Otherwise the call raises `PT409`. A denied ungrouped request returns zero without a backend call.
 
 ```text
 /project/schema/rpc/approx_count_distinct?table=orders&column=customer_id&filter=status.eq.paid,age.gt.30
@@ -50,8 +53,12 @@ Every selected backend must declare `approx_count_distinct`; otherwise the core 
 
 The filter parser accepts AND-separated `column.operator.value` terms.
 Operators include `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `like`, `ilike`, `in` and `is`.
-IN uses parentheses. Quoted values protect commas and dots. LIKE accepts `*` as a wildcard alias.
-PostgreSQL input functions check typed values. Unknown columns, operators and malformed values fail instead of becoming SQL.
+IN uses parentheses.
+
+Quoted values protect commas and dots. LIKE accepts `*` as a wildcard alias.
+PostgreSQL input functions check typed values.
+
+Unknown columns, operators and malformed values fail instead of becoming SQL.
 Collation and source representations must permit exact backend evaluation.
 
 `api.current_snapshot` and `api.changes` belong to the DuckDB extension, not the core.

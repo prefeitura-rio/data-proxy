@@ -44,7 +44,7 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | Path                                | Content                                          |
 | ----------------------------------- | ------------------------------------------------ |
 | `proxy/`                            | OpenResty and Lua, the request path              |
-| `plugin/`                           | C, the pg_data_proxy core and its backend extensions |
+| `plugin/`                           | C, the `pg_data_proxy` core and its backend extensions |
 | `sync/`                             | Python, DBOS workflows, DuckLake sync            |
 | `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site          |
 | `chart/`                             | The chart, job scripts and role bootstrap template |

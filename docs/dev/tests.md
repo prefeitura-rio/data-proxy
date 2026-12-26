@@ -5,7 +5,7 @@
 | Component | Checks without a service | Service-backed tests |
 | --- | --- | --- |
 | `plugin` | Per-component C checks through the two image outputs | Native `pg_regress`, `pg_isolation_regress` and Hurl against PostgreSQL/PostgREST. See [plugin tests](plugin.md#build-and-test). |
-| `db` | Checksums and squawk on the new migrations | tbls, the comment query and the comment-only diff of migration 40, with PostgreSQL |
+| `db` | Checksums and squawk on the new migrations | tbls, the comment query and a comment-only schema comparison, with PostgreSQL |
 | `sync` | `pytest tests/unit` | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL, SeaweedFS and the BigQuery emulator |
 | `proxy` | The Lua specs inside OpenResty, with no service and no test double | None. The cluster tests cover the deployed proxy. |
 | `console` | Vitest | The browser tests, with PostgreSQL, SeaweedFS, Keycloak, PostgREST and the console |
@@ -39,7 +39,7 @@ A lightweight job uses the pinned `dorny/paths-filter` action and `.github/filte
 | Database migrations | Db, sync and console |
 | Shared Nix or product CI configuration | All six |
 
-The independent provider workflow also follows its backend dependencies. The docs workflow follows documentation, included RBAC rules and its own build and publication configuration. Docs builds produce the checked bundle that publication downloads, including when a chart release requests a versioned snapshot. Publication never consumes a missing or unchecked bundle.
+The independent provider workflow also follows its backend dependencies. The Docs workflow validates every pull request. Its main-branch publication filter follows documentation, included RBAC rules and build configuration. Docs builds produce the checked bundle that publication downloads, including when a chart release requests a versioned snapshot. Publication never consumes a missing or unchecked bundle.
 
 Pull requests use their cumulative changed-file list. Main-branch pushes use the changes since the previous push. Manual product CI dispatch runs all six suites. A new PR revision cancels its obsolete CI run, but main-branch releases continue without automatic cancellation. Release gates allow intentional test-job skips and reject failed or cancelled dependencies.
 
@@ -60,7 +60,10 @@ Console and provider tests share the `backend` profile. Its sequential task, `ba
 
 The focused `devenv --profile plugin shell -- nu scripts/plugin.nu postgrest` command selects free local ports and manages its PostgREST processes directly.
 It needs no container runtime. It uses the disposable engine and object-storage services.
-Other processes ask devenv for their ports with `ports.<name>.allocate`. A port keeps its base number when it's free and moves up when it's busy. The setup passes the real number to the tests in environment variables. The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
+
+Other processes ask devenv for their ports with `ports.<name>.allocate`. A port keeps its base number when it is free and moves up when it is busy. The setup passes the real number to the tests in environment variables.
+
+The base numbers live on the processes in component profiles and `nix/services/`. PostgreSQL starts empty on every run. `devenv --profile sync tasks run s3:clean:data` empties the object store.
 
 `scripts/db.nu` prepares the database, RBAC and persistent DuckDB secrets before test connections. It clears workflows queued during initialization before tests begin. DuckDB loads persistent secrets once per backend, so setup creates them before test queries.
 
@@ -78,8 +81,11 @@ Podman remains necessary for the k3d development cluster and image publishing.
 
 The plugin HTTP suites use a restricted authenticator and run their read contracts twice with prepared statements both disabled and enabled.
 Additional configurations check disabled features, OpenAPI privileges, transaction preferences, schema reloads, role timeouts and connection-pool exhaustion.
-Each component uses its own native reference data. The DuckDB component keeps its production request hook.
+Each component uses its own native reference data.
+
+The DuckDB component keeps its production request hook.
 The private fixture controller owns asynchronous DDL and timeout changes. It does not share the exhausted serving connection.
+
 Hurl owns the response assertions and bounds state-observation polls. Nushell only creates fixtures, starts processes and invokes tools.
 See the [HTTP configuration table](plugin.md#http-configurations-and-lifecycle-checks) for focused commands.
 
@@ -111,9 +117,9 @@ The browser suite runs the `playwright-bdd` features in `console/ui/tests/featur
 
 The notebook site needs a Chromium for the export of marimo. The task `console:build:nb` sets `PLAYWRIGHT_BROWSERS_PATH` to the browsers of Nixpkgs and runs `build.nu` with the Python of Nixpkgs, the same Python as the console image.
 
-Proxy checks use Selene for linting, StyLua for formatting and LuaLS for typechecking. Run their direct commands from `proxy/`, as [Development](index.md#lua-dependencies-and-types) describes.
+Proxy checks use Selene for linting, StyLua for formatting and LuaLS for type checks. Run their direct commands from `proxy/`, as [Development](index.md#lua-dependencies-and-types) describes.
 
-`devenv --profile proxy test` is the only entrypoint of the proxy tests. After the lint tasks, `enterTest` runs the Lua specs inside OpenResty with `resty`. The specs use the real `ngx` API, the real resty libraries and real shared dictionaries. They use no network, no fake store and no replaced function. The deployed proxy, PostgREST and Valkey are tested by `cluster k6 e2e`.
+`devenv --profile proxy test` is the only entrypoint of the proxy tests. After the lint tasks, `enterTest` runs the Lua specs inside OpenResty with `resty`. The specs use the real `ngx` API, the real `resty` libraries and real shared dictionaries. They use no network, no fake store and no replaced function. `cluster k6 e2e` tests the deployed proxy, PostgREST and Valkey.
 
 ## End-to-end and load tests
 
@@ -142,11 +148,11 @@ The sync worker, PostgreSQL backend and k6 client use normal Google hostnames, d
 | `onboarding` | Project, schema and table configuration, rules, import preview and apply, permissions, audit and file authorization. |
 | `serving` | Gateway queries, filters, ordering, pagination, counts, aggregates, response formats and shared serving RPCs. |
 | `access` | Role permissions, grants, revocation, date ranges, cache isolation and rejected tokens or scopes. |
-| `source_change` | Row publication, unchanged runs, fallback reads, new partitions and schema changes. |
+| `source_change` | Row publication, unchanged runs, new partitions and schema changes. |
 | `failure` | A failed source refresh preserves published data while another table advances, followed by recovery. |
 | `operations` | Scoped run controls, schedules, history, logs, status views and read-only resources. |
 | `lifecycle` | Provisioning, publication, cached reads and removal of data, catalog metadata and storage identities. |
-| `proxy` | One upstream call for parallel reads of one key, gzip, buffering of a large request body, the overload limit with `Retry-After`, the retry of a read, the single send of a write, a cached answer and the last good settings while PostgREST is down. |
+| `proxy` | Concurrent read sharing, gzip, large request bodies and overload responses with `Retry-After`. Read retries, single-send writes, cached responses and retention of settings during a PostgREST outage. |
 
 The suite retains cache-store, standby, failover, backup, maintenance, topology and metrics checks.
 Use `cluster k6 e2e --scenarios serving,access` to select journeys. Setup still prepares the fixture.
@@ -164,5 +170,5 @@ Heavy and selective reads target the million-row table through PostgREST directl
 Other reads retain the gateway path and cache measurements. The report separates these groups.
 Both latency gates remain active unless the command specifies `--report-only`. Fallback traffic does not form part of this profile.
 
-The short profile ramps for one minute, holds its target for eight minutes and reduces the load for one minute.
+The short profile ramps for one minute, maintains its target for eight minutes and reduces the load for one minute.
 The generator shares the local host with the application. These measurements do not establish production capacity.

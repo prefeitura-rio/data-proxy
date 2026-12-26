@@ -114,14 +114,16 @@ Apply this section to the C code of the PostgreSQL plugin.
 
 Keep one internal header per library: `plugin/src/pg_data_proxy.h` for the core and `plugin/extensions/duckdb/src/pg_data_proxy_duckdb.h` for DuckDB.
 Keep the public backend and core-service ABIs in `plugin/include/pg_data_proxy_backend.h`. Backend libraries must not include core internal headers.
-Name public ABI types with the PgDataProxy prefix and entry points with the pg_data_proxy_ prefix.
+
+Name public ABI types with the PgDataProxy prefix and entry points with the `pg_data_proxy_` prefix.
 Keep backend extension helpers in `backends` as `<extension>__<object>`. Reserve `__` for helpers, not backend registry names.
+
 The core contains no engine names, source type spellings, engine-specific RPCs or engine setting checks.
 Backend capabilities declare exact source representations. The core forwards opaque backend settings without interpretation.
 
-Use PostgreSQL facilities before writing a helper. Memory contexts, `List`, `Bitmapset`, `StringInfo`, the node macros and the built-in conversion functions already cover most needs. Define no macro of our own.
+Use PostgreSQL facilities before writing a helper. Memory contexts, `List`, `Bitmapset`, `StringInfo`, the node macros and the built-in conversion functions already cover most needs. Use PostgreSQL macros instead of defining implementation macros.
 
-Iterate a `List` with `foreach_ptr`, `foreach_node`, `foreach_int` or `foreach_oid` first. Use `for_each_from` when the loop skips the head. Use a plain `for` loop only when the data is not a `List`: an array, the attributes of a `TupleDesc`, the members of a `Bitmapset`, a string or a range of an enum.
+Iterate a `List` with `foreach_ptr`, `foreach_node`, `foreach_int` or `foreach_oid` first. Use `for_each_from` when the loop skips the head. Use a plain `for` loop only for data other than a `List`. Examples include arrays, `TupleDesc` attributes, `Bitmapset` members, strings and enum ranges.
 
 Keep every cast and every conversion visible. Write each comment for the contract of the function, and keep the lint settings in `plugin/.clang-tidy` and `plugin/package.nix` as the owner of formatting and warnings.
 
@@ -149,7 +151,7 @@ Keep component ownership, configuration and resource allocation clear. Prefer na
 
 Keep component builds in `package.nix` and development environments in `devenv.nix`. Use plain modules for shared environment setup. Keep source pins in `devenv.yaml` and dependency hashes with their owning packages. Refresh `devenv.lock` through `devenv update`, not manual edits.
 
-Build every container image with Nix through `utils.mkImage`, not a Containerfile or a separate Docker build. Keep shared extension definitions in `nix/extensions/`. PostgreSQL extension packages use `nix/extensions/postgres.nix`. DuckDB consumers select names from the registry in `nix/extensions/duckdb/`.
+Build every container image with Nix through `utils.mkImage`, not a `Containerfile` or a separate Docker build. Keep shared extension definitions in `nix/extensions/`. PostgreSQL extension packages use `nix/extensions/postgres.nix`. DuckDB consumers select names from the registry in `nix/extensions/duckdb/`.
 
 Use bindings when their names clarify intent. Prefer direct commands over generated wrappers when a wrapper adds no contract or behavior.
 
@@ -233,7 +235,11 @@ Respect the notebook framework's data-flow constraints. The [notebook guide](doc
 
 Write for the reader's task. Use clear, focused prose, consistent terminology and realistic examples that expose no sensitive data.
 
-Make documentation an exact reflection of the current codebase. Update docs with every contract change and remove stale paths, commands and historical migration instructions. Verify claims, commands and links against actual behavior. Give each fact an authoritative home, and link or include it elsewhere instead of maintaining copies.
+Use Simplified Technical English. Use one term for one meaning and write full forms instead of contractions.
+
+Limit sentences to 25 words and paragraphs to six sentences. Use periods rather than semicolons. Use active voice and present tense. Do not use passive, perfect or progressive verb forms. Do not retain one-off cutover scripts or release notes in reference pages. Describe current behavior instead.
+
+Make documentation an exact reflection of the current codebase. Update docs with every contract change and remove outdated paths, commands and historical migration instructions. Verify claims, commands and links against actual behavior. Give each fact an authoritative home, and link or include it elsewhere instead of maintaining copies.
 
 Keep the path from a reader's question to the answer short. Separate explanation, procedures and reference material when they serve different needs.
 

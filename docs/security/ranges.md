@@ -39,7 +39,7 @@ Dates use `YYYY-MM-DD`. Timestamps use ISO date and time, with seconds and at mo
 
 PostgreSQL parses endpoints before storage and stores a number in its shortest form. `10`, `10.0`, `+10` and `1e1` all become `10`, so the same range is one row. Dates and timestamps keep the spelling that you send, because they have only one valid spelling. Routing emits canonical temporal literals for DuckDB and uses UTC for timezone-aware values.
 
-Range grants apply only to compatible numeric or temporal scalar columns. They do not convert numeric-looking text into numbers. Arrays, text ordering and boolean ranges are unsupported. NULL and non-finite values do not match a range. An unsupported precision comparison fails rather than rounding an endpoint.
+Range grants apply only to compatible numeric or temporal scalar columns. They do not convert numeric-looking text into numbers. Range grants reject arrays, text ordering and boolean bounds. NULL and non-finite values do not match a range. An unsupported precision comparison fails rather than rounding an endpoint.
 
 ## Combining grants
 
@@ -47,18 +47,16 @@ Exact grants and ranges of one unit type are alternatives. A condition matches a
 
 A missing or incompatible grant never removes a required condition. The existing wildcard grant, unit type `*` and unit ID `*`, retains its meaning. A range cannot use unit type `*`.
 
-The same row predicate protects ordinary reads, fallback reads, aggregates, HLL estimates and change-feed preimages. Privileged raw-file access through `read_files` does not apply row filters. Do not grant raw-file access to users who must remain range-restricted.
+The same row predicate protects table reads, backend requests, aggregates, HLL estimates and change-feed preimages. Privileged raw-file access through `read_files` does not apply row filters. Do not grant raw-file access to users who must remain range-restricted.
 
 ## Management, history and caches
 
 The Access tab supports range creation, edits and deletion. Keep exact-value bulk entry for lists of unit IDs. Searches include range endpoints. Rule explanations display the available intervals without reading or counting data rows.
 
-`access.audit` records each grant's range alongside its other fields. Existing append-only protections and controlled retention pruning stay in place. A grant without a range has a null range field. Backups include the new field.
+`access.audit` records the range of each grant. The database enforces append-only history and controlled retention pruning. A grant without a range has a null range field. Backups include the range field.
 
-Cache-sharing identities include the grant kind, type, endpoints and boundary flags. A canonical structured SHA-256 digest distinguishes exact grants from ranges. Different intervals cannot reuse another subject's authorized cached answer. Grant changes also advance the policy revision and queue the existing proxy reload workflow.
+Cache-sharing identities include the grant kind, type, endpoints and boundary flags. A canonical structured SHA-256 digest distinguishes exact grants from ranges. Different intervals cannot reuse another subject's authorized cached answer. Grant changes advance the policy revision and queue the proxy reload workflow.
 
-For Terraform, use the optional `range` object instead of `unit_id`. See [the provider reference](../terraform.md). Existing exact-grant IDs and imports remain unchanged. Range IDs use the separate `range:` namespace.
+For Terraform, use the optional `range` object instead of `unit_id`. See [the provider reference](../terraform.md). Exact-grant IDs use `scope/subject/unit_type/unit_id`. Range IDs use the `range:` namespace.
 
-## Rollback
-
-A rollback refuses to remove range support while access grants or access history contain ranges. It never deletes those grants or rewrites append-only history to force a downgrade.
+Preserve grants and append-only audit history during database recovery. See [Backups](../operations/backups.md).

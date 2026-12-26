@@ -8,7 +8,7 @@ This page explains how the console records each change of the configuration, and
 
 A token with `read_config` reads the rows of the schemas in its claim, and the Config tab shows them.
 
-The history doesn't record a rule that the database deletes together with its table. The history row of the table delete already shows the change.
+The history does not record a rule that the database deletes together with its table. The history row of the table delete already shows the change.
 
 ## Import preview
 

@@ -1,6 +1,6 @@
 # Identity provider
 
-This page shows how to set up the `role`, `project` and `schemas` claims in your identity provider. It also says what another provider needs, and how to check the roles when you deploy.
+This page shows how to configure the `role`, `project` and `schemas` claims in your identity provider. It also says what another provider needs, and how to check the roles when you deploy.
 
 The diagram shows what happens to a token on its way to the data.
 
@@ -8,7 +8,7 @@ The diagram shows what happens to a token on its way to the data.
 {{#include ../diagrams/api-client-token.mmd}}
 ```
 
-## Set up the role claim in an identity provider
+## Configure the role claim in an identity provider
 
 The token needs one `role` claim with the name of a role of `rbac.json`.
 
@@ -33,12 +33,12 @@ A user who needs two roles takes a role that inherits both in `rbac.json`, becau
 
 An older Keycloak writes the single client role as the text `[dp_admin]`, even when *Multi-valued* is off. PostgREST then finds no role. In that case replace the mapper with a *User Attribute* mapper: the user attribute `role`, the claim name `role` and the type String. Then give each user the attribute `role` with the name of one role.
 
-The `k3d` test realm has one client, `idp`, that's set up like this recipe:
+The `k3d` test realm configures its `idp` client with:
 
 - the client roles `dp_api` and `dp_console`
 - a *User Client Role* mapper for `role`
 - a *User Attribute* mapper with several values for `schemas`
-- the users `idp_viewer` and `idp_console` that log in with a password
+- the users `idp_viewer` and `idp_console` that authenticate with a password
 
 The `idp` scenario of the end-to-end suite reads their tokens and uses them on the data API and on the console. The other test clients carry a fixed `role` claim.
 
@@ -80,11 +80,15 @@ The schema configuration selects the identity claim. No automatic fallback chang
 
 The token must also carry the audience that the gateway expects. Use the [token request examples](../using.md#try-it-locally), then decode the token payload. Check `role`, the scope claims and the identity claim that the schema configures. Check that `aud` and `iss` match your values. Then call `/<project>/<schema>/<table>?limit=1`. A token with an unknown role gets 400 or 403, and a token without a role reads nothing.
 
-A claim that names a role that isn't in `rbac.json` never gains rights. PostgREST can switch only to the roles that the serving login is a member of. Migration 64 verifies that this list is the list of the file.
+A claim that names a role that is not in `rbac.json` never gains rights. PostgREST can switch only to the roles that the serving login is a member of. Migration 64 verifies that this list is the list of the file.
 
 ## Check the roles at deploy time
 
-Two checks keep `rbac.json` and the database in step. `db:lint:rbac` requires a new migration when `rbac.json` changes. `rbac.install` verifies the roles when a migration loads the rules. It fails in three cases. A role is missing. A request role can log in or is a superuser. The serving login belongs to a role that the file doesn't list. A role that left the file can't keep its rights without a failed upgrade.
+Two checks keep `rbac.json` and the database in step. `db:lint:rbac` requires a new migration when `rbac.json` changes. `rbac.install` verifies the roles when a migration loads the rules.
+
+It fails in three cases. A role is missing. A request role permits login or has superuser privileges.
+
+The serving login belongs to a role that the file does not list. A role that left the file cannot keep its rights without a failed upgrade.
 
 A permission that the SQL asks for and the file lacks ends as an HTTP 500 at run time. The `roles` scenario of the end-to-end suite checks this.
 

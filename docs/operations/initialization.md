@@ -4,7 +4,7 @@ The chart sets up the database storage, runs the initialization Jobs and waits u
 
 ## Database storage
 
-CloudNativePG (CNPG) creates one retained PostgreSQL PersistentVolumeClaim (PVC) per instance. Configure the size under `cnpg.storage.size`. Kubernetes doesn't support PVC size reduction. Remove retained PVCs only as a separate destructive operation.
+CloudNativePG (CNPG) creates one retained PostgreSQL PersistentVolumeClaim (PVC) per instance. Configure the size under `cnpg.storage.size`. Kubernetes does not support PVC size reduction. Remove retained PVCs only as a separate destructive operation.
 
 SeaweedFS stores Parquet data in its own configured storage. The PostgreSQL database uses pg_duckdb to read Parquet. pg_duckdb is an extension, not a separate database service.
 
@@ -19,19 +19,21 @@ Three Jobs prepare the database, and each one waits for what it needs. The datab
 | Job | Waits for | Work |
 | --- | --- | --- |
 | `migrate-db` | The roles that CNPG creates, because its grants name them. It first runs `migrations/bootstrap` for the two logins. | Runs in the sync image. It prepares the DBOS tables, then runs Goose on the application database and on the catalog database. See [Goose and the local API](../dev/index.md#goose-and-the-local-api). |
-| `provision` | The database setup of both databases, the rules and the object store. | Runs on every install and upgrade. On an install or an upgrade, init containers first write the DuckDB secrets with the DuckLake function (`configure-ducklake`) and import the values file into an empty configuration (`import-config`). See below. |
+| `provision` | The database setup of both databases, the rules and the object store. | Runs on every install and upgrade. Init containers first configure DuckDB secrets with `configure-ducklake`. They import the values file into an empty configuration with `import-config`. See below. |
 
 Goose creates what changes only with the code:
 
 - the extensions `postgis`, `pg_duckdb` and `ltree`
 - the `data_proxy` schema: the state tables, the reload functions, the pre-request function and the maintenance procedures
-- the `rbac` schema with its functions, and the `config` schema with the configuration tables and the `syncs` schema with the views and functions of the runs, and the `api` schema with `health`, `synced` and `files`
+- the `rbac` functions and `config` tables
+- the `syncs` views and functions for runs and schedules
+- the `api` objects `health`, `synced` and `files`
 - the grants to the request roles
 - in the catalog database, the table of the sealed keys and the privileges of the catalog reader
 
 CNPG creates `rbac`, and the bootstrap migration creates `anon`, `dp_api` and the `serving` and signer logins, before the console migrations run. After migration functions exist, the `configure-ducklake` step of `provision` supplies secrets to those functions. Migration 64 loads `migrations/rbac.json` and verifies the roles. Migrations define the recovery procedure. Each recovery call supplies the application name.
 
-Goose records each applied file in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. Every name is quoted, so a name that isn't set stops the run.
+Goose records each applied file in `public.goose_db_version` of its database. Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, it fills the role names, such as `${AUTH_USER_ROLE}`, from the Job. The scripts quote every role identifier. A missing value stops initialization.
 
 The database Job waits for request roles before DBOS and Goose run. Workers and recovery wait for the database Jobs of the current release.
 
@@ -66,12 +68,12 @@ Before a rollback, stop incompatible writers and test the plan against a restore
 
 `provision` exists twice. One is a Job named by the release revision, which Helm runs on every install and upgrade. The other is a suspended CronJob, `<release>-provision`.
 
-A suspended CronJob never runs on a clock. It contains the pod definition, and both objects get it from one helper, so they can't differ. Something that needs the work creates a Job from the CronJob:
+A suspended CronJob never runs on a clock. It contains the pod definition, and both objects get it from one helper, so they cannot differ. Something that needs the work creates a Job from the CronJob:
 
 | Context | Who creates the Job | What runs |
 | --- | --- | --- |
 | Install and upgrade | Helm | The per-revision Jobs, with every schema (`PROVISION_ALL=true`). |
-| An editor adds or removes a schema in the console | The sync worker. A trigger on `config.schemas` queues the workflow `provision_schemas`. | `provision`: what's pending and what's removed. |
+| An editor adds or removes a schema in the console | The sync worker. A trigger on `config.schemas` queues the workflow `provision_schemas`. | `provision`: pending creation and removal. |
 | The start of every sync run | The sync worker, with the same call | `provision`. A lost event or a drift heals here. |
 | An operator, after a failed run | A person | `provision`. |
 
@@ -83,4 +85,4 @@ kubectl -n data-proxy create job --from=cronjob/<release>-provision provision-by
 
 The sync ServiceAccount may read CronJobs, create Jobs, and get, list and watch Jobs in its namespace. The startup waits use these read permissions.
 
-The PostgREST Deployment uses an HTTP readiness probe on `/`. It isn't Ready until PostgREST is serving its configured schema.
+The PostgREST Deployment uses an HTTP readiness probe on `/`. The probe fails before PostgREST serves its configured schema.

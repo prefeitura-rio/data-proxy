@@ -2,10 +2,14 @@
 
 The core provides the FDW, planner and backend dispatch. It contains no engine names, source type spellings, engine settings or engine-specific RPCs.
 DuckDB is the library extension `pg_data_proxy_duckdb` under `plugin/extensions/duckdb/`.
+
 All SQL and library backends use the private `backends` schema.
 Extension-owned helper objects use `backends.<extension>__<object>`, such as `backends.duckdb__sources`.
-PostgreSQL reserves the `pg_` schema prefix. Backend extensions create no separate schema under this convention.
+PostgreSQL reserves the `pg_` schema prefix.
+
+Backend extensions create no separate schema under this convention.
 Backend registry names cannot contain `__`. This reserves the separator for extension-owned helpers.
+
 PostgREST does not serve this schema. Request roles cannot register handlers or modify the registry.
 
 ## Register a handler
@@ -77,8 +81,11 @@ const PgDataProxyBackendApi *pg_data_proxy_backend(void)
 
 `scan(const PgDataProxyBackendScan *scan)` receives the authorized request, expected descriptor and core-owned output tuplestore.
 Append rows directly to `scan->rows` using `scan->descriptor`. Do not create another store, free these objects or retain them.
+
 The core counts appended rows by tuplestore delta. It performs no library-row copy.
-C backends must honor the supplied descriptor. PostgreSQL input functions can enforce textual source values against it.
+C backends must honor the supplied descriptor.
+
+PostgreSQL input functions can enforce textual source values against it.
 Use PostgreSQL errors and cancellation checks inside the callback.
 
 The entry point returns the API without source reads. The core can inspect library contracts during planning and scan initialization.
@@ -94,15 +101,17 @@ AS '$libdir/pg_data_proxy_crm', 'crm_handler' LANGUAGE c STABLE;
 ```
 
 
-Artifact download, installation and `dynamic_library_path` configuration remain outside this sprint. Supply the library in the server image.
+Supply the library in the server image and configure `dynamic_library_path` for PostgreSQL to load it.
 
 ## Core services for extension RPCs
 
 `pg_data_proxy_core()` exports the versioned `PgDataProxyCoreApi` from the public header.
 Validate `abi_version`, `struct_size` and callbacks before use. Do not import core-private symbols.
+
 `column_type` and `bound_text` provide PostgreSQL typing and value binding.
 `scan` resolves access as the owner and dispatches authorized work into the supplied descriptor and tuplestore.
 The core rejects overrides of `table`, `sources`, `policy`, `options`, `version` and `request_id`.
+
 Extension RPCs never create a second authorization path.
 
 ## Declare capabilities
@@ -121,15 +130,18 @@ The scale cannot exceed the precision. The representation must fit the PostgreSQ
 Missing declarations retain local execution, even when the backend declares the predicate operator.
 
 An empty object declares no pushdown capabilities. Unknown keys, types and operators fail validation.
-Options form an owner-supplied JSON object. This sprint defines no backend-secret storage or artifact installer.
+Options form an owner-supplied JSON object. Do not store secrets in registry options. Install backends and configure credentials outside the registry.
 
 ## Request and execution contract
 
 Protocol 1 requests include predicate trees and aggregate output aliases.
 The core groups same-backend sources before dispatch and preserves disjoint include/exclude selections.
-It forwards owner-published `table.settings` unchanged in each request. The DuckDB scan reads no core metadata table.
+It forwards owner-published `table.settings` unchanged in each request.
+
+The DuckDB scan reads no core metadata table.
 DuckLake attachment requires a nonempty path in the request, never a fallback lookup.
-The shared SQL RPCs still read core metadata through their explicit platform dependency.
+Shared SQL RPCs read core metadata through their declared platform dependency.
+
 Policy always applies below predicates, aggregation and pagination.
 
 The core rechecks current capabilities before each dispatch. Unsupported exact work fails before a handler runs.
@@ -144,7 +156,7 @@ The DuckDB adapter alone uses private sum/count carriers before PostgreSQL numer
 
 `api.approx_count_distinct` requires every selected backend to declare the `approx_count_distinct` aggregate.
 The DuckDB extension raises `PT409` when that capability is absent.
-The DuckDB extension owns this RPC, its filter parser and request construction. It uses datasketches with the requested precision.
+The DuckDB extension owns this RPC, its filter parser and request construction. It uses `datasketches` with the requested precision.
 An empty policy produces no backend call. Ungrouped empty aggregates retain PostgreSQL zero/NULL semantics.
 
 The core retains `statement_timeout` and PostgreSQL cancellation rather than a separate timeout setting.

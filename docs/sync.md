@@ -1,6 +1,6 @@
 # Sync
 
-This page is the reference for the sync configuration. The sync configuration is a JSON document that declares PostgreSQL schemas, their ingestion sources and source tables. The field `source.type` names the source adapter, and `bigquery` is the only adapter today. Each sync run loads the document once, at its start, so a change never reaches a sync run that already started.
+This page is the reference for the sync configuration. The sync configuration is a JSON document that declares PostgreSQL schemas, their ingestion sources and source tables. The field `source.type` names the source adapter, and `bigquery` is the only source adapter. Each sync run loads the document once, at its start, so a change never reaches a sync run that already started.
 
 The tables of the `config` schema contain the configuration ([Console](console/configuration.md#configuration-tables)), and the engine reads it with `config.current()`. An empty configuration means there is nothing to sync.
 
@@ -43,14 +43,14 @@ The console export, Terraform and the engine read this same project-grouped docu
 
 ## Table fields
 
-These fields describe one table of a schema in `sync.json`. The table says which fields are required.
+These fields describe one table of a schema in `sync.json`. The table identifies required fields.
 
 | Field       | Required         | Meaning                                                                                                    |
 | ----------- | ---------------- | ---------------------------------------------------------------------------------------------------------- |
 | `name`      | Yes              | Reference validated by the schema source. BigQuery uses `project.dataset.table`.                           |
 | `strategy`  | Yes              | `full` replaces the DuckLake table, and `partitioned` updates physical partitions.                         |
 | `n`         | No               | Keep the newest `n` time partitions.                                                                       |
-| `backends`  | No               | Ordered read backends. Default: `[{"backend":"duckdb","source":"ducklake"}]`. Ingestion still uses the schema `source`. |
+| `backends`  | No               | Ordered read backends. Default: `[{"backend":"duckdb","source":"ducklake"}]`. Ingestion uses the schema `source`. |
 | `cache_ttl` | No               | Proxy cache lifetime in seconds.                                                                           |
 | `rls`       | No               | Rules, each `{"conditions": [...]}`. A table with no rules returns no row, except to a wildcard claim or a `*` grant. See [Security](security/index.md). |
 | `ducklake`  | No               | Table-level DuckLake settings, including `sort` and `partitioning`.                                        |
@@ -89,7 +89,7 @@ The sync workers write the catalog as `ops` through the primary, and every Postg
 
 ## Read backends
 
-The table's `backends` list controls reads independently of ingestion. The configuration rejects `fallback`.
+The table's `backends` list controls reads independently of ingestion.
 Entries on the same backend share one request. Each entry receives disjoint include and exclude selections.
 
 ```json
@@ -104,7 +104,7 @@ Entries on the same backend share one request. Each entry receives disjoint incl
 ```
 
 The owner must register custom backends before a request uses them. A disabled or unavailable selected backend fails the whole request.
-The current DuckDB composer accepts DuckLake only. Other DuckDB sources fail until their composer support arrives.
+The DuckDB composer accepts DuckLake sources and rejects other source types.
 See the [backend guide](backends.md).
 
 ## Adding a source
@@ -126,11 +126,11 @@ A `full` table creates one dump task. A partitioned table creates one extraction
 | Time partitioned  | Supported | Ignored                           |
 | Range partitioned | Rejected  | Synced as the remainder partition |
 
-`__UNPARTITIONED__` is unsupported and stops planning.
+The planner rejects `__UNPARTITIONED__`.
 
 ## Schema initialization
 
-The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policies`, `access.audit`, their row policies and their triggers. The job doesn't create application data tables in PostgreSQL. The sync workflow creates the views.
+The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose creates `access.policies`, `access.audit`, their row policies and their triggers. The job does not create application data tables in PostgreSQL. The sync workflow creates the views.
 
 Application table names are PostgreSQL views over DuckLake functions.
 
@@ -143,7 +143,7 @@ DuckLake maintenance enforces both a count cap and an age cap for each schema ca
 
 Maintenance expires a snapshot when it exceeds either limit, except the current snapshot. Compaction and rewriting run first, so their commits count toward the cap too. Five snapshots means five DuckLake commits, not five sync runs. A busy sync can consume that history window.
 
-Maintenance runs after publication and at minutes 0 and 30 through the internal `ducklake-maintenance` DBOS schedule. Scheduled maintenance shares each schema's publish queue partition, so it cannot overlap publication for that schema. It skips removed schemas and uninitialized catalogs. User-managed sync schedules and the separate PostgreSQL cleanup CronJob remain unchanged.
+Maintenance runs after publication and at minutes 0 and 30 through the internal `ducklake-maintenance` DBOS schedule. Scheduled maintenance shares each schema's publish queue partition, so it cannot overlap publication for that schema. It skips removed schemas and uninitialized catalogs. User-managed sync schedules and the PostgreSQL cleanup CronJob run independently.
 
 The cap applies after successful maintenance, not after every individual commit. Existing catalogs can exceed it before maintenance runs. Expiration uses the actual retained snapshot list, not differences between snapshot IDs. Physical-file cleanup keeps its existing age policy, so metadata expiration does not guarantee immediate disk savings.
 

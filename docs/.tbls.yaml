@@ -16,6 +16,9 @@ application:
         - config.rls
         - config.audit
         - data_proxy.*
+        - backends.*
+        - syncs.scope
+        - syncs.errors
         - rbac.*
         - access.*
   relations:

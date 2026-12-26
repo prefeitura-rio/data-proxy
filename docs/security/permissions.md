@@ -2,7 +2,7 @@
 
 A token has one `role`, one `project` string and a `schemas` array of short names. The rules live in `migrations/rbac.json`: it lists the permissions, grouped by object, and the roles with the roles that each one inherits.
 
-Migration 64 loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.reaches('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file doesn't list raises an error, so a typo in the code fails loudly.
+Migration 64 loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.reaches('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file does not list raises an error, so a typo in the code fails loudly.
 
 | Permission | What it opens |
 | --- | --- |
@@ -35,12 +35,12 @@ A delete that the row policy hides removes nothing and answers 200 with an empty
 
 Every role stays inside the token project. Ordinary roles reach only the short names in `schemas`. `dp_admin` has `grant_all` and reaches every schema inside that project, but row policies still apply. A project claim alone grants no schema to an ordinary reader. Scope wildcards never escape the bound project.
 
-Project metadata remains visible with `read_config`, including before the project has schemas. Policy management permits only the token project's schema and table scopes. A project-wide policy scope requires `grant_all` or the schema wildcard. No JWT can manage the empty global policy scope. Existing global grants and their history remain unchanged, and require database-operator maintenance rather than the project console.
+Project metadata remains visible with `read_config`, including before the project has schemas. Policy management permits only the token project's schema and table scopes. A project-wide policy scope requires `grant_all` or the schema wildcard. No JWT can manage the empty global policy scope. Only database operators can maintain global grants and their history.
 
 The database enforces these boundaries, not the console:
 
 - Row-level security filters configuration rows by project and schema scope. Rule RPCs enforce the same scope and permission checks. Direct HTTP access to `config.rls` is unavailable. A claim can name a schema before it exists.
-- The views `tasks`, `logs`, `errors`, `health`, `synced` and `overview` show the rows of the schemas in the claim. A log line without a schema is hidden.
+- The views `tasks`, `logs`, `errors`, `health`, `synced` and `overview` show the rows of the schemas in the claim. The views omit log lines without a schema.
 - When a sync run starts, the engine records the schemas that it covers, and the schema of each dump task, in `syncs.scope`. `syncs.sees()` tells the views which workflows a token sees. The views `runs`, `tasks` and `steps` then show only the sync runs and tasks that cover a schema of the user.
 - `GET /rpc/current` in the `config` profile returns the projects and schemas that the token can read.
 - Queues serve every schema. Any role with `read_sync` reads them, and no token changes a queue. A schedule belongs to one schema, and a token controls the schedules of the schemas in its claim.
@@ -58,10 +58,10 @@ This table lists what a client sees and why. A status can come from the gateway,
 | `200 []` | An ordinary token has an empty schema list, no enabled access policy row matches its subject, or a row policy hides every row. A delete that a row policy hides also returns it. | Database |
 | `400` | The claim names an unknown schema, a function gets an unknown action, or the token has an unknown role. | Database or PostgREST |
 | `403` | A token has missing or malformed project scope, or requests another project. | Proxy or database |
-| `401` | The signature, issuer, audience or expiry of the token isn't valid. | Gateway |
+| `401` | The signature, issuer, audience or expiry of the token is not valid. | Gateway |
 | `403` with `RBAC: access denied` | The request has no token. See [Expected results](./requests.md#expected-results). | Gateway |
-| `403` | The role lacks the permission, a row policy refuses a write, or the schema or table is outside the claim (or doesn't exist). | Database |
-| `404` | The sync run or the schedule doesn't exist for this token, or the schema profile is unknown. | Database or PostgREST |
-| `409` | A sync run is in the wrong status for the action, or the provision job hasn't created the schema yet. | Database |
+| `403` | The role lacks the permission, a row policy refuses a write, or the schema or table is outside the claim (or does not exist). | Database |
+| `404` | The sync run or the schedule does not exist for this token, or the schema profile is unknown. | Database or PostgREST |
+| `409` | A sync run is in the wrong status for the action, or the schema needs provisioning. | Database |
 | `503` | `PROXY_MAX_INFLIGHT` requests already wait for PostgREST. | Proxy |
 | `502`, `503` or `504` | PostgREST fails. The proxy retries a `GET` or `HEAD` twice and then returns the last answer. | PostgREST or proxy |

@@ -20,8 +20,8 @@ The configuration below defines the permissions, roles and inheritance. mdBook i
 
 A user has one role. Use `dp_admin` only when the user needs its unrestricted scope inside one project, and `dp_platform` when the user needs every project.
 
-## How the rules are tested
+## Rule tests
 
 The Python tests in `sync/tests/database/postgres/test_roles.py` call `rbac.apply()` on the real test server with the real `rbac.json`.
 
-They compare `rbac.can()` for every role and permission with a reference that the test computes itself. Hypothesis tests do the same for random rules files and random names. The end-to-end suite in `k6/scenarios/` tests the console with real tokens (`console.js` and `roles.js`) on the k3d cluster. It doesn't run in CI, because it needs the cluster. Run it before you merge a change to a permission, a role, an access policy, a view or the console schema (`devenv shell -- nu scripts/cluster.nu k6 e2e`).
+They compare `rbac.can()` for every role and permission with a reference that the test computes itself. Hypothesis tests do the same for random rules files and random names. The end-to-end suite in `k6/scenarios/` tests the console with real tokens (`console.js` and `roles.js`) on the k3d cluster. It does not run in CI, because it needs the cluster. Run it before you merge a change to a permission, a role, an access policy, a view or the console schema (`devenv shell -- nu scripts/cluster.nu k6 e2e`).

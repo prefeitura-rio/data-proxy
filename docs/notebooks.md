@@ -10,7 +10,7 @@ The query tab of the console embeds a notebook that runs in the browser. `consol
 
 The site is a static folder with no outside request. It has these parts:
 
-- **A marimo notebook** (`notebooks/query.py`), exported with `marimo export html-wasm --offline`. Python runs in Pyodide. The notebook is in edit mode, so the user can write cells. The user presses Run once, and presses Ctrl+S before Export, Python, because marimo exports an empty file without the save. The file has the cells and no link, because a grant never enters the code. The page hides the SQL button of marimo. A SQL cell runs on the DuckDB of Pyodide, which can't see the signed links, so use `query` in a Python cell.
+- **A marimo notebook** (`notebooks/query.py`), exported with `marimo export html-wasm --offline`. Python runs in Pyodide. The notebook is in edit mode, so the user can write cells. The user presses Run once, and presses Ctrl+S before Export, Python, because marimo exports an empty file without the save. The file has the cells and no link, because a grant never enters the code. The page hides the SQL button of marimo. A SQL cell runs on the DuckDB of Pyodide, which cannot see the signed links, so use `query` in a Python cell.
 - **DuckDB-WASM**, with the Parquet extension on the same site. The policy of the site blocks the public repository, so the helper points `custom_extension_repository` to this site.
 - **`src/helper.ts`**, in the Python worker. For each table it registers the signed links and creates a view. A data file with a delete file becomes an anti join on the row number, so a count matches the database. A new grant replaces the files, so an open notebook keeps working after the first links expire.
 - **`src/bridge.ts`**, in the page. It accepts a grant only from the console that embeds the page, and it passes it to the worker. Both scripts check a grant with the valibot schema of `src/messages.ts`. They report `ready`, `applied`, `error` and a policy violation to the console.
@@ -25,7 +25,7 @@ The console opens the notebook with the tables that the user chose, as `/?tables
 await query('select * from "people" limit 15')
 ```
 
-A cell needs `await`, because DuckDB-WASM runs in another worker. If the links expire, `query` tells the user to open the notebook again. If a table has no data files yet, it tells the user to sync the table. The Python package `duckdb` also runs in Pyodide, but it can't see the signed links and it doesn't apply the delete files, so use `query`.
+A cell needs `await`, because DuckDB-WASM runs in another worker. If the links expire, `query` tells the user to open the notebook again. If a table has no data files yet, it tells the user to sync the table. The Python package `duckdb` also runs in Pyodide, but it cannot see the signed links and it does not apply the delete files, so use `query`.
 
 ## Build and serve
 

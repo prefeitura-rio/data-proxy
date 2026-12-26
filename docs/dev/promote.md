@@ -25,7 +25,7 @@ Consumers continue to use `helm pull` and `helm install` with the registry's `oc
 - The staging HelmRelease follows the range `4.x`, so Flux deploys each new chart of that major version within five minutes. Staging serves `https://staging.proxy.dados.rio`.
 - The production HelmRelease follows the chart tag `prod` in `ghcr.io/prefeitura-rio/charts/data-proxy`. The tag points to one version, and production stays on it until the tag moves. Production serves `https://proxy.dados.rio`.
 
-Staging runs version 4.0.5. CI then releases versions 4.1.0 and 4.2.0, and staging runs the last one. Production still runs 4.0.5. After an approval, production runs version 4.2.0. Each chart has every change before it. Version 4.2.0 includes version 4.1.0.
+For example, staging runs version 4.0.5. CI then releases versions 4.1.0 and 4.2.0, and staging runs the last one. Production still runs 4.0.5. After an approval, production runs version 4.2.0. Each chart has every change before it. Version 4.2.0 includes version 4.1.0.
 
 ## When the chart crosses a major version
 
@@ -40,7 +40,7 @@ Staging runs the new major only after someone raises the range in the infra repo
 The workflow `promote.yaml` runs after each CI run on `main`. It compares the newest chart with the version of the tag `prod`. When they differ, it starts the job `Promote to production` in the environment `production`, and the job waits for a reviewer. The job name shows the version that production runs and the version to promote.
 
 1. Open the run in GitHub Actions and choose Review deployments.
-2. Check that staging runs the version that you promote and is healthy. The HelmRelease `data-proxy` in the namespace `data-proxy` reports the chart version. A `GET` of `https://staging.proxy.dados.rio/health` without a token answers `200` while the service is healthy. Do not check `staging.data-proxy.dados.rio`. That older stack follows the range `2.x` and receives no chart after version 2.20.6.
+2. Check that staging runs the version that you promote and is healthy. The HelmRelease `data-proxy` in the namespace `data-proxy` reports the chart version. A `GET` of `https://staging.proxy.dados.rio/health` without a token answers `200` while the service is healthy.
 3. Approve. The job moves the tag `prod` and writes `prod: 4.0.5 to 4.2.0` in its summary.
 4. Flux deploys the chart to production within five minutes.
 

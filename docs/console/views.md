@@ -19,7 +19,7 @@ The `syncs` schema contains the sync views that the console reads through PostgR
 
 `config.catalog` belongs to the `config` profile, not `syncs`. It lists readable schemas and tables with their projects, physical names and `ltree` paths. An unsupported `ltree` name has an empty path. See [Configuration](configuration.md).
 
-The maintenance job deletes a sync run with its tasks and logs after it finishes and `jobs.maintenance.workflowRetentionDays` days pass (90 by default). The views then no longer show it. A sync run that isn't finished stays. The job also deletes an error after the same number of days.
+The maintenance job deletes a sync run with its tasks and logs after it finishes and `jobs.maintenance.workflowRetentionDays` days pass (90 by default). The views then no longer show it. A sync run that is not finished stays. The job also deletes an error after the same number of days.
 
 ## Reading logs and runs
 
@@ -47,5 +47,5 @@ The console talks to PostgREST only. The k6 user journeys test this contract aga
 | 204 | Done, and there is nothing to return. Rule replacement answers this way. |
 | 400 | The value is wrong: a rule that the configuration tables enforce, a bad queue limit, or an unknown time zone. The body has the reason. |
 | 401 | No token, or an anonymous one. |
-| 409 | The row clashes with another row: a duplicate key, a table in two schemas, or a schema that doesn't exist. The start action also answers 409 for a schema that isn't provisioned yet. |
+| 409 | The row clashes with another row: a duplicate key, a table in two schemas, or a schema that does not exist. The start action also answers 409 for a schema that is not provisioned yet. |
 | 403 | The token lacks the permission, or a row policy refuses the row. |

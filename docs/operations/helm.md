@@ -22,7 +22,7 @@ The chart creates these main objects. Each name starts with the release name.
 
 ## Prerequisites
 
-Install [KEDA](https://keda.sh/docs/latest/deploy/). Install Istio when `ingress.enabled` is `true`. Install the CloudNativePG operator 1.26 or newer, because the cluster uses `probes.readiness.type` and `maximumLag`. The k3d stack tests chart 0.29.1 of the operator, which is operator 1.30.1.
+Install [KEDA](https://keda.sh/docs/latest/deploy/). Install Istio when `ingress.enabled` is `true`. Install the CloudNativePG operator 1.26 or newer, because the cluster uses `probes.readiness.type` and `maximumLag`. The k3d stack pins its operator chart version in `k3d/helmfile.yaml.gotmpl`.
 
 ## Install
 
@@ -45,7 +45,7 @@ The command runs Helm lint and the RBAC checks first. Then it runs the Helm unit
 
 ## Images
 
-The chart pins repository images in `chart/values.yaml`. Released chart values don't use `latest` for Data Proxy images.
+The chart pins repository images in `chart/values.yaml`. Released chart values do not use `latest` for Data Proxy images.
 
 ## Proxy
 
@@ -77,7 +77,7 @@ These values tune the serving layer. The defaults are in [`chart/values.yaml`](h
 | --- | --- | --- |
 | `pgdog.poolSize` | `24` | The connections that one PgDog pod opens to the primary, and as many to the standbys. Keep `pgdog.replicas` × `poolSize` well below `max_connections`. |
 | `cnpg.duckdb.maxMemory` | `1GB` | The memory of each DuckDB backend of PostgreSQL. One heavy read took about 1.4 GiB, and six of them stopped a standby with a 6Gi limit. In the worst case, `pgdog.poolSize` × 1.4 GiB must fit `cnpg.resources.limits.memory`. |
-| `redis.host`, `redis.port` | required, `6379` | The Redis address that the proxy uses for its cache. A host name with no dot gets the namespace of the release, because nginx doesn't use the search domains of the pod. |
+| `redis.host`, `redis.port` | required, `6379` | The Redis address that the proxy uses for its cache. A host name with no dot gets the namespace of the release, because nginx does not use the search domains of the pod. |
 | `redis.writeKey`, `redis.passwordKey` | `REDIS_WRITE`, `REDIS_PASSWORD` | The key names in the Secret `redis.existingSecret` that the sync workers read. |
 | `redis.writerAddress` | `redis-writer:6379` | The address that the chart writes into the Redis Secret. It makes the Secret only when `redis.existingSecret` is empty. |
 
@@ -103,8 +103,8 @@ The default configuration leaves system trust unchanged. Include public roots wh
 
 Images and the chart have separate versions. Successful image publication on `main` tags all six images with the short commit hash, including `data-proxy-pg_data_proxy_duckdb`. The core plugin image, `data-proxy-core`, carries the same tag, and only the PostgreSQL image build reads it, for example `data-proxy-sync:caa0da9`. The PostgreSQL image adds the prefix `18-`.
 
-A chart release pins the newest tag of each image in `chart/values.yaml`. A released chart doesn't use `latest` for a repository image.
+A chart release pins the newest tag of each image in `chart/values.yaml`. A released chart does not use `latest` for a repository image.
 
-The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Don't change `chart/Chart.yaml` by hand.
+The chart version comes from the Conventional Commits since the previous release. A `feat` raises the minor version, a `fix` raises the patch version and a `!` raises the major version. Do not change `chart/Chart.yaml` by hand.
 
 ---

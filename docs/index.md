@@ -12,7 +12,7 @@ This book explains the system, its API and its operation. The [Glossary](glossar
 
 ## Documentation downloads
 
-Each docs release includes an [LLM bundle](./llms.txt) with all chapters as Markdown. This download belongs to the version of the site that you read. Only the complete bundle includes this download.
+Each docs release includes an [LLM bundle](./llms.txt) with all chapters as Markdown. This download belongs to the version of the site that you read.
 
 ## Find your page
 
@@ -24,4 +24,4 @@ Each docs release includes an [LLM bundle](./llms.txt) with all chapters as Mark
 | Decide who can read what | [Security](security/index.md) |
 | Install, scale or back up the system | [Operations](operations/index.md) |
 | Change the code | [Development](dev/index.md) and the [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md) |
-| Look up a word or a tool | [Glossary](glossary.md) |
+| Find a term or tool | [Glossary](glossary.md) |

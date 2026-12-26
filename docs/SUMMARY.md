@@ -42,7 +42,7 @@
   - [Query tab](console/query.md)
 - [Development](dev/index.md)
   - [Tests](dev/tests.md)
-  - [pg_data_proxy development](dev/plugin.md)
+  - [`pg_data_proxy` development](dev/plugin.md)
   - [Production deploys](dev/promote.md)
 - [Operations](operations/index.md)
   - [Helm Chart](operations/helm.md)

@@ -1,6 +1,6 @@
 # KEDA Scaling
 
-Kubernetes Event-driven Autoscaling (KEDA) scales the DBOS sync Deployment from the DBOS system database. The sync workers share the `data-proxy-duckdb` PersistentVolumeClaim (PVC). They publish through one `publish` queue that's partitioned by schema, so each schema runs one publish task at a time.
+Kubernetes Event-driven Autoscaling (KEDA) scales the DBOS sync Deployment from the DBOS system database. The sync workers share the `data-proxy-duckdb` PersistentVolumeClaim (PVC). The `publish` queue partitions work by schema. Each schema runs one publication task at a time.
 
 ```mermaid
 {{#include ../diagrams/scaling-triggers.mmd}}
@@ -54,7 +54,7 @@ UPDATE dbos.queues SET worker_concurrency = 2 WHERE name = 'dump';
 
 A BigQuery table can have thousands of small partitions. One query for each partition makes a run slow, because the delay of a query is longer than the work. The planner joins contiguous changed partitions into one task with one query and one file, until the batch has `sync.dumpBatchBytes` of logical data. An unchanged partition ends a batch, so a batch never reaches rows that the run keeps. A batch is the unit of a failure: if its dump fails, every partition of the batch fails together. The dump queue runs the batches of one table at the same time.
 
-The planner orders partitions by their integer id, so a range with a negative start batches in key order. A partition with no reported size forms a batch of its own, because the planner can't tell how large it is.
+The planner orders partitions by their integer id, so a range with a negative start batches in key order. A partition with no reported size forms a batch of its own, because the planner cannot tell how large it is.
 
 An out-of-memory error in the commit step points first to the partitioning of the DuckLake table. See [DuckLake partitioning and encryption](../sync.md#ducklake-partitioning-and-encryption).
 
@@ -87,6 +87,6 @@ sync:
     activationTargetQueryValue: "5"
 ```
 
-DBOS deduplicates the scheduled workflow across orchestrator replicas. The sync Deployment never scales below `minReplicaCount`, so a new schedule always reaches a worker. The chart doesn't set `idleReplicaCount`, because KEDA supports only `0` for it and any other value makes KEDA and the HPA fight.
+DBOS deduplicates the scheduled workflow across orchestrator replicas. The sync Deployment never scales below `minReplicaCount`, so a new schedule always reaches a worker. The chart does not set `idleReplicaCount`, because KEDA supports only `0` for it and any other value makes KEDA and the HPA fight.
 
 ---

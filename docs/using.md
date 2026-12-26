@@ -10,11 +10,17 @@ curl \
 
 ## Request routing
 
-The proxy reads the first two segments of the path as the project and the schema. The project must match the token’s single `project` claim, even for administrators. The `schemas` claim contains short names, not qualified paths. It answers 404 when the configuration has no such schema. The segments `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` and `v1` never name a project. The proxy replaces any `Accept-Profile` header that the client sends.
+The proxy reads the first two path segments as the project and the schema. The project must match the token’s single `project` claim, even for administrators. The `schemas` claim contains short names, not qualified paths.
+
+- The proxy returns 404 when the configuration has no such schema.
+- The reserved project names are `access`, `config`, `console`, `rbac`, `dbos`, `schemas`, `syncs`, `postgrest`, `api`, `public`, `duckdb`, `rpc`, `docs` and `v1`.
+- The proxy replaces any `Accept-Profile` header that the client sends.
 
 The proxy sends every request to the `postgrest` Deployment, which connects through PgDog. PgDog sends a `GET` to a standby and every write to the primary. See [Topology](operations/topology.md).
 
-Sync tells PostgREST to reload its schema once when generated serving PostgreSQL objects change. The database waits until every standby replayed the change, then sends a `NOTIFY` on the `pgrst` channel. No pod restarts. The workflow requires its sync metric checkpoints. A failure to record a metric fails the related workflow, so operators never treat an unobserved run as successful.
+The sync worker tells PostgREST to reload its schema once when generated serving PostgreSQL objects change. The database waits until every standby replayed the change, then sends a `NOTIFY` on the `pgrst` channel. No pod restarts.
+
+The workflow requires its sync metric checkpoints. A failure to record a metric fails the related workflow, so operators never treat an unobserved run as successful.
 
 ## OpenAPI
 
@@ -87,7 +93,13 @@ curl \
   "${BASE_URL}/myproject/my_schema/rpc/snapshot"
 ```
 
-Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with `snapshot`.
+Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages.
+
+The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days.
+
+Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404.
+
+Rebuild the consumer state from current rows and obtain a new cursor with `snapshot`.
 
 ## The configuration schema
 
@@ -102,7 +114,7 @@ The configuration lives in the schema `config`. The console and the Terraform pr
 | row-rule RPC | GET and POST `/rpc/rules` |
 | data source of the Terraform provider | `data_proxy_audit` |
 
-The audit records the projects too, with an empty schema name. The project name `config` is reserved.
+The audit records the projects too, with an empty schema name. The database reserves the project name `config`.
 
 ### One configuration resource
 
@@ -125,7 +137,7 @@ curl --get "${POSTGREST_URL}/rpc/current" \
 
 Queries accept only `view`, `project` and `schema`, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token's scope.
 
-Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level `schemas` form. Imports never delete omitted schemas or tables.
+Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports require project-grouped documents and reject the top-level `schemas` form. Imports never delete omitted schemas or tables.
 
 `/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/current` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
 
@@ -136,7 +148,7 @@ See the [RPC reference](rpc.md) for resource names, commands and arguments.
 Read responses include `X-Cache: HIT` or `X-Cache: MISS`.
 Table reads do not synthesize source or snapshot response headers.
 
-The proxy compresses a JSON answer with gzip when the request has `Accept-Encoding: gzip`. Browsers and the usual HTTP libraries send this header and decode the answer without a setting. A client that doesn't send it, such as `curl` without `--compressed`, gets the plain body. A partial answer with the status `206` isn't compressed.
+The proxy compresses a JSON answer with gzip when the request has `Accept-Encoding: gzip`. Browsers and the usual HTTP libraries send this header and decode the answer without a setting. A client that does not send it, such as `curl` without `--compressed`, gets the plain body. A partial answer with the status `206` is not compressed.
 
 Use the `snapshot` and `changes` RPCs for the change feed, not historical table reads.
 

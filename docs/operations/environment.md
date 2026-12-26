@@ -1,6 +1,6 @@
 # Environment Variables
 
-Application defaults apply outside Helm. Helm sets the same values through the chart templates. The Default column contains the default of the application. A row names the chart value where the chart sets another one. The worker doesn't print a password or a key. It stops at start if a required variable is missing.
+Application defaults apply outside Helm. Helm sets the same values through the chart templates. The Default column contains the default of the application. A row names the chart value where the chart sets another one. The worker does not print a password or a key. It stops at start if a required variable is missing.
 
 ## Connections
 
@@ -11,7 +11,7 @@ Application defaults apply outside Helm. Helm sets the same values through the c
 | `DBOS_SYSTEM_DATABASE_URL` | required | DBOS system database address. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | unset | BigQuery credentials file. Omit with Workload Identity. |
 
-`schemas.<schema>.source` contains only non-secret source configuration. Put BigQuery and future source credentials in environment variables or Kubernetes Secrets.
+`projects.<project>.schemas.<schema>.source` contains non-secret ingestion settings. Keep BigQuery credentials in environment variables or Kubernetes Secrets.
 
 ## Local BigQuery emulator
 
@@ -39,7 +39,7 @@ These variables set the object store and the DuckLake catalogs.
 | `DUCKLAKE_TARGET_FILE_SIZE` | `512MB` | Target Parquet file size for DuckLake writes. |
 | `DUCKLAKE_SNAPSHOT_EXPIRATION` | `7d` | Snapshot age limit and the existing physical-file cleanup age policy. |
 | `DUCKLAKE_MAX_SNAPSHOTS` | `5` | Positive count limit per schema catalog after successful DuckLake maintenance. |
-| `DUCKLAKE_COMMIT_MAX_ATTEMPTS` | `60` | How many times the commit and the maintenance of a schema retry while the catalog is locked. |
+| `DUCKLAKE_COMMIT_MAX_ATTEMPTS` | `60` | How many times the commit and the maintenance of a schema retry while another writer owns the catalog lock. |
 | `DUCKLAKE_COMMIT_RETRY_SECONDS` | `1.0` | Seconds between two of those retries. |
 | `DUCKLAKE_MAX_COMPACTED_FILES` | `10` | Maximum compacted files per table in one maintenance call. |
 | `DUCKLAKE_REWRITE_DELETE_THRESHOLD` | `0.95` | Minimum deleted fraction for rewriting a data file. |
@@ -61,7 +61,7 @@ These variables set the first values of the DBOS queues and of the sync schedule
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `SYNC_SCHEDULE` | `0 2 * * *` | The cron of the DBOS schedule that a new schema gets. The schedule is named `sync-<schema>`. The console changes the cron of a schedule later. |
+| `SYNC_SCHEDULE` | `0 2 * * *` | The cron of the DBOS schedule that a new schema gets. DBOS names the schedule `sync-<schema>`. The console changes the cron of a schedule later. |
 | `SYNC_QUEUE_CONCURRENCY` | `1` | Initial sync workflow concurrency. |
 | `LISTEN_QUEUES` | empty | Queue names, separated by commas, that this worker listens to. Empty means every queue. An unknown name stops the worker. |
 | `SYNC_RUN_TIMEOUT_SECONDS` | `3600` | Maximum duration of one sync run. |
@@ -75,7 +75,7 @@ These variables set the first values of the DBOS queues and of the sync schedule
 | `DUMP_BATCH_BYTES` | `268435456` | Logical size of the source data of one dump task. The planner joins contiguous changed partitions into one query and one file up to this size. |
 | `DUMP_QUEUE_MAX_ATTEMPTS` | `3` | Dump workflow retry attempts. |
 
-The engine creates the queues and the schedule when they don't exist, and never overwrites them. These values are only the first ones, because a restart keeps the stored values. The console reads queue settings and can edit, pause or resume schedules. It does not edit queues. See [Control a run and a schedule](../console/runs.md) for what a schedule allows.
+The engine creates the queues and the schedule when they do not exist, and never overwrites them. These values are only the first ones, because a restart keeps the stored values. The console reads queue settings and can edit, pause or resume schedules. It does not edit queues. See [Control a run and a schedule](../console/runs.md) for what a schedule allows.
 
 ## Observability
 

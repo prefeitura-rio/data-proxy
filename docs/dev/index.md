@@ -1,6 +1,6 @@
 # Development
 
-This section helps you set up the repository, run the checks and find your way in the code. [Tests](tests.md) says how to run each suite. [Production deploys](promote.md) says how a release reaches production. [Terraform provider](../terraform.md#develop) covers the build, the tests and the releases of the provider. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md) explains engineering principles and tradeoffs.
+This section helps you configure the repository, run the checks and find your way in the code. [Tests](tests.md) says how to run each suite. [Production deploys](promote.md) says how a release reaches production. [Terraform provider](../terraform.md#develop) covers the build, the tests and the releases of the provider. The [repository style guide](https://github.com/prefeitura-rio/data-proxy/blob/main/STYLEGUIDE.md) explains engineering principles and tradeoffs.
 
 ## Code map
 
@@ -8,7 +8,7 @@ This section helps you set up the repository, run the checks and find your way i
 {{#include ../diagrams/code-map.mmd}}
 ```
 
-## Set up the local cluster
+## Create the local cluster
 
 Install Podman and enable its Docker-compatible socket. The default devenv profile supplies the cluster tools.
 
@@ -28,8 +28,10 @@ cluster k6 e2e
 
 `cluster up` checks the emulator before Helmfile. No Google login, service-account key or separate seed command is necessary.
 The emulator reads `sync/config/seed.toml` and serves `test.datasets.*` over TLS.
+
 A TCP relay outside Kubernetes connects the Podman network to the native host process. The relay does not terminate TLS.
 CoreDNS routes the normal BigQuery, Storage Read and OAuth hostnames to that endpoint.
+
 Local Secrets contain dummy ADC and the emulator CA bundle. Production credential configuration remains unchanged.
 
 The command writes the cluster configuration to ignored `k3d/.kubeconfig` without changing your default kubeconfig.
@@ -43,7 +45,24 @@ Nix fetches checksum-pinned Istio charts from the matching GitHub release. Istio
 | `cluster down`         | Stops the cluster. Run `cluster down` and `cluster up` again when the Helm install fails. |
 | `cluster`              | Lists every command.                                                                      |
 
-Nix builds the plugin, PostgreSQL, proxy, jobs, console, sync and k6 images, and `crane` pushes them. A profile declares an image with the option `images.<name>`, and `devenv build outputs.images.<name>` builds it. Every Nix container image uses `utils.mkImage` and holds busybox for debugging. Its output is an OCI layout with zstd-compressed layers. The registry and the node runtime must support zstd layers. The k6 image builds `k6` with its extensions from the Go module in `k6/runner/`. The `vendorHash` in `k6/package.nix` pins only the Go dependencies. To change the k6 or extension version, edit `k6/runner/go.mod`, run `go mod tidy` there, rebuild once, and copy the new `vendorHash` from the error. The console image holds the SvelteKit app and the notebook site. `console/package.nix` has two pnpm hashes, one for `console/ui` and one for `console/notebooks`, and a third hash for the marimo export, which runs in a fixed-output derivation because it downloads Pyodide with Chromium. The notebook Python comes from Nixpkgs, with marimo, polars and playwright. After a change of `pnpm-lock.yaml`, of the notebook or of marimo, rebuild with `devenv --profile console build outputs.images.console`, and copy each new hash from the error into `console/package.nix`. The Parquet extension of the notebook site is `parquet` in `console/package.nix`. When `duckdb-wasm` changes, set `duckdbVersion` there and copy the new hash of the extension from the error. The sync image holds the environment that `uv2nix` builds from `sync/uv.lock`, `goose`, the migrations and the DuckDB extensions of `nix/extensions/duckdb/`. It needs no hash, because `uv.lock` pins every wheel.
+Nix builds all seven images: PostgreSQL, the DuckDB backend, proxy, jobs, console, sync and k6. `crane` pushes the OCI layouts.
+Profiles declare images through `images.<name>`. Build an image with `devenv build outputs.images.<name>`.
+Every image uses `utils.mkImage` and includes `busybox` for debugging. The registry and node runtime must support zstd-compressed OCI layers.
+
+The k6 image uses the Go module in `k6/runner/`. `k6/package.nix` pins its dependencies with `vendorHash`.
+Update `go.mod` and run `go mod tidy` in that folder when changing dependencies.
+Set `vendorHash` to `lib.fakeHash`, rebuild, then copy the reported hash into `k6/package.nix`.
+
+The console image includes the SvelteKit app and notebook site. Their pnpm dependency hashes live in `console/ui/package.nix` and `console/notebooks/package.nix`.
+The notebook package also pins the marimo export output. This fixed-output build downloads Pyodide through Chromium.
+It uses Nixpkgs Python with `marimo`, `polars` and `playwright`.
+
+Refresh the relevant hash after changing a lockfile, notebook or export dependency. Set that hash to `lib.fakeHash` before rebuilding.
+Use `devenv --profile console build outputs.images.console` and copy the reported hash into its owning package file.
+The notebook Parquet extension version and hash also live in `console/notebooks/package.nix`. Update `duckdbVersion` there when changing the DuckDB-WASM engine.
+
+The sync image includes the environment that `uv2nix` builds from `sync/uv.lock`, Goose, migrations and the shared DuckDB extension bundle.
+The bundle lives in `nix/extensions/duckdb/`. `uv.lock` pins the Python distributions without a separate environment hash.
 
 `sync/` is one flat Python project. Its `pyproject.toml` has the settings of `ruff`, `pyrefly`, `vulture` and `pytest`. `uv sync` prepares `sync/.venv`.
 
@@ -59,7 +78,7 @@ The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`,
 | `plugin`                               | The PGXS package and its C checks. The default profile also inherits this profile. |
 | `chart`                                | Helm, `cog` and the `ci` script.                                                                                                                                                                                                                                                                                     |
 | `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                       |
-| `base`                                        | The part that the other profiles share, in `nix/default.nix`. The module `nix/python.nix` holds the Python and uv setup.                                                                                                                                                                                                                         |
+| `base`                                        | The part that the other profiles share, in `nix/default.nix`. The module `nix/python.nix` contains the Python and uv setup.                                                                                                                                                                                                                         |
 
 The module `nix/services/backend.nix` supplies shared database, storage, authentication and API test services to `console` and `provider`. It contains no frontend tasks or processes.
 
@@ -73,7 +92,7 @@ The root `devenv.lock` pins all component inputs. Keep dependency changes in tha
 Every component uses the NixOS 26.11 stable package set from the shared `nixpkgs` input. `devenv.lock` pins its revision.
 PostgREST uses the pinned upstream 16.7 static binary, so tests need no Haskell compilation.
 
-The extension name is `pg_data_proxy`. It serves API foreign tables through trusted private readers. See [pg_data_proxy development](plugin.md) for its executor contract and backend regression gate.
+The extension name is `pg_data_proxy`. It serves API foreign tables through registered backend handlers. See [`pg_data_proxy` development](plugin.md) for its executor contract and backend regression gate.
 
 Nix builds each library independently. Each PGXS Makefile describes only its own extension.
 The core package and the PostgreSQL image live in `plugin/package.nix`, and DuckDB lives in `plugin/extensions/duckdb/package.nix`.
@@ -84,13 +103,16 @@ The images carry tested plugin builds rather than compiling C. See [plugin relea
 devenv --profile plugin build outputs.images.postgres outputs.images.pg_data_proxy_duckdb
 ```
 
-These are the PostgreSQL image, which holds the core, and the DuckDB extension image. Every image depends on its component's five C checks.
+These are the PostgreSQL image, which contains the core, and the DuckDB extension image. Every image depends on its component's five C checks.
 The PostgreSQL image also depends on the C checks of the core.
+
 Checks run on source copies and retain PostgreSQL warning exceptions with documented reasons.
 Builds reject references to Nix store paths, so the libraries also load in the PostgreSQL image.
-`plugin:lint:c` builds both validated images. Git hooks and CI use the same build definitions.
+`plugin:lint:c` builds both validated images.
 
-The C code uses the Kernighan and Ritchie style with four-space indentation, braces on their own line for functions only, and a limit of 120 columns. For explicit formatting, run `clang-format -i` with the source filenames you want to change. The formatter reads `plugin/.clang-format`. `.clang-tidy` defines the analysis policy.
+Git hooks and CI use the same build definitions.
+
+The C code uses Kernighan and Ritchie style with four-space indentation and a limit of 120 columns. Only function braces occupy separate lines. For explicit formatting, run `clang-format -i` with the source filenames you want to change. The formatter reads `plugin/.clang-format`. `.clang-tidy` defines the analysis policy.
 
 Editors need a compilation database. Write it with `devenv --profile plugin tasks run plugin:compdb`. The task records both standalone Makefile builds and cleans their objects. No check reads `plugin/compile_commands.json`, and Git ignores it.
 
@@ -120,6 +142,7 @@ A source check can skip unchanged inputs through local devenv task state. CI doe
 
 ```bash
 devenv --profile sync test
+devenv --profile plugin test
 devenv --profile proxy test
 devenv --profile console test
 devenv --profile provider test
@@ -131,19 +154,21 @@ devenv --profile tools test
 
 Product CI selects the chart, console, db, plugin, proxy and sync jobs with `.github/filters.yaml` before Nix setup. Each selected job runs `devenv --profile <name> test`. On main, a second matrix pushes the validated Nix images. CI calls `docs.yaml` after a chart release. The docs workflow owns its checks and publication. The provider has a separate check and release cycle.
 
-Docs-only and provider-only changes use their independent workflows. Every pull request starts the lightweight CI selector, but unrelated product test jobs skip. Changes to shared Nix configuration select all affected checks. The docs and provider workflow filters include their own configuration and dependencies. Plugin runner and shared helper changes also trigger product CI.
-Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
+Every pull request starts the lightweight CI selector. Unrelated product test jobs skip. Shared Nix changes select all affected checks.
+The Docs workflow validates every pull request. The Provider workflow selects provider and shared backend changes.
+
+Tools checks run through pre-commit hooks. See [provider checks](../terraform.md#automated-checks) and [docs publication](#publish-the-docs).
 
 | Task                                                                                                                           | Checks                                                                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `sync:lint:ruff`, `sync:lint:types`, `sync:lint:unused`, `sync:lint:sql`, `sync:lint:fmt`                                      | Python and SQL: `ruff`, `pyrefly`, `vulture`, `sqlfluff`, `goose validate` and `ruff format --check`.                                            |
-| `proxy:lint:lua`, `proxy:lint:types`, `proxy:lint:fmt`                                                                         | Lua: Selene, LuaLS typechecking and `stylua --check`.                                                                                            |
+| `proxy:lint:lua`, `proxy:lint:types`, `proxy:lint:fmt`                                                                         | Lua: Selene, LuaLS type checks and `stylua --check`.                                                                                            |
 | `console:lint:ui-code`, `console:lint:ui-types`, `console:lint:ui-fmt`, `console:lint:nb-code`, `console:lint:nb-types`, `console:lint:nb-fmt` | The app and the notebooks: `svelte-check --tsgo`, Oxlint, ESLint for `.svelte` files and `oxfmt --check`.                                        |
 | `k6:lint:code`, `k6:lint:fmt` | The k6 suites: Oxlint and `oxfmt --check`. They run the tools of `console/ui`. |
 | `chart:lint:templates`                                                                                                         | The chart.                                                                                                                                       |
 | `tools:lint:wf`, `tools:lint:nu`, `tools:lint:commits`                                                       | Workflows, Nushell scripts and recent commit syntax, with `cog check`.                                                          |
 | `provider:lint:go`, `provider:lint:release`                                                                                    | The provider: lint, type and formatting checks through `golangci-lint run`, and the Nix build of five release archives.                                    |
-| `docs:lint:prose`, `docs:lint:book`                                                                                            | Vale provides prose feedback. mdBook builds the bundle, and Lychee validates its file and heading links. A missing chapter file fails the build. |
+| `docs:lint:prose`, `docs:lint:references`, `docs:lint:book`                                                                                            | Vale enforces the prose rules. Reference checks validate paths, tasks, chart values and migration names. mdBook and Lychee validate the book and links. |
 
 The chart suite validates rendered resources with pinned Kubernetes and CRD schemas from the Nix store. The test command uses unreachable HTTP proxies to detect accidental schema downloads. Schema validation uses no network access. Refresh the schema inputs with:
 
@@ -170,15 +195,18 @@ nu-lint --config .nu-lint.toml scripts/
 
 The configuration keeps runtime checks active. It disables advice that would change literal matching, discard exit-status checks or redesign established command interfaces.
 
-Vale wording findings remain advisory. Invalid configuration and failed tools still fail the task. Book builds and link validation remain blocking.
+Vale blocks spelling errors, contractions, semicolons and the sentence and paragraph limits in the style guide.
+Other wording suggestions remain advisory. Invalid configuration and failed tools also block checks.
+
+Book builds and link validation block publication.
 
 Commit checks validate syntax in the recent history window and ignore merge commits.
 
-Before a release, run the checks that CI can't run, with a valid Google login. `cluster k6 e2e` tests the whole system. `cluster k6 load` tests the latency gates and KEDA.
+Before a release, run the checks that CI cannot run, with a valid Google login. `cluster k6 e2e` tests the whole system. `cluster k6 load` tests the latency gates and KEDA.
 
 ## Lua dependencies and types
 
-The proxy declares its runtime and test dependencies in `proxy/package.nix`. The root `devenv.lock` pins nixpkgs and the tableshape source input, and nixpkgs builds tableshape with `buildLuarocksPackage` from its rockspec. OpenResty supplies its own runtime modules, so inspect those before adding another dependency.
+The proxy declares its runtime and test dependencies in `proxy/package.nix`. The root `devenv.lock` pins nixpkgs and the tableshape source input, and nixpkgs builds tableshape with `buildLuarocksPackage` from its `rockspec`. OpenResty supplies its own runtime modules, so inspect those before adding another dependency.
 
 The shell and native OpenResty processes use the same runtime Lua libraries as the image. The unit-test environment adds Busted, Luassert and lua-cjson. The image excludes those test dependencies.
 
@@ -194,7 +222,7 @@ stylua --check src tests
 lua-language-server --check=.
 ```
 
-Use `stylua src tests` to format files. Selene owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS owns typechecking. Its strict settings follow the environment-backed configuration in `.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
+Use `stylua src tests` to format files. Selene owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS owns type checks. Its strict settings follow the environment-backed configuration in `.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
 
 The Lua specs run inside OpenResty through `proxy/tests/run.lua`, and they start no service. Run `devenv --profile proxy test`, or run `resty tests/run.lua` from `proxy/` inside the proxy shell, with the `--shdict` options of `proxy/devenv.nix`. Nix supplies the interpreters and the dependency paths. No dependency install task runs when the shell starts.
 
@@ -223,7 +251,9 @@ No sync worker runs, so a sync run that you start stays `ENQUEUED`. A worker for
 
 ## Write the docs
 
-`devenv --profile docs up docs` serves the book with mdBook. The page order and the sidebar come from `docs/SUMMARY.md`, which you edit by hand. No script generates it. The Mermaid scripts come from the `mdbook-mermaid` package. A task installs them in `.book/assets/`, so the preview loads nothing from the internet. devenv prints the address. The port is 18200, or the next free port when 18200 is busy.
+`devenv --profile docs up docs` serves the book with mdBook. The page order and the sidebar come from `docs/SUMMARY.md`, which you edit by hand. No script generates it.
+
+The Mermaid scripts come from the `mdbook-mermaid` package. A task installs them in `.book/assets/`, so the preview loads nothing from the internet. devenv prints the address. The port is 18200, or the next free port when 18200 is busy.
 
 The sidebar starts with nested sections collapsed. Use the arrow beside a chapter to expand or collapse its section. The settings are in `[output.html.fold]` in `book.toml`.
 
@@ -269,9 +299,21 @@ Documentation publication does not promote the chart to production. Production p
 
 Run `migrate up`, `migrate status` or `migrate down` in the console shell with `PG_DATABASE_URL` set. Use `--database ducklake` and `DUCKLAKE_ADMIN_URL` for the catalog database. [Using the API](../using.md#try-it-locally) shows how to get a token and call the local API.
 
-Goose reads the application database files from `migrations/console/` and the catalog database files from `migrations/ducklake/`. It records applied versions in `public.goose_db_version` in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants. Migrations also define runtime provisioning and worker functions. Chart scripts pass current rules, schema names and runtime values as parameters. Only role bootstrap precedes migrations. Engine-specific secret configuration and file listing belong to the DuckDB extension.
+Goose reads the application database files from `migrations/console/` and the catalog database files from `migrations/ducklake/`. It records applied versions in `public.goose_db_version` in each database. Its files define extensions, schemas, tables, views, functions, triggers and request-role grants.
 
-Create a file with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied. Add a file instead. `sync:lint:sql` checks SQLFluff rules. It also runs `goose validate` on the `bootstrap`, `console` and `ducklake` directories. `db:lint:checksums` rejects changed, missing and unlisted SQL files with `sha256sum`. `db:lint:squawk` lints the migration files that are new against `main`. Run `nu scripts/migrations.nu lint squawk --history` to count the findings of every file by rule. The older files keep their findings, because an applied file never changes. To see what a migration changes, run `nu scripts/migrations.nu diff --version <n>` inside `devenv --profile db shell` while `devenv --profile db up` runs. Start each file with a short header that states the change and why. Add a `COMMENT ON` for each new persistent object, in the form that [Documenting SQL](../sql.md#documenting-sql) describes. `db:lint:tbls` and `db:lint:comments` fail when a table, schema, function or procedure has no comment. They check the schemas `access`, `api`, `backends`, `config`, `data_proxy`, `postgrest`, `rbac`, `rls`, `schemas` and `syncs`.
+Migrations also define runtime provisioning and worker functions. Chart scripts pass current rules, schema names and runtime values as parameters. Only role bootstrap precedes migrations.
+
+Engine-specific secret configuration and file listing belong to the DuckDB extension.
+
+Create a file with `goose -dir migrations/console create <name> sql`. Write its Up and Down parts, including grants for any new console table, view or function. Never edit a file that a shared database already applied.
+
+Add a file instead. `sync:lint:sql` checks SQLFluff rules. It also runs `goose validate` on the `bootstrap`, `console` and `ducklake` directories.
+
+`db:lint:checksums` rejects changed, missing and unlisted SQL files with `sha256sum`. `db:lint:squawk` lints the migration files that are new against `main`. Run `nu scripts/migrations.nu lint squawk --history` to count the findings of every file by rule.
+
+The older files keep their findings, because an applied file never changes. To see what a migration changes, run `nu scripts/migrations.nu diff --version <n>` inside `devenv --profile db shell` while `devenv --profile db up` runs. Start each file with a short header that states the change and why.
+
+Add a `COMMENT ON` for each new persistent object, in the form that [Documenting SQL](../sql.md#documenting-sql) describes. `db:lint:tbls` and `db:lint:comments` fail when a table, schema, function or procedure has no comment. They check the schemas `access`, `api`, `backends`, `config`, `data_proxy`, `postgrest`, `rbac`, `rls`, `schemas` and `syncs`.
 
 The history audit of `lint squawk --history` reports 230 findings in the files of migrations 2 to 36 and in `ducklake` migration 2. An applied file never changes, so these files keep their findings. A new file gets the strict check, and it must not copy these patterns.
 
@@ -283,17 +325,19 @@ The history audit of `lint squawk --history` reports 230 findings in the files o
 | `constraint-missing-not-valid`, `require-concurrent-index-creation`, `require-concurrent-index-deletion`, `adding-foreign-key-constraint`, `adding-not-nullable-field`, `disallowed-unique-constraint` | 26 | The statement locks its table while it runs. A new file uses `NOT VALID` with `VALIDATE`, and `CONCURRENTLY` outside a transaction. |
 | `prefer-bigint-over-int` | 4 | The column keeps the type of the applied schema. A new column uses `bigint`. |
 
-The rollback of migration 67 restores the console schema, the `access.policy` view and the `rbac.mine` wrappers. The grants of the wrappers return for every role that runs `rbac.reaches`. Migrations 68 and 69 rewrite function text and comments only, so their Down parts do nothing. A test rolls back to version 66 and reapplies the files with stored data.
+The migrations use SQLFluff for layout. Keep Goose directives and function bodies readable.
 
-Formatters changed the function bodies without a gain. `pg_format` 5.11 repeats its output, and it keeps the Goose directives. It also rewrites every body in one style of one token on each line, which made the migrations longer and harder to read. The migrations use SQLFluff for layout.
-
-`db:lint:rbac` accepts a `SELECT` or `CALL` of `rbac.install` or `rbac.apply` in the Up part of a new file. A call in a comment, a string, a function body or a Down part doesn't count, because the check removes them before it searches. Call the installer with a plain `SELECT` statement.
+`db:lint:rbac` accepts a `SELECT` or `CALL` of `rbac.install` or `rbac.apply` in the Up part of a new file. A call in a comment, a string, a function body or a Down part does not count, because the check removes them before it searches. Call the installer with a plain `SELECT` statement.
 
 Append only the checksum of the new file after the existing checksums pass. Replace the example path with the path of the new file:
 
 ```bash
 sha256sum --check --strict migrations/SHA256SUMS &&
-  sha256sum migrations/console/00037_example.sql >> migrations/SHA256SUMS
+  sha256sum "migrations/console/<version>_<name>.sql" >> migrations/SHA256SUMS
 ```
 
-Goose substitutes role names between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`. Quote each role name and keep `$$` function bodies outside that region, because substitution also changes dollar signs. The runner sets `RBAC_RULES` to the base64 of `migrations/rbac.json`, and migration 64 passes it to `rbac.install`. Add a migration with the same call after each change of the rules. `db:lint:rbac` requires such a migration when `rbac.json` changes. The deployment order is request roles, DBOS, Goose, then rules and schema provisioning. See [Initialization](../operations/initialization.md).
+Goose substitutes role names between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`. Quote each role name and keep `$$` function bodies outside that region, because substitution also changes dollar signs. The runner sets `RBAC_RULES` to the base64 of `migrations/rbac.json`, and migration 64 passes it to `rbac.install`.
+
+Add a migration with the same call after each change of the rules. `db:lint:rbac` requires such a migration when `rbac.json` changes. The deployment order is request roles, DBOS, Goose, then rules and schema provisioning.
+
+See [Initialization](../operations/initialization.md).

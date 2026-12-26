@@ -4,7 +4,7 @@ This page describes how the chart limits what a pod, a network peer and an image
 
 ## Pods
 
-The default container settings drop all Linux capabilities and forbid privilege escalation. Pods use the default seccomp profile and require a non-root user. Swagger UI overrides the non-root and capability defaults, as the table shows. The chart sets a numeric user for each container, because Kubernetes can't check a user that has only a name.
+The default container settings drop all Linux capabilities and forbid privilege escalation. Pods use the default seccomp profile and require a non-root user. Swagger UI overrides the non-root and capability defaults, as the table shows. The chart sets a numeric user for each container, because Kubernetes cannot check a user that has only a name.
 
 | Component | User | Read-only root file system | Reason for a difference |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ The values `securityContext.pod` and `securityContext.container` have the defaul
 
 ## Network policies
 
-The chart doesn't render a network policy by default. Set `networkPolicy.enabled` to `true` to limit the traffic that comes into the pods. Your network plugin must enforce policies. The policies don't limit the traffic that leaves a pod.
+The chart does not render a network policy by default. Set `networkPolicy.enabled` to `true` to limit the traffic that comes into the pods. Your network plugin must enforce policies. The policies do not limit the traffic that leaves a pod.
 
 | Pods | Port | Allowed sources |
 | --- | --- | --- |

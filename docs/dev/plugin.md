@@ -1,4 +1,4 @@
-# pg_data_proxy development
+# `pg_data_proxy` development
 
 The core serves read-only foreign tables through owner-controlled backends. It contains no DuckDB execution code.
 The separate `pg_data_proxy_duckdb` extension consumes the public library ABI.
@@ -18,7 +18,7 @@ CREATE FOREIGN TABLE project.orders (
 
 Sync calls `data_proxy.publish(schema, table, definition)` to create the foreign table, metadata, signature and request-role grant atomically.
 The publisher rejects native tables and foreign tables of another FDW. A failed publication preserves the previous table.
-`SchemaConfig.source` selects ingestion only. Each table's `backends` list controls reads. The configuration rejects the removed `fallback` flag.
+`SchemaConfig.source` selects ingestion only. Each table's `backends` list controls reads.
 
 
 1. PostgreSQL plans the scan without reading claims, policies or source rows.
@@ -29,10 +29,15 @@ The publisher rejects native tables and foreign tables of another FDW. A failed 
 6. Each backend fills the scan tuplestore. The scan returns rows only after every selected backend succeeds.
 
 Backend entries with `coverage: "synced"` use published synced coverage. Other entries receive the remaining selection.
-Table reads use current rows. Historical table reads have no request interface.
+Table reads use current rows.
+
+Historical table reads have no request interface.
 A disabled or unavailable selected backend fails the whole scan. The core restores caller privileges after success or an error.
+
 A NULL policy causes no backend call. Prepared statements and rescans resolve access again with the current claims.
-Owner execution restricts `search_path` to `pg_catalog, pg_temp`. It restores caller privileges and GUC state after success or an error.
+Owner execution restricts `search_path` to `pg_catalog, pg_temp`.
+
+It restores caller privileges and GUC state after success or an error.
 
 The planner intersects the configured backends' capabilities before it selects exact work.
 It sends supported predicate trees and retains every base-row qualification as a PostgreSQL recheck.
@@ -41,8 +46,10 @@ Unknown representations, collations and expressions remain local.
 
 PostgreSQL always sorts and applies the final limit. The plugin never claims pathkeys.
 A top-N request requires a complete supported order, a declared unique key and exact input qualifications.
+
 The backend fetch count includes the offset. A local qualification, join, window or distinct operation forbids an unsafe cut.
 Sources on different backends append their disjoint top-N candidates before the PostgreSQL sort.
+
 No k-way merge or backend-order validation is necessary because PostgreSQL owns the sort.
 
 Aggregates push only to one backend, with complete exact input qualifications and supported bare grouping keys.
@@ -55,15 +62,20 @@ A missing source definition fails instead of returning partial data.
 
 Protocol 1 requests carry `version`, `request_id`, `operation`, `table`, `columns`, `sources`, `policy` and `options`.
 Optional `predicates`, `order`, `limit` and `aggregate` fields describe exact work. Numeric values travel as strings.
+
 The table reference and `table.settings` come from owner-published metadata.
 The DuckDB C scan reads only the request and its own source registry, never core metadata or access functions. Each source contains its name, reference, include selections and exclude selections.
+
 The policy remains structured JSON data, never caller-supplied SQL.
 The core replaces request options with the current registry options.
 
 The DuckDB library backend composes SQL in C and attaches the owner-published DuckLake catalog.
 It quotes identifiers and values separately. Include, exclude and policy conditions apply inside every source scan, before the union.
+
 DuckDB returns text through an SPI cursor. PostgreSQL input functions enforce foreign-column types and type modifiers.
-A separate conversion memory context bounds temporary allocations per row. The tuplestore can spill under `work_mem`.
+A separate conversion memory context bounds temporary allocations per row.
+
+The tuplestore can spill under `work_mem`.
 
 DuckDB returns AVG as exact sum/count text carriers. The C adapter divides them with PostgreSQL numeric functions.
 An SQL division beside `duckdb.query` is unsafe because pg_duckdb can translate its numeric casts to fixed decimals.
@@ -71,8 +83,11 @@ A denied ungrouped aggregate produces count zero and NULL for the other measures
 
 A SQL handler takes `jsonb` and returns `SETOF record`. The core declares its expected columns from the foreign table.
 A library handler receives the expected descriptor and core-owned tuplestore through the public C API.
+
 It appends rows directly. The core counts the tuplestore delta without another store or copy.
-Both handler types must enforce policy and selections. They must fail instead of returning a partial result after an error.
+Both handler types must enforce policy and selections.
+
+They must fail instead of returning a partial result after an error.
 
 See the [backend guide](../backends.md) for registration, capabilities and the public library API.
 
@@ -80,7 +95,7 @@ See the [backend guide](../backends.md) for registration, capabilities and the p
 
 `api.approx_count_distinct` applies the same execution-time access path as foreign scans.
 Every selected backend must declare the approximate-count capability. Missing support raises `PT409`.
-The DuckDB extension uses datasketches with precision 4 to 21.
+The DuckDB extension uses `datasketches` with precision 4 to 21.
 `api.current_snapshot` and `api.changes` use checked schema context and extension-owned functions.
 Sync does not render snapshot or changes wrappers.
 
@@ -113,7 +128,7 @@ Backend authors must propagate cancellation and set timeouts on external calls.
 
 ## Test layout
 
-One real PostgreSQL server runs every suite. It loads the core, the DuckDB plugin, `pg_duckdb` and the baked DuckDB extensions, like the image. The suites are pg_regress and isolation SQL files with expected output, and PostgREST/Hurl files:
+One real PostgreSQL server runs every suite. It loads the core, the DuckDB plugin, `pg_duckdb` and the baked DuckDB extensions, like the image. The suites are `pg_regress` and isolation SQL files with expected output, and PostgREST/Hurl files:
 
 ```text
 plugin/tests/
@@ -136,28 +151,33 @@ The PostgREST suite tests only PostgREST compatibility. It has one setup, one da
 | `relations.hurl` | Embeds, computed fields and aggregates |
 | `security.hurl` | Roles, tokens, SQL authorization errors and row policy |
 
-A `config-<variant>.hurl` file belongs to one server setting, and `--variant` selects it. `setup.sql` holds every fixture. `sign.sql` signs the test tokens.
+A `config-<variant>.hurl` file belongs to one server setting, and `--variant` selects it. `setup.sql` contains every fixture. `sign.sql` signs the test tokens.
 
 Place a test in the DuckDB stack when execution requires the DuckDB handler or engine.
 The suites run the complete production migration chain, including migration 1 and the backend installation in migration 62.
 The PostgREST suite compares actual foreign-table results with native twin tables under production authorization.
+
 The pushdown case reads the plan of each query. It checks which predicates, aggregates and orderings reach DuckDB and which stay in PostgreSQL, and it compares the rows with a native copy. It also generates 300 queries and 300 predicate trees and compares them with the native copy.
+
 The failures case scans a foreign table whose DuckLake source is missing or has too few columns. After each failure, a scan of a healthy table must return every row.
-A second backend in a test is the real DuckDB handler registered under another name, or a second DuckDB source. No test uses a fake backend.
+A second backend in a test is the real DuckDB handler registered under another name, or a second DuckDB source.
+
+No test uses a fake backend.
 The extensions case loads every baked DuckDB extension without a download.
 
 ### Test tools and coverage
 
 Only PostgreSQL regression tools and PostgREST/Hurl contain test assertions. Nushell prepares fixtures and runs those tools.
-Only the PostgREST suite tests HTTP behavior. It runs on the server where the core and every plugin are loaded, against DuckLake foreign tables and their native twins.
-PostgreSQL's pgcrypto signs disposable JWTs. The test stack needs no Python JWT helper.
+Only the PostgREST suite tests HTTP behavior. Its server loads the core and every plugin. The suite compares DuckLake foreign tables with their native twins.
 
-PostgreSQL bundles postgres_fdw. Loopback connections test separate identities, cursor batches, rescans, remote EXPLAIN and reconnects.
-Its planner is not an oracle for our planner. It supports writes and remote joins that our read-only wrapper does not offer.
+PostgreSQL's `pgcrypto` signs disposable JWTs. The test stack needs no Python JWT helper.
+
+PostgreSQL bundles `postgres_fdw`. Loopback connections test separate identities, cursor batches, rescans, remote EXPLAIN and reconnects.
+Its planner is not an oracle for the `pg_data_proxy` planner. It supports writes and remote joins that `pg_data_proxy` does not implement.
 Native tables remain the result oracle.
 
 The isolation specifications coordinate independent sessions through locks and named steps.
-The specification waits for a remote FETCH before cancelling the outer postgres_fdw scan.
+The specification waits for a remote FETCH before cancelling the outer `postgres_fdw` scan.
 That cancellation reaches a real DuckDB workload. A fast scan must still work afterward.
 No test uses a fixed delay to guess when execution starts. PostgreSQL's isolation runner imposes the watchdog deadline.
 
@@ -177,7 +197,7 @@ The HTTP runner uses one serving connection in every configuration:
 | `noplan` | Disabled plan output and a successful ordinary read |
 | `tx` | Read requests accept explicit transaction rollback preferences |
 | `ignorepriv` | OpenAPI includes private metadata without granting table access |
-| `noopenapi` | Root metadata is disabled while table reads still work |
+| `noopenapi` | The server disables root metadata and permits table reads |
 | `lifecycle` | Publication, relationship changes, NOTIFY, timeout settings and readiness recovery, twice |
 | `pool` | A controlled advisory lock exhausts the serving pool while admin health remains available |
 
@@ -194,8 +214,11 @@ Header checks distinguish exact counts, estimates, response caps, preferences, q
 
 Lifecycle and pool checks use a separate localhost control server with its own non-superuser authenticator.
 Only its controller role can execute the fixed SECURITY DEFINER fixture actions.
-The serving authenticator cannot assume that role. These controls never enter a production schema or image.
+The serving authenticator cannot assume that role.
+
+These controls never enter a production schema or image.
 The lifecycle test publishes an actual foreign table. The DuckDB stack uses the production publisher.
+
 It checks changed rows, relationships and OpenAPI after NOTIFY, then verifies removal.
 A separate control connection changes role settings and restores them after the test.
 Cache failure checks deliberately interrupt serving connections, observe readiness failure and verify recovery.
@@ -215,9 +238,12 @@ Positive write semantics, pg-safeupdate, alternate test frameworks and productio
 devenv --profile plugin build outputs.images.postgres outputs.images.pg_data_proxy_duckdb
 ```
 
-A new directory under `plugin/extensions` needs only a `package.nix` and no registry. `plugin/package.nix` calls the `package.nix` of every directory in `plugin/extensions`. The directory name is the plugin name. `nix/default.nix` passes the result to the profiles as the module argument `plugin`.
-The native test PostgreSQL, the profile outputs, the lint build, the tasks `plugin:test:<name>` and `plugin:push:<name>`, the suites of `devenv --profile plugin test`, the local image build and the CI push matrix all read that argument or the directory list.
-The suites of an extension need the test tree `plugin/tests/<name>` and an engine entry in `scripts/plugin.nu`. The runner fails with an unknown component until both exist.
+A new directory under `plugin/extensions` needs only a `package.nix` and no registry. `plugin/package.nix` calls the `package.nix` of every directory in `plugin/extensions`. The directory name is the plugin name.
+
+`nix/default.nix` passes the result to the profiles as the module argument `plugin`.
+Build outputs, lint checks and image push tasks derive from the extension list. Native PostgreSQL uses packages from the same build definitions.
+
+`scripts/plugin.nu` runs the suites in `plugin/tests/regress`, `plugin/tests/isolation` and `plugin/tests/postgrest`.
 
 Each image depends on its component's format, compiler-warning, clang-tidy and Cppcheck results.
 The PostgreSQL image also depends on the core checks. The regression and isolation suites run locally, not in the image build.
@@ -229,7 +255,7 @@ Run both complete test stacks:
 devenv --profile plugin test
 ```
 
-Run the pg_regress and isolation suites, then the PostgREST suite. They need the disposable services:
+Run the `pg_regress` and isolation suites, then the PostgREST suite. They need the disposable services:
 
 ```bash
 devenv --profile plugin up -d
@@ -253,7 +279,7 @@ Run service-backed suites sequentially. Never direct these commands at an applic
 
 ## Build hardening
 
-Both libraries build with a stack protector, fortified libc calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `nix/extensions/postgres.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
+Both libraries build with a stack protector, fortified `libc` calls, zero-filled local variables, full RELRO, immediate binding and a non-executable stack. `nix/extensions/postgres.nix` lists them in `hardeningEnable`. The Makefile sets the same flags for a build outside Nix. PGXS already adds `-fvisibility=hidden`.
 
 ## Planned and estimated counts
 
@@ -273,10 +299,15 @@ Use `count=exact` for an exact authorized total.
 Each library has one internal header and its own standalone PGXS Makefile.
 The root Makefile never builds an extension.
 
-Every plugin image uses `utils.mkImage`, with busybox, CA certificates and the `postgres` user (uid 26). The output is an OCI layout with zstd-compressed layers. The registry and the node runtime must support zstd.
-Its `/lib` holds the library and the LLVM bitcode, and `/share/extension` holds the control and SQL files. These are real files, not Nix store links, because CloudNativePG mounts them as extension volumes.
-The image is the only way to distribute a plugin. No tarball and no release asset exist.
-The PostgreSQL image copies the core from its image. CloudNativePG mounts the DuckDB image as an extension. Neither build compiles anything.
+Every plugin image uses `utils.mkImage`, with `busybox`, CA certificates and the `postgres` user (`uid` 26). The output is an OCI layout with zstd-compressed layers. The registry and the node runtime must support zstd.
+
+Its `/lib` contains the library and the LLVM bitcode, and `/share/extension` contains the control and SQL files. These are real files, not Nix store links, because CloudNativePG mounts them as extension volumes.
+The image is the only way to distribute a plugin.
+
+No tarball and no release asset exist.
+The PostgreSQL image copies the core from its image. CloudNativePG mounts the DuckDB image as an extension.
+
+Neither build compiles anything.
 The image loads both libraries. Migration 62 creates the DuckDB extension after its platform schemas and registry exist.
 
 ## CI and release
@@ -287,13 +318,21 @@ One command tests both plugins in CI:
 devenv --profile plugin test
 ```
 
-The devenv task graph builds both images and their C checks first. Then it starts native PostgreSQL and object storage, and runs the pg_regress, pg_isolation_regress and Hurl/PostgREST suites on that one server. `devenv test` stops the services itself.
-On main, the `push` matrix runs after the tests, with one entry for each extension and one each for the PostgreSQL, jobs, proxy, console and sync images. Each entry runs `devenv --profile <profile> tasks run <profile>:push:<id>`, for example `plugin:push:pg_data_proxy_duckdb` or `chart:push:jobs`. The task pushes the image with `crane push` to `ghcr.io/<repository>-<id>`. The tag is the short commit hash, and `latest` follows it. The entry signs the image digest with cosign and attests its provenance.
+The devenv task graph builds both images and their C checks first. Then it starts native PostgreSQL and object storage, and runs the `pg_regress`, `pg_isolation_regress` and Hurl/PostgREST suites on that one server. `devenv test` stops the services itself.
+
+On main, the `push` matrix runs after the tests. It includes every backend extension and the PostgreSQL, jobs, proxy, console and sync images. Each entry runs `devenv --profile <profile> tasks run <profile>:push:<id>`, for example `plugin:push:pg_data_proxy_duckdb` or `chart:push:jobs`.
+
+The task pushes the image with `crane push` to `ghcr.io/<repository>-<id>`. The tag is the short commit hash, and `latest` follows it. The entry signs the image digest with cosign and attests its provenance.
+
 Commit tags never move. PostgreSQL commit tags have the prefix `18-`.
 
-The PostgreSQL image is `outputs.images.postgres`. It contains PostgreSQL 18, PostGIS, `pg_duckdb` and the core plugin. The chart mounts each backend from its own image. The shared DuckDB extension registry lives in `nix/extensions/duckdb/`, including the matching `.info` files and repository metadata. `plugin/pg_duckdb/default.nix` installs the selected bundle. The native suites in `scripts/plugin.nu` verify backend loading and DuckDB extensions without network downloads.
+The PostgreSQL image is `outputs.images.postgres`. It contains PostgreSQL 18, PostGIS, `pg_duckdb` and the core plugin. The chart mounts each backend from its own image.
+
+The shared DuckDB extension registry lives in `nix/extensions/duckdb/`, including the matching `.info` files and repository metadata. `plugin/pg_duckdb/default.nix` installs the selected bundle. The native suites in `scripts/plugin.nu` verify backend loading and DuckDB extensions without network downloads.
+
 The chart value `plugins` lists the backend plugins, each with the `name` of its PostgreSQL extension and its `image`. `cluster-cnpg.yaml` renders the list as `spec.postgresql.extensions`, so a new backend needs a chart value and no template change.
 The control file of the DuckDB plugin sets `module_pathname = 'pg_data_proxy_duckdb'` without `$libdir`, so PostgreSQL finds the library through the `dynamic_library_path` that CloudNativePG extends.
+
 Local builds push the same Nix images to the local registry with `crane push --insecure`. Local tests use native Nix packages instead of these images.
 
 ### Build and storage requirements
@@ -302,12 +341,16 @@ The core and the DuckDB plugin build against the PostgreSQL 18.7 of the same nix
 
 ### Roll back
 
-Redeploy the older images of `cnpg.image` and of every entry of `plugins`. Each image holds the plugin of its commit. Never delete an image or move a tag.
+Restore matching PostgreSQL and backend images with a verified database recovery plan. Image changes do not reverse SQL migrations.
+Preserve release images and immutable commit tags. See [Backups](../operations/backups.md).
 
 ### Native test PostgreSQL
 
-`nix/services/postgres.nix` takes the server of `plugin/package.nix` with every extension added through `postgres.withPackages`, and runs it. It owns only the initialization, the settings and the process. `plugin/pg_duckdb/default.nix` patches the pg_duckdb release binary that `devenv.yaml` locks for x86_64 Linux, and puts the DuckDB extensions in `lib/pg_duckdb/extensions`. It does not compile DuckDB.
+`nix/services/postgres.nix` takes the server of `plugin/package.nix` with every extension added through `postgres.withPackages`, and runs it. It owns only the initialization, the settings and the process. `plugin/pg_duckdb/default.nix` patches the pg_duckdb release binary that `devenv.yaml` locks for x86_64 Linux, and puts the DuckDB extensions in `lib/pg_duckdb/extensions`.
+
+It does not compile DuckDB.
 A cold Nix cache can require a PostGIS dependency build. Later starts reuse those outputs.
+
 The package files only describe builds. The suites run on the server, not in the image build.
 
 The service initializes a fresh cluster in the profile state directory at each start.

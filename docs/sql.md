@@ -37,7 +37,7 @@ A template starts with one Jinja comment on one line. Jinja and minijinja use `{
 ```
 
 - The comment is one sentence that says what the template does. It stays under 88 characters, because SQLFluff checks the length.
-- The template does not list its inputs. Name each input so that the name states what it holds, such as `schema_name`, `parquet_path` or `retention_interval`.
+- The template does not list its inputs. Name each input so that the name states what it contains, such as `schema_name`, `parquet_path` or `retention_interval`.
 - Give an input a suffix that states its form when the form matters, such as `_literal` for a SQL literal and `_name` for an identifier.
 - Put a longer explanation in a `{# ... #}` block that follows the header, next to the statement that it explains.
 

@@ -1,6 +1,6 @@
 # Console layer
 
-The console shows the system to people and changes its configuration. It's a web app with a database as its API. The browser never calls PostgREST, and the SvelteKit server calls it with the token of the user.
+The console shows the system to people and changes its configuration. It is a web app with a database as its API. The browser never calls PostgREST, and the SvelteKit server calls it with the token of the user.
 
 ## Parts
 

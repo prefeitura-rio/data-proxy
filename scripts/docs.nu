@@ -1,6 +1,6 @@
 use lib.nu [checked fail]
 
-# Validate repository paths, task names and chart values in inline documentation code.
+# Validate documentation references against the repository metadata.
 def "main lint references" [...documents: path]: nothing -> nothing {
     try {
         let documents = if ($documents | is-empty) { glob docs/**/*.md } else { $documents }
@@ -8,10 +8,25 @@ def "main lint references" [...documents: path]: nothing -> nothing {
         let prefixes = $tasks | each { split row ':' | first } | uniq
         let values = open chart/values.yaml
         let roots = $values | columns
+        let migrations = glob migrations/**/*.sql | path basename
+        let versions = $migrations | parse --regex '^(?P<number>[0-9]+)_' | get number | into int | uniq
         mut problems = []
 
         for document in $documents {
-            let references = open --raw $document | lines | each {|line|
+            let text = open --raw $document
+            let numbers = $text | parse --regex '(?i)\bmigrations?\s+(?P<versions>[0-9]+(?:(?:,\s*(?:and\s+)?|\s+and\s+|\s+to\s+|–|-)[0-9]+)*)' | get versions | str join ' ' | parse --regex '(?P<number>[0-9]+)' | get number | into int | uniq
+            for number in $numbers {
+                if $number not-in $versions {
+                    $problems = $problems | append $'($document): missing migration ($number)'
+                }
+            }
+            let filenames = $text | parse --regex '\b(?P<filename>[0-9]+_[a-zA-Z0-9_-]+\.sql)\b' | get filename | uniq
+            for filename in $filenames {
+                if $filename not-in $migrations {
+                    $problems = $problems | append $'($document): missing migration file ($filename)'
+                }
+            }
+            let references = $text | lines | each {|line|
                 $line | parse --regex '`(?P<reference>[^`\r\n]+)`'
                 | each {|entry| $entry | insert chart ($line =~ '(?i)chart (value|setting)s?') }
             } | flatten | uniq
@@ -42,6 +57,35 @@ def "main lint references" [...documents: path]: nothing -> nothing {
         }
     } catch {|err|
         fail $'Check documentation references: ($err.msg)'
+    }
+}
+
+# Check the project structure of chart configuration examples.
+def "main lint examples" [...documents: path]: nothing -> nothing {
+    try {
+        let documents = if ($documents | is-empty) { glob docs/**/*.md } else { $documents }
+        for document in $documents {
+            let blocks = open --raw $document | parse --regex '(?ms)^```(?:yaml|yml)[ \t]*\r?\n(?P<example>.*?)^```[ \t]*\r?$'
+            for block in ($blocks | enumerate) {
+                let example = $block.item.example | from yaml
+                let sync = $example | get --optional sync
+                if not ($sync | describe | str starts-with 'record') { continue }
+                if 'config' not-in ($sync | columns) { continue }
+                let config = $sync.config
+                let message = $'($document): YAML example ($block.index + 1) must use sync.config.projects.<project>.schemas'
+                if not ($config | describe | str starts-with 'record') { fail $message }
+                if 'schemas' in ($config | columns) { fail $message }
+                let projects = $config | get --optional projects
+                if not ($projects | describe | str starts-with 'record') { fail $message }
+                for project in ($projects | values) {
+                    if not ($project | describe | str starts-with 'record') { fail $message }
+                    let schemas = $project | get --optional schemas
+                    if not ($schemas | describe | str starts-with 'record') { fail $message }
+                }
+            }
+        }
+    } catch {|err|
+        fail $'Check documentation examples: ($err.msg)'
     }
 }
 

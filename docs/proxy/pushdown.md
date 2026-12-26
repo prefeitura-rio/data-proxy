@@ -44,7 +44,7 @@ Count, sum, average, minimum and maximum push only when one backend can execute 
 Different-backend aggregates remain local. Unsupported expressions, HAVING, grouping sets and aggregate DISTINCT, FILTER or ORDER BY remain local.
 
 The DuckDB backend unions same-backend sources before aggregation or top-N operations.
-It returns averages as exact sum/count carriers. PostgreSQL C numeric division preserves bigint and decimal precision.
+It returns averages as exact sum/count carriers. PostgreSQL C numeric division preserves `bigint` and decimal precision.
 Ordering by an average remains local because its final division occurs outside DuckDB.
 PostgreSQL retains final ordering and pagination over groups.
 
@@ -73,10 +73,8 @@ With the default scan estimate, an empty result can return planned status `206` 
 A below-cap estimated count returns the actual empty total instead. Planned totals are not evidence of authorized data.
 Denied ungrouped SQL aggregates retain native empty-input behavior: count zero and NULL sums. Permission failures remain authorization errors.
 
-The DuckDB library backend requires `duckdb.force_execution` off. With it on, a query that selects that backend fails at once with SQLSTATE `XX000` and the message `duckdb.force_execution is not supported on pg_data_proxy foreign tables`.
-The extension checks this setting during ABI inspection and at scan start. The core contains no DuckDB setting checks. The foreign table already pushes supported work to DuckDB, so no setting is needed.
+The DuckDB library backend requires `duckdb.force_execution` off. With it on, a query that selects that backend fails immediately with SQLSTATE `XX000` and the message `duckdb.force_execution is not supported on pg_data_proxy foreign tables`.
+The extension checks this setting during ABI inspection and at scan start. The core contains no DuckDB setting checks. The foreign table already pushes supported work to DuckDB, so leave this setting off.
 
 The scoped `snapshot` and `changes` routes call shared functions in `api`.
 The internal data-schema `files` helper does not become a public endpoint.
-
-Deploy matching sync, proxy and plugin versions together. Apply migrations, reconcile served schemas, reload PostgREST and invalidate cached answers.

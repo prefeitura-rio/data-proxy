@@ -22,11 +22,11 @@ Each row of the table names one workflow or step, its work and its result.
 | `maintain_schema` | Shares the schema partition of the publish queue. | Checks current configuration and catalog existence before maintenance. |
 | `finalize_run` | Clears the scratch objects and the cache. | Keeps the DuckLake data prefix intact. |
 
-A run without a data change still reconciles the views of its scope. Each view stores the signature of its generated definition, so the step rebuilds only a table whose definition changed. This is how a new release reaches a table that didn't change. A run that dumps some tables does the same for every table of its planned schemas, so one run applies a release. The step reads the column types of each table from the source, so each run costs one lookup for each table of the schema. It doesn't dump, publish or clear the cache.
+A run without a data change still reconciles the views of its scope. Each view stores the signature of its generated definition, so the step rebuilds only a table whose definition changed. This is how a new release reaches a table that did not change. A run that dumps some tables does the same for every table of its planned schemas, so one run applies a release. The step reads the column types of each table from the source, so each run costs one lookup for each table of the schema. It does not dump, publish or clear the cache.
 
 The workflow records scope before waiting for dump results. It then seeds views and functions before it enqueues publishers. Publishers run in parallel across schemas.
 
-When a view is added or removed, the workflow tells PostgREST to reload its schema after every publisher finishes. The database first waits until every standby replayed the change. A new snapshot alone reloads nothing.
+When reconciliation adds or removes a view, the workflow requests a PostgREST schema reload after every publisher finishes. The database first waits until every standby replayed the change. A new snapshot alone reloads nothing.
 
 ## Run log
 
@@ -42,7 +42,7 @@ A dump task writes these lines:
 | `Extraction started` | `task_id`, `paths` |
 | `Source described` | `task_id`, `columns` |
 | `Partition written` | `task_id`, `path`, `partition_number`, `partition_count`, `rows`, `bytes`, `seconds` |
-| `Extraction attempt failed` | `task_id`, `error`. It's a warning, and each retry of the step writes one. |
+| `Extraction attempt failed` | `task_id`, `error`. It is a warning, and each retry of the step writes one. |
 | `Extraction completed`, `Dump completed` | `task_id`, and `status` for the second line. |
 
 A publish writes `Publish started`, `DuckLake commit started`, one `Table published` for each table and `DuckLake commit completed` with `published_tables`, `failed_paths` and `snapshot_id`.
@@ -53,7 +53,11 @@ KEDA reads the length of the DBOS queues in the application database and scales 
 
 ## Release and recovery
 
-The release raises `DBOS_APPLICATION_VERSION` (`sync.dbos.applicationVersion`) when the code in `sync/src/sync/` changed since the last release. The version starts at `1.0.0`. A hook of `cog.toml` compares that folder with the last `helm-v*` tag. A change raises the major number. A release with no change there keeps the version, so any new pod continues the workflows of a dead pod. A new version leaves the queued workflows of the old version to the old pods. Raise the version by hand for a change outside that folder that alters a workflow.
+The release raises `DBOS_APPLICATION_VERSION` (`sync.dbos.applicationVersion`) when the code in `sync/src/sync/` changed since the last release. The version starts at `1.0.0`. A hook of `cog.toml` compares that folder with the last `helm-v*` tag.
+
+A change raises the major number. A release with no change there keeps the version, so any new pod continues the workflows of a dead pod. A new version leaves the queued workflows of the old version to the old pods.
+
+Raise the version by hand for a change outside that folder that alters a workflow.
 
 Each worker marks its own version as the latest when it starts. DBOS gives the workflows without a version, such as the ones that the database triggers queue, only to the latest version. A release or a rollback therefore takes over those workflows, and no operator has to promote the version by hand.
 
@@ -76,7 +80,7 @@ Each publish task commits one schema. The queue serializes tasks within a schema
 - **One writer for each schema:** publishing is parallel across schemas and sequential within each schema. One `publish` queue serves all schemas, and the schema name is its partition key. A new schema needs no new queue.
 - **Files first:** the writer writes the Parquet files before it commits the snapshot.
 - **State after each table:** the writer saves the signature of a table right after the commit of that table. A failed publish keeps the tables that committed, and the next run skips them.
-- **Retry:** a commit retries while the catalog is locked. `DUCKLAKE_COMMIT_MAX_ATTEMPTS` and `DUCKLAKE_COMMIT_RETRY_SECONDS` set the limit.
+- **Retry:** a commit retries while another writer owns the catalog lock. `DUCKLAKE_COMMIT_MAX_ATTEMPTS` and `DUCKLAKE_COMMIT_RETRY_SECONDS` set the limit.
 - **Maintenance:** it runs after publication and at minutes 0 and 30 through the existing publish queue. Publication and scheduled maintenance share each schema's writer partition. One maintenance runs at a time for each schema, and a maintenance that waits behind a long run starts when the run ends. Scheduled maintenance skips removed schemas and uninitialized catalogs. DBOS records scheduled failures independently, so other catalogs can continue. A publication-time maintenance error does not stop the sync run.
 - **Retention:** `DUCKLAKE_MAX_SNAPSHOTS` defaults to five snapshots per schema catalog. `DUCKLAKE_SNAPSHOT_EXPIRATION` also expires snapshots older than seven days. The current snapshot remains. The CNPG backups cover the catalogs.
 

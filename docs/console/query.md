@@ -17,15 +17,15 @@ The grant that the console server builds for one schema has four steps, which th
 ```
 
 1. **Authorize.** The server calls `GET /rpc/files?schema=<schema>&table=<source table>` with the token of the user. `api.files` needs `read_files` and checks the schemas of the token.
-   - It answers 403 for a schema or a table outside the schemas, for a name that doesn't exist and for a token without the permission.
+   - It answers 403 for unknown names, objects outside the token scope and tokens without the required permission.
    - It answers 409 for a schema with encrypted files, because the browser has no key.
 2. **List.** The server connects to the catalog database with the `console_signer` login and runs `SET LOCAL ROLE schema_<name>` for the schema that step 1 authorized. That role reads the metadata of its schema only. The server reads the data files and the delete files of each table at the latest snapshot.
-3. **Sign.** The server signs a `GET` link for each listed path, valid for 5 minutes. PostgREST can't sign links, so the database never contains storage credentials.
-   - The credential is the identity of that schema. It's a user in the storage with a policy that allows `s3:GetObject` on the folder of the schema and nothing else.
+3. **Sign.** The server signs a `GET` link for each listed path, valid for 5 minutes. PostgREST cannot sign links, so the database never contains storage credentials.
+   - The credential is the identity of that schema. It is a user in the storage with a policy that allows `s3:GetObject` on the folder of the schema and nothing else.
    - The console makes the identity on the first query of the schema, through the IAM API of the storage, with an admin credential (`S3_ADMIN_ACCESS_KEY`, `S3_ADMIN_SECRET_KEY`).
    - The storage shows the secret of a key only once, so the console seals it and stores it in `signer.keys` in the catalog database.
    - An advisory lock keeps two replicas from making two keys.
-   - Without the admin credential, every schema signs with one read-only credential. A storage that can't limit a credential to a prefix, such as GCS, does the same.
+   - Without the admin credential, every schema signs with one read-only credential. A storage that cannot limit a credential to a prefix, such as GCS, does the same.
 4. **Send.** The page sends `{ schema, tables, expiresAt }` to the notebook with `postMessage` and the exact origin of the notebook. It sends a new grant every 4 minutes. The notebook builds one view for each table. A data file with a delete file becomes an anti join that removes the deleted rows, so the counts match the database.
 
 ## What scopes the links
@@ -34,13 +34,13 @@ Three layers scope the links to one schema:
 
 | Layer | What it checks | What it stops |
 | --- | --- | --- |
-| Application database | `read_files`, the schema in the `schemas` claim, that the table exists, and that the schema isn't encrypted. It verifies the token. | A user who asks for a schema outside the claim. |
+| Application database | `read_files`, the schema in the `schemas` claim, that the table exists, and that the schema is not encrypted. It verifies the token. | A user who asks for a schema outside the claim. |
 | Catalog role | The role `schema_<name>` reads the metadata of its schema only. | The console server that lists the files of another schema by mistake. |
-| Signed links | A link works for one object and one signature. A credential limited to the prefix of a schema can't sign a key outside it. | A path that isn't in the list, a changed key, and a link for another file. |
+| Signed links | A link works for one object and one signature. A credential limited to the prefix of a schema cannot sign a key outside it. | A path that is not in the list, a changed key, and a link for another file. |
 
-The layers protect against a partial bug, such as a wrong table name or a path that a user supplies. They don't protect against a stolen console server, which stores the catalog login and the signing credentials. Only the application database verifies the token. The server must therefore call `files` first, and use the schema that it authorizes for the other two layers.
+The layers protect against a partial bug, such as a wrong table name or a path that a user supplies. They do not protect against a stolen console server, which stores the catalog login and the signing credentials. Only the application database verifies the token. The server must therefore call `files` first, and use the schema that it authorizes for the other two layers.
 
-Row-level security doesn't apply to the files. A user with `read_files` reads every row of the tables of their schemas, and only `dp_admin` has `read_files`.
+Row-level security does not apply to the files. A user with `read_files` reads every row of the tables of their schemas, and only `dp_admin` has `read_files`.
 
 Every link is a `GET`. A `HEAD` request on a link signed for `GET` answers 403, and so does a changed signature. With one read-only credential, the first two layers are the only scope.
 
