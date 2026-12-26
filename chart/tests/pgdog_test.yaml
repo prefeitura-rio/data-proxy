@@ -179,10 +179,12 @@ tests:
         template: secrets.yaml
 
   - it: renders a PgDog Deployment
+    set:
+      pgdog.image: ghcr.io/example/pgdog:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/pgdogdev/pgdog:v0.1.66@sha256:5bb1ccd631f1783af211738cde0f135858bc7dc04c2273560c7fefffae2600e4
+          value: ghcr.io/example/pgdog:test
         template: deployment-pgdog.yaml
       - equal:
           path: spec.template.spec.containers[0].command
