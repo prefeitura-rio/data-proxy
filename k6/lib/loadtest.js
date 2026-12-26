@@ -22,7 +22,7 @@ import { waitUntil } from "./wait.js";
  * @param {string[]} allowed
  * @returns {(body: unknown) => boolean}
  */
-export function authorizedRows(field, allowed) {
+function authorizedRows(field, allowed) {
   return /** @param {unknown} body @returns {boolean} */ (body) => {
     if (!Array.isArray(body) || body.length === 0) return false;
 
@@ -35,7 +35,7 @@ export function authorizedRows(field, allowed) {
  * @param {string[]} allowed
  * @returns {(body: unknown) => boolean}
  */
-export function groupedCounts(field, allowed) {
+function groupedCounts(field, allowed) {
   return /** @param {unknown} body @returns {boolean} */ (body) => {
     if (!Array.isArray(body) || body.length === 0) return false;
 
@@ -53,7 +53,7 @@ export function groupedCounts(field, allowed) {
  * @param {string} field
  * @returns {(body: unknown) => boolean}
  */
-export function sortedDescending(field) {
+function sortedDescending(field) {
   return /** @param {unknown} body @returns {boolean} */ (body) => {
     const values = filterRecords(body).map((row) => String(row[field]));
 
@@ -65,7 +65,7 @@ export function sortedDescending(field) {
  * @param {string} status
  * @returns {(body: unknown) => boolean}
  */
-export function hasStatus(status) {
+function hasStatus(status) {
   return /** @param {unknown} body @returns {boolean} */ (body) => {
     if (!Array.isArray(body) || body.length === 0) return false;
 
@@ -79,7 +79,7 @@ export function hasStatus(status) {
  * @param {...((body: unknown) => boolean)} checks
  * @returns {(body: unknown) => boolean}
  */
-export function combineChecks(...checks) {
+function combineChecks(...checks) {
   return /** @param {unknown} body @returns {boolean} */ (body) =>
     checks.every((item) => item(body));
 }

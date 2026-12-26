@@ -9,7 +9,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -129,11 +128,6 @@ func NewSchemaDataSource() datasource.DataSource {
 // NewSchemaHealthDataSource is newSchemaHealthDataSource, for the tests.
 func NewSchemaHealthDataSource() datasource.DataSource {
 	return newSchemaHealthDataSource()
-}
-
-// NewSchemaResource is newSchemaResource, for the tests.
-func NewSchemaResource() resource.Resource {
-	return newSchemaResource()
 }
 
 // NewTableDataSource is newTableDataSource, for the tests.

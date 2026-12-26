@@ -19,7 +19,7 @@ const setup = scenario("setup");
 /** The scope of the grants of the test schema: `default.test`. */
 const SCOPE = SCHEMA.replace("__", ".");
 
-export const ACCESS_POLICY_ROWS = [
+const ACCESS_POLICY_ROWS = [
   { subject: "test_admin", unit_type: "*", unit_id: "*" },
   { subject: "test_operator", unit_type: "*", unit_id: "*" },
   {

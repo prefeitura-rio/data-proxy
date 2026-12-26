@@ -51,7 +51,7 @@ function currentPrimary(k8s) {
  * change feed work on the new primary, the published snapshot is unchanged, and a sync run completes through it.
  * @param {Kubernetes} k8s
  */
-export function failover(k8s) {
+function failover(k8s) {
   const before = currentPrimary(k8s);
   requirePrecondition("the cluster has a primary", before !== undefined, {});
   requirePrecondition("the cluster is settled before the failover", clusterSettled(k8s), {});

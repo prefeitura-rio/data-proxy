@@ -23,7 +23,7 @@ const USER_VIEW = `${SCHEMA}.e2e_user_view`;
  * Verifies the deployed backup CronJob uploads its dumps and prunes the access log.
  * @param {Kubernetes} k8s
  */
-export function backup(k8s) {
+function backup(k8s) {
   const podSpec = cronJobPodSpec(k8s, BACKUP_CRONJOB);
   const image = firstContainer(podSpec).image;
   const base = 'base="store:$S3_BUCKET/$BACKUP_PREFIX"';
@@ -93,7 +93,7 @@ const ROWS_DIGEST = (relation) =>
  * and the log rows that the backup pruned from the live table are back in the restored copy.
  * @param {Kubernetes} k8s
  */
-export function restore(k8s) {
+function restore(k8s) {
   const podSpec = cronJobPodSpec(k8s, BACKUP_CRONJOB);
   const image = firstContainer(podSpec).image;
   const base = 'base="store:$S3_BUCKET/$BACKUP_PREFIX"';
@@ -142,7 +142,7 @@ export function restore(k8s) {
  * Verifies the deployed maintenance CronJob drops a view that left the sync config.
  * @param {Kubernetes} k8s
  */
-export function maintenance(k8s) {
+function maintenance(k8s) {
   runSqlJob(
     k8s,
     "create-stale-managed-table",

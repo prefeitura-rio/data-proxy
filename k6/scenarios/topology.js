@@ -154,7 +154,7 @@ function verifyReadsReachStandby(k8s) {
  * Verifies the deployed topology and the read and write paths.
  * @param {Kubernetes} k8s
  */
-export function topology(k8s) {
+function topology(k8s) {
   const timeout = TOPOLOGY_TIMEOUT_SECONDS;
 
   expect(

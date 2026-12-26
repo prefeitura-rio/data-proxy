@@ -35,7 +35,7 @@ const STALE_IDENTITY = "sig_e2e_stale";
  * a trigger queues the cleanup workflow, and the sync worker runs it.
  * @param {Kubernetes} k8s
  */
-export function cleanup(k8s) {
+function cleanup(k8s) {
   removeSchemaFromConsole(SCHEMA, NEW_SCHEMA_SOURCE, SUBJECT);
   waitUntil(
     PROVISION_TIMEOUT_SECONDS,

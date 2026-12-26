@@ -32,7 +32,7 @@ const rules = JSON.parse(open("../rbac.json"));
  * @param {Set<string>} [seen] The roles on the path so far. It stops a cycle of inheritance.
  * @returns {Set<string>}
  */
-export function rbacClosure(rbac, name, seen = new Set()) {
+function rbacClosure(rbac, name, seen = new Set()) {
   const role = rbac.roles.find((candidate) => candidate.name === name);
   if (role === undefined || seen.has(name)) return new Set();
   seen.add(name);
