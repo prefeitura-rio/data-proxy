@@ -11,6 +11,11 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "Propose only versions that pnpm (minimumReleaseAge) and uv (exclude-newer) accept to lock",
+      "matchDatasources": ["npm", "pypi"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
       "description": "DuckDB engine upgrades require matching extension binaries and info files. Keep these upgrades manual.",
       "matchPackageNames": ["duckdb", "duckdb/pg_duckdb", "@duckdb/duckdb-wasm"],
       "enabled": false
