@@ -145,6 +145,13 @@ Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#auto
 | `provider:lint:go`, `provider:lint:release`                                                                                    | The provider: lint, type and formatting checks through `golangci-lint run`, and the Nix build of five release archives.                                    |
 | `docs:lint:prose`, `docs:lint:book`                                                                                            | Vale provides prose feedback. mdBook builds the bundle, and Lychee validates its file and heading links. A missing chapter file fails the build. |
 
+The chart suite validates rendered resources with pinned Kubernetes and CRD schemas from the Nix store. The test command uses unreachable HTTP proxies to detect accidental schema downloads. Schema validation uses no network access. Refresh the schema inputs with:
+
+```bash
+devenv update kubernetes-schemas
+devenv update crd-schemas
+```
+
 Each profile also has a group task, such as `proxy:lint`, that runs its checks before `enterTest`. One git hook per profile runs that group. `utils.mkChecks` in `nix/lib/default.nix` declares the checks, the group and the hook from one table.
 
 The git hooks run when you commit. They only check and never change a file, so fix the file by hand and commit again. `ripsecrets` blocks a secret. The docs task checks Markdown with Vale, while the direct Vale hook checks code comments. CI checks Markdown as `docs:lint:prose`. Run `vale <file>` in the docs shell to check a file.

@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "crd-schemas": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797933847,
+        "narHash": "sha256-tS6Pj+2Uz3CyOxmDKvoHYychULFZE89gCdd1jdIfmzo=",
+        "owner": "datreeio",
+        "repo": "CRDs-catalog",
+        "rev": "949aa8790a8382b195262b7b0655f7c91989fb62",
+        "type": "github"
+      },
+      "original": {
+        "owner": "datreeio",
+        "repo": "CRDs-catalog",
+        "type": "github"
+      }
+    },
     "devenv": {
       "locked": {
         "dir": "src/modules",
@@ -114,6 +130,23 @@
         "type": "github"
       }
     },
+    "kubernetes-schemas": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797525609,
+        "narHash": "sha256-oRGByUAwCfTpkC8Cxuf27Z1SEg6ZeZoVkMoNu2N+UTM=",
+        "ref": "refs/heads/master",
+        "rev": "d1c4696e4196b30341bd6831f1eaead0585ce936",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/yannh/kubernetes-json-schema"
+      },
+      "original": {
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/yannh/kubernetes-json-schema"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797992934,
@@ -220,6 +253,7 @@
     },
     "root": {
       "inputs": {
+        "crd-schemas": "crd-schemas",
         "devenv": "devenv",
         "duckdb-bigquery": "duckdb-bigquery",
         "duckdb-datasketches": "duckdb-datasketches",
@@ -227,6 +261,7 @@
         "duckdb-httpfs": "duckdb-httpfs",
         "duckdb-postgres": "duckdb-postgres",
         "git-hooks": "git-hooks",
+        "kubernetes-schemas": "kubernetes-schemas",
         "nixpkgs": "nixpkgs",
         "penlight-types": "penlight-types",
         "pg-duckdb": "pg-duckdb",

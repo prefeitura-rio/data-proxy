@@ -5,8 +5,6 @@ def main []: nothing -> nothing {
     help main
 }
 
-const CRD_SCHEMA = 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
-
 # Package the chart as a Helm OCI artifact and retain the archive for the GitHub release.
 def "main package" [
     chart: path # Chart source directory that contains Chart.yaml.
@@ -43,6 +41,9 @@ def "main package" [
 def "main test" []: nothing -> nothing {
     checked 'Chart unit tests' helm unittest chart/ | print
 
+    let kubernetes = $env.KUBERNETES_SCHEMAS | path join '{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}' '{{.ResourceKind}}{{.KindSuffix}}.json'
+    let crds = $env.CRD_SCHEMAS | path join '{{.Group}}' '{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+
     let rendered = checked 'Chart templates' helm template data-proxy chart/ -f chart/ci/test-values.yaml
     try {
         $rendered | from yaml
@@ -58,5 +59,5 @@ def "main test" []: nothing -> nothing {
         | to json --raw
     }
     | str join "\n---\n"
-    | kubeconform -strict -summary -ignore-missing-schemas -schema-location default -schema-location $CRD_SCHEMA
+    | kubeconform -strict -summary -ignore-missing-schemas -schema-location $kubernetes -schema-location $crds
 }

@@ -8,6 +8,12 @@ inputs:
         follows: nixpkgs
   nixpkgs:
     url: github:NixOS/nixpkgs/nixos-26.11
+  kubernetes-schemas:
+    url: git+https://github.com/yannh/kubernetes-json-schema?shallow=1
+    flake: false
+  crd-schemas:
+    url: github:datreeio/CRDs-catalog
+    flake: false
   pg-duckdb:
     url: https://github.com/duckdb/pg_duckdb/releases/download/v1.2.2/pg_duckdb-pg18-linux-x86_64.tar.gz
     flake: false
