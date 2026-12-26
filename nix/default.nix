@@ -20,40 +20,41 @@
       utils = import ./lib { inherit lib pkgs config; };
     in
     {
-      imports = [
-        {
-          key = "data-proxy-utils";
-          config._module.args = {
-            data = import ./data.nix { inherit config; };
-            inherit utils;
-            plugin = pkgs.callPackage ../plugin/package.nix { inherit inputs utils; };
-            postgrestPackage = pkgs.runCommand "postgrest-16.7" { } ''
-              install -Dm755 ${inputs.postgrest}/postgrest $out/bin/postgrest
-            '';
-          };
-        }
-        {
-          key = "data-proxy-images";
-          options.images = lib.mkOption {
-            type = lib.types.attrsOf lib.types.package;
-            default = { };
-            description = "The OCI images by name. The command devenv build outputs.images.<name> builds one.";
-          };
-          config.outputs.images = config.images;
-        }
-      ];
+      key = "data-proxy-base";
 
-      env.NU_LIB_DIRS = "${config.devenv.root}/scripts";
+      options.images = lib.mkOption {
+        type = lib.types.attrsOf lib.types.package;
+        default = { };
+        description = "The OCI images by name. The command devenv build outputs.images.<name> builds one.";
+      };
 
-      tasks."devenv:git-hooks:run".exec = lib.mkForce null;
+      config = {
+        _module.args = {
+          data = import ./data.nix { inherit config; };
+          inherit utils;
+          plugin = pkgs.callPackage ../plugin/package.nix { inherit inputs utils; };
+          postgrestPackage = pkgs.runCommand "postgrest-16.7" { meta.mainProgram = "postgrest"; } ''
+            install -Dm755 ${inputs.postgrest}/postgrest $out/bin/postgrest
+          '';
+        };
 
-      stdenv = lib.mkDefault pkgs.stdenvNoCC;
+        outputs.images = config.images;
 
-      cachix.pull = [ "data-proxy" ];
+        env.NU_LIB_DIRS = "${config.devenv.root}/scripts";
 
-      packages = with pkgs; [
-        nushell
-        sqlite
-      ];
+        tasks."devenv:git-hooks:run".exec = lib.mkForce null;
+
+        stdenv = lib.mkDefault pkgs.stdenvNoCC;
+
+        cachix = {
+          pull = [ "data-proxy" ];
+          push = "data-proxy";
+        };
+
+        packages = with pkgs; [
+          nushell
+          sqlite
+        ];
+      };
     };
 }
