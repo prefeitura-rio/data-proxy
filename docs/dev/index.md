@@ -105,7 +105,8 @@ Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` 
 - Base uses `stdenvNoCC`. Nix builds the proxy C dependencies in their own derivations. Plugin selects its PostgreSQL Clang toolchain, which takes precedence in default.
 - Use plain package names unless a specific output is necessary.
 
-The CI pushes the paths that a public cache doesn't have to the cache `data-proxy` on Cachix. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/lib.nix` and the ports, addresses and test logins in `nix/data.nix`.
+Main-branch and manual CI runs upload new store paths to the `data-proxy` cache on Cachix. Pull-request jobs only download.
+To populate the cache before merging a trusted branch, run `gh workflow run ci.yaml --ref <branch>` and wait for its jobs to finish. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/lib.nix` and the ports, addresses and test logins in `nix/data.nix`.
 
 The chart, sync, console, proxy and provider profiles run checks as native task prerequisites of `devenv:enterTest`. Independent linters, format checks and type checks run concurrently. A failed check blocks the test suites. These profiles do not run checks again through the Git hook runner.
 

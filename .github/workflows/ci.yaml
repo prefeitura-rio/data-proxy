@@ -95,7 +95,7 @@ jobs:
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
-          cachix-auth-token: ${{ github.ref == 'refs/heads/main' && secrets.CACHIX_AUTH_TOKEN || '' }}
+          cachix-auth-token: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && secrets.CACHIX_AUTH_TOKEN || '' }}
 
       - name: Cache the package downloads
         uses: ./.github/actions/cache-packages
@@ -116,7 +116,7 @@ jobs:
       - name: Setup devenv
         uses: ./.github/actions/setup-devenv
         with:
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          cachix-auth-token: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && secrets.CACHIX_AUTH_TOKEN || '' }}
 
       - name: List the Nix images
         id: list
