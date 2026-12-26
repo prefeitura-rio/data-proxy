@@ -10,7 +10,7 @@ try {
     let tag = $env.RELEASE_TAG
 
     let chart = open chart/Chart.yaml
-    let version = $chart.version | into string | str replace --all '+' '_'
+    let version = $chart.version | into string | str replace --all + _
 
     $context.token
     | checked 'Authenticate chart registry' oras login $context.registry --username $context.user --password-stdin
