@@ -12,6 +12,7 @@ from sync.models import (
     PartitionChange,
     PartitionedTable,
     PartitionedTablePlan,
+    ProjectConfig,
     SchemaConfig,
     Strategy,
     SyncConfig,
@@ -47,11 +48,21 @@ DEFAULT_MODIFIED: Final = datetime(2025, 1, 1, tzinfo=UTC)
 def sync_config(
     tables: list[TableConfig],
     *,
-    schema_name: str = "app",
+    schema_name: str = "default__app",
     claim: NonEmptyString | None = None,
 ) -> SyncConfig:
     """Build one single-schema synchronization config."""
-    return SyncConfig(schemas={schema_name: SchemaConfig(tables=tables, claim=claim)})
+    return SyncConfig(
+        projects={
+            schema_name.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    schema_name.split("__", 1)[1]: SchemaConfig(
+                        tables=tables, claim=claim
+                    )
+                }
+            )
+        }
+    )
 
 
 def dump_task(
@@ -66,7 +77,7 @@ def dump_task(
         run_id=run_id,
         table=table,
         source="bigquery",
-        target_schema="app",
+        target_schema="default__app",
         bucket_path=bucket_path,
         selections=[AllSelection()] if selections is None else selections,
     )
@@ -131,7 +142,7 @@ def metadata_row(
 def partitioned_table() -> PartitionedTable:
     """Build the partitioned table p.d.t of the schema app, from the source bigquery."""
     return PartitionedTable(
-        name="p.d.t", resolved_schema="app", resolved_source="bigquery"
+        name="p.d.t", resolved_schema="default__app", resolved_source="bigquery"
     )
 
 
@@ -199,7 +210,11 @@ def remove_change(partition_id: str, previous: PhysicalPartition) -> PartitionCh
 
 
 DOCUMENT = SyncConfig(
-    schemas={name: SchemaConfig() for name in ("app", "one", "other", "two")}
+    projects={
+        "default": ProjectConfig(
+            schemas={name: SchemaConfig() for name in ("app", "one", "other", "two")}
+        )
+    }
 ).model_dump_json()
 
 
@@ -246,7 +261,13 @@ async def reconcile_one_table(
     if backends is not None:
         table.backends = backends
 
-    config = SyncConfig(schemas={schema: SchemaConfig(tables=[table])})
+    config = SyncConfig(
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={schema.split("__", 1)[1]: SchemaConfig(tables=[table])}
+            )
+        }
+    )
 
     async def source_columns(
         _pg_conn: PgBackend, _table: TableConfig

@@ -14,7 +14,14 @@ from google.cloud.bigquery import (
     TimePartitioning,
 )
 
-from sync.models import FullTable, SchemaConfig, Strategy, SyncConfig, TableState
+from sync.models import (
+    FullTable,
+    ProjectConfig,
+    SchemaConfig,
+    Strategy,
+    SyncConfig,
+    TableState,
+)
 from sync.planning import detect_changes
 from sync.sources.bigquery.clients import BigQuery
 from sync.sources.bigquery.partitions import (
@@ -240,9 +247,13 @@ async def test_missing_source_metadata_preserves_state_and_plans_its_neighbor(
     previous = TableState(strategy=Strategy.FULL, signature="previous")
     await write_table_state(postgres.backend, missing, previous)
     config = SyncConfig(
-        schemas={
-            postgres.namespace.schema: SchemaConfig(
-                tables=[FullTable(name=missing), FullTable(name=healthy)]
+        projects={
+            postgres.namespace.schema.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    postgres.namespace.schema.split("__", 1)[1]: SchemaConfig(
+                        tables=[FullTable(name=missing), FullTable(name=healthy)]
+                    )
+                }
             )
         }
     )

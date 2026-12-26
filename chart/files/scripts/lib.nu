@@ -55,10 +55,12 @@ export def wait-until [
 
 # Return the list of schemas to process, filtered by SCHEMA env var when set.
 @example "Read configured schemas" { with-env {SCHEMA: ''} { {
-    schemas: {alpha: {}, beta: {}}
-} | schema-list } } --result [alpha beta]
+    projects: {default: {schemas: {alpha: {}, beta: {}}}}
+} | schema-list } } --result [default__alpha default__beta]
 export def schema-list []: record -> list<string> {
-    let all = $in.schemas | columns
+    let all = $in.projects | transpose project body | each {|project|
+        $project.body.schemas | columns | each {|name| $'($project.project)__($name)' }
+    } | flatten
     let target = $env.SCHEMA?
 
     if $target == null or ($target | is-empty) {
@@ -75,7 +77,7 @@ export def query-sql [query: string]: nothing -> string {
 }
 
 # Read the synchronization configuration from the console tables or fail with contextual logging.
-@example "Read configured schema names" { sync-config | get schemas | columns }
+@example "Read configured schema names" { sync-config | schema-list }
 export def sync-config []: nothing -> record {
     let document = try {
         query-sql 'SELECT config.current()' | from json
@@ -83,15 +85,7 @@ export def sync-config []: nothing -> record {
         fail $'The configuration is not JSON: ($err.msg)'
     }
 
-    let schemas = $document.projects | transpose project body | each {|project|
-        $project.body.schemas | items {|name, body|
-            {name: $'($project.project)__($name)', body: $body}
-        }
-    } | flatten | reduce --fold {} {|schema, result|
-        $result | insert $schema.name $schema.body
-    }
-
-    {schemas: $schemas}
+    $document
 }
 
 # Wait until the configured SQL probe succeeds or reaches its timeout.

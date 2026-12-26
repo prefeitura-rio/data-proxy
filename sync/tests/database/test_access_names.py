@@ -14,38 +14,6 @@ CHECK_VIOLATION: Final = "23514"
 INSUFFICIENT: Final = "42501"
 
 
-class TestNames:
-    """One rename, with no view or function under an old name."""
-
-    async def test_the_tables_and_functions_have_their_new_names(
-        self, console_api: Postgres
-    ) -> None:
-        """The old names are gone, and the policies table has no compatibility view."""
-        found = await (
-            await console_api.connection.execute(
-                "SELECT n.nspname || '.' || c.relname || ':' || c.relkind::text FROM pg_class c "
-                "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'access' AND c.relkind IN ('r', 'v') ORDER BY 1"
-            )
-        ).fetchall()
-        functions = await (
-            await console_api.connection.execute(
-                "SELECT n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                "WHERE p.proname IN ('in_reach', 'reaches', 'covers', 'checked_range', 'validate_range') "
-                "AND n.nspname IN ('access', 'data_proxy') ORDER BY 1"
-            )
-        ).fetchall()
-
-        assert [row[0] for row in found] == [
-            "access.audit:r",
-            "access.policies:r",
-        ]
-        assert [row[0] for row in functions] == [
-            "access.covers",
-            "access.reaches",
-            "access.validate_range",
-        ]
-
-
 class TestPolicyTable:
     """access.policies applies its row policies to the caller."""
 

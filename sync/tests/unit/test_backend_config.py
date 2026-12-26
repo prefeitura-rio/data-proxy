@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from sync.models import (
     FullTable,
     PartitionedTable,
+    ProjectConfig,
     SchemaConfig,
     SourceConfig,
     SyncConfig,
@@ -27,11 +28,17 @@ def test_keeps_ingestion_source_separate_from_read_backends() -> None:
         }
     )
     config = SyncConfig(
-        schemas={
-            "app": SchemaConfig(source=SourceConfig(type="bigquery"), tables=[table])
+        projects={
+            "default": ProjectConfig(
+                schemas={
+                    "app": SchemaConfig(
+                        source=SourceConfig(type="bigquery"), tables=[table]
+                    )
+                }
+            )
         }
     )
-    resolved = config.schemas["app"].tables[0]
+    resolved = config.schemas["default__app"].tables[0]
     assert resolved.resolved_source == "bigquery"
     assert resolved.backends[0].backend == "crm"
     assert resolved.backends[0].reference == "orders"

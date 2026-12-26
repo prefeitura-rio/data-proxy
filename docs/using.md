@@ -26,9 +26,9 @@ ${BASE_URL}/docs/<project>/<schema>/
 
 The page loads the document of each schema without a token. The document lists table and column names and exposes no data. Use the Authorize control with the token value only to send test requests. The page adds `Bearer `.
 
-Select a Project, then a Schema within that project. The selectors navigate to `/docs/<project>/<schema>/`. Direct links and page refreshes retain the selection. The page groups table operations and RPCs within the selected schema. Operation paths include the project and schema, such as `/myproject/my_schema/participants` and `/myproject/my_schema/rpc/agg`. The page calls `/<project>/<schema>/` for the OpenAPI document.
+Select a Project, then a Schema within that project. The selectors navigate to `/docs/<project>/<schema>/`. Direct links and page refreshes retain the selection. The page groups table operations and RPCs within the selected schema. Operation paths include the project and schema, such as `/myproject/my_schema/participants` and `/myproject/my_schema/rpc/approx_count_distinct`. The page calls `/<project>/<schema>/` for the OpenAPI document.
 
-Opening `/docs/` selects the first available schema. Existing links with `?schema=<project>__<schema>` still work and become hierarchical URLs. That conversion preserves operation anchors. An unknown project or schema shows an error instead of loading another schema.
+The page requires a project and schema in its path. An unknown project or schema shows an error.
 
 A sync worker updates the schema list at startup, after each schema change and at the start of every sync run. Reload the page after the ConfigMap update reaches the Swagger pod, which can take about a minute.
 
@@ -58,9 +58,9 @@ curl \
   --data-urlencode "order=city"
 ```
 
-The old `agg`, `hll` and per-table backing RPCs no longer exist. Use the shared `approx_count_distinct` RPC for approximate counts.
+Use the shared `approx_count_distinct` RPC for approximate counts.
 Use `Prefer: count=exact` for an exact total and read `Content-Range`. Planned and estimated counts follow native PostgREST approximation semantics.
-See the [breaking-change table](proxy/pushdown.md#breaking-changes).
+See [execution and authorization](proxy/pushdown.md#execution-and-authorization).
 
 ## DuckLake change feed
 

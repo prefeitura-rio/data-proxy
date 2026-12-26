@@ -127,7 +127,7 @@ resource "data_proxy_table" "orders" {
 
 - `name` and `schema`: a change replaces the table and syncs it again.
 - `strategy`: `full` (default) or `partitioned`. `n` needs `partitioned`.
-- The provider no longer accepts `fallback`. Configure read `backends` through the configuration document. The provider does not manage backend registration or lists.
+- Configure read `backends` through the configuration document. The provider does not manage backend registration or lists.
 - `cache_ttl`: the seconds that the proxy caches an answer.
 - `partitioning`: a JSON array of partition transforms. `sort`: a list of columns.
 - `rls`: a row policy. The schema needs a `claim`, or the database refuses it. Policies are alternatives. Write one condition as `column_name` and `unit_type`. Write two or more conditions that all must match as `condition` blocks. The two forms don't mix, and one `condition` block is refused. The order of the blocks stays the same.
@@ -168,8 +168,6 @@ Every data source needs `provider = data-proxy` too. A read fails when the objec
 | `data_proxy_table_sync_state` | `name` | Whether the sync published the table (`synced`), its `signature` and `partition_count`. |
 | `data_proxy_config` | none | The configuration as a JSON `document` grouped by project, with the empty projects. |
 | `data_proxy_audit` | `schema` and `limit`, both optional | The audit of the configuration: the newest changes in `entries`, newest first. The default `limit` is 100. |
-
-The data source `data_proxy_config` replaces `data_proxy_export_config` and `data_proxy_sync_config`. Update their declarations and references together.
 
 ### Examples
 
@@ -398,6 +396,6 @@ resource "data_proxy_grant" "accounts" {
 }
 ```
 
-The table's row rule still maps its column to `unit_type`. Set exactly one of `unit_id` and `range`. Either endpoint can be absent, but not both. Supported types are `number`, `date`, `timestamp` and `timestamptz`. Bounds default to `[]`. See [range grants](security/ranges.md) for precision, timezones and compatibility rules.
+The table's row rule maps its column to `unit_type`. Set exactly one of `unit_id` and `range`. Either endpoint can be absent, but not both. Supported types are `number`, `date`, `timestamp` and `timestamptz`. Bounds default to `[]`. See [range grants](security/ranges.md) for precision, timezones and compatibility rules.
 
-Every range attribute replaces the grant when it changes. Existing exact grants retain their four-part IDs and import syntax. Range IDs use an opaque `range:` prefix with an encoded grant. Use that computed ID for imports. Import and refresh preserve endpoint strings and boundary flags.
+Every range attribute replaces the grant when it changes. Exact grants use four-part IDs: `scope/subject/unit_type/unit_id`. Range IDs use an opaque `range:` prefix with an encoded grant. Use that computed ID for imports. Import and refresh preserve endpoint strings and boundary flags.

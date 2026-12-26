@@ -8,6 +8,7 @@ Run the checks before you finish a change. Run them inside `devenv`.
 
 ```bash
 devenv --profile sync test
+devenv --profile plugin test
 devenv --profile proxy test
 devenv --profile console test
 devenv tasks run k6:lint
@@ -48,6 +49,8 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site          |
 | `chart/`                             | The chart, job scripts and role bootstrap template |
 | `k6/`                               | Load and end-to-end tests                        |
+| `k3d/`                              | Local cluster values and test manifests         |
+| `.github/`                          | CI actions, workflows and release scripts       |
 | `provider/`                         | Go, the Terraform provider of Data Proxy         |
 | `migrations/`                       | The Goose SQL migrations and the `db` profile    |
 | `nix/`, `*/devenv.nix`              | The devenv profiles, processes and tasks         |
@@ -61,7 +64,10 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 | `proxy/**`                               | [Lua](STYLEGUIDE.md#lua)                                               |
 | `plugin/**/*.c`, `plugin/**/*.h`         | [C](STYLEGUIDE.md#c)                                                   |
 | `sync/**/*.py`                            | [Python](STYLEGUIDE.md#python)                                         |
-| `scripts/*.nu`, `chart/files/scripts/*.nu` | [Nushell](STYLEGUIDE.md#nushell)                                       |
+| `**/*.nu`                                | [Nushell](STYLEGUIDE.md#nushell)                                       |
+| `chart/**/*.yaml`, `chart/**/*.tpl`, `k3d/**/*.yaml*` | [Helm and k3d](STYLEGUIDE.md#helm-and-k3d)                    |
+| `k6/**/*.js`, `k6/**/*.ts`                | [k6](STYLEGUIDE.md#k6)                                                 |
+| `.github/**/*.yaml`, `.github/**/*.yml`   | [GitHub Actions](STYLEGUIDE.md#github-actions)                          |
 | `**/*.nix`, `devenv.*`                    | [Nix](STYLEGUIDE.md#nix)                                               |
 | `**/*.sql`, `rbac.json`                   | [SQL](STYLEGUIDE.md#sql)                                               |
 | `provider/**`                             | [Go](STYLEGUIDE.md#go)                                                 |
@@ -74,7 +80,11 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 
 Read the [style guide](STYLEGUIDE.md) and apply the [shared principles](STYLEGUIDE.md#principles) before the language-specific guidance. Use judgment about clarity and tradeoffs rather than inventing a prescription for each case.
 
-Preserve security, data integrity and compatibility. Verify the intended behavior through the component checks, and propose configuration corrections when a style diagnostic encourages worse code.
+Preserve security and data integrity. Remove transitional code and compatibility paths when APIs change. Update repository callers, tests and docs together. External clients must adjust to the current API.
+
+Keep documentation an exact reflection of the codebase. Describe current behavior, not removed APIs or migration history. Migrations 00001–00037 remain immutable. Edit unreleased migrations 00038–00069 directly and refresh `migrations/SHA256SUMS`.
+
+Verify the intended behavior through the component checks. Propose configuration corrections when a style diagnostic encourages worse code.
 
 ## Workflow
 

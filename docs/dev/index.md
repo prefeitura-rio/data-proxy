@@ -106,7 +106,7 @@ Existing tasks use `<component>:<verb>:<target>` names and `<component>:<verb>` 
 - Use plain package names unless a specific output is necessary.
 
 Main-branch and manual CI runs upload new store paths to the `data-proxy` cache on Cachix. Pull-request jobs only download.
-To populate the cache before merging a trusted branch, run `gh workflow run ci.yaml --ref <branch>` and wait for its jobs to finish. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/lib.nix` and the ports, addresses and test logins in `nix/data.nix`.
+To populate the cache before merging a trusted branch, run `gh workflow run ci.yaml --ref <branch>` and wait for its jobs to finish. On your machine, run `devenv gc` to delete old environments. Set `auto-optimise-store = true` in `nix.conf`, or run `nix store optimise`, to link identical files. The services of the test stack are in `nix/services/`, the helpers in `nix/lib/default.nix` and the ports, addresses and test logins in `nix/data.nix`.
 
 The chart, sync, console, proxy and provider profiles run checks as native task prerequisites of `devenv:enterTest`. Independent linters, format checks and type checks run concurrently. A failed check blocks the test suites. These profiles do not run checks again through the Git hook runner.
 
@@ -141,7 +141,7 @@ Tools checks remain pre-commit hooks. See [provider checks](../terraform.md#auto
 | `console:lint:ui-code`, `console:lint:ui-types`, `console:lint:ui-fmt`, `console:lint:nb-code`, `console:lint:nb-types`, `console:lint:nb-fmt` | The app and the notebooks: `svelte-check --tsgo`, Oxlint, ESLint for `.svelte` files and `oxfmt --check`.                                        |
 | `k6:lint:code`, `k6:lint:fmt` | The k6 suites: Oxlint and `oxfmt --check`. They run the tools of `console/ui`. |
 | `chart:lint:templates`                                                                                                         | The chart.                                                                                                                                       |
-| `tools:lint:wf`, `tools:lint:ctr`, `tools:lint:nu`, `tools:lint:commits`                                                       | Workflows, container files, Nushell scripts and recent commit syntax, with `cog check`.                                                          |
+| `tools:lint:wf`, `tools:lint:nu`, `tools:lint:commits`                                                       | Workflows, Nushell scripts and recent commit syntax, with `cog check`.                                                          |
 | `provider:lint:go`, `provider:lint:release`                                                                                    | The provider: lint, type and formatting checks through `golangci-lint run`, and the Nix build of five release archives.                                    |
 | `docs:lint:prose`, `docs:lint:book`                                                                                            | Vale provides prose feedback. mdBook builds the bundle, and Lychee validates its file and heading links. A missing chapter file fails the build. |
 
@@ -222,15 +222,7 @@ The sidebar starts with nested sections collapsed. Use the arrow beside a chapte
 
 ### Move a page
 
-Update `docs/SUMMARY.md` and the links to the page. Add a native redirect in `book.toml` when the old address needs to keep working. For example, if `old-usage.md` moves to `using.md`, add:
-
-```toml
-[output.html.redirect]
-"/old-usage.html" = "using.html"
-"/old/usage.html" = "../using.html"
-```
-
-These mappings are examples, not active redirects. Each key starts with `/` and names an old path inside the book. Each destination is relative to its old page. Never prefix a destination with `/`, `latest/` or a version number. This keeps the redirect inside the current publication, under both `latest/` and version folders. Add a mapping only for a real page move.
+Update `docs/SUMMARY.md` and every link to the page. Remove the old file. Do not add redirects.
 
 ### Diagrams and exports
 

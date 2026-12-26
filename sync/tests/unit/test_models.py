@@ -18,6 +18,7 @@ from sync.models import (
     PartitionChange,
     PartitionedTable,
     PartitionedTablePlan,
+    ProjectConfig,
     RlsRule,
     SchemaConfig,
     SourceConfig,
@@ -51,10 +52,10 @@ class TestTableConfiguration:
             "s3://bucket/tmp/app/events/data.parquet",
         )
 
-    def test_rejects_fallback_on_a_full_table(self) -> None:
-        """Reject the removed serving flag."""
-        with pytest.raises(ValidationError, match="fallback"):
-            FullTable.model_validate({"name": "p.d.events", "fallback": True})
+    def test_rejects_unknown_table_fields(self) -> None:
+        """Unknown fields must not silently change the requested configuration."""
+        with pytest.raises(ValidationError, match="unexpected"):
+            FullTable.model_validate({"name": "p.d.events", "unexpected": True})
 
     def test_read_backends_do_not_change_the_ingestion_signature(self) -> None:
         """A read backend change needs publication, not another extraction."""
@@ -80,10 +81,14 @@ class TestSchemaConfiguration:
     def test_stamps_table_schema_from_config_key(self, schema: str, table: str) -> None:
         """Stamp each table with its containing schema."""
         config = SyncConfig(
-            schemas={schema: SchemaConfig(tables=[FullTable(name=table)])}
+            projects={
+                "default": ProjectConfig(
+                    schemas={schema: SchemaConfig(tables=[FullTable(name=table)])}
+                )
+            }
         )
         task = config.tables[0].to_task("run", "bucket", "tmp", [AllSelection()])
-        assert task.target_schema == schema
+        assert task.target_schema == f"default__{schema}"
         assert task.source == "bigquery"
 
     def test_rejects_empty_schema_source_settings(self) -> None:
@@ -97,14 +102,19 @@ class TestSchemaConfiguration:
         """Read backends do not depend on ingestion helper metadata."""
         monkeypatch.setitem(sources.sources, "no-fallback", NoFallbackSource())
         config = SyncConfig(
-            schemas={
-                "app": SchemaConfig(
-                    source=SourceConfig(type="no-fallback"),
-                    tables=[
-                        PartitionedTable(
-                            name="p.d.events", backends=[BackendConfig(backend="crm")]
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            source=SourceConfig(type="no-fallback"),
+                            tables=[
+                                PartitionedTable(
+                                    name="p.d.events",
+                                    backends=[BackendConfig(backend="crm")],
+                                )
+                            ],
                         )
-                    ],
+                    }
                 )
             }
         )
@@ -115,10 +125,14 @@ class TestSchemaConfiguration:
         """Reject a schema source absent from the ingestion registry."""
         with pytest.raises(ValueError, match="unknown source: missing"):
             SyncConfig(
-                schemas={
-                    "app": SchemaConfig(
-                        source=SourceConfig(type="missing"),
-                        tables=[FullTable(name="p.d.events")],
+                projects={
+                    "default": ProjectConfig(
+                        schemas={
+                            "app": SchemaConfig(
+                                source=SourceConfig(type="missing"),
+                                tables=[FullTable(name="p.d.events")],
+                            )
+                        }
                     )
                 }
             )
@@ -134,12 +148,16 @@ class TestSchemaConfiguration:
         """Reject source tables that would replace the same destination view."""
         with pytest.raises(ValueError, match="Duplicate destination table names"):
             SyncConfig(
-                schemas={
-                    "app": SchemaConfig(
-                        tables=[
-                            FullTable(name="p.one.users"),
-                            FullTable(name="p.two.users"),
-                        ]
+                projects={
+                    "default": ProjectConfig(
+                        schemas={
+                            "app": SchemaConfig(
+                                tables=[
+                                    FullTable(name="p.one.users"),
+                                    FullTable(name="p.two.users"),
+                                ]
+                            )
+                        }
                     )
                 }
             )
@@ -148,9 +166,13 @@ class TestSchemaConfiguration:
         """Reject the same source table in two schemas."""
         with pytest.raises(ValueError, match="Duplicate"):
             SyncConfig(
-                schemas={
-                    "one": SchemaConfig(tables=[FullTable(name="p.d.t")]),
-                    "two": SchemaConfig(tables=[FullTable(name="p.d.t")]),
+                projects={
+                    "default": ProjectConfig(
+                        schemas={
+                            "one": SchemaConfig(tables=[FullTable(name="p.d.t")]),
+                            "two": SchemaConfig(tables=[FullTable(name="p.d.t")]),
+                        }
+                    )
                 }
             )
 
@@ -158,22 +180,27 @@ class TestSchemaConfiguration:
         """Reject RLS tables without an identity claim."""
         with pytest.raises(ValueError, match="no claim"):
             SyncConfig(
-                schemas={
-                    "one": SchemaConfig(
-                        tables=[
-                            FullTable(
-                                name="p.d.t",
-                                rls=[
-                                    RlsRule(
-                                        conditions=[
-                                            UnitMapping(
-                                                column="unit_id", unit_type="unit"
+                projects={
+                    "default": ProjectConfig(
+                        schemas={
+                            "one": SchemaConfig(
+                                tables=[
+                                    FullTable(
+                                        name="p.d.t",
+                                        rls=[
+                                            RlsRule(
+                                                conditions=[
+                                                    UnitMapping(
+                                                        column="unit_id",
+                                                        unit_type="unit",
+                                                    )
+                                                ]
                                             )
-                                        ]
+                                        ],
                                     )
-                                ],
+                                ]
                             )
-                        ]
+                        }
                     )
                 }
             )
@@ -183,11 +210,18 @@ class TestSyncScope:
     """A sync scope picks the tables that one run plans."""
 
     CONFIG: ClassVar[SyncConfig] = SyncConfig(
-        schemas={
-            "one": SchemaConfig(
-                tables=[FullTable(name="p.d.first"), FullTable(name="p.d.second")]
-            ),
-            "two": SchemaConfig(tables=[FullTable(name="p.d.third")]),
+        projects={
+            "default": ProjectConfig(
+                schemas={
+                    "one": SchemaConfig(
+                        tables=[
+                            FullTable(name="p.d.first"),
+                            FullTable(name="p.d.second"),
+                        ]
+                    ),
+                    "two": SchemaConfig(tables=[FullTable(name="p.d.third")]),
+                }
+            )
         }
     )
 
@@ -196,22 +230,28 @@ class TestSyncScope:
         [
             pytest.param(
                 SyncScope(),
-                ["one.first", "one.second", "two.third"],
+                ["default__one.first", "default__one.second", "default__two.third"],
                 id="empty-scope-picks-everything",
             ),
             pytest.param(
-                SyncScope(schemas=["one"]), ["one.first", "one.second"], id="one-schema"
+                SyncScope(schemas=["default__one"]),
+                ["default__one.first", "default__one.second"],
+                id="one-schema",
             ),
             pytest.param(
-                SyncScope(tables=["one.second"]), ["one.second"], id="one-table"
+                SyncScope(tables=["default__one.second"]),
+                ["default__one.second"],
+                id="one-table",
             ),
             pytest.param(
-                SyncScope(schemas=["two"], tables=["one.first"]),
-                ["one.first", "two.third"],
+                SyncScope(schemas=["default__two"], tables=["default__one.first"]),
+                ["default__one.first", "default__two.third"],
                 id="a-schema-and-a-table-of-another-schema",
             ),
             pytest.param(
-                SyncScope(tables=["one.third"]), [], id="a-table-of-another-schema-only"
+                SyncScope(tables=["default__one.third"]),
+                [],
+                id="a-table-of-another-schema-only",
             ),
             pytest.param(SyncScope(schemas=["missing"]), [], id="unknown-schema"),
         ],
@@ -403,17 +443,16 @@ class TestTableSignatureFields:
 
         assert without.config_signature_fields()["rls"] is None
         assert with_rule.config_signature_fields()["rls"] == [
-            {"column": "cpf", "unit_type": "cpf"}
+            {"conditions": [{"column": "cpf", "unit_type": "cpf"}]}
         ]
 
 
 class TestProjectConfig:
-    """The unified export and legacy flat input resolve to identical sync configuration."""
+    """Configuration documents group schemas by project."""
 
     def test_project_document_keeps_physical_names_and_signatures(self) -> None:
         """Empty projects create no schema, and grouping does not change table signatures."""
         body = {"tables": [{"name": "p.d.orders", "strategy": "full"}]}
-        flat = SyncConfig.model_validate({"schemas": {"sales__orders": body}})
         grouped = SyncConfig.model_validate(
             {
                 "projects": {
@@ -422,11 +461,21 @@ class TestProjectConfig:
                 }
             }
         )
-        assert grouped == flat
-        assert (
-            grouped.tables[0].config_signature_fields()
-            == flat.tables[0].config_signature_fields()
-        )
+        assert set(grouped.schemas) == {"sales__orders"}
+        assert grouped.tables[0].resolved_schema == "sales__orders"
+        assert grouped.tables[0].name == "p.d.orders"
+
+    @pytest.mark.parametrize(
+        "document",
+        [
+            pytest.param({"schemas": {}}, id="flat-document"),
+            pytest.param({"projects": {}, "schemas": {}}, id="mixed-document"),
+            pytest.param({}, id="missing-projects"),
+        ],
+    )
+    def test_requires_a_project_document(self, document: dict[str, object]) -> None:
+        with pytest.raises(ValidationError, match=r"projects|schemas"):
+            SyncConfig.model_validate(document)
 
     @pytest.mark.parametrize(
         "projects", [None, [], {"sales": None}, {"sales": {"schemas": []}}]
@@ -446,22 +495,10 @@ class TestUnitMapping:
 
 
 class TestRlsConfiguration:
-    def test_a_table_without_a_group_keeps_its_config_signature(self) -> None:
-        """Leave the signature as it was, so no table rebuilds its data because of this release."""
-        plain = FullTable(
-            name="p.d.people",
-            resolved_source="bigquery",
-            rls=[RlsRule(conditions=[UnitMapping(column="area", unit_type="area")])],
-        )
-
-        assert plain.config_signature_fields()["rls"] == [
-            {"column": "area", "unit_type": "area"}
-        ]
-
-    def test_group_order_changes_the_signature_and_single_conditions_stay_flat(
+    def test_rule_order_changes_the_signature(
         self,
     ) -> None:
-        """Keep group order and the legacy flat shape of a single condition."""
+        """Signatures contain the ordered conditions of every rule."""
         one = {
             "conditions": [
                 {"column": "a", "unit_type": "x"},
@@ -478,7 +515,7 @@ class TestRlsConfiguration:
             return table.config_signature_fields()["rls"]
 
         assert signature([one, two]) != signature([two, one])
-        assert signature([two]) == [{"column": "c", "unit_type": "z"}]
+        assert signature([two]) == [two]
 
     @pytest.mark.parametrize(
         "rule",

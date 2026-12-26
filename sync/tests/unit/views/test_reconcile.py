@@ -6,11 +6,12 @@ import pytest
 import sync.views.reconcile as views_module
 from sync.models import (
     FullTable,
+    ProjectConfig,
     SchemaConfig,
     SyncConfig,
 )
 
-CONFIGURED_VIEWS: Final = frozenset({("app", "people")})
+CONFIGURED_VIEWS: Final = frozenset({("default__app", "people")})
 
 
 class TestReconciliationChange:
@@ -27,7 +28,7 @@ class TestReconciliationChange:
                 id="view-added",
             ),
             pytest.param(
-                CONFIGURED_VIEWS | {("app", "old")},
+                CONFIGURED_VIEWS | {("default__app", "old")},
                 True,
                 id="view-removed",
             ),
@@ -48,9 +49,15 @@ class TestReconciliationChange:
         context = views_module.ReconciliationContext(
             pg_conn=AsyncMock(),
             config=SyncConfig(
-                schemas={"app": SchemaConfig(tables=[FullTable(name="p.d.people")])}
+                projects={
+                    "default": ProjectConfig(
+                        schemas={
+                            "app": SchemaConfig(tables=[FullTable(name="p.d.people")])
+                        }
+                    )
+                }
             ),
-            schema_names=["app"],
+            schema_names=["default__app"],
         )
 
         await context.detect()
@@ -67,17 +74,21 @@ class TestReconciliationChange:
         context = views_module.ReconciliationContext(
             pg_conn=AsyncMock(),
             config=SyncConfig(
-                schemas={
-                    "one": SchemaConfig(tables=[FullTable(name="p.d.one")]),
-                    "two": SchemaConfig(tables=[FullTable(name="p.d.two")]),
+                projects={
+                    "default": ProjectConfig(
+                        schemas={
+                            "one": SchemaConfig(tables=[FullTable(name="p.d.one")]),
+                            "two": SchemaConfig(tables=[FullTable(name="p.d.two")]),
+                        }
+                    )
                 }
             ),
-            schema_names=["one"],
+            schema_names=["default__one"],
         )
 
         await context.reconcile()
 
-        assert [call.args[1] for call in reconcile.await_args_list] == ["one"]
+        assert [call.args[1] for call in reconcile.await_args_list] == ["default__one"]
         assert context.postgrest_reload_required is False
 
     @pytest.mark.asyncio
@@ -91,9 +102,15 @@ class TestReconciliationChange:
         context = views_module.ReconciliationContext(
             pg_conn=AsyncMock(),
             config=SyncConfig(
-                schemas={"app": SchemaConfig(tables=[FullTable(name="p.d.people")])}
+                projects={
+                    "default": ProjectConfig(
+                        schemas={
+                            "app": SchemaConfig(tables=[FullTable(name="p.d.people")])
+                        }
+                    )
+                }
             ),
-            schema_names=["app"],
+            schema_names=["default__app"],
         )
 
         await context.reconcile()

@@ -8,16 +8,13 @@ use lib.nu [check-result fail query-sql wait-for-postgres]
 try {
     wait-for-postgres $env.PG_DATABASE_URL
 
-    let bootstrap = try {
-        open --raw $env.SYNC_CONFIG_PATH | decode utf-8 | from json
-    } catch {
-        {
-            schemas: {}
-        }
+    let bootstrap = open --raw $env.SYNC_CONFIG_PATH | decode utf-8 | from json
+    if ($bootstrap | columns) != [projects] {
+        fail 'The configuration document requires one projects object'
     }
     let configured = query-sql 'SELECT count(*) FROM config.schemas' | into int
 
-    if ($bootstrap.schemas? | default {} | is-empty) or $configured > 0 {
+    if ($bootstrap.projects | is-empty) or $configured > 0 {
         log info 'The import of the values file is not needed'
     } else {
         "BEGIN; SELECT rbac.load(); SELECT config.current(document => :'document'::jsonb); COMMIT;"

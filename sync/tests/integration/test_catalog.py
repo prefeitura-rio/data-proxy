@@ -26,6 +26,7 @@ from sync.models import (
     LoadedConfig,
     PartitionChange,
     PartitionedTablePlan,
+    ProjectConfig,
     SchemaConfig,
     SyncConfig,
     SyncPlan,
@@ -513,7 +514,13 @@ async def test_scheduled_maintenance_preserves_idle_data_without_creating_catalo
     async def connect() -> AsyncGenerator[DuckDB]:
         yield duckdb
 
-    document = SyncConfig(schemas={schema: SchemaConfig()}).model_dump_json()
+    document = SyncConfig(
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={schema.split("__", 1)[1]: SchemaConfig()}
+            )
+        }
+    ).model_dump_json()
     monkeypatch.setattr(
         workflows,
         "load_sync_config",

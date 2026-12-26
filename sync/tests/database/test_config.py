@@ -29,7 +29,6 @@ from tests.helpers.console import (
     add_projects,
     add_schemas,
     export,
-    export_config,
     exported,
     hr_schema,
     load_claims,
@@ -259,7 +258,7 @@ class TestProjectClaims:
             ),
             pytest.param("*", "hr", "{*}", id="project-bound-wildcard"),
             pytest.param(
-                "legacy", "default", "{default__legacy}", id="default-project"
+                "sample", "default", "{default__sample}", id="default-project"
             ),
             pytest.param("future", "missing", "{missing__future}", id="future-schema"),
             pytest.param("", "sales", "", id="project-alone-grants-no-schema"),
@@ -459,7 +458,7 @@ class TestCatalog:
     ) -> None:
         """A schema is a row with no table, and a table is a row with its schema and its project."""
         await add_projects(console_api, "sales")
-        await add_schemas(console_api, ("sales", "orders"), ("default", "legacy"))
+        await add_schemas(console_api, ("sales", "orders"), ("default", "sample"))
         await add_table(console_api, "p.d.items", "sales__orders")
 
         cursor = await console_api.connection.execute(
@@ -468,7 +467,7 @@ class TestCatalog:
         )
 
         assert await cursor.fetchall() == [
-            ("default.legacy", "default", "legacy", None, "default__legacy"),
+            ("default.sample", "default", "sample", None, "default__sample"),
             ("sales.orders", "sales", "orders", None, "sales__orders"),
             ("sales.orders.items", "sales", "orders", "items", "sales__orders"),
         ]
@@ -477,8 +476,8 @@ class TestCatalog:
         self, console_api: Postgres
     ) -> None:
         """A table name with a dollar sign can't be an ltree label, and the rest of the view still reads."""
-        await add_schemas(console_api, ("default", "legacy"))
-        await add_table(console_api, "p.d.odd$name", "default__legacy")
+        await add_schemas(console_api, ("default", "sample"))
+        await add_table(console_api, "p.d.odd$name", "default__sample")
 
         cursor = await console_api.connection.execute(
             b"SELECT table_name, path IS NULL FROM config.catalog ORDER BY table_name NULLS FIRST"
@@ -744,11 +743,18 @@ class TestSyncConfig:
         document = await export(console_api)
 
         assert document == {
-            "schemas": {
-                "default__vault": {
-                    "source": {"type": "bigquery", "settings": {"project": "p"}},
-                    "ducklake": {"encrypted": True},
-                    "tables": [],
+            "projects": {
+                "default": {
+                    "schemas": {
+                        "vault": {
+                            "source": {
+                                "type": "bigquery",
+                                "settings": {"project": "p"},
+                            },
+                            "ducklake": {"encrypted": True},
+                            "tables": [],
+                        }
+                    }
                 }
             }
         }
@@ -760,7 +766,9 @@ class TestSyncConfig:
         await seed(console_api)
         await as_token(console_api, "dp_console", ["default__hr"], database_role=True)
 
-        assert await export(console_api) == {"schemas": {"default__hr": hr_schema()}}
+        assert await export(console_api) == {
+            "projects": {"default": {"schemas": {"hr": hr_schema()}}}
+        }
 
 
 class TestImportPreview:
@@ -862,7 +870,7 @@ class TestImportPreview:
         state = await refusal(
             console_api,
             "SELECT config.current(document => %s, preview => %s)",
-            Jsonb({"schemas": {}}),
+            Jsonb({"projects": {"default": {"schemas": {}}}}),
             preview_mode,
         )
 
@@ -926,7 +934,17 @@ class TestImportConfig:
 
         await console_api.connection.execute(
             b"SELECT config.current(document => %s)",
-            (Jsonb({"schemas": {"default__sales": {"claim": "cpf", "tables": []}}}),),
+            (
+                Jsonb(
+                    {
+                        "projects": {
+                            "default": {
+                                "schemas": {"sales": {"claim": "cpf", "tables": []}}
+                            }
+                        }
+                    }
+                ),
+            ),
         )
 
         assert await scalar(console_api, "SELECT count(*) FROM config.schemas") == 2
@@ -951,7 +969,13 @@ class TestImportConfig:
         state = await refusal(
             console_api,
             "SELECT config.current(document => %s)",
-            Jsonb({"schemas": {"default__hr": {"claim": "cpf", "tables": []}}}),
+            Jsonb(
+                {
+                    "projects": {
+                        "default": {"schemas": {"hr": {"claim": "cpf", "tables": []}}}
+                    }
+                }
+            ),
         )
 
         assert state == INSUFFICIENT
@@ -962,14 +986,18 @@ class TestImportConfig:
         """Say why: the schema needs a claim before its tables can have row rules."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         document = {
-            "schemas": {
-                "open": {
-                    "tables": [
-                        {
-                            "name": "p.d.t",
-                            "rls": [{"column": "cpf", "unit_type": "cpf"}],
+            "projects": {
+                "default": {
+                    "schemas": {
+                        "open": {
+                            "tables": [
+                                {
+                                    "name": "p.d.t",
+                                    "rls": [{"column": "cpf", "unit_type": "cpf"}],
+                                }
+                            ]
                         }
-                    ]
+                    }
                 }
             }
         }
@@ -1297,9 +1325,13 @@ class TestRulesAreReachedOnlyThroughFunctions:
 
         document = await export(console_api)
 
-        schemas = document["schemas"]
+        projects = document["projects"]
+        assert isinstance(projects, dict)
+        project = projects["default"]
+        assert isinstance(project, dict)
+        schemas = project["schemas"]
         assert isinstance(schemas, dict)
-        sales = schemas["default__sales"]
+        sales = schemas["sales"]
         assert isinstance(sales, dict)
         tables = sales["tables"]
         assert isinstance(tables, list)
@@ -1457,7 +1489,7 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
 
 
 class TestProjectDocument:
-    """The document has a projects form, and the old schemas form belongs to the project default."""
+    """Configuration documents group schemas by project."""
 
     async def test_the_projects_form_adds_the_projects_and_names_the_schemas_by_project(
         self, console_api: Postgres
@@ -1489,21 +1521,23 @@ class TestProjectDocument:
             ).fetchall()
         ] == ["sales"]
 
-    async def test_the_schemas_form_belongs_to_default(
-        self, console_api: Postgres
+    @pytest.mark.parametrize(
+        "document",
+        [
+            pytest.param({"schemas": {}}, id="flat-document"),
+            pytest.param({"projects": {}, "schemas": {}}, id="mixed-document"),
+        ],
+    )
+    async def test_requires_a_project_document(
+        self, console_api: Postgres, document: dict[str, JsonValue]
     ) -> None:
-        """Keep a document of the old form working, with the names that it has."""
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
-
-        await console_api.connection.execute(
-            b"SELECT config.current(document => %s)",
-            (Jsonb({"schemas": {"hr": {"claim": "cpf", "tables": []}}}),),
+        assert (
+            await refusal(
+                console_api, "SELECT config.current(document => %s)", Jsonb(document)
+            )
+            == "22023"
         )
-
-        cursor = await console_api.connection.execute(
-            b"SELECT project, short_name, name FROM config.schemas"
-        )
-        assert await cursor.fetchall() == [("default", "hr", "default__hr")]
 
     async def test_the_export_by_project_imports_without_a_change(
         self, console_api: Postgres
@@ -1517,7 +1551,7 @@ class TestProjectDocument:
             (Jsonb(projects_document(("sales", "orders"), ("sales", "crm"))),),
         )
 
-        document = await export_config(console_api)
+        document = await export(console_api)
         rows = await preview(console_api, document)
 
         assert set(document) == {"projects"}
@@ -1531,10 +1565,10 @@ class TestProjectDocument:
         }
         assert {action for *_, action in rows} == {"unchanged"}
 
-    async def test_the_flat_export_for_the_sync_keeps_the_names_of_the_schemas(
+    async def test_the_project_export_loads_into_the_sync(
         self, console_api: Postgres
     ) -> None:
-        """Give the engine one name for each schema, with no project in it."""
+        """The worker reads the same project-grouped document that the console exports."""
         await as_token(
             console_api, "dp_admin", ["*"], project="sales", database_role=True
         )
@@ -1543,8 +1577,7 @@ class TestProjectDocument:
             (Jsonb(projects_document(("sales", "orders"))),),
         )
 
-        schemas = (await export(console_api))["schemas"]
-        assert isinstance(schemas, dict)
+        schemas = SyncConfig.model_validate(await export(console_api)).schemas
         assert set(schemas) == {"sales__orders"}
 
     @pytest.mark.parametrize(
@@ -2037,23 +2070,6 @@ class TestConfigEndpoint:
             )
             == "22023"
         )
-
-    async def test_old_rpc_names_do_not_exist(self, console_api: Postgres) -> None:
-        """Only the consolidated RPC remains in the served schema."""
-        for signature in [
-            "config.sync_config()",
-            "config.export_config()",
-            "config.import_config(jsonb)",
-            "data_proxy.sync_config()",
-            "data_proxy.export_config()",
-            "data_proxy.import_config(jsonb)",
-            "data_proxy.import_schemas(jsonb)",
-            "data_proxy.rename_schemas(boolean)",
-        ]:
-            assert (
-                await scalar(console_api, "SELECT to_regprocedure(%s)", signature)
-                is None
-            )
 
 
 class TestSchemasSchema:
@@ -2869,11 +2885,11 @@ class TestProjectBoundTokens:
             ),
             pytest.param(
                 {"project": "alpha", "schemas": ["orders"], "projects": ["beta"]},
-                id="legacy-projects",
+                id="unsupported-project-list",
             ),
         ],
     )
-    async def test_refuses_legacy_and_malformed_scope(
+    async def test_refuses_unsupported_and_malformed_scope(
         self, rbac: Postgres, scope: dict[str, JsonValue]
     ) -> None:
         """Invalid scope cannot fall back to the URL, a default project or a previous request."""
@@ -3050,14 +3066,14 @@ class TestSqlSimplificationRegressions:
 class TestParseFirst:
     @pytest.mark.parametrize(
         "table,path",
-        [("ação", "default.legacy.ação"), ("x" * 1001, None)],
+        [("ação", "default.sample.ação"), ("x" * 1001, None)],
         ids=["native-unicode-label", "native-label-limit"],
     )
     async def test_catalog_uses_native_ltree_parsing(
         self, console_api: Postgres, table: str, path: str | None
     ) -> None:
-        await add_schemas(console_api, ("default", "legacy"))
-        await add_table(console_api, "p.d." + table, "default__legacy")
+        await add_schemas(console_api, ("default", "sample"))
+        await add_table(console_api, "p.d." + table, "default__sample")
         assert (
             await scalar(
                 console_api,

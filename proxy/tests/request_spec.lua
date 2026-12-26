@@ -489,7 +489,7 @@ describe("request.cache_key", function()
 	end)
 end)
 
-local SCHEMAS = { sales__orders = true, default__legacy = true }
+local SCHEMAS = { sales__orders = true, default__sample = true }
 
 check("request.route", function(case) return request.route(case.uri, case.known or SCHEMAS) end, {
 	{
@@ -514,8 +514,8 @@ check("request.route", function(case) return request.route(case.uri, case.known 
 	},
 	{
 		name = "names the project default like any other",
-		uri = "/default/legacy/people",
-		expected = { profile = "default__legacy", path = "/people" },
+		uri = "/default/sample/people",
+		expected = { profile = "default__sample", path = "/people" },
 	},
 	{
 		name = "gives nil for a schema that the configuration does not list",

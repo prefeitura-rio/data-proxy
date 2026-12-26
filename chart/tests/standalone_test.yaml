@@ -59,9 +59,11 @@ tests:
     set:
       gcp.existingSecret: gcp
       sync.config:
-        schemas:
-          app:
-            tables: []
+        projects:
+          default:
+            schemas:
+              app:
+                tables: []
       ducklake.secrets.storage.storageClass: k3d-rwx
     asserts:
       - matchRegex:

@@ -115,7 +115,7 @@ check("schemas.jwt_claims", function(case) return schemas.jwt_claims:validate(ca
 	{ name = "rejects an empty project", value = { project = "", schemas = {} }, reason = 'field "project"' },
 	{ name = "rejects a project array", value = { project = { "sales" }, schemas = {} }, reason = 'field "project"' },
 	{
-		name = "rejects legacy projects",
+		name = "rejects unsupported scope fields",
 		value = { project = "sales", schemas = {}, projects = { "sales" } },
 		reason = 'field "projects"',
 	},

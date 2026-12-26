@@ -60,7 +60,7 @@ tests:
       jobs.backup.s3.bucket: backup-bucket
       jobs.backup.s3.endpointURL: https://storage.googleapis.com
       jobs.backup.s3.existingSecret: backup-s3-creds
-      sync.config.schemas:
+      sync.config.projects.default.schemas:
         alpha:
           tables: []
         beta:

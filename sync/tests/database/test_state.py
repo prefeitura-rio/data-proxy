@@ -3,6 +3,7 @@ from psycopg.sql import SQL, Identifier
 
 from sync.models import (
     FullTable,
+    ProjectConfig,
     PublicationResult,
     SchemaConfig,
     Strategy,
@@ -101,9 +102,13 @@ async def test_published_state_changes_without_overwriting_unpublished_state(
         },
     )
     config = SyncConfig(
-        schemas={
-            "d": SchemaConfig(
-                tables=[FullTable(name=published), FullTable(name=unpublished)]
+        projects={
+            "default": ProjectConfig(
+                schemas={
+                    "d": SchemaConfig(
+                        tables=[FullTable(name=published), FullTable(name=unpublished)]
+                    )
+                }
             )
         }
     )

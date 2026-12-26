@@ -14,7 +14,7 @@ The application database `data-proxy` has four groups of tables.
 {{#include diagrams/application.mmd}}
 ```
 
-- **Configuration (`config`):** `projects`, `schemas`, `tables` and `rls` store the sync configuration. A table belongs to one schema, and a row policy rule (`rls`) belongs to one table. The name of a schema is `<project>__<schema>`. `audit` records every change of these four tables, and nobody can change or delete a row of it. The schema `console` keeps the views and the functions of the sync runs and their schedules. See [Configuration](console/configuration.md) and [Changes](console/changes.md).
+- **Configuration (`config`):** `projects`, `schemas`, `tables` and `rls` store the sync configuration. A table belongs to one schema, and a row policy rule (`rls`) belongs to one table. The name of a schema is `<project>__<schema>`. `audit` records every change of these four tables, and nobody can change or delete a row of it. The schema `syncs` exposes the sync runs, schedules and control functions. See [Configuration](console/configuration.md) and [Changes](console/changes.md).
 - **Engine (`data_proxy`):** `state` has the state of each synced table as JSON. `meta` stores routing metadata, columns and row-rule mappings for generated data views.
 - **Sync (`syncs`):** `error_log` has the engine errors. `scope` links a workflow to the schemas and tables that a sync run covers. The views use it to show a user only the sync runs of its own schemas.
 - **Rules (`rbac`):** `roles` has the permissions of each role, filled from `rbac.json`. `revision` is a single row with a counter. The proxy reads the counter to find a change of the rules.

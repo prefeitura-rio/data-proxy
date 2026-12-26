@@ -95,7 +95,7 @@ BEGIN
     FOR role_name IN SELECT name FROM rbac_in_roles LOOP
         EXECUTE format('GRANT USAGE ON SCHEMA rbac TO %I', role_name);
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.reaches(text), rbac.reaches(text, text), rbac.mine(text), rbac.mine(text, text), rbac.whole(text), rbac.unknown(text), rbac.known_permissions() TO %I',
+            'GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.reaches(text), rbac.reaches(text, text), rbac.whole(text), rbac.unknown(text), rbac.known_permissions() TO %I',
             role_name
         );
     END LOOP;
@@ -108,7 +108,7 @@ BEGIN
 UPDATE rbac.revision SET value = value + 1;
 
 EXECUTE format('GRANT USAGE ON SCHEMA rbac TO %I', p_anonymous_role);
-EXECUTE format('GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.reaches(text), rbac.reaches(text, text), rbac.mine(text), rbac.mine(text, text), rbac.whole(text), rbac.unknown(text), rbac.known_permissions() TO %I', p_anonymous_role);
+EXECUTE format('GRANT EXECUTE ON FUNCTION rbac.load(), rbac.can(text), rbac.reaches(text), rbac.reaches(text, text), rbac.whole(text), rbac.unknown(text), rbac.known_permissions() TO %I', p_anonymous_role);
 END
 $function$;
 -- +goose StatementEnd
@@ -349,10 +349,6 @@ $function$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION data_proxy.provision_plan(text) FROM public;
 COMMENT ON FUNCTION data_proxy.provision_plan(text) IS 'Plan the provisioning: the configured schemas, the missing ones, the orphans and the served list';
-
--- The C policy renderer replaced this function, and nothing calls it.
--- squawk-ignore ban-drop-function
-DROP FUNCTION data_proxy.rls_where(text, text, text, jsonb, boolean);
 
 -- +goose StatementBegin
 CREATE FUNCTION data_proxy.unpublish(p_schema text, p_table text) RETURNS void

@@ -16,8 +16,15 @@
       let
         checks = utils.mkChecks {
           profile = "docs";
-          files = "^(docs/.*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json)$";
+          files = "^(docs/.*|scripts/(test-docs|docs)\\.nu|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json)$";
           checks = {
+            references = {
+              description = "Check documentation references against the codebase.";
+              exec = ''
+                nu --no-config-file scripts/test-docs.nu
+                nu --no-config-file scripts/docs.nu lint references
+              '';
+            };
             prose = {
               description = "Check documentation prose with Vale.";
               exec = ''

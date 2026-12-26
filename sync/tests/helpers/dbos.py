@@ -108,7 +108,7 @@ def stub_sync_run(
             return_value=SyncWork(
                 plans=plans
                 if plans is not None and len(plans) > 0
-                else [SyncPlan(schema_name="app")],
+                else [SyncPlan(schema_name="default__app")],
                 tasks=[] if tasks is None else tasks,
             )
         ),

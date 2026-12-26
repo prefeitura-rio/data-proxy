@@ -1,6 +1,5 @@
 -- +goose Up
 -- Group PostgREST hooks in their own private schema.
--- Preserve old names while existing workers finish their release.
 CREATE SCHEMA postgrest;
 
 COMMENT ON SCHEMA postgrest IS
@@ -97,22 +96,6 @@ END;
 $function$;
 
 -- +goose StatementEnd
--- +goose StatementBegin
-CREATE OR REPLACE FUNCTION data_proxy.pre_request()
-    RETURNS void
-    LANGUAGE sql
-    AS $function$ SELECT postgrest.pre_request() $function$;
-
--- +goose StatementEnd
--- +goose StatementBegin
-CREATE OR REPLACE FUNCTION data_proxy.reload_postgrest()
-    RETURNS void
-    LANGUAGE sql
-    AS $function$ SELECT postgrest.reload() $function$;
-
--- +goose StatementEnd
-REVOKE ALL ON FUNCTION data_proxy.reload_postgrest() FROM public;
-
 COMMENT ON FUNCTION postgrest.pre_request() IS
 'PostgREST pre-request hook
 Copies the JWT claims into app.claim_* settings, calls rbac.load() and sets the statement timeout of the console and syncs profiles.';
@@ -121,23 +104,7 @@ COMMENT ON FUNCTION postgrest.reload() IS
 'Reload PostgREST after every standby replays
 Waits with data_proxy.wait_for_standbys(), then sends NOTIFY pgrst.';
 
-COMMENT ON FUNCTION data_proxy.pre_request() IS
-'Compatibility wrapper of postgrest.pre_request()
-Retain for one release while older PostgREST and sync workers use this name.';
-
-COMMENT ON FUNCTION data_proxy.reload_postgrest() IS
-'Compatibility wrapper of postgrest.reload()
-Retain for one release while older PostgREST and sync workers use this name.';
-
 -- +goose Down
-
--- Rollback removes a branch-owned function or restores its previous name.
--- squawk-ignore ban-drop-function
-DROP FUNCTION data_proxy.pre_request();
-
--- Rollback removes a branch-owned function or restores its previous name.
--- squawk-ignore ban-drop-function
-DROP FUNCTION data_proxy.reload_postgrest();
 
 -- The same release updates callers while PostgreSQL preserves object identity.
 -- squawk-ignore renaming-object

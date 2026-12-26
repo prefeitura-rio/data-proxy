@@ -4,7 +4,7 @@ Management RPCs use internal PostgREST. Send `Accept-Profile` for reads and `Con
 
 Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data proxy. The foreign-table cutover removes `agg`, `hll` and per-table backing RPCs.
 Use `/rpc/approx_count_distinct` for policy-filtered approximate distinct counts.
-See the [breaking-change table](proxy/pushdown.md#breaking-changes) before upgrading.
+See [execution and authorization](proxy/pushdown.md#execution-and-authorization) for the serving contract.
 
 ## Endpoints
 
@@ -99,8 +99,8 @@ DBOS processes control commands asynchronously. Acknowledgement does not mean co
 
 Use native PostgREST result filters, ordering, selection and pagination on these reads. For example, GET `/rpc/run?status=eq.SUCCESS&order=created_at.desc&limit=20`. Use `Prefer: count=exact` for totals. The `id` and `name` arguments accept exact values, not `eq.` filter expressions.
 
-Existing `/runs` and `/schedules` views remain read-only. Their internal row shapes, browser routes and DBOS workflow names do not change.
+The `/runs` and `/schedules` views are read-only.
 
 ## Internal helpers
 
-Implementation helpers live in the unserved `data_proxy` schema. This includes access-scope checks, import helpers and workflow guards. Generated `/<project>/<schema>/rpc/<table>_fn` backing functions no longer exist. Read foreign tables through their table endpoints. Use native aggregate selects instead of `/rpc/agg`. Planned and estimated counts now follow [native count semantics](proxy/pushdown.md#counts). The data-schema `files` helper remains unavailable to normal request roles. Use the checked console files endpoint instead.
+Shared implementation helpers live in private schemas such as `schemas`, `postgrest` and `data_proxy`. Read foreign tables through their table endpoints and use native aggregate selects. Planned and estimated counts follow [native count semantics](proxy/pushdown.md#counts). Normal request roles cannot call the data-schema `files` helper. Use the checked console files endpoint.

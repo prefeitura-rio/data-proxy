@@ -64,18 +64,9 @@ An estimate and cap of 1000 can report 1001 for 2100 matching rows. Public estim
 Use `count=exact` when a client needs an exact total.
 See [planner estimates](../dev/plugin.md#planned-and-estimated-counts) for native count behavior.
 
-## Breaking changes
+## Execution and authorization
 
-| Surface | New contract | Client action |
-| --- | --- | --- |
-| Serving relations | Foreign tables replace views at the same API names. Column types retain their PostgreSQL contract. | Update SQL introspection and review dependencies on relation row types. |
-| `/rpc/agg` | The route no longer exists. | Use native PostgREST aggregate selects on the table endpoint. |
-| `/rpc/hll` | The route no longer exists. | Use `/rpc/approx_count_distinct` with explicit table, column and optional filters. |
-| `/rpc/<table>_fn` | Per-table backing RPCs no longer exist. | Read the table endpoint. |
-| Planned and estimated counts | PostgREST handles these preferences without an exact-count rewrite. | Use `count=exact` when an exact total is necessary. |
-| Aggregate pagination | Complete groups reach PostgreSQL before final ordering and the API page cap. PostgREST supplies status and count headers. | Follow native `Content-Range` and `Preference-Applied` semantics. |
-| `X-Source` response header | Private readers no longer synthesize it. | Do not use it to select or verify the source path. |
-| `X-DuckLake-Filter` | The proxy discards this client header. Backends receive no filter documents from this header. | Express filters through normal PostgREST query syntax. |
+Foreign tables retain PostgreSQL column types. PostgreSQL completes aggregation, ordering and pagination under the caller's authorization. Client headers cannot override predicates, projection, limits or backend selection.
 
 An authorized subject with no visible rows still shares the public planner estimate.
 With the default scan estimate, an empty result can return planned status `206` and a range ending in `/1000`.
@@ -85,9 +76,7 @@ Denied ungrouped SQL aggregates retain native empty-input behavior: count zero a
 The DuckDB library backend requires `duckdb.force_execution` off. With it on, a query that selects that backend fails at once with SQLSTATE `XX000` and the message `duckdb.force_execution is not supported on pg_data_proxy foreign tables`.
 The extension checks this setting during ABI inspection and at scan start. The core contains no DuckDB setting checks. The foreign table already pushes supported work to DuckDB, so no setting is needed.
 
-The scoped `snapshot` and `changes` routes now call shared functions in `api`. Management RPCs and the checked console `files` RPC remain unchanged.
+The scoped `snapshot` and `changes` routes call shared functions in `api`.
 The internal data-schema `files` helper does not become a public endpoint.
 
-Deploy the matching sync and proxy versions together. Apply migrations, reconcile all served schemas, reload PostgREST and invalidate existing cache entries during cutover.
-Do not route requests through a mixture of legacy views and foreign tables. The rollback needs the matching previous proxy and sync versions.
-This cutover does not migrate the DuckLake catalog format.
+Deploy matching sync, proxy and plugin versions together. Apply migrations, reconcile served schemas, reload PostgREST and invalidate cached answers.

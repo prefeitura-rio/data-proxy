@@ -481,16 +481,6 @@ class TestRbacTemplate:
 
         assert await scalar(rbac, "SELECT rbac.reaches(NULL, %s)", project) is expected
 
-    async def test_reaches_has_no_legacy_wrapper(self, rbac: Postgres) -> None:
-        """Callers use rbac.reaches, and no function keeps the old name mine."""
-        assert (
-            await scalar(
-                rbac,
-                "SELECT count(*) FROM pg_proc WHERE pronamespace = 'rbac'::regnamespace AND proname = 'mine'",
-            )
-            == 0
-        )
-
     async def test_grant_all_does_not_lift_the_row_filter(self, rbac: Postgres) -> None:
         """The access policy still decides the rows, also for the role with grant_all."""
         await set_setting(rbac, "app.claim_role", "dp_admin")
@@ -536,15 +526,14 @@ class TestRbacTemplate:
     async def test_whole_is_open_to_the_request_role_and_the_anonymous_role(
         self, rbac: Postgres
     ) -> None:
-        """The grant of the old function moved with the rename, and the old name is gone."""
+        """The request and anonymous roles can call the scope check, but public cannot."""
         cursor = await rbac.connection.execute(
             b"SELECT has_function_privilege('dp_api', 'rbac.whole(text)', 'EXECUTE'),"
             b" has_function_privilege('anon', 'rbac.whole(text)', 'EXECUTE'),"
-            b" has_function_privilege('public', 'rbac.whole(text)', 'EXECUTE'),"
-            b" to_regprocedure('rbac.all_rows(text)') IS NULL"
+            b" has_function_privilege('public', 'rbac.whole(text)', 'EXECUTE')"
         )
 
-        assert await cursor.fetchone() == (True, True, False, True)
+        assert await cursor.fetchone() == (True, True, False)
 
     async def test_whole_denies_every_schema_without_a_schemas_claim(
         self, rbac: Postgres

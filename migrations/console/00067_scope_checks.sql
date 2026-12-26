@@ -1,8 +1,7 @@
 -- +goose Up
--- Remove the compatibility names of the previous release and the schema console.
+-- Finalize scope checks and the served schema list.
 -- Callers use rbac.reaches, the policies table, api views and config.permissions().
 
--- The callers of rbac.mine use rbac.reaches, which has the same contract.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION syncs.sees(workflow text, partition_key text)
     RETURNS boolean
@@ -329,36 +328,15 @@ SELECT jsonb_build_object(
 $function$;
 -- +goose StatementEnd
 
--- No caller names the wrappers after the functions above, so the drops lose nothing.
--- squawk-ignore ban-drop-function
-DROP FUNCTION rbac.mine(text, text);
-
--- squawk-ignore ban-drop-function
-DROP FUNCTION rbac.mine(text);
-
--- The provider and the console read the table access.policies.
--- squawk-ignore ban-drop-view
-DROP VIEW access.policy;
-
--- squawk-ignore ban-drop-view
-DROP VIEW console.health;
-
--- squawk-ignore ban-drop-view
-DROP VIEW console.synced;
-
--- squawk-ignore ban-drop-function
-DROP FUNCTION console.permissions();
-
 -- squawk-ignore ban-drop-schema
 DROP SCHEMA console;
 
 -- +goose Down
--- The down part restores the schema and the compatibility names.
+-- Restore the empty schema for the preceding migration sequence.
 CREATE SCHEMA console;
 
 COMMENT ON SCHEMA console IS
-'Compatibility views and functions of the previous release
-Wrappers of api.health, api.synced and config.permissions().';
+'Management schema';
 
 -- +goose ENVSUB ON
 GRANT USAGE ON SCHEMA console TO "${AUTH_ANON_ROLE}", "${AUTH_USER_ROLE}";
@@ -370,90 +348,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "${PGUSER}" IN SCHEMA console
 GRANT EXECUTE ON FUNCTIONS TO "${AUTH_USER_ROLE}";
 -- +goose ENVSUB OFF
 
-CREATE VIEW console.health WITH (security_invoker = TRUE) AS
-SELECT
-    name,
-    schema_exists,
-    view_count
-FROM api.health;
-
-CREATE VIEW console.synced WITH (security_invoker = TRUE) AS
-SELECT
-    schema,
-    name,
-    synced,
-    signature,
-    partition_count
-FROM api.synced;
-
--- +goose StatementBegin
-CREATE FUNCTION console.permissions()
-    RETURNS text[]
-    LANGUAGE sql
-    STABLE
-    SET search_path = pg_catalog, pg_temp
-    AS $$ SELECT config.permissions() $$;
--- +goose StatementEnd
-
-COMMENT ON VIEW console.health IS 'Compatibility view of api.health';
-
-COMMENT ON VIEW console.synced IS 'Compatibility view of api.synced';
-
-COMMENT ON FUNCTION console.permissions() IS 'Compatibility wrapper of config.permissions()';
-
-CREATE VIEW access.policy WITH (security_invoker = TRUE) AS
-SELECT
-    subject,
-    scope,
-    unit_type,
-    unit_id,
-    range
-FROM access.policies;
-
-COMMENT ON VIEW access.policy IS 'Compatibility view of access.policies';
-
--- +goose ENVSUB ON
-GRANT SELECT, INSERT, UPDATE, DELETE ON access.policy TO "${AUTH_USER_ROLE}";
--- +goose ENVSUB OFF
-
--- +goose StatementBegin
-CREATE FUNCTION rbac.mine(schema_name text) RETURNS boolean
-    LANGUAGE sql STABLE PARALLEL SAFE
-    AS $$ SELECT rbac.reaches(schema_name) $$;
--- +goose StatementEnd
-
--- +goose StatementBegin
-CREATE FUNCTION rbac.mine(schema_name text, project_name text) RETURNS boolean
-    LANGUAGE sql STABLE PARALLEL SAFE
-    AS $$ SELECT rbac.reaches(schema_name, project_name) $$;
--- +goose StatementEnd
-
-COMMENT ON FUNCTION rbac.mine(text) IS 'Legacy wrapper of rbac.reaches(text)';
-
-COMMENT ON FUNCTION rbac.mine(text, text) IS 'Legacy wrapper of rbac.reaches(text, text)';
-
-REVOKE ALL ON FUNCTION rbac.mine(text), rbac.mine(text, text) FROM public;
-
--- Every role that runs rbac.reaches ran rbac.mine.
--- +goose StatementBegin
-DO $$
-DECLARE
-    role_name text;
-BEGIN
-    FOR role_name IN
-        SELECT rolname FROM pg_roles
-        WHERE has_function_privilege(rolname, 'rbac.reaches(text)', 'EXECUTE')
-            AND rolname <> current_user
-    LOOP
-        EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION rbac.mine(text), rbac.mine(text, text) TO %I', role_name
-        );
-    END LOOP;
-END
-$$;
--- +goose StatementEnd
-
--- The previous release served the schema console too.
+-- Restore the preceding served schema list.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION schemas.plan(p_serving_role text)
  RETURNS jsonb

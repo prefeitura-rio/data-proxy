@@ -63,8 +63,14 @@ class TestMaintenanceTemplates:
                 {
                     "config": json.dumps(
                         {
-                            "schemas": {
-                                schema: {"tables": [{"name": f"p.{schema}.kept"}]}
+                            "projects": {
+                                "default": {
+                                    "schemas": {
+                                        schema.split("__", 1)[1]: {
+                                            "tables": [{"name": f"p.{schema}.kept"}]
+                                        }
+                                    }
+                                }
                             }
                         }
                     )
@@ -110,7 +116,17 @@ class TestMaintenanceTemplates:
                     "CALL schemas.cleanup(%s::jsonb, NULL)",
                     (
                         json.dumps(
-                            {"schemas": {postgres.namespace.schema: {"tables": []}}}
+                            {
+                                "projects": {
+                                    "default": {
+                                        "schemas": {
+                                            postgres.namespace.schema.split("__", 1)[
+                                                1
+                                            ]: {"tables": []}
+                                        }
+                                    }
+                                }
+                            }
                         ),
                     ),
                 )
@@ -170,9 +186,15 @@ class TestMaintenanceTemplates:
                 {
                     "config": json.dumps(
                         {
-                            "schemas": {
-                                schema: {"tables": [{"name": "p.d.kept"}]}
-                                for schema in [first, sibling]
+                            "projects": {
+                                "default": {
+                                    "schemas": {
+                                        schema.split("__", 1)[1]: {
+                                            "tables": [{"name": "p.d.kept"}]
+                                        }
+                                        for schema in [first, sibling]
+                                    }
+                                }
                             }
                         }
                     )

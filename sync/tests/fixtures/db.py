@@ -18,6 +18,7 @@ from sync.duckdb import DuckDB
 from sync.ducklake import DuckLakePaths, data_path
 from sync.models import (
     FullTable,
+    ProjectConfig,
     SchemaConfig,
     Strategy,
     SyncConfig,
@@ -140,7 +141,7 @@ async def drop_catalog_schema(name: str) -> None:
 @pytest.fixture
 async def catalog_paths(tmp_path: Path) -> AsyncIterator[DuckLakePaths]:
     """Give the test an empty metadata schema of its own in the catalog database."""
-    schema = f"app_{secrets.token_hex(4)}"
+    schema = f"default__app_{secrets.token_hex(4)}"
     await drop_catalog_schema(schema)
     try:
         yield DuckLakePaths(
@@ -194,7 +195,15 @@ async def ducklake_view(
     schema = ducklake_catalog.namespace.schema
     table = f"p.{schema}.people"
     config = SyncConfig(
-        schemas={schema: SchemaConfig(tables=[FullTable(name=f"p.{schema}.people")])}
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    schema.split("__", 1)[1]: SchemaConfig(
+                        tables=[FullTable(name=f"p.{schema}.people")]
+                    )
+                }
+            )
+        }
     )
 
     async def source_columns(pg_conn: Pg, table: TableConfig) -> list[tuple[str, str]]:

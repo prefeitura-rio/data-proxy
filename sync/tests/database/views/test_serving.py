@@ -107,10 +107,10 @@ class TestServingFunctions:
         assert count == 20
         assert await response_headers(ducklake_view) == {}
 
-    async def test_foreign_table_ignores_legacy_filters(
+    async def test_request_headers_cannot_override_the_scan(
         self, ducklake_view: Postgres
     ) -> None:
-        """Legacy headers cannot change SQL row counts or replace requested columns."""
+        """Client headers cannot change SQL row counts or replace requested columns."""
         schema = ducklake_view.namespace.schema
         await set_request_headers(
             ducklake_view,

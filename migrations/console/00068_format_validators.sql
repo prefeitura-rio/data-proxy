@@ -310,7 +310,7 @@ BEGIN
     IF EXISTS (
         SELECT
         FROM jsonb_object_keys(document) AS k
-        WHERE k NOT IN ('projects', 'schemas')
+        WHERE k <> 'projects'
     ) THEN
         RAISE EXCEPTION 'The configuration document has an unknown field'
             USING ERRCODE = 'invalid_parameter_value';

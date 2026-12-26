@@ -27,26 +27,9 @@ Document = dict[str, JsonValue]
 
 
 async def export(pg: Postgres) -> Document:
-    """Return the configuration that the console exports."""
+    """Return the project-grouped configuration document."""
     document = await scalar(pg, "SELECT config.current()")
     assert isinstance(document, dict)
-    projects = document["projects"]
-    assert isinstance(projects, dict)
-    schemas: Document = {}
-    for project, body in projects.items():
-        assert isinstance(body, dict)
-        members = body["schemas"]
-        assert isinstance(members, dict)
-        for name, schema in members.items():
-            schemas[f"{project}__{name}"] = schema
-    return {"schemas": schemas}
-
-
-async def export_config(pg: Postgres) -> Document:
-    """Return the configuration that the console exports by project."""
-    document = await scalar(pg, "SELECT config.current()")
-    assert isinstance(document, dict)
-
     return document
 
 
@@ -117,12 +100,12 @@ def exported(
 ) -> Document:
     """Build the document that the console exports for the seed rows, with the given changes."""
     schemas: Document = {
-        "default__hr": hr_schema(hr_claim),
-        "default__sales": sales_schema(ttl, rules),
+        "hr": hr_schema(hr_claim),
+        "sales": sales_schema(ttl, rules),
         **({} if more is None else more),
     }
 
-    return {"schemas": schemas}
+    return {"projects": {"default": {"schemas": schemas}}}
 
 
 async def role_setting(pg: Postgres, role: str) -> str | None:

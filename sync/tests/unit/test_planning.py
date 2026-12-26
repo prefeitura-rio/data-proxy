@@ -13,6 +13,7 @@ from sync.models import (
     FullTable,
     PartitionChange,
     PartitionedTable,
+    ProjectConfig,
     RlsRule,
     SchemaConfig,
     Strategy,
@@ -231,9 +232,17 @@ class TestDetectChanges:
             name="p.d.changed", resolved_schema="app", resolved_source="bigquery"
         )
         config = SyncConfig(
-            schemas={
-                "app": SchemaConfig(
-                    tables=[unchanged, changed, PartitionedTable(name="p.d.part")]
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            tables=[
+                                unchanged,
+                                changed,
+                                PartitionedTable(name="p.d.part"),
+                            ]
+                        )
+                    }
                 )
             }
         )
@@ -328,7 +337,15 @@ class TestSourceCapabilities:
     ) -> None:
         """Fail before querying an source that lacks partition support."""
         config = SyncConfig(
-            schemas={"app": SchemaConfig(tables=[PartitionedTable(name="p.d.events")])}
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            tables=[PartitionedTable(name="p.d.events")]
+                        )
+                    }
+                )
+            }
         )
         monkeypatch.setattr(
             source_registry.sources,
@@ -364,7 +381,8 @@ class TestPartitionBatching:
         )
 
         assert {pid: change.path for pid, change in changes.items()} == dict.fromkeys(
-            ("0", "10", "20", "30"), "s3://bucket/tmp/app/t/batches/0/data.parquet"
+            ("0", "10", "20", "30"),
+            "s3://bucket/tmp/default__app/t/batches/0/data.parquet",
         )
         assert [task.selections for task in tasks] == [
             [RangeSelection(partition_id="0", column="cpf", lower=0, upper=40)]
@@ -397,7 +415,7 @@ class TestPartitionBatching:
             for task in tasks
         ] == expected_sizes
         assert [task.bucket_path for task in tasks] == [
-            f"s3://bucket/tmp/app/t/batches/{index}/data.parquet"
+            f"s3://bucket/tmp/default__app/t/batches/{index}/data.parquet"
             for index in range(len(expected_sizes))
         ]
         assert all(len(task.selections) == 1 for task in tasks)
@@ -558,9 +576,13 @@ class TestSchemaPlanGrouping:
             if enabled
         ]
         config = SyncConfig(
-            schemas={
-                "one": SchemaConfig(tables=[tables[0]]),
-                "two": SchemaConfig(tables=[tables[1]]),
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "one": SchemaConfig(tables=[tables[0]]),
+                        "two": SchemaConfig(tables=[tables[1]]),
+                    }
+                )
             }
         )
         signatures = {table.name: "signature" for table in selected}

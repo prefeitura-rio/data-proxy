@@ -6,7 +6,7 @@ The separate `pg_data_proxy_duckdb` extension consumes the public library ABI.
 ## Read path
 
 A foreign table requires the `backends` option. It lists entries in source priority order.
-Use `duckdb:ducklake` for DuckLake. Bare `duckdb` also selects DuckLake.
+Use `duckdb:ducklake` for a DuckLake source.
 The column option `source_type` records the source type. PostgreSQL types define the result contract.
 
 ```sql
@@ -20,7 +20,6 @@ Sync calls `data_proxy.publish(schema, table, definition)` to create the foreign
 The publisher rejects native tables and foreign tables of another FDW. A failed publication preserves the previous table.
 `SchemaConfig.source` selects ingestion only. Each table's `backends` list controls reads. The configuration rejects the removed `fallback` flag.
 
-The validator rejects `read_function` and `aggregate_function`. The plugin has no compatibility read path.
 
 1. PostgreSQL plans the scan without reading claims, policies or source rows.
 2. The first scan iteration resolves `data_proxy.access(regclass)` as the extension owner.
@@ -166,7 +165,7 @@ No test uses a fixed delay to guess when execution starts. PostgreSQL's isolatio
 
 The fixture loader remains privileged. PostgREST connects as `http_authenticator`, a LOGIN NOINHERIT role with only the required request-role memberships.
 JWTs cannot select the loader, an ungranted role or the separate controller role.
-The core timeout fixture now configures the serving role, not the loader.
+The timeout fixture configures the serving role.
 
 The HTTP runner uses one serving connection in every configuration:
 
@@ -289,15 +288,15 @@ devenv --profile plugin test
 ```
 
 The devenv task graph builds both images and their C checks first. Then it starts native PostgreSQL and object storage, and runs the pg_regress, pg_isolation_regress and Hurl/PostgREST suites on that one server. `devenv test` stops the services itself.
-On main, the `push` matrix runs after the tests, with one entry for each extension and one each for the PostgreSQL, jobs and proxy images. Each entry runs `devenv --profile <profile> tasks run <profile>:push:<id>`, for example `plugin:push:duckdb` or `chart:push:jobs`. The task pushes the image with `crane push` to `ghcr.io/<repository>-<id>`. The tag is the short commit hash, and `latest` follows it. The entry signs the image digest with cosign and attests its provenance.
-A tag of an image never moves.
+On main, the `push` matrix runs after the tests, with one entry for each extension and one each for the PostgreSQL, jobs, proxy, console and sync images. Each entry runs `devenv --profile <profile> tasks run <profile>:push:<id>`, for example `plugin:push:pg_data_proxy_duckdb` or `chart:push:jobs`. The task pushes the image with `crane push` to `ghcr.io/<repository>-<id>`. The tag is the short commit hash, and `latest` follows it. The entry signs the image digest with cosign and attests its provenance.
+Commit tags never move. PostgreSQL commit tags have the prefix `18-`.
 
-The PostgreSQL image is `outputs.images.postgres`. It holds PostgreSQL 18, PostGIS, `pg_duckdb` and the core plugin. It holds no backend plugin, because the chart mounts each backend from its own image. It bakes the DuckDB extensions `ducklake`, `postgres_scanner`, `bigquery` and `datasketches` into `/usr/local/lib/pg_duckdb/extensions`, with the Query.Farm repository file in `/var/lib/postgresql/.duckdb`. The local test `tests.load` in `plugin/tests/default.nix` starts the server, loads the DuckDB plugin through a separate `dynamic_library_path` and loads every DuckDB extension without network. The extension files come from file inputs in `devenv.yaml`, and the install records in `plugin/pg_duckdb/info/` must come from the same download. After `devenv update` of an extension input, run `devenv --profile plugin tasks run pg:init` with an empty `duckdb-extensions` state directory and copy the new `.info` files.
+The PostgreSQL image is `outputs.images.postgres`. It contains PostgreSQL 18, PostGIS, `pg_duckdb` and the core plugin. The chart mounts each backend from its own image. The shared DuckDB extension registry lives in `nix/extensions/duckdb/`, including the matching `.info` files and repository metadata. `plugin/pg_duckdb/default.nix` installs the selected bundle. The native suites in `scripts/plugin.nu` verify backend loading and DuckDB extensions without network downloads.
 The chart value `plugins` lists the backend plugins, each with the `name` of its PostgreSQL extension and its `image`. `cluster-cnpg.yaml` renders the list as `spec.postgresql.extensions`, so a new backend needs a chart value and no template change.
 The control file of the DuckDB plugin sets `module_pathname = 'pg_data_proxy_duckdb'` without `$libdir`, so PostgreSQL finds the library through the `dynamic_library_path` that CloudNativePG extends.
 Local builds push the same Nix images to the local registry with `crane push --insecure`. Local tests use native Nix packages instead of these images.
 
-### Compatibility
+### Build and storage requirements
 
 The core and the DuckDB plugin build against the PostgreSQL 18.7 of the same nixpkgs lock as the PostgreSQL image. A new major version needs a new lock and a new image. The server of the image uses the glibc of that lock, so a database that an older image created can sort text differently. Reindex it, or restore it into a new cluster, before you switch a production cluster.
 

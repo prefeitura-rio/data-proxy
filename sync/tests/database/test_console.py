@@ -562,20 +562,13 @@ class TestViewsAreScopedBySchema:
         ]
 
 
-class TestCompatibilityRemoved:
-    """No schema, view or function keeps an old name for an older provider."""
+class TestStatusAuthorization:
+    """Status views and permissions respect the token scope."""
 
-    async def test_the_console_schema_is_gone(self, console_api: Postgres) -> None:
-        """The api and config schemas replace the three wrappers of the console schema."""
-        assert (
-            await scalar(console_api, "SELECT to_regnamespace('console') IS NULL")
-            is True
-        )
-
-    async def test_the_new_names_answer_for_a_token(
+    async def test_the_status_and_permissions_answer_for_a_token(
         self, console_api: Postgres
     ) -> None:
-        """The views of api and the permissions of config give what the wrappers gave."""
+        """The status views and permissions expose data to an authorized token."""
         await two_schemas(console_api)
         await as_token(
             console_api, "dp_console", ["default__sales"], database_role=True

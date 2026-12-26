@@ -27,6 +27,34 @@ ALTER FUNCTION data_proxy.import_schemas(document jsonb) SET SCHEMA schemas;
 -- squawk-ignore renaming-object
 ALTER FUNCTION schemas.import_schemas(document jsonb) RENAME TO parse;
 
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION schemas.parse(document jsonb)
+RETURNS TABLE (project text, short_name text, name text, body jsonb)
+LANGUAGE plpgsql
+IMMUTABLE
+AS $function$
+BEGIN
+    IF jsonb_typeof(document -> 'projects') IS DISTINCT FROM 'object'
+        OR EXISTS (SELECT FROM jsonb_object_keys(document) AS k WHERE k <> 'projects') THEN
+        RAISE EXCEPTION 'The configuration document requires a projects object'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    IF EXISTS (
+        SELECT FROM jsonb_each(document -> 'projects') AS p
+        WHERE jsonb_typeof(p.value -> 'schemas') IS DISTINCT FROM 'object'
+    ) THEN
+        RAISE EXCEPTION 'Each project requires a schemas object'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    RETURN QUERY
+    SELECT p.key, s.key, p.key || '__' || s.key, s.value
+    FROM jsonb_each(document -> 'projects') AS p
+    CROSS JOIN LATERAL jsonb_each(p.value -> 'schemas') AS s;
+END
+$function$;
+-- +goose StatementEnd
+
+
 -- Move the existing object with its grants and dependent identities.
 -- squawk-ignore ban-set-schema
 ALTER FUNCTION data_proxy.rename_schemas(p_forward boolean) SET SCHEMA schemas;
@@ -114,7 +142,7 @@ BEGIN
         FROM
             jsonb_object_keys(document) AS k
         WHERE
-            k NOT IN('projects', 'schemas')) THEN
+            k <> 'projects') THEN
     RAISE EXCEPTION 'The configuration document has an unknown field'
         USING ERRCODE = 'invalid_parameter_value';
 END IF;
@@ -432,6 +460,28 @@ ALTER FUNCTION schemas.parse(document jsonb) RENAME TO import_schemas;
 -- Move the existing object with its grants and dependent identities.
 -- squawk-ignore ban-set-schema
 ALTER FUNCTION schemas.import_schemas(document jsonb) SET SCHEMA data_proxy;
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION data_proxy.import_schemas(document jsonb)
+RETURNS TABLE (project text, short_name text, name text, body jsonb)
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT i.project, i.short_name, i.project || '__' || i.short_name, i.body
+    FROM (
+        SELECT
+            CASE WHEN strpos(s.key, '__') > 0 THEN split_part(s.key, '__', 1) ELSE 'default' END AS project,
+            CASE WHEN strpos(s.key, '__') > 0 THEN substr(s.key, strpos(s.key, '__') + 2) ELSE s.key END AS short_name,
+            s.value AS body
+        FROM jsonb_each(coalesce(document -> 'schemas', '{}'::jsonb)) AS s
+        UNION ALL
+        SELECT p.key, s.key, s.value
+        FROM jsonb_each(coalesce(document -> 'projects', '{}'::jsonb)) AS p
+        CROSS JOIN LATERAL jsonb_each(coalesce(p.value -> 'schemas', '{}'::jsonb)) AS s
+    ) AS i
+$$;
+-- +goose StatementEnd
+
 
 -- The same release updates callers while PostgreSQL preserves object identity.
 -- squawk-ignore renaming-object

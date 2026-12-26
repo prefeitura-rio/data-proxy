@@ -205,7 +205,7 @@ async def claim_seed(console_api: Postgres) -> None:
         ("sales", "orders"),
         ("sales", "crm"),
         ("hr", "staff"),
-        ("default", "legacy"),
+        ("default", "sample"),
     )
 
 

@@ -380,7 +380,7 @@ const PgDataProxyBackendApi *pg_data_proxy_backend(void)
     return &api;
 }
 
-/** The catalog symbol identifies the library. Core dispatch uses pg_data_proxy_backend, never this shim. */
+/** The registry requires a catalog function to identify this library. Scans use the pg_data_proxy_backend ABI. */
 Datum pg_data_proxy_duckdb_handler(PG_FUNCTION_ARGS)
 {
     (void)fcinfo;

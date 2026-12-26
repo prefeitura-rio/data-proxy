@@ -26,7 +26,6 @@ var (
 	_ resource.ResourceWithConfigure      = (*schemaResource)(nil)
 	_ resource.ResourceWithImportState    = (*schemaResource)(nil)
 	_ resource.ResourceWithValidateConfig = (*schemaResource)(nil)
-	_ resource.ResourceWithUpgradeState   = (*schemaResource)(nil)
 
 	// shortName is the pattern of the short name of a schema.
 	shortName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,55}$`)
@@ -88,7 +87,6 @@ func (sr *schemaResource) Metadata(_ context.Context, req resource.MetadataReque
 // Schema declares the attributes of the schema.
 func (sr *schemaResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Version: 1,
 		Description: "A schema of a project. The sync creates its PostgreSQL schema, which takes seconds, and a delete " +
 			"drops its data.",
 		Attributes: withAuditAttributes(withAttributes(map[string]schema.Attribute{
@@ -188,34 +186,6 @@ func (sr *schemaResource) ValidateConfig(
 
 	if problem := schemaProblem(name, short.ValueString()); problem != "" {
 		resp.Diagnostics.AddAttributeError(path.Root("short_name"), "Invalid schema name", problem)
-	}
-}
-
-// UpgradeState moves the state of version 0, where the name of a schema of the project `default` was its short name,
-// to version 1, where every name is `<project>__<short name>`.
-func (sr *schemaResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
-	var prior resource.SchemaResponse
-
-	sr.Schema(ctx, resource.SchemaRequest{}, &prior)
-
-	return map[int64]resource.StateUpgrader{
-		0: {
-			PriorSchema: &prior.Schema,
-			StateUpgrader: func(ctx context.Context, req resource.UpgradeStateRequest, resp *resource.UpgradeStateResponse) {
-				var state schemaModel
-
-				resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-
-				if resp.Diagnostics.HasError() {
-					return
-				}
-
-				name := physicalSchemaName(state.Project.ValueString(), state.ShortName.ValueString())
-				state.ID = types.StringValue(name)
-				state.Name = types.StringValue(name)
-				resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
-			},
-		},
 	}
 }
 

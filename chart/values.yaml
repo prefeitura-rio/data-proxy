@@ -104,9 +104,8 @@ sync:
   ## tables of the console are empty. Editors own the configuration afterward, so a change here
   ## has no effect on a database that already has schemas. See docs/sync.md for the field reference.
   config:
-    ## Map of PostgreSQL schemas. Each key is a schema name. Each value holds the
-    ## schema's identity claim and its list of tables.
-    schemas: {}
+    ## Map of projects. Each project contains a schemas map keyed by short schema name.
+    projects: {}
 ## Kubernetes ServiceAccount for the sync pods.
 ## Attach a Workload Identity annotation here to allow BigQuery access without
 ## a service account key file.

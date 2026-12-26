@@ -39,7 +39,7 @@ The tables of the `config` schema contain the configuration ([Console](console/c
 
 The schema key is its short name inside a project. The engine resolves `sales.orders` to the physical schema `sales__orders`. Do not add a schema field to a table entry.
 
-The console export, Terraform and the engine read this same project-grouped document through `config.current()`. Empty projects remain in exports. Imports also accept a top-level `schemas` object, where keys identify physical schemas. A key without a project prefix belongs to `default`.
+The console export, Terraform and the engine read this same project-grouped document through `config.current()`. Empty projects remain in exports. Imports require a top-level `projects` object. Each project contains a `schemas` object keyed by short schema name.
 
 ## Table fields
 

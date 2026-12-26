@@ -2,8 +2,13 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: &docs_paths
+    paths:
       - STYLEGUIDE.md
+      - AGENTS.md
+      - scripts/docs.nu
+      - scripts/test-docs.nu
+      - scripts/lib.nu
+      - chart/values.yaml
       - book.toml
       - migrations/rbac.json
       - docs/**
@@ -22,8 +27,7 @@ on:
       - .github/workflows/docs.yaml
       - .github/workflows/scripts/docs-versions.nu
       - .github/pages/**
-  pull_request:
-    paths: *docs_paths
+  pull_request: {}
   workflow_dispatch:
     inputs:
       release_tag:

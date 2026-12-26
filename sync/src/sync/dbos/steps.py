@@ -25,6 +25,7 @@ from sync.models import (
     DumpStatus,
     DumpTask,
     LoadedConfig,
+    ProjectConfig,
     PublicationResult,
     SyncConfig,
     SyncPlan,
@@ -78,8 +79,11 @@ def catalog_step[**P, R](step: Callable[P, R]) -> Callable[P, R]:
 
 def schema_config(document: str, schema: str) -> SyncConfig:
     """Return the config of a run, reduced to one schema."""
-    schemas = SyncConfig.model_validate_json(document).schemas
-    return SyncConfig(schemas={schema: schemas[schema]})
+    config = SyncConfig.model_validate_json(document)
+    project, name = schema.split("__", 1)
+    return SyncConfig(
+        projects={project: ProjectConfig(schemas={name: config.schemas[schema]})}
+    )
 
 
 @transient_step

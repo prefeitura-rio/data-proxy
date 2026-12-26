@@ -1,8 +1,8 @@
 -- +goose Up
 -- squawk-ignore-file ban-set-schema, renaming-object
 -- Empties data_proxy of everything that the pg_data_proxy extension does not call by name.
--- The two redirects to the postgrest schema go, and every other function moves to the schema of
--- its subject. The tables meta, backends and state stay, because the extension reads them.
+-- Each function belongs to the schema of its subject.
+-- The tables meta, backends and state stay, because the extension reads them.
 
 ALTER FUNCTION data_proxy.serve_schemas(text, text)
     SET SCHEMA postgrest;
@@ -46,12 +46,6 @@ ALTER PROCEDURE data_proxy.prune_workflows(interval)
     SET SCHEMA syncs;
 ALTER PROCEDURE data_proxy.recover_orphaned_workflows(jsonb, interval, text)
     SET SCHEMA syncs;
-
--- squawk-ignore ban-drop-function
-DROP FUNCTION data_proxy.pre_request();
-
--- squawk-ignore ban-drop-function
-DROP FUNCTION data_proxy.reload_postgrest();
 
 -- config.current runs schemas.proxy for the anonymous role, which reads the proxy view.
 -- +goose ENVSUB ON
@@ -179,21 +173,7 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose Down
--- The two redirects return, and every moved function goes back to data_proxy.
--- +goose StatementBegin
-CREATE FUNCTION data_proxy.pre_request()
-    RETURNS void
-    LANGUAGE sql
-    AS $function$ SELECT postgrest.pre_request() $function$;
--- +goose StatementEnd
-
--- +goose StatementBegin
-CREATE FUNCTION data_proxy.reload_postgrest()
-    RETURNS void
-    LANGUAGE sql
-    AS $function$ SELECT postgrest.reload() $function$;
--- +goose StatementEnd
-
+-- Return each function to its preceding schema.
 ALTER PROCEDURE syncs.recover_orphaned_workflows(jsonb, interval, text)
     SET SCHEMA data_proxy;
 ALTER PROCEDURE syncs.prune_workflows(interval)

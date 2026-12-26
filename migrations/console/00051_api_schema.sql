@@ -1,6 +1,5 @@
 -- +goose Up
 -- Move shared status and file APIs to api.
--- Keep compatibility wrappers for existing provider clients.
 CREATE SCHEMA api;
 
 COMMENT ON SCHEMA api IS
@@ -34,52 +33,6 @@ ALTER FUNCTION console.files(text, text) SET SCHEMA api;
 -- Move the existing object with its grants and dependent identities.
 -- squawk-ignore ban-set-schema
 ALTER FUNCTION console.permissions() SET SCHEMA config;
-
-CREATE VIEW console.health WITH (security_invoker = TRUE
-) AS
-SELECT
-    name,
-    schema_exists,
-    view_count
-FROM
-    api.health;
-
-CREATE VIEW console.synced WITH (security_invoker = TRUE
-) AS
-SELECT
-    schema,
-    name,
-    synced,
-    signature,
-    partition_count
-FROM
-    api.synced;
-
--- +goose StatementBegin
-CREATE FUNCTION console.permissions()
-    RETURNS text[]
-    LANGUAGE sql
-    STABLE
-    SET search_path = pg_catalog, pg_temp
-    AS $$
-    SELECT
-        config.permissions()
-$$;
-
--- +goose StatementEnd
-REVOKE ALL ON FUNCTION console.permissions() FROM public;
-
-COMMENT ON VIEW console.health IS
-'Compatibility view of api.health
-Retain for one release while older provider clients use this name.';
-
-COMMENT ON VIEW console.synced IS
-'Compatibility view of api.synced
-Retain for one release while older provider clients use this name.';
-
-COMMENT ON FUNCTION console.permissions() IS
-'Compatibility wrapper of config.permissions()
-Retain for one release while older provider clients use this name.';
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION postgrest.pre_request()
@@ -159,18 +112,6 @@ COMMENT ON FUNCTION postgrest.pre_request() IS
 Copies the JWT claims into app.claim_* settings, calls rbac.load() and sets the statement timeout of the console, syncs and api profiles.';
 
 -- +goose Down
-
--- Rollback removes a branch-owned function or restores its previous name.
--- squawk-ignore ban-drop-function
-DROP FUNCTION console.permissions();
-
--- Rollback removes only a compatibility view that this branch creates.
--- squawk-ignore ban-drop-view
-DROP VIEW console.synced;
-
--- Rollback removes only a compatibility view that this branch creates.
--- squawk-ignore ban-drop-view
-DROP VIEW console.health;
 
 -- Move the existing object with its grants and dependent identities.
 -- squawk-ignore ban-set-schema

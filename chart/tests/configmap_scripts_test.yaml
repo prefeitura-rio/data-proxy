@@ -6,7 +6,7 @@ tests:
     set:
       jobs.maintenance.enabled: false
       jobs.backup.enabled: true
-      sync.config.schemas.test.tables: []
+      sync.config.projects.default.schemas.test.tables: []
     asserts:
       - hasDocuments:
           count: 1
@@ -16,7 +16,7 @@ tests:
   - it: carries the list of backed up tables
     set:
       jobs.backup.enabled: true
-      sync.config.schemas.test.tables: []
+      sync.config.projects.default.schemas.test.tables: []
     asserts:
       - matchRegex:
           path: data["backup.nuon"]
@@ -30,7 +30,7 @@ tests:
       jobs.maintenance.enabled: false
       jobs.backup.enabled: false
       sync.recovery.enabled: false
-      sync.config.schemas.test.tables: []
+      sync.config.projects.default.schemas.test.tables: []
     asserts:
       - hasDocuments:
           count: 0

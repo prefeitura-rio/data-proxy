@@ -5,6 +5,7 @@ from psycopg.sql import SQL
 from sync.models import (
     BackendConfig,
     FullTable,
+    ProjectConfig,
     SchemaConfig,
     SyncConfig,
     TableConfig,
@@ -185,12 +186,16 @@ class TestInstalledObjects:
         """A source change reaches only the table that the reconcile names, and the others stay."""
         schema = postgres.namespace.schema
         config = SyncConfig(
-            schemas={
-                schema: SchemaConfig(
-                    tables=[
-                        FullTable(name=f"p.{schema}.people"),
-                        FullTable(name=f"p.{schema}.pets"),
-                    ]
+            projects={
+                schema.split("__", 1)[0]: ProjectConfig(
+                    schemas={
+                        schema.split("__", 1)[1]: SchemaConfig(
+                            tables=[
+                                FullTable(name=f"p.{schema}.people"),
+                                FullTable(name=f"p.{schema}.pets"),
+                            ]
+                        )
+                    }
                 )
             }
         )
@@ -229,8 +234,14 @@ class TestInstalledObjects:
         """A long table name needs no function of its own, so the second reconcile finds nothing to change."""
         schema = postgres.namespace.schema
         config = SyncConfig(
-            schemas={
-                schema: SchemaConfig(tables=[FullTable(name=f"p.{schema}.{'t' * 60}")])
+            projects={
+                schema.split("__", 1)[0]: ProjectConfig(
+                    schemas={
+                        schema.split("__", 1)[1]: SchemaConfig(
+                            tables=[FullTable(name=f"p.{schema}.{'t' * 60}")]
+                        )
+                    }
+                )
             }
         )
 
@@ -251,8 +262,14 @@ class TestInstalledObjects:
         """An idle run reconciles every table, so a table that didn't change must keep its view and functions."""
         schema = postgres.namespace.schema
         config = SyncConfig(
-            schemas={
-                schema: SchemaConfig(tables=[FullTable(name=f"p.{schema}.people")])
+            projects={
+                schema.split("__", 1)[0]: ProjectConfig(
+                    schemas={
+                        schema.split("__", 1)[1]: SchemaConfig(
+                            tables=[FullTable(name=f"p.{schema}.people")]
+                        )
+                    }
+                )
             }
         )
 
@@ -295,7 +312,14 @@ class TestInstalledObjects:
         schema = postgres.namespace.schema
 
         await reconcile_views(
-            postgres.backend, SyncConfig(schemas={schema: SchemaConfig(tables=[])})
+            postgres.backend,
+            SyncConfig(
+                projects={
+                    schema.split("__", 1)[0]: ProjectConfig(
+                        schemas={schema.split("__", 1)[1]: SchemaConfig(tables=[])}
+                    )
+                }
+            ),
         )
 
         assert [

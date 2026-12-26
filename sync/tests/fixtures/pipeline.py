@@ -19,6 +19,7 @@ from sync.models import (
     DumpTask,
     FullTable,
     LoadedConfig,
+    ProjectConfig,
     SchemaConfig,
     SourceConfig,
     SyncConfig,
@@ -132,9 +133,13 @@ class Pipeline:
         """Serve only the table of documents in the next runs."""
         schema = self.config.schemas[self.schema]
         documents = SyncConfig(
-            schemas={
-                self.schema: schema.model_copy(
-                    update={"tables": [FullTable(name=self.documents)]}
+            projects={
+                self.schema.split("__", 1)[0]: ProjectConfig(
+                    schemas={
+                        self.schema.split("__", 1)[1]: schema.model_copy(
+                            update={"tables": [FullTable(name=self.documents)]}
+                        )
+                    }
                 )
             }
         )
@@ -147,9 +152,17 @@ class Pipeline:
         """Take the table that fails out of the configuration of the next runs."""
         schema = self.config.schemas[self.schema]
         good = SyncConfig(
-            schemas={
-                self.schema: schema.model_copy(
-                    update={"tables": [t for t in schema.tables if t.name == self.good]}
+            projects={
+                self.schema.split("__", 1)[0]: ProjectConfig(
+                    schemas={
+                        self.schema.split("__", 1)[1]: schema.model_copy(
+                            update={
+                                "tables": [
+                                    t for t in schema.tables if t.name == self.good
+                                ]
+                            }
+                        )
+                    }
                 )
             }
         )
@@ -182,13 +195,17 @@ async def pipeline(
     schema = postgres.namespace.schema
     monkeypatch.setattr(registry.sources, "sources", {"range": RangeSource()})
     config = SyncConfig(
-        schemas={
-            schema: SchemaConfig(
-                source=SourceConfig(type="range"),
-                tables=[
-                    FullTable(name=f"p.{schema}.people"),
-                    FullTable(name=f"p.{schema}.broken"),
-                ],
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    schema.split("__", 1)[1]: SchemaConfig(
+                        source=SourceConfig(type="range"),
+                        tables=[
+                            FullTable(name=f"p.{schema}.people"),
+                            FullTable(name=f"p.{schema}.broken"),
+                        ],
+                    )
+                }
             )
         }
     )
