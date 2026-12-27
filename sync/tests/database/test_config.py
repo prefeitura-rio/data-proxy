@@ -64,6 +64,89 @@ RESTRICT_VIOLATION = "23001"
 INSUFFICIENT = "42501"
 
 
+class TestUniqueKey:
+    async def test_table_writes_reach_the_worker(self, console_api: Postgres) -> None:
+        """Expose a key through the table API permissions and the worker configuration."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await console_api.connection.execute(
+            "INSERT INTO config.tables (name, schema, unique_key) "
+            "VALUES ('p.d.keyed', 'default__sales', 'id')"
+        )
+        await console_api.connection.execute(
+            "UPDATE config.tables SET unique_key = 'cpf' WHERE name = 'p.d.keyed'"
+        )
+
+        config = SyncConfig.model_validate(await export(console_api))
+        table = next(table for table in config.tables if table.name == "p.d.keyed")
+
+        assert table.unique_key == "cpf"
+
+    async def test_export_and_import_preserve_the_key(
+        self, console_api: Postgres
+    ) -> None:
+        """Restore the declared key from the database export."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        await console_api.connection.execute(
+            "UPDATE config.tables SET unique_key = 'cpf' WHERE name = 'p.d.orders'"
+        )
+        document = await export(console_api)
+        await console_api.connection.execute(
+            "UPDATE config.tables SET unique_key = NULL WHERE name = 'p.d.orders'"
+        )
+
+        await console_api.connection.execute(
+            "SELECT config.current(document => %s)", (Jsonb(document),)
+        )
+
+        assert (
+            await scalar(
+                console_api,
+                "SELECT unique_key FROM config.tables WHERE name = 'p.d.orders'",
+            )
+            == "cpf"
+        )
+        assert await export(console_api) == document
+
+    async def test_an_omitted_key_clears_the_previous_value(
+        self, console_api: Postgres
+    ) -> None:
+        """Treat an absent optional key as no declared unique column."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        document = await export(console_api)
+        await console_api.connection.execute(
+            "UPDATE config.tables SET unique_key = 'cpf' WHERE name = 'p.d.orders'"
+        )
+
+        await console_api.connection.execute(
+            "SELECT config.current(document => %s)", (Jsonb(document),)
+        )
+
+        assert (
+            await scalar(
+                console_api,
+                "SELECT unique_key FROM config.tables WHERE name = 'p.d.orders'",
+            )
+            is None
+        )
+        assert await export(console_api) == document
+
+    async def test_an_empty_key_is_rejected(self, console_api: Postgres) -> None:
+        """Reject an empty column name at the database boundary."""
+        await seed(console_api)
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+
+        assert (
+            await refusal(
+                console_api,
+                "UPDATE config.tables SET unique_key = '' WHERE name = 'p.d.orders'",
+            )
+            == CHECK_VIOLATION
+        )
+
+
 class TestProjectNames:
     """A schema has one name in the database: its project, two underscores and its short name, also in the project default."""
 

@@ -1,6 +1,6 @@
 -- +goose Up
--- Rewrite the backend validators and the configuration document functions for readability.
--- The behavior stays the same. The tests of backends and configuration pin it.
+-- Rewrite backend validators and configuration document functions.
+-- Include declared unique keys in configuration imports and exports.
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION backends.valid_capabilities(document jsonb)
@@ -242,6 +242,7 @@ CREATE OR REPLACE FUNCTION schemas.export()
                         '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'::jsonb
                     ),
                     'cache_ttl', t.cache_ttl,
+                    'unique_key', t.unique_key,
                     'rls', r.rls,
                     'ducklake', nullif(
                         jsonb_strip_nulls(
@@ -357,7 +358,7 @@ BEGIN
         claim = excluded.claim,
         encrypted = excluded.encrypted;
 
-    INSERT INTO config.tables (name, schema, strategy, n, backends, cache_ttl, partitioning, sort)
+    INSERT INTO config.tables (name, schema, strategy, n, backends, cache_ttl, unique_key, partitioning, sort)
     SELECT
         t.name,
         s.name,
@@ -365,6 +366,7 @@ BEGIN
         t.n,
         coalesce(t.backends, '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'::jsonb),
         t.cache_ttl,
+        t.unique_key,
         t.ducklake -> 'partitioning',
         nullif(ARRAY(SELECT jsonb_array_elements_text(t.ducklake -> 'sort')), '{}')
     FROM schemas.parse(document) AS s
@@ -374,6 +376,7 @@ BEGIN
         n integer,
         backends jsonb,
         cache_ttl integer,
+        unique_key text,
         ducklake jsonb
     )
     ON CONFLICT (name) DO UPDATE
@@ -382,6 +385,7 @@ BEGIN
         n = excluded.n,
         backends = excluded.backends,
         cache_ttl = excluded.cache_ttl,
+        unique_key = excluded.unique_key,
         partitioning = excluded.partitioning,
         sort = excluded.sort;
 
@@ -393,5 +397,5 @@ $function$;
 -- +goose StatementEnd
 
 -- +goose Down
--- The rewrite changes no behavior, so a rollback keeps the new text.
+-- A rollback keeps these functions while their configuration columns remain available.
 SELECT 1;

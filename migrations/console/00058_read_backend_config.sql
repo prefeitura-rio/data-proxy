@@ -7,14 +7,21 @@ ALTER TABLE config.tables
     ADD COLUMN backends jsonb NOT NULL
     DEFAULT '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]' CHECK (
         data_proxy.valid_backends(backends)
-    );
+    ),
+    -- squawk-ignore prefer-robust-stmts
+    ADD COLUMN unique_key text CHECK (unique_key <> '');
+
+COMMENT ON COLUMN config.tables.unique_key IS
+'Owner-declared column that is unique and never NULL
+Allows an exact total order for backend top-N limits.';
 
 COMMENT ON COLUMN config.tables.backends IS
 'Ordered read backends
 Source selection on config.schemas controls ingestion only.';
 
 -- +goose ENVSUB ON
-GRANT INSERT (backends), UPDATE (backends) ON config.tables TO "${AUTH_USER_ROLE}";
+GRANT INSERT (backends, unique_key),
+UPDATE (backends, unique_key) ON config.tables TO "${AUTH_USER_ROLE}";
 
 -- +goose ENVSUB OFF
 -- Preserve the routing intent of stored rows once, rather than accept the old input shape at runtime.
@@ -278,7 +285,9 @@ ALTER TABLE config.tables VALIDATE CONSTRAINT tables_check;
 ALTER TABLE config.tables
     -- The hard cut converts this metadata before removing its old representation.
     -- squawk-ignore ban-drop-column,prefer-robust-stmts
-    DROP COLUMN backends;
+    DROP COLUMN backends,
+    -- squawk-ignore ban-drop-column,prefer-robust-stmts
+    DROP COLUMN unique_key;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION schemas.export()
