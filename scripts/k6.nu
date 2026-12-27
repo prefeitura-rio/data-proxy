@@ -281,7 +281,6 @@ def run-profile [
     }
     devenv tasks run bigquery:load
     run-cronjob $kubecfg manifests-cleanup 'test cleanup Job'
-    run-cronjob $kubecfg manifests-sync-trigger 'normal sync Job'
 
     let run_settings = {
         K6_PROFILE: $profile

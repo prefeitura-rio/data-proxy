@@ -24,7 +24,7 @@ backend: &backend
   - sync/tests/seeds/**
   - sync/pyproject.toml
   - sync/uv.lock
-  - k3d/values/data-proxy.yaml
+  - k6/fixture.json
   - k3d/values/keycloak.yaml
 
 chart:

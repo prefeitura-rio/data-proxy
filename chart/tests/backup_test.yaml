@@ -60,11 +60,6 @@ tests:
       jobs.backup.s3.bucket: backup-bucket
       jobs.backup.s3.endpointURL: https://storage.googleapis.com
       jobs.backup.s3.existingSecret: backup-s3-creds
-      sync.config.projects.default.schemas:
-        alpha:
-          tables: []
-        beta:
-          tables: []
     asserts:
       - documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]

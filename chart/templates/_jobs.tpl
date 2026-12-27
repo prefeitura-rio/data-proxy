@@ -94,20 +94,6 @@
 {{- end }}
 {{- end }}
 
-{{- /* Return the volume of the sync configuration ConfigMap. */ -}}
-{{- define "data-proxy.syncConfigVolume" -}}
-- name: sync-config
-  configMap:
-    name: {{ include "data-proxy.fullname" . }}-sync
-{{- end }}
-
-{{- /* Return the read-only mount of the sync configuration at `/config`. */ -}}
-{{- define "data-proxy.syncConfigVolumeMount" -}}
-- name: sync-config
-  mountPath: /config
-  readOnly: true
-{{- end }}
-
 {{- /* Return one container of the `provision` Job. It takes `root`, `name`, `script` and `all`, which is true for the Job of a Helm revision. */ -}}
 {{- define "data-proxy.provisionContainer" -}}
 {{- $root := .root -}}
@@ -169,8 +155,6 @@
     - name: GOOGLE_APPLICATION_CREDENTIALS
       value: {{ $root.Values.gcp.mountPath | quote }}
     {{- end }}
-    - name: SYNC_CONFIG_PATH
-      value: /config/sync.json
     {{- if .all }}
     - name: PROVISION_ALL
       value: "true"
@@ -179,12 +163,11 @@
     - name: scripts
       mountPath: /scripts
       readOnly: true
-    {{- include "data-proxy.syncConfigVolumeMount" $root | nindent 4 }}
     {{- include "data-proxy.gcpVolumeMount" $root | nindent 4 }}
     {{- include "data-proxy.trustedCaMount" $root | nindent 4 }}
 {{- end }}
 
-{{- /* Return the pod spec of the `provision` Job. It waits for the configuration, and then makes the database match it. The Job of a revision also writes the DuckDB secrets and imports the values file first. It takes `root` and `all`. */ -}}
+{{- /* Return the pod spec of the `provision` Job. It waits for the configuration, and then makes the database match it. The Job of a revision also writes the DuckDB secrets first. It takes `root` and `all`. */ -}}
 {{- define "data-proxy.provisionPodSpec" -}}
 {{- $root := .root -}}
 restartPolicy: OnFailure
@@ -228,7 +211,6 @@ initContainers:
   {{- include "data-proxy.s3WaitInitContainer" $root | nindent 2 }}
   {{- if .all }}
   {{- include "data-proxy.provisionContainer" (dict "root" $root "name" "configure-ducklake" "script" "configure-ducklake.nu" "all" .all) | nindent 2 }}
-  {{- include "data-proxy.provisionContainer" (dict "root" $root "name" "import-config" "script" "import-config.nu" "all" .all) | nindent 2 }}
   {{- end }}
 containers:
   {{- include "data-proxy.provisionContainer" (dict "root" $root "name" "provision" "script" "provision.nu" "all" .all) | nindent 2 }}
@@ -238,7 +220,6 @@ volumes:
     configMap:
       name: {{ include "data-proxy.fullname" $root }}-db-scripts
       defaultMode: 0555
-  {{- include "data-proxy.syncConfigVolume" $root | nindent 2 }}
   {{- include "data-proxy.gcpVolume" $root | nindent 2 }}
   {{- include "data-proxy.trustedCaVolume" $root | nindent 2 }}
 {{- end }}

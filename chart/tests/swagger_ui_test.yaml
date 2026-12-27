@@ -54,16 +54,13 @@ tests:
           count: 1
         template: istio.yaml
 
-  - it: seeds the schema list of the page from the values, in its own ConfigMap
+  - it: starts with an empty schema list until workers publish database configuration
     set:
       swaggerUi.enabled: true
-      sync.config.projects.default.schemas:
-        b: {}
-        a: {}
     asserts:
       - matchRegex:
           path: data["schemas.js"]
-          pattern: 'window.dataProxySchemas = \["default__a","default__b"\];'
+          pattern: 'window.dataProxySchemas = \[\];'
         documentSelector:
           path: metadata.name
           value: data-proxy-swagger-ui-schemas

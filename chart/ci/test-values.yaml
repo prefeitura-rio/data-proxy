@@ -2,18 +2,6 @@ sync:
   image: gcr.io/proj/data-proxy-sync:1.0.0
   imagePullPolicy: IfNotPresent
   schedule: "0 2 * * *"
-  config:
-    projects:
-      default:
-        schemas:
-          test:
-            claim: preferred_username
-            tables:
-              - name: test.datasets.full_table
-                strategy: full
-                rls:
-                  - column: unit_id
-                    unit_type: unit
 
 ducklake:
   secrets:

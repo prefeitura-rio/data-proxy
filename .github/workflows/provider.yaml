@@ -15,7 +15,7 @@ on:
       - plugin/**
       - scripts/backend.nu
       - scripts/lib.nu
-      - k3d/values/data-proxy.yaml
+      - k6/fixture.json
       - k3d/values/keycloak.yaml
       - nix/**
       - devenv.nix

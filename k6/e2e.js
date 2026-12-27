@@ -20,6 +20,7 @@
 import { Kubernetes } from "k6/x/kubernetes";
 import {
   failedChecks,
+  importFixture,
   info,
   inStep,
   scenario,
@@ -83,6 +84,7 @@ export const options = {
  * Triggers a sync and waits for the sync Job to complete.
  */
 export function setup() {
+  importFixture();
   const k8s = new Kubernetes();
   const baseline = postgrestState(k8s);
   query("SELECT 1 AS ready");

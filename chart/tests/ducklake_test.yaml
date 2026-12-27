@@ -59,12 +59,6 @@ tests:
 
   - it: prepares the secret folder with the PostgreSQL image
     set:
-      sync.config:
-        projects:
-          default:
-            schemas:
-              app:
-                tables: []
       ducklake.secrets.storage.storageClass: k3d-rwx
     asserts:
       - matchRegex:
@@ -125,12 +119,6 @@ tests:
 
   - it: gives DBOS sync workers no shared volume
     set:
-      sync.config:
-        projects:
-          default:
-            schemas:
-              app:
-                tables: []
       ducklake.secrets.storage.storageClass: k3d-rwx
     asserts:
       - notContains:
@@ -152,12 +140,6 @@ tests:
 
   - it: keeps the shared RWX volume for the DuckDB secrets only
     set:
-      sync.config:
-        projects:
-          default:
-            schemas:
-              app:
-                tables: []
       ducklake.secrets.storage.storageClass: k3d-rwx
     asserts:
       - hasDocuments:

@@ -58,12 +58,6 @@ tests:
   - it: mounts GCP credentials into every CNPG instance
     set:
       gcp.existingSecret: gcp
-      sync.config:
-        projects:
-          default:
-            schemas:
-              app:
-                tables: []
       ducklake.secrets.storage.storageClass: k3d-rwx
     asserts:
       - matchRegex:

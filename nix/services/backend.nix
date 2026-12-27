@@ -49,19 +49,7 @@ let
     S3_ENDPOINT = "127.0.0.1:${toString (data.port "s3" "main")}";
     S3_SECRET_KEY = storage.admin.secretKey;
     S3_USE_SSL = "false";
-    SYNC_CONFIG_PATH = pkgs.runCommandWith {
-      name = "sync.json";
-      derivationArgs = {
-        realBuilder = lib.getExe pkgs.nushell;
-        args = [
-          "--no-config-file"
-          "--commands"
-          ''
-            open ${../../k3d/values/data-proxy.yaml} | get sync.config | to json | save --raw $env.out
-          ''
-        ];
-      };
-    } "";
+    TEST_CONFIG_PATH = ../../k6/fixture.json;
   };
 in
 {

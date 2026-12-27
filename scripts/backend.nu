@@ -20,7 +20,10 @@ try {
     goose-up console $env.PG_DATABASE_URL --roles $roles
     goose-up ducklake $env.DUCKLAKE_ADMIN_URL --roles $roles
     checked 'Configure DuckLake' nu chart/files/scripts/configure-ducklake.nu | ignore
-    checked 'Import the configuration' nu chart/files/scripts/import-config.nu | ignore
+    let document = open $env.TEST_CONFIG_PATH | to json --raw
+    "BEGIN; SELECT rbac.load(); SELECT config.current(document => :'document'::jsonb); COMMIT;"
+    | checked 'Import test configuration' psql $env.PG_DATABASE_URL --no-psqlrc --quiet --set ON_ERROR_STOP=1 --set $'document=($document)'
+    | ignore
     checked 'Provision the schemas' nu chart/files/scripts/provision.nu | ignore
     checked 'Seed the console' uv run --frozen --project sync python sync/tests/seeds/console.py | ignore
 } catch {|err| fail $'Initialize the backend stack: ($err.msg)' }

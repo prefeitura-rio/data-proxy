@@ -76,13 +76,22 @@ tests:
           value: provision
         template: jobs.yaml
 
-  - it: loads the values file only to fill an empty configuration
+  - it: provisions database configuration without a configuration file
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: SYNC_CONFIG_PATH
-            value: /config/sync.json
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "SYNC_CONFIG_PATH")]
+        documentSelector:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: provision
+        template: jobs.yaml
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "sync-config")]
+        documentSelector:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: provision
+        template: jobs.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "sync-config")]
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision
@@ -206,7 +215,7 @@ tests:
           value: data-proxy-provision
         template: jobs.yaml
 
-  - it: writes the DuckDB secrets and imports the values file in init containers of the Job of a revision only
+  - it: configures DuckDB without importing configuration in the revision Job
     asserts:
       - equal:
           path: spec.template.spec.initContainers[3].name
@@ -222,9 +231,9 @@ tests:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision
         template: jobs.yaml
-      - equal:
-          path: spec.template.spec.initContainers[4].command
-          value: [nu, /scripts/import-config.nu]
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 4
         documentSelector:
           path: metadata.labels["app.kubernetes.io/component"]
           value: provision

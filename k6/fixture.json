@@ -1,0 +1,94 @@
+{
+  "projects": {
+    "default": {
+      "schemas": {
+        "test": {
+          "source": {
+            "type": "bigquery"
+          },
+          "claim": "preferred_username",
+          "tables": [
+            {
+              "name": "test.datasets.full_table",
+              "strategy": "full",
+              "rls": [
+                {
+                  "column": "unit_id",
+                  "attribute": "unit"
+                }
+              ]
+            },
+            {
+              "name": "test.datasets.snapshot_table",
+              "strategy": "full",
+              "rls": [
+                {
+                  "column": "unit_id",
+                  "attribute": "unit"
+                }
+              ]
+            },
+            {
+              "name": "test.datasets.big_table",
+              "strategy": "partitioned",
+              "n": 30,
+              "rls": [
+                {
+                  "column": "unit_id",
+                  "attribute": "unit"
+                }
+              ]
+            },
+            {
+              "name": "test.datasets.multi_rls_table",
+              "strategy": "full",
+              "rls": [
+                {
+                  "column": "region_id",
+                  "attribute": "region"
+                },
+                {
+                  "column": "group_id",
+                  "attribute": "group"
+                }
+              ]
+            },
+            {
+              "name": "test.datasets.failing_table",
+              "strategy": "full",
+              "rls": [
+                {
+                  "column": "unit_id",
+                  "attribute": "unit"
+                }
+              ]
+            },
+            {
+              "name": "test.datasets.partitioned_table",
+              "strategy": "partitioned",
+              "backends": [
+                {
+                  "backend": "duckdb",
+                  "source": "ducklake",
+                  "coverage": "synced"
+                },
+                {
+                  "backend": "duckdb",
+                  "source": "bigquery"
+                }
+              ],
+              "n": 4,
+              "cache_ttl": 600,
+              "rls": [
+                {
+                  "column": "unit_id",
+                  "attribute": "unit"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -49,6 +49,7 @@ import {
   ROUTES,
   HEAVY_LIMIT_MIN,
   info,
+  importFixture,
   inStep,
   NAMESPACE,
   OIDC_NO_POLICY_CLIENT_ID,
@@ -182,6 +183,8 @@ function verifyConsole(tokens) {
  * @returns {SetupData}
  */
 export function setup() {
+  importFixture();
+  synchronize();
   return inStep("load", "setup", prepare);
 }
 

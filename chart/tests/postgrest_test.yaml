@@ -53,8 +53,6 @@ tests:
         template: deployment-postgrest.yaml
 
   - it: starts PostgREST with the config and console schemas, and the provision job adds the others
-    set:
-      sync.config.projects.default.schemas.test.tables: []
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env

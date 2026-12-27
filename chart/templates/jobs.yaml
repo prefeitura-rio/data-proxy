@@ -15,8 +15,6 @@ data:
 {{ .Files.Get "files/scripts/provision.nu" | nindent 4 }}
   configure-ducklake.nu: |
 {{ .Files.Get "files/scripts/configure-ducklake.nu" | nindent 4 }}
-  import-config.nu: |
-{{ .Files.Get "files/scripts/import-config.nu" | nindent 4 }}
   fetch-jwks.nu: |
 {{ .Files.Get "files/scripts/fetch-jwks.nu" | nindent 4 }}
 ---

@@ -11,3 +11,4 @@ export * from "./policy.js";
 export * from "./sync.js";
 export * from "./loadtest.js";
 export * from "./schemas.js";
+export * from "./fixture.js";
