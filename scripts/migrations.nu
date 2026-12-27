@@ -199,7 +199,7 @@ def strip-literals []: string -> string {
 # Tell whether the Up part of a migration runs rbac.install or rbac.apply as a statement. A call in a comment, a string, a function body or a Down part does not count.
 def calls-rbac-install []: string -> bool {
     parse "{first}-- +goose Down{_}"
-    | get first
+    | get 0.first
     | strip-literals
     | $in =~ '(?i)\b(select|call)\s+rbac\.(install|apply)\s*\('
 }
