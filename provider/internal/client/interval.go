@@ -9,23 +9,23 @@ import (
 	"time"
 )
 
-// Range preserves numeric precision and explicit temporal bounds as strings.
-type Range struct {
+// Interval preserves numeric precision and explicit temporal bounds as strings.
+type Interval struct {
 	Type   string  `json:"type"`
 	Lower  *string `json:"lower,omitempty"`
 	Upper  *string `json:"upper,omitempty"`
 	Bounds string  `json:"bounds"`
 }
 
-// ErrInvalidRange identifies a malformed or empty range grant.
+// ErrInvalidInterval identifies a malformed or empty range grant.
 var (
-	ErrInvalidRange     = errors.New("invalid range")
+	ErrInvalidInterval  = errors.New("invalid interval")
 	numericEndpoint     = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d{1,2})?$`)
 	fractionalTimestamp = regexp.MustCompile(`\.([0-9]+)`)
 )
 
 // Normalized supplies the same inclusive default as the database.
-func (r Range) Normalized() Range {
+func (r Interval) Normalized() Interval {
 	if r.Bounds == "" {
 		r.Bounds = "[]"
 	}
@@ -33,13 +33,13 @@ func (r Range) Normalized() Range {
 }
 
 // Validate rejects ambiguous dates, non-finite numbers, reversed bounds and empty intervals.
-func (r Range) Validate() error {
+func (r Interval) Validate() error {
 	r = r.Normalized()
 	if r.Lower == nil && r.Upper == nil {
-		return fmt.Errorf("%w: at least one endpoint is required", ErrInvalidRange)
+		return fmt.Errorf("%w: at least one endpoint is required", ErrInvalidInterval)
 	}
 	if r.Bounds != "[]" && r.Bounds != "[)" && r.Bounds != "(]" && r.Bounds != "()" {
-		return fmt.Errorf("%w: unknown bounds", ErrInvalidRange)
+		return fmt.Errorf("%w: unknown bounds", ErrInvalidInterval)
 	}
 	comparison := -1
 	if r.Type == "number" {
@@ -49,11 +49,11 @@ func (r Range) Validate() error {
 				continue
 			}
 			if len(*endpoint) > 128 || !numericEndpoint.MatchString(*endpoint) {
-				return fmt.Errorf("%w: use finite decimal numbers", ErrInvalidRange)
+				return fmt.Errorf("%w: use finite decimal numbers", ErrInvalidInterval)
 			}
 			value, ok := new(big.Rat).SetString(*endpoint)
 			if !ok {
-				return fmt.Errorf("%w: invalid number", ErrInvalidRange)
+				return fmt.Errorf("%w: invalid number", ErrInvalidInterval)
 			}
 			decimal := strings.TrimSuffix(strings.TrimRight(value.FloatString(38), "0"), ".")
 			roundTrip, ok := new(big.Rat).SetString(decimal)
@@ -63,7 +63,7 @@ func (r Range) Validate() error {
 				width += len(parts[1])
 			}
 			if !ok || roundTrip.Cmp(value) != 0 || width > 38 {
-				return fmt.Errorf("%w: numeric precision exceeds 38 digits", ErrInvalidRange)
+				return fmt.Errorf("%w: numeric precision exceeds 38 digits", ErrInvalidInterval)
 			}
 			values[i] = value
 		}
@@ -79,7 +79,7 @@ func (r Range) Validate() error {
 		case "timestamptz":
 			layout = time.RFC3339Nano
 		default:
-			return fmt.Errorf("%w: unsupported type", ErrInvalidRange)
+			return fmt.Errorf("%w: unsupported type", ErrInvalidInterval)
 		}
 		var values [2]time.Time
 		for i, endpoint := range []*string{r.Lower, r.Upper} {
@@ -88,11 +88,11 @@ func (r Range) Validate() error {
 			}
 			fraction := fractionalTimestamp.FindStringSubmatch(*endpoint)
 			if len(fraction) > 1 && len(fraction[1]) > 6 {
-				return fmt.Errorf("%w: at most six fractional timestamp digits", ErrInvalidRange)
+				return fmt.Errorf("%w: at most six fractional timestamp digits", ErrInvalidInterval)
 			}
 			value, err := time.Parse(layout, strings.Replace(*endpoint, " ", "T", 1))
 			if err != nil {
-				return fmt.Errorf("%w: use an ISO %s endpoint: %w", ErrInvalidRange, r.Type, err)
+				return fmt.Errorf("%w: use an ISO %s endpoint: %w", ErrInvalidInterval, r.Type, err)
 			}
 			values[i] = value
 		}
@@ -101,7 +101,7 @@ func (r Range) Validate() error {
 		}
 	}
 	if comparison > 0 || (comparison == 0 && r.Bounds != "[]") {
-		return fmt.Errorf("%w: reversed or empty interval", ErrInvalidRange)
+		return fmt.Errorf("%w: reversed or empty interval", ErrInvalidInterval)
 	}
 	return nil
 }

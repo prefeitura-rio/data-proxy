@@ -52,7 +52,7 @@ BEGIN
   IF rbac.whole(p_schema) OR EXISTS (
     SELECT 1 FROM access.policies p
     WHERE p.subject = p_subject AND access.covers(p.scope, p_scope)
-      AND p.unit_type = '*' AND p.unit_id = '*'
+      AND p.attribute = '*' AND p.value = '*'
   ) THEN
     RETURN '';
   END IF;
@@ -61,37 +61,37 @@ BEGIN
   FROM (
     SELECT
       CASE WHEN count(*) = 1 THEN min(rule_filter)
-        ELSE '(' || string_agg(rule_filter, ' AND ' ORDER BY col, ut) || ')'
+        ELSE '(' || string_agg(rule_filter, ' AND ' ORDER BY col, attr) || ')'
       END AS term
     FROM (
       SELECT
-        col, ut, key,
-        CASE WHEN unit_filter IS NULL THEN range_filter
-            WHEN range_filter IS NULL THEN unit_filter
-            ELSE '(' || unit_filter || ' OR ' || range_filter || ')' END AS rule_filter
+        col, attr, key,
+        CASE WHEN unit_filter IS NULL THEN interval_filter
+            WHEN interval_filter IS NULL THEN unit_filter
+            ELSE '(' || unit_filter || ' OR ' || interval_filter || ')' END AS rule_filter
       FROM (SELECT
         t.col,
-        t.ut,
-        coalesce(t.grp, -row_number() OVER (ORDER BY t.col, t.ut)) AS key,
+        t.attr,
+        coalesce(t.grp, -row_number() OVER (ORDER BY t.col, t.attr)) AS key,
         CASE
-          WHEN count(p.unit_id) = 0 THEN NULL
+          WHEN count(p.value) = 0 THEN NULL
           WHEN t.ty = 'VARCHAR[]' THEN
-            format('list_has_any(%I, [%s])', t.col, string_agg(quote_literal(p.unit_id), ','))
+            format('list_has_any(%I, [%s])', t.col, string_agg(quote_literal(p.value), ','))
           ELSE format(
             CASE WHEN p_list_form
               THEN 'CAST(%I AS VARCHAR) IN (SELECT unnest([%s]))'
               ELSE '%I IN (%s)'
             END,
             t.col,
-            string_agg(quote_literal(p.unit_id), ',')
+            string_agg(quote_literal(p.value), ',')
           )
         END AS unit_filter,
-        '(' || string_agg(DISTINCT {{ schema }}.range_predicate(p.range, t.ty, t.col), ' OR ') || ')' AS range_filter
-      FROM jsonb_to_recordset(p_mappings) AS t(col text, ut text, ty text, grp integer)
+        '(' || string_agg(DISTINCT {{ schema }}.interval_predicate(p.interval, t.ty, t.col), ' OR ') || ')' AS interval_filter
+      FROM jsonb_to_recordset(p_mappings) AS t(col text, attr text, ty text, grp integer)
       LEFT JOIN access.policies p
-        ON p.unit_type = t.ut AND p.subject = p_subject
+        ON p.attribute = t.attr AND p.subject = p_subject
         AND access.covers(p.scope, p_scope)
-      GROUP BY t.grp, t.col, t.ty, t.ut) AS comparisons
+      GROUP BY t.grp, t.col, t.ty, t.attr) AS comparisons
     ) AS rules
     GROUP BY key
     HAVING bool_and(rule_filter IS NOT NULL)

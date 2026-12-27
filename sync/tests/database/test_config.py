@@ -783,14 +783,14 @@ class TestRangeGrants:
         await add_schema(console_api, "default__range", claim="preferred_username")
         for subject, upper in [("alice", "5"), ("bob", "10")]:
             await console_api.connection.execute(
-                "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES (%s, '', 'account', %s)",
+                "INSERT INTO access.policies (subject, scope, attribute, interval) VALUES (%s, '', 'account', %s)",
                 (subject, Jsonb({"type": "number", "lower": "1", "upper": upper})),
             )
         scopes = await scalar(console_api, "SELECT schemas.scopes()")
         assert isinstance(scopes, dict)
         assert scopes["alice"] != scopes["bob"]
         await console_api.connection.execute(
-            "UPDATE access.policies SET range = %s WHERE subject = 'alice'",
+            "UPDATE access.policies SET interval = %s WHERE subject = 'alice'",
             (Jsonb({"type": "number", "lower": "1", "upper": "5", "bounds": "[)"}),),
         )
         changed = await scalar(console_api, "SELECT schemas.scopes()")
@@ -889,14 +889,14 @@ class TestImportPreview:
                 id="rule-goes-away",
             ),
             pytest.param(
-                exported(rules=[*RULES, {"column": "email", "unit_type": "mail"}]),
+                exported(rules=[*RULES, {"column": "email", "attribute": "mail"}]),
                 [("rls", "default__sales", "p.d.orders.email", "insert")],
                 id="rule-comes",
             ),
             pytest.param(
-                exported(rules=[{"column": "cpf", "unit_type": "tax_id"}, RULES[1]]),
+                exported(rules=[{"column": "cpf", "attribute": "tax_id"}, RULES[1]]),
                 [("rls", "default__sales", "p.d.orders.cpf", "update")],
-                id="rule-changes-its-unit-type",
+                id="rule-changes-its-attribute",
             ),
             pytest.param(
                 exported(
@@ -969,7 +969,7 @@ class TestImportConfig:
         """Apply the changes of a document to the tables."""
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
-        document = exported(ttl=120, rules=[{"column": "email", "unit_type": "mail"}])
+        document = exported(ttl=120, rules=[{"column": "email", "attribute": "mail"}])
         planned = await preview(console_api, document)
 
         await console_api.connection.execute(
@@ -986,7 +986,7 @@ class TestImportConfig:
         assert await scalar(
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
-        ) == [{"conditions": [{"column": "email", "unit_type": "mail"}]}]
+        ) == [{"conditions": [{"column": "email", "attribute": "mail"}]}]
         assert [row for row in planned if row[3] != "unchanged"] == [
             ("rls", "default__sales", "p.d.orders.cnpj", "delete"),
             ("rls", "default__sales", "p.d.orders.cpf", "delete"),
@@ -1076,7 +1076,7 @@ class TestImportConfig:
                             "tables": [
                                 {
                                     "name": "p.d.t",
-                                    "rls": [{"column": "cpf", "unit_type": "cpf"}],
+                                    "rls": [{"column": "cpf", "attribute": "cpf"}],
                                 }
                             ]
                         }
@@ -1098,11 +1098,11 @@ class TestRuleGroups:
     WAYS: ClassVar[list[JsonValue]] = [
         {
             "conditions": [
-                {"column": "region_id", "unit_type": "region"},
-                {"column": "unit_id", "unit_type": "unit"},
+                {"column": "region_id", "attribute": "region"},
+                {"column": "unit_id", "attribute": "unit"},
             ]
         },
-        {"conditions": [{"column": "area", "unit_type": "area"}]},
+        {"conditions": [{"column": "area", "attribute": "area"}]},
     ]
 
     async def replace(
@@ -1129,12 +1129,12 @@ class TestRuleGroups:
         """Let the live configuration files keep the flat shape: it reads as one condition."""
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
-        await self.replace(console_api, [{"column": "area", "unit_type": "area"}])
+        await self.replace(console_api, [{"column": "area", "attribute": "area"}])
 
         assert await scalar(
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
-        ) == [{"conditions": [{"column": "area", "unit_type": "area"}]}]
+        ) == [{"conditions": [{"column": "area", "attribute": "area"}]}]
 
     async def test_an_export_with_rules_of_one_condition_holds_no_group(
         self, console_api: Postgres
@@ -1196,31 +1196,31 @@ class TestRuleGroups:
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
-        await self.replace(console_api, [{"column": "email", "unit_type": "mail"}])
+        await self.replace(console_api, [{"column": "email", "attribute": "mail"}])
 
         assert await scalar(
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
-        ) == [{"conditions": [{"column": "email", "unit_type": "mail"}]}]
+        ) == [{"conditions": [{"column": "email", "attribute": "mail"}]}]
 
     @pytest.mark.parametrize(
         ("groups", "state"),
         [
             pytest.param(
-                [{"conditions": [{"column": "", "unit_type": "x"}]}],
+                [{"conditions": [{"column": "", "attribute": "x"}]}],
                 CHECK_VIOLATION,
                 id="empty-column",
             ),
             pytest.param(
                 [
-                    {"conditions": [{"column": "a", "unit_type": "x"}]},
-                    {"conditions": [{"column": "a", "unit_type": "x"}]},
+                    {"conditions": [{"column": "a", "attribute": "x"}]},
+                    {"conditions": [{"column": "a", "attribute": "x"}]},
                 ],
                 "23505",
                 id="the-same-rule-twice",
             ),
             pytest.param([{"conditions": []}], "22023", id="a-rule-with-no-condition"),
-            pytest.param([{"unit_type": "x"}], "22023", id="a-rule-with-no-conditions"),
+            pytest.param([{"attribute": "x"}], "22023", id="a-rule-with-no-conditions"),
             pytest.param(
                 [{"conditions": "nope"}], "22023", id="a-rule-that-is-not-a-list"
             ),
@@ -1283,7 +1283,7 @@ class TestRuleGroups:
             console_api,
             "SELECT rls.replace(%s, %s)",
             "p.d.orders",
-            Jsonb([{"column": "a", "unit_type": "x"}]),
+            Jsonb([{"column": "a", "attribute": "x"}]),
         )
 
         assert state == INSUFFICIENT
@@ -1338,7 +1338,7 @@ class TestRulesAreReachedOnlyThroughFunctions:
 
         state = await refusal(
             console_api,
-            "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'a', 'x')",
+            "INSERT INTO config.rls (table_name, column_name, attribute) VALUES ('p.d.orders', 'a', 'x')",
         )
 
         assert state == INSUFFICIENT
@@ -1425,8 +1425,8 @@ class TestRulesAreReachedOnlyThroughFunctions:
         )
         assert isinstance(orders, dict)
         assert orders["rls"] == [
-            {"conditions": [{"column": "cpf", "unit_type": "cpf"}]},
-            {"conditions": [{"column": "cnpj", "unit_type": "cnpj"}]},
+            {"conditions": [{"column": "cpf", "attribute": "cpf"}]},
+            {"conditions": [{"column": "cnpj", "attribute": "cnpj"}]},
         ]
 
     async def test_rules_gives_the_groups_of_a_table_with_no_number(
@@ -1441,11 +1441,11 @@ class TestRulesAreReachedOnlyThroughFunctions:
                 "p.d.orders",
                 Jsonb(
                     [
-                        {"conditions": [{"column": "area", "unit_type": "area"}]},
+                        {"conditions": [{"column": "area", "attribute": "area"}]},
                         {
                             "conditions": [
-                                {"column": "region_id", "unit_type": "region"},
-                                {"column": "unit_id", "unit_type": "unit"},
+                                {"column": "region_id", "attribute": "region"},
+                                {"column": "unit_id", "attribute": "unit"},
                             ]
                         },
                     ]
@@ -1462,11 +1462,11 @@ class TestRulesAreReachedOnlyThroughFunctions:
             {
                 "table": "p.d.orders",
                 "groups": [
-                    {"conditions": [{"column": "area", "unit_type": "area"}]},
+                    {"conditions": [{"column": "area", "attribute": "area"}]},
                     {
                         "conditions": [
-                            {"column": "region_id", "unit_type": "region"},
-                            {"column": "unit_id", "unit_type": "unit"},
+                            {"column": "region_id", "attribute": "region"},
+                            {"column": "unit_id", "attribute": "unit"},
                         ]
                     },
                 ],
@@ -1544,13 +1544,13 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
 
         await console_api.connection.execute(
             b"SELECT rls.replace(%s, %s)",
-            ("p.d.staff", Jsonb([{"column": "cpf", "unit_type": "cpf"}])),
+            ("p.d.staff", Jsonb([{"column": "cpf", "attribute": "cpf"}])),
         )
 
         assert await scalar(
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.staff'",
-        ) == [{"conditions": [{"column": "cpf", "unit_type": "cpf"}]}]
+        ) == [{"conditions": [{"column": "cpf", "attribute": "cpf"}]}]
 
     async def test_a_rule_on_a_schema_with_no_claim_is_refused(
         self, console_api: Postgres
@@ -1565,7 +1565,7 @@ class TestClaimChecksReadTheRulesPastTheRoleOfTheTokens:
             console_api,
             "SELECT rls.replace(%s, %s)",
             "p.d.open",
-            Jsonb([{"column": "cpf", "unit_type": "cpf"}]),
+            Jsonb([{"column": "cpf", "attribute": "cpf"}]),
         )
 
         assert state == CHECK_VIOLATION
@@ -1997,7 +1997,7 @@ class TestWorkerContract:
 BLOCKED_SECONDS = 0.5
 
 
-ADD_RULE = "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.t', 'id', 'cpf')"
+ADD_RULE = "INSERT INTO config.rls (table_name, column_name, attribute) VALUES ('p.d.t', 'id', 'cpf')"
 
 
 CLEAR_CLAIM = "UPDATE config.schemas SET claim = NULL WHERE name = 'default__s'"
@@ -2708,7 +2708,7 @@ HOSTILE_CLAIM = (
 
 
 class TestSimpleNames:
-    """The database keeps a claim and a unit type that are plain words, because the sync writes both into SQL."""
+    """The database keeps a claim and a attribute that are plain words, because the sync writes both into SQL."""
 
     async def test_refuses_the_claim_of_the_report(self, console_api: Postgres) -> None:
         """The report wrote this claim with a PATCH of config.schemas, and the next sync ran its SQL as a superuser."""
@@ -2727,7 +2727,7 @@ class TestSimpleNames:
             is None
         )
 
-    async def test_a_quoted_unit_type_remains_literal_data(
+    async def test_a_quoted_attribute_remains_literal_data(
         self, console_api: Postgres
     ) -> None:
         await seed(console_api)
@@ -2738,16 +2738,16 @@ class TestSimpleNames:
                 console_api,
                 "SELECT config.rules(%s,%s)",
                 "p.d.orders",
-                Jsonb([{"column": "cpf", "unit_type": label}]),
+                Jsonb([{"column": "cpf", "attribute": label}]),
             )
             is None
         )
         assert await scalar(
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\"='p.d.orders'",
-        ) == [{"conditions": [{"column": "cpf", "unit_type": label}]}]
+        ) == [{"conditions": [{"column": "cpf", "attribute": label}]}]
 
-    async def test_keeps_a_plain_claim_and_a_plain_unit_type(
+    async def test_keeps_a_plain_claim_and_a_plain_attribute(
         self, console_api: Postgres
     ) -> None:
         """A claim that postgrest.pre_request() turns into a setting still saves."""
@@ -2759,7 +2759,7 @@ class TestSimpleNames:
         )
         await console_api.connection.execute(
             b"SELECT config.rules(%s, %s)",
-            ("p.d.orders", Jsonb([{"column": "cpf", "unit_type": "tax_id"}])),
+            ("p.d.orders", Jsonb([{"column": "cpf", "attribute": "tax_id"}])),
         )
 
         assert (
@@ -2772,7 +2772,7 @@ class TestSimpleNames:
         assert await scalar(
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\" = 'p.d.orders'",
-        ) == [{"conditions": [{"column": "cpf", "unit_type": "tax_id"}]}]
+        ) == [{"conditions": [{"column": "cpf", "attribute": "tax_id"}]}]
 
 
 class TestProjectBoundTokens:
@@ -3171,17 +3171,17 @@ class TestParseFirst:
         ["geo-zone", "área responsável", "tax'id"],
         ids=["hyphen", "unicode", "quote"],
     )
-    async def test_unit_type_is_literal_data(
+    async def test_attribute_is_literal_data(
         self, console_api: Postgres, label: str
     ) -> None:
         await seed(console_api)
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         await console_api.connection.execute(
             "SELECT config.rules(%s,%s)",
-            ("p.d.orders", Jsonb([{"column": "cpf", "unit_type": label}])),
+            ("p.d.orders", Jsonb([{"column": "cpf", "attribute": label}])),
         )
         assert await scalar(
             console_api,
             "SELECT groups FROM config.rules() WHERE \"table\"='p.d.orders'",
-        ) == [{"conditions": [{"column": "cpf", "unit_type": label}]}]
+        ) == [{"conditions": [{"column": "cpf", "attribute": label}]}]
         SyncConfig.model_validate_json(await read_sync_config(console_api.backend))

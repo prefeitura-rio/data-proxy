@@ -109,6 +109,18 @@ COMMENT ON COLUMN data_proxy.meta.backends IS
 'Ordered backend definitions and owner-published source references
 Ordered read backend definitions, including owner-published source references. Ingestion source configuration is separate.';
 
+-- Convert persisted mapping labels without changing source column names or group membership.
+UPDATE data_proxy.meta AS m
+SET rls_mappings = coalesce((
+    SELECT
+        jsonb_agg(
+            (items.entry - 'ut')
+            || jsonb_build_object('attr', items.entry -> 'ut')
+            ORDER BY items.position
+        )
+    FROM jsonb_array_elements(m.rls_mappings) WITH ORDINALITY AS items (entry, position)
+), '[]'::jsonb);
+
 -- +goose StatementBegin
 CREATE FUNCTION access.policy(
     p_schema text, p_scope text, p_subject text, p_mappings jsonb
@@ -126,7 +138,7 @@ BEGIN
         FROM
             access.policies p
         WHERE
-            p.subject = p_subject AND access.covers(p.scope, p_scope) AND p.unit_type = '*' AND p.unit_id = '*') THEN
+            p.subject = p_subject AND access.covers(p.scope, p_scope) AND p.attribute = '*' AND p.value = '*') THEN
         v_policy := '{"all": true}';
     ELSE
         SELECT
@@ -138,42 +150,42 @@ BEGIN
         FROM (
             SELECT
                 r.key,
-                jsonb_build_object('all_of', jsonb_agg(r.rule ORDER BY r.col, r.ut)) AS rules
+                jsonb_build_object('all_of', jsonb_agg(r.rule ORDER BY r.col, r.attr)) AS rules
             FROM (
                 SELECT
                     m.key,
                     m.col,
-                    m.ut,
+                    m.attr,
                     jsonb_build_object('column', m.col, 'type', m.ty) || CASE WHEN a.units IS NOT NULL THEN
                         jsonb_build_object('values', a.units)
                     ELSE
                         '{}'
-                    END || CASE WHEN a.ranges IS NOT NULL THEN
-                        jsonb_build_object('ranges', a.ranges)
+                    END || CASE WHEN a.intervals IS NOT NULL THEN
+                        jsonb_build_object('intervals', a.intervals)
                     ELSE
                         '{}'
                     END AS rule,
 (a.units IS NOT NULL
-                        OR a.ranges IS NOT NULL) AS granted
+                        OR a.intervals IS NOT NULL) AS granted
                 FROM (
                     SELECT
                         t.col,
-                        t.ut,
+                        t.attr,
                         t.ty,
-                        coalesce(t.grp, - row_number() OVER (ORDER BY t.col, t.ut)::integer) AS key
+                        coalesce(t.grp, - row_number() OVER (ORDER BY t.col, t.attr)::integer) AS key
                     FROM
                         jsonb_to_recordset(p_mappings) AS t(col text,
-                            ut text,
+                            attr text,
                             ty text,
                             grp integer)) m
                 CROSS JOIN LATERAL (
                     SELECT
-                        array_agg(DISTINCT p.unit_id) FILTER (WHERE p.unit_id IS NOT NULL) AS units,
-                        jsonb_agg(DISTINCT p.range) FILTER (WHERE p.range IS NOT NULL) AS ranges
+                        array_agg(DISTINCT p.value) FILTER (WHERE p.value IS NOT NULL) AS units,
+                        jsonb_agg(DISTINCT p.interval) FILTER (WHERE p.interval IS NOT NULL) AS intervals
                     FROM
                         access.policies p
                     WHERE
-                        p.unit_type = m.ut
+                        p.attribute = m.attr
                         AND p.subject = p_subject
                         AND access.covers(p.scope, p_scope)) a) r
             GROUP BY
@@ -473,6 +485,18 @@ COMMENT ON FUNCTION data_proxy.publish(text, text, jsonb) IS
 Publish an owner-controlled backend foreign table, metadata and request-role grant atomically. Reject native tables and invalid declarations.';
 
 -- +goose Down
+
+UPDATE data_proxy.meta AS m
+SET rls_mappings = coalesce((
+    SELECT
+        jsonb_agg(
+            (items.entry - 'attr')
+            || jsonb_build_object('ut', items.entry -> 'attr')
+            ORDER BY items.position
+        )
+    FROM jsonb_array_elements(m.rls_mappings) WITH ORDINALITY AS items (entry, position)
+), '[]'::jsonb);
+
 ALTER TABLE data_proxy.meta
     -- Goose rolls back the entire migration if this statement fails.
     -- squawk-ignore prefer-robust-stmts

@@ -99,7 +99,7 @@ with connect(
     )
     connection.execute(
         """
-        INSERT INTO access.policies (subject, scope, unit_type, unit_id)
+        INSERT INTO access.policies (subject, scope, attribute, value)
         SELECT 'seed-subject-' || lpad(n::text, 2, '0'), 'default.test', 'cpf', '9000' || lpad(n::text, 2, '0')
         FROM generate_series(1, 60) AS n
         """

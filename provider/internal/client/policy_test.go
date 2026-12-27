@@ -20,17 +20,17 @@ func TestGrantOperations(t *testing.T) {
 	}{
 		{
 			name:  "a grant on a schema",
-			grant: client.Grant{Scope: "sales.orders", Subject: "reader@example.org", UnitType: "unit", UnitID: "42"},
-			uri:   "/policies?scope=eq.sales.orders&subject=eq.reader%40example.org&unit_type=eq.unit&unit_id=eq.42",
-			body:  `{"scope":"sales.orders","subject":"reader@example.org","unit_type":"unit","unit_id":"42"}`,
-			row:   `{"scope":"sales.orders","subject":"reader@example.org","unit_type":"unit","unit_id":"42"}`,
+			grant: client.Grant{Scope: "sales.orders", Subject: "reader@example.org", Attribute: "unit", Value: "42"},
+			uri:   "/policies?scope=eq.sales.orders&subject=eq.reader%40example.org&attribute=eq.unit&value=eq.42",
+			body:  `{"scope":"sales.orders","subject":"reader@example.org","attribute":"unit","value":"42"}`,
+			row:   `{"scope":"sales.orders","subject":"reader@example.org","attribute":"unit","value":"42"}`,
 		},
 		{
 			name:  "the scope * is the empty path",
-			grant: client.Grant{Scope: "*", Subject: "svc", UnitType: "*", UnitID: "*"},
-			uri:   "/policies?scope=eq.&subject=eq.svc&unit_type=eq.%2A&unit_id=eq.%2A",
-			body:  `{"scope":"","subject":"svc","unit_type":"*","unit_id":"*"}`,
-			row:   `{"scope":"","subject":"svc","unit_type":"*","unit_id":"*"}`,
+			grant: client.Grant{Scope: "*", Subject: "svc", Attribute: "*", Value: "*"},
+			uri:   "/policies?scope=eq.&subject=eq.svc&attribute=eq.%2A&value=eq.%2A",
+			body:  `{"scope":"","subject":"svc","attribute":"*","value":"*"}`,
+			row:   `{"scope":"","subject":"svc","attribute":"*","value":"*"}`,
 		},
 	}
 

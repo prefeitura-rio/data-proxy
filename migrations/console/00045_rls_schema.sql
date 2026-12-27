@@ -1,6 +1,19 @@
 -- +goose Up
 -- Move row-rule operations into their own schema.
 -- Preserve grants and update callers to the moved functions.
+-- The same release updates callers while PostgreSQL preserves column identity.
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE config.rls RENAME COLUMN unit_type TO attribute;
+
+ALTER TABLE config.rls
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT rls_unit_type_check
+    TO rls_attribute_check;
+ALTER TABLE config.rls
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT rls_table_name_column_name_unit_type_key
+    TO rls_table_name_column_name_attribute_key;
+
 CREATE SCHEMA rls;
 
 COMMENT ON SCHEMA rls IS
@@ -32,6 +45,34 @@ END
 $$;
 
 -- +goose StatementEnd
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION rls.groups()
+    RETURNS TABLE (
+        table_name text,
+        sort_order integer,
+        grp jsonb)
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path TO 'pg_catalog',
+    'config',
+    'pg_temp'
+    AS $function$
+    SELECT
+        r.table_name,
+        min(r.sort_order) AS sort_order,
+        jsonb_build_object('conditions', jsonb_agg(jsonb_build_object('column', r.column_name, 'attribute', r.attribute)
+            ORDER BY r.sort_order)) AS grp
+    FROM
+        config.rls AS r
+    GROUP BY
+        r.table_name,
+        coalesce(r.rule_group::text, 'alone-' || r.id::text),
+        r.rule_group
+$function$;
+
+-- +goose StatementEnd
+
 -- The bodies name the old schema. Postgres stores the text of a SQL function and the text of a plpgsql function, so
 -- each caller is redefined with the new names.
 -- +goose StatementBegin
@@ -85,10 +126,17 @@ BEGIN
             SELECT
                 jsonb_array_elements(conditions)
                 LOOP
+                    IF jsonb_typeof(condition) IS DISTINCT FROM 'object' OR EXISTS (
+                        SELECT FROM jsonb_object_keys(condition) AS k WHERE k NOT IN ('column', 'attribute')
+                    ) THEN
+                        RAISE EXCEPTION 'A condition accepts only column and attribute'
+                            USING ERRCODE = 'invalid_parameter_value';
+                    END IF;
+
                     place := place + 1;
 
-                    INSERT INTO config.rls(table_name, column_name, unit_type, rule_group, sort_order)
-                        VALUES (write.table_name, condition ->> 'column', condition ->> 'unit_type', CASE WHEN condition_count > 1 THEN
+                    INSERT INTO config.rls(table_name, column_name, attribute, rule_group, sort_order)
+                        VALUES (write.table_name, condition ->> 'column', condition ->> 'attribute', CASE WHEN condition_count > 1 THEN
                                 number
                             END, place);
                 END LOOP;
@@ -337,8 +385,20 @@ COMMENT ON FUNCTION rls.reaches(text) IS
 
 -- +goose Down
 
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE config.rls RENAME COLUMN attribute TO unit_type;
+ALTER TABLE config.rls
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT rls_attribute_check
+    TO rls_unit_type_check;
+ALTER TABLE config.rls
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT rls_table_name_column_name_attribute_key
+    TO rls_table_name_column_name_unit_type_key;
+
+
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 ALTER FUNCTION rls.reaches(table_name text) RENAME TO mine_table;
 
 -- Move the existing object with its grants and dependent identities.
@@ -346,7 +406,7 @@ ALTER FUNCTION rls.reaches(table_name text) RENAME TO mine_table;
 ALTER FUNCTION rls.mine_table(table_name text) SET SCHEMA data_proxy;
 
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 ALTER FUNCTION rls.replace(table_name text, GROUPS jsonb) RENAME TO replace_rls;
 
 -- Move the existing object with its grants and dependent identities.
@@ -354,7 +414,7 @@ ALTER FUNCTION rls.replace(table_name text, GROUPS jsonb) RENAME TO replace_rls;
 ALTER FUNCTION rls.replace_rls(table_name text, GROUPS jsonb) SET SCHEMA data_proxy;
 
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 ALTER FUNCTION rls.list() RENAME TO rules;
 
 -- Move the existing object with its grants and dependent identities.
@@ -362,7 +422,7 @@ ALTER FUNCTION rls.list() RENAME TO rules;
 ALTER FUNCTION rls.rules() SET SCHEMA data_proxy;
 
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 ALTER FUNCTION rls.write(table_name text, GROUPS jsonb) RENAME TO write_rls;
 
 -- Move the existing object with its grants and dependent identities.

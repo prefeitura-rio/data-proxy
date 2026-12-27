@@ -53,8 +53,8 @@ async def preview(pg: Postgres, document: Document) -> list[tuple[str, str, str,
 
 
 RULES: list[JsonValue] = [
-    {"conditions": [{"column": "cpf", "unit_type": "cpf"}]},
-    {"conditions": [{"column": "cnpj", "unit_type": "cnpj"}]},
+    {"conditions": [{"column": "cpf", "attribute": "cpf"}]},
+    {"conditions": [{"column": "cnpj", "attribute": "cnpj"}]},
 ]
 
 

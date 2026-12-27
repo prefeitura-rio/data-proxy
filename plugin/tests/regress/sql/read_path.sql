@@ -25,7 +25,7 @@ INSERT INTO data_proxy.meta
 (schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings, backends)
 SELECT 'default__plugin', name, 'p.default__plugin.read_rows', 'default.plugin.rows', 'app.claim_sub',
   '{"data_path":"s3://test-bucket/plugin/"}'::jsonb, ARRAY['id','label'],
-  '[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]'::jsonb,
+  '[{"col":"id","attr":"id","ty":"BIGINT","grp":null}]'::jsonb,
   '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]'::jsonb
 FROM unnest(ARRAY['read_duckdb']) name;
 INSERT INTO data_proxy.state VALUES ('p.default__plugin.read_rows', '{"strategy":"full","signature":"read-path"}');
@@ -47,7 +47,7 @@ INSERT INTO data_proxy.meta
 (schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings, backends)
 VALUES ('default__plugin', 'read_wide', 'p.default__plugin.wide_rows', 'default.plugin.rows', 'app.claim_sub',
   '{"data_path":"s3://test-bucket/plugin/"}'::jsonb, ARRAY['id','flag','name','amount','payload','stamp','f32'],
-  '[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]', '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]');
+  '[{"col":"id","attr":"id","ty":"BIGINT","grp":null}]', '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]');
 SELECT plugin_test.authenticate('all');
 DO $$ BEGIN
   IF EXISTS (SELECT * FROM default__plugin.read_wide EXCEPT ALL SELECT * FROM plugin_test.read_wide_reference)

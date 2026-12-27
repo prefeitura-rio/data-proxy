@@ -10,7 +10,7 @@
 #include "utils/lsyscache.h"
 #include "utils/numeric.h"
 
-PG_FUNCTION_INFO_V1(pg_data_proxy_range_filter);
+PG_FUNCTION_INFO_V1(pg_data_proxy_interval_filter);
 
 /** Render temporal policy values in ISO form and UTC, independently of caller settings. */
 const char *pg_data_proxy_temporal_output(Oid output, Datum datum)
@@ -27,40 +27,40 @@ const char *pg_data_proxy_temporal_output(Oid output, Datum datum)
 
 /** Limits of the exact comparison. DuckDB holds at most 38 digits in a DECIMAL, so both sides of a comparison must fit
  * them. The integer types hold the digits of their widest value. */
-enum RangeLimits {
-    RANGE_DECIMAL_DIGITS = 38,
-    RANGE_UBIGINT_DIGITS = 20,
-    RANGE_BIGINT_DIGITS = 19,
-    RANGE_INT_DIGITS = 10,
-    RANGE_NO_TYPMOD = -1,
-    RANGE_COLUMN_SLOTS = 5,
-    RANGE_DECIMAL_WORDS = 2,
-    RANGE_INTEGER_TYPES = 9,
-    RANGE_FLOAT_TYPES = 3,
-    RANGE_TEMPORAL_KINDS = 3
+enum IntervalLimits {
+    INTERVAL_DECIMAL_DIGITS = 38,
+    INTERVAL_UBIGINT_DIGITS = 20,
+    INTERVAL_BIGINT_DIGITS = 19,
+    INTERVAL_INT_DIGITS = 10,
+    INTERVAL_NO_TYPMOD = -1,
+    INTERVAL_COLUMN_SLOTS = 5,
+    INTERVAL_DECIMAL_WORDS = 2,
+    INTERVAL_INTEGER_TYPES = 9,
+    INTERVAL_FLOAT_TYPES = 3,
+    INTERVAL_TEMPORAL_KINDS = 3
 };
 
-/** A range grant as the database stores it. A missing bound is NULL. */
-typedef struct RangeGrant {
+/** An interval grant as the database stores it. A missing bound is NULL. */
+typedef struct IntervalGrant {
     const char *kind;
     const char *lower;
     const char *upper;
     bool lower_inclusive;
     bool upper_inclusive;
-} RangeGrant;
+} IntervalGrant;
 
-/** The DuckDB column that a range compares, and its declared type. */
-typedef struct RangeColumn {
+/** The DuckDB column that an interval compares, and its declared type. */
+typedef struct IntervalColumn {
     const char *name;
     const char *type;
-} RangeColumn;
+} IntervalColumn;
 
 /** What a comparison needs: the SQL of the column and of each bound. A missing bound has no SQL. */
-typedef struct RangeOperand {
+typedef struct IntervalOperand {
     const char *column;
     const char *lower;
     const char *upper;
-} RangeOperand;
+} IntervalOperand;
 
 /** A numeric bound in its shortest form, and the digits that an exact comparison must hold for it. */
 typedef struct NumberBound {
@@ -81,62 +81,62 @@ typedef struct IntegerType {
     int digits;
 } IntegerType;
 
-/** A kind of temporal range, its DuckDB type, its PostgreSQL type and the column types that can hold it. */
+/** A kind of temporal interval, its DuckDB type, its PostgreSQL type and the column types that can hold it. */
 typedef struct TemporalKind {
     const char *name;
     const char *duckdb;
     Oid type;
-    const char *columns[RANGE_COLUMN_SLOTS];
+    const char *columns[INTERVAL_COLUMN_SLOTS];
 } TemporalKind;
 
-static const IntegerType integer_types[RANGE_INTEGER_TYPES] = {
-    {"BIGINT", RANGE_BIGINT_DIGITS}, {"UBIGINT", RANGE_UBIGINT_DIGITS}, {"TINYINT", RANGE_INT_DIGITS},
-    {"SMALLINT", RANGE_INT_DIGITS},  {"INTEGER", RANGE_INT_DIGITS},     {"INT", RANGE_INT_DIGITS},
-    {"UTINYINT", RANGE_INT_DIGITS},  {"USMALLINT", RANGE_INT_DIGITS},   {"UINTEGER", RANGE_INT_DIGITS},
+static const IntegerType integer_types[INTERVAL_INTEGER_TYPES] = {
+    {"BIGINT", INTERVAL_BIGINT_DIGITS}, {"UBIGINT", INTERVAL_UBIGINT_DIGITS}, {"TINYINT", INTERVAL_INT_DIGITS},
+    {"SMALLINT", INTERVAL_INT_DIGITS},  {"INTEGER", INTERVAL_INT_DIGITS},     {"INT", INTERVAL_INT_DIGITS},
+    {"UTINYINT", INTERVAL_INT_DIGITS},  {"USMALLINT", INTERVAL_INT_DIGITS},   {"UINTEGER", INTERVAL_INT_DIGITS},
 };
 
-static const char *const float_types[RANGE_FLOAT_TYPES] = {"FLOAT", "REAL", "DOUBLE"};
+static const char *const float_types[INTERVAL_FLOAT_TYPES] = {"FLOAT", "REAL", "DOUBLE"};
 
-static const TemporalKind temporal_kinds[RANGE_TEMPORAL_KINDS] = {
+static const TemporalKind temporal_kinds[INTERVAL_TEMPORAL_KINDS] = {
     {"date", "DATE", DATEOID, {"DATE", NULL}},
     {"timestamp", "TIMESTAMP", TIMESTAMPOID, {"TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS", NULL}},
     {"timestamptz", "TIMESTAMPTZ", TIMESTAMPTZOID, {"TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE", NULL}},
 };
 
-/** Raise the error for a range that the column cannot hold exactly. */
-static pg_noreturn void range_mismatch(const char *detail)
+/** Raise the error for an interval that the column cannot hold exactly. */
+static pg_noreturn void interval_mismatch(const char *detail)
 {
-    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("a range grant does not fit the column"),
+    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("an interval grant does not fit the column"),
                     errdetail("%s", detail)));
 }
 
-/** Read one string member of a range object. Return NULL when the member is missing or null. */
-static const char *range_member(Jsonb *range, const char *key)
+/** Read one string member of an interval object. Return NULL when the member is missing or null. */
+static const char *interval_member(Jsonb *interval, const char *key)
 {
     JsonbValue found;
 
-    if (getKeyJsonValueFromContainer(&range->root, key, (int)strlen(key), &found) == NULL || found.type == jbvNull) {
+    if (getKeyJsonValueFromContainer(&interval->root, key, (int)strlen(key), &found) == NULL || found.type == jbvNull) {
         return NULL;
     }
 
     if (found.type != jbvString) {
-        range_mismatch("A range member is not a string.");
+        interval_mismatch("An interval member is not a string.");
     }
 
     return pnstrdup(found.val.string.val, (size_t)found.val.string.len);
 }
 
-/** Decode the stored range. The database checked it when the grant was written, so a bad shape here is an error of the
- * caller and not an input error. */
-static RangeGrant range_decode(Jsonb *range)
+/** Decode the stored interval. The database checked it when the grant was written, so a bad shape here is an error of
+ * the caller and not an input error. */
+static IntervalGrant interval_decode(Jsonb *interval)
 {
-    RangeGrant grant = {.kind = range_member(range, "type"),
-                        .lower = range_member(range, "lower"),
-                        .upper = range_member(range, "upper")};
-    const char *bounds = range_member(range, "bounds");
+    IntervalGrant grant = {.kind = interval_member(interval, "type"),
+                           .lower = interval_member(interval, "lower"),
+                           .upper = interval_member(interval, "upper")};
+    const char *bounds = interval_member(interval, "bounds");
 
     if (grant.kind == NULL || bounds == NULL || strlen(bounds) != 2 || (grant.lower == NULL && grant.upper == NULL)) {
-        range_mismatch("A range needs a type, bounds and one endpoint.");
+        interval_mismatch("An interval needs a type, bounds and one endpoint.");
     }
 
     grant.lower_inclusive = bounds[0] == '[';
@@ -174,10 +174,10 @@ static NumberBound number_bound(const char *text)
     }
 
     value = DirectFunctionCall3(numeric_in, CStringGetDatum(text), ObjectIdGetDatum(InvalidOid),
-                                Int32GetDatum(RANGE_NO_TYPMOD));
+                                Int32GetDatum(INTERVAL_NO_TYPMOD));
 
     if (numeric_is_nan(DatumGetNumeric(value)) || numeric_is_inf(DatumGetNumeric(value))) {
-        range_mismatch("A range bound is not finite.");
+        interval_mismatch("An interval bound is not finite.");
     }
 
     value = DirectFunctionCall1(numeric_trim_scale, value);
@@ -197,10 +197,10 @@ static int whole_number(const char *text, size_t length)
 /** Read DECIMAL(p,s) or NUMERIC(p,s), and return false for any other text. */
 static bool decimal_shape(const char *type, ColumnShape *shape)
 {
-    static const char *const prefixes[RANGE_DECIMAL_WORDS] = {"DECIMAL(", "NUMERIC("};
+    static const char *const prefixes[INTERVAL_DECIMAL_WORDS] = {"DECIMAL(", "NUMERIC("};
     const size_t size = strlen(type);
 
-    for (size_t index = 0; index < RANGE_DECIMAL_WORDS; index++) {
+    for (size_t index = 0; index < INTERVAL_DECIMAL_WORDS; index++) {
         const size_t length = strlen(prefixes[index]);
         size_t comma = length;
 
@@ -224,12 +224,12 @@ static bool decimal_shape(const char *type, ColumnShape *shape)
     return false;
 }
 
-/** The shape of a number column. A column that holds no number cannot take a numeric range. */
+/** The shape of a number column. A column that holds no number cannot take a numeric interval. */
 static ColumnShape column_shape(const char *type)
 {
     ColumnShape shape = {.exact = true, .digits = 0, .scale = 0};
 
-    for (size_t index = 0; index < RANGE_INTEGER_TYPES; index++) {
+    for (size_t index = 0; index < INTERVAL_INTEGER_TYPES; index++) {
         if (strcmp(type, integer_types[index].name) == 0) {
             shape.digits = integer_types[index].digits;
             return shape;
@@ -240,25 +240,25 @@ static ColumnShape column_shape(const char *type)
         return shape;
     }
 
-    for (size_t index = 0; index < RANGE_FLOAT_TYPES; index++) {
+    for (size_t index = 0; index < INTERVAL_FLOAT_TYPES; index++) {
         if (strcmp(type, float_types[index]) == 0) {
             shape.exact = false;
             return shape;
         }
     }
 
-    range_mismatch("The column holds no number.");
+    interval_mismatch("The column holds no number.");
 }
 
-/** Render a numeric range. An exact type holds both sides at one scale, so the column and each bound are cast to
+/** Render a numeric interval. An exact type holds both sides at one scale, so the column and each bound are cast to
  * DECIMAL(38,s) and DuckDB rounds neither. A float compares as it is. */
-static RangeOperand number_operand(const RangeGrant *grant, const RangeColumn *column)
+static IntervalOperand number_operand(const IntervalGrant *grant, const IntervalColumn *column)
 {
     const NumberBound low = number_bound(grant->lower);
     const NumberBound high = number_bound(grant->upper);
     const ColumnShape shape = column_shape(column->type);
     const char *name = quote_identifier(column->name);
-    RangeOperand operand = {.column = name, .lower = low.text, .upper = high.text};
+    IntervalOperand operand = {.column = name, .lower = low.text, .upper = high.text};
     int fraction = Max(shape.scale, low.fraction);
     int widest = Max(shape.digits, low.integer);
     const char *cast;
@@ -266,15 +266,15 @@ static RangeOperand number_operand(const RangeGrant *grant, const RangeColumn *c
     fraction = Max(fraction, high.fraction);
     widest = Max(widest, high.integer);
 
-    if (shape.exact && widest + fraction > RANGE_DECIMAL_DIGITS) {
-        range_mismatch("A range bound and the column do not fit one DECIMAL(38,s).");
+    if (shape.exact && widest + fraction > INTERVAL_DECIMAL_DIGITS) {
+        interval_mismatch("An interval bound and the column do not fit one DECIMAL(38,s).");
     }
 
     if (!shape.exact || fraction == 0) {
         return operand;
     }
 
-    cast = psprintf("DECIMAL(%d,%d)", RANGE_DECIMAL_DIGITS, fraction);
+    cast = psprintf("DECIMAL(%d,%d)", INTERVAL_DECIMAL_DIGITS, fraction);
     operand.column = psprintf("CAST(%s AS %s)", name, cast);
 
     if (low.text != NULL) {
@@ -288,10 +288,10 @@ static RangeOperand number_operand(const RangeGrant *grant, const RangeColumn *c
     return operand;
 }
 
-/** Find the kind of a temporal range, and require a column that can hold it. */
-static const TemporalKind *temporal_kind(const RangeGrant *grant, const RangeColumn *column)
+/** Find the kind of a temporal interval, and require a column that can hold it. */
+static const TemporalKind *temporal_kind(const IntervalGrant *grant, const IntervalColumn *column)
 {
-    for (size_t index = 0; index < RANGE_TEMPORAL_KINDS; index++) {
+    for (size_t index = 0; index < INTERVAL_TEMPORAL_KINDS; index++) {
         const TemporalKind *kind = &temporal_kinds[index];
 
         if (strcmp(grant->kind, kind->name) != 0) {
@@ -304,10 +304,10 @@ static const TemporalKind *temporal_kind(const RangeGrant *grant, const RangeCol
             }
         }
 
-        range_mismatch("The column type does not hold this kind of range.");
+        interval_mismatch("The column type does not hold this kind of interval.");
     }
 
-    range_mismatch("The range type is not supported.");
+    interval_mismatch("The interval type is not supported.");
 }
 
 /** Render one temporal bound as a typed DuckDB literal. PostgreSQL reads the bound and prints it in ISO form in UTC,
@@ -322,15 +322,15 @@ static const char *temporal_literal(const TemporalKind *kind, const char *bound)
 
     getTypeInputInfo(kind->type, &input, &ioparam);
     getTypeOutputInfo(kind->type, &output, &varlena);
-    value = OidInputFunctionCall(input, pstrdup(bound), ioparam, RANGE_NO_TYPMOD);
+    value = OidInputFunctionCall(input, pstrdup(bound), ioparam, INTERVAL_NO_TYPMOD);
     return psprintf("%s %s", kind->duckdb, quote_literal_cstr(pg_data_proxy_temporal_output(output, value)));
 }
 
-/** Render a date, timestamp or timestamptz range. The column type must be the kind of the range. */
-static RangeOperand temporal_operand(const RangeGrant *grant, const RangeColumn *column)
+/** Render a date, timestamp or timestamptz interval. The column type must be the kind of the interval. */
+static IntervalOperand temporal_operand(const IntervalGrant *grant, const IntervalColumn *column)
 {
     const TemporalKind *kind = temporal_kind(grant, column);
-    RangeOperand operand = {.column = quote_identifier(column->name), .lower = NULL, .upper = NULL};
+    IntervalOperand operand = {.column = quote_identifier(column->name), .lower = NULL, .upper = NULL};
 
     if (grant->lower != NULL) {
         operand.lower = temporal_literal(kind, grant->lower);
@@ -343,8 +343,9 @@ static RangeOperand temporal_operand(const RangeGrant *grant, const RangeColumn 
     return operand;
 }
 
-/** Join the column and the bounds. The isfinite guard keeps an infinite value out of a range that has an open end. */
-static const char *range_condition(const RangeGrant *grant, const RangeOperand *operand)
+/** Join the column and the bounds. The isfinite guard keeps an infinite value out of an interval that has an open end.
+ */
+static const char *interval_condition(const IntervalGrant *grant, const IntervalOperand *operand)
 {
     StringInfoData condition;
 
@@ -365,20 +366,20 @@ static const char *range_condition(const RangeGrant *grant, const RangeOperand *
     return condition.data;
 }
 
-/** Render a stored range for the policy renderer and the SQL diagnostic binding. */
-const char *pg_data_proxy_render_range(Jsonb *range, const char *name, const char *type)
+/** Render a stored interval for the policy renderer and the SQL diagnostic binding. */
+const char *pg_data_proxy_render_interval(Jsonb *interval, const char *name, const char *type)
 {
-    const RangeGrant grant = range_decode(range);
-    const RangeColumn column = {.name = name, .type = type};
-    const RangeOperand operand =
+    const IntervalGrant grant = interval_decode(interval);
+    const IntervalColumn column = {.name = name, .type = type};
+    const IntervalOperand operand =
         strcmp(grant.kind, "number") == 0 ? number_operand(&grant, &column) : temporal_operand(&grant, &column);
 
-    return range_condition(&grant, &operand);
+    return interval_condition(&grant, &operand);
 }
 
-/** Render the condition that keeps the rows inside one range grant, as DuckDB SQL for one column. */
-Datum pg_data_proxy_range_filter(PG_FUNCTION_ARGS)
+/** Render the condition that keeps the rows inside one interval grant, as DuckDB SQL for one column. */
+Datum pg_data_proxy_interval_filter(PG_FUNCTION_ARGS)
 {
-    PG_RETURN_TEXT_P(cstring_to_text(pg_data_proxy_render_range(
+    PG_RETURN_TEXT_P(cstring_to_text(pg_data_proxy_render_interval(
         PG_GETARG_JSONB_P(0), text_to_cstring(PG_GETARG_TEXT_PP(2)), text_to_cstring(PG_GETARG_TEXT_PP(1)))));
 }

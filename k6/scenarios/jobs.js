@@ -31,7 +31,7 @@ function backup(k8s) {
   runSqlJob(
     k8s,
     "create-stale-log",
-    `INSERT INTO access.audit (subject, scope, unit_type, unit_id, action, changed_at) VALUES ('e2e_stale', 'default.test', 'unit', 'unit_9', 'delete', now() - interval '365 days')`,
+    `INSERT INTO access.audit (subject, scope, attribute, value, action, changed_at) VALUES ('e2e_stale', 'default.test', 'unit', 'unit_9', 'delete', now() - interval '365 days')`,
   );
 
   runCommandJob(

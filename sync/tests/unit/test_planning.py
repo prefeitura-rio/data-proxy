@@ -9,6 +9,7 @@ import sync.sources.registry as source_registry
 from sync import planning
 from sync.duckdb import DuckDB
 from sync.models import (
+    AttributeMapping,
     DuckLakeTableConfig,
     FullTable,
     PartitionChange,
@@ -20,7 +21,6 @@ from sync.models import (
     SyncConfig,
     TableConfig,
     TableState,
-    UnitMapping,
 )
 from sync.planning import (
     build_partition_tasks,
@@ -456,7 +456,9 @@ class TestTableSignature:
                 FullTable(
                     name="p.d.t",
                     rls=[
-                        RlsRule(conditions=[UnitMapping(column="id", unit_type="unit")])
+                        RlsRule(
+                            conditions=[AttributeMapping(column="id", attribute="unit")]
+                        )
                     ],
                 ),
                 None,
@@ -464,7 +466,9 @@ class TestTableSignature:
                     name="p.d.t",
                     rls=[
                         RlsRule(
-                            conditions=[UnitMapping(column="id", unit_type="region")]
+                            conditions=[
+                                AttributeMapping(column="id", attribute="region")
+                            ]
                         )
                     ],
                 ),

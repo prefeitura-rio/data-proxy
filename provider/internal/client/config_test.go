@@ -189,18 +189,18 @@ func TestConfigOperations(t *testing.T) {
 			steps: []step{{
 				method: "POST", uri: "/rpc/rules", contentProfile: "config",
 				response: `[{"table":"sales.orders","groups":[` +
-					`{"conditions":[{"column":"area","unit_type":"area"}]},` +
-					`{"conditions":[{"column":"region_id","unit_type":"region"},{"column":"unit_id","unit_type":"unit"}]}]},` +
-					`{"table":"other.table","groups":[{"conditions":[{"column":"x","unit_type":"y"}]}]}]`,
+					`{"conditions":[{"column":"area","attribute":"area"}]},` +
+					`{"conditions":[{"column":"region_id","attribute":"region"},{"column":"unit_id","attribute":"unit"}]}]},` +
+					`{"table":"other.table","groups":[{"conditions":[{"column":"x","attribute":"y"}]}]}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return c.ListRLS(ctx, "sales.orders")
 			},
 			want: []client.RLSRule{
-				{Conditions: []client.RLSCondition{{ColumnName: "area", UnitType: "area"}}},
+				{Conditions: []client.RLSCondition{{ColumnName: "area", Attribute: "area"}}},
 				{Conditions: []client.RLSCondition{
-					{ColumnName: "region_id", UnitType: "region"},
-					{ColumnName: "unit_id", UnitType: "unit"},
+					{ColumnName: "region_id", Attribute: "region"},
+					{ColumnName: "unit_id", Attribute: "unit"},
 				}},
 			},
 		},
@@ -218,16 +218,16 @@ func TestConfigOperations(t *testing.T) {
 			steps: []step{{
 				method: "POST", uri: "/rpc/rules", contentProfile: "config",
 				body: `{"table":"sales.orders","groups":[` +
-					`{"conditions":[{"column":"area","unit_type":"area"}]},` +
-					`{"conditions":[{"column":"region_id","unit_type":"region"},{"column":"unit_id","unit_type":"unit"}]}]}`,
+					`{"conditions":[{"column":"area","attribute":"area"}]},` +
+					`{"conditions":[{"column":"region_id","attribute":"region"},{"column":"unit_id","attribute":"unit"}]}]}`,
 				response: nullJSON,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return nil, c.ReplaceRLS(ctx, "sales.orders", []client.RLSRule{
-					{Conditions: []client.RLSCondition{{ColumnName: "area", UnitType: "area"}}},
+					{Conditions: []client.RLSCondition{{ColumnName: "area", Attribute: "area"}}},
 					{Conditions: []client.RLSCondition{
-						{ColumnName: "region_id", UnitType: "region"},
-						{ColumnName: "unit_id", UnitType: "unit"},
+						{ColumnName: "region_id", Attribute: "region"},
+						{ColumnName: "unit_id", Attribute: "unit"},
 					}},
 				})
 			},
@@ -385,7 +385,7 @@ func TestConfigOperationsReportErrors(t *testing.T) {
 				return c.ReplaceRLS(
 					ctx,
 					"sales.orders",
-					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", UnitType: "b"}}}},
+					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", Attribute: "b"}}}},
 				)
 			},
 			wantKind: client.ErrForbidden,
@@ -398,7 +398,7 @@ func TestConfigOperationsReportErrors(t *testing.T) {
 				return c.ReplaceRLS(
 					ctx,
 					"sales.orders",
-					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", UnitType: "b"}}}},
+					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", Attribute: "b"}}}},
 				)
 			},
 			wantKind: client.ErrInvalid,

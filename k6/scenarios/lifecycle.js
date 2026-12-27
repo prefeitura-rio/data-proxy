@@ -66,7 +66,7 @@ function lifecycle({ k8s }) {
     accepted(
       consoleCall("POST", "/rpc/rules", "admin", {
         table: NEW_SCHEMA_SOURCE,
-        groups: [{ conditions: [{ column: "unit_id", unit_type: "unit" }] }],
+        groups: [{ conditions: [{ column: "unit_id", attribute: "unit" }] }],
       }),
       204,
     );
@@ -74,8 +74,8 @@ function lifecycle({ k8s }) {
       postgrestCall("access", "POST", "/policies", "admin", {
         scope,
         subject,
-        unit_type: "unit",
-        unit_id: "unit_1",
+        attribute: "unit",
+        value: "unit_1",
       }),
       201,
     );
@@ -128,8 +128,8 @@ function lifecycle({ k8s }) {
       postgrestCall("access", "POST", "/policies", "admin", {
         scope,
         subject: String(tokenClaims("admin").sub),
-        unit_type: "unit",
-        unit_id: "unit_2",
+        attribute: "unit",
+        value: "unit_2",
       }),
       201,
     );

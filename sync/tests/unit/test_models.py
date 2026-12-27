@@ -7,6 +7,7 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from sync.models import (
+    AttributeMapping,
     BackendConfig,
     DuckLakePartition,
     DuckLakePartitionTransform,
@@ -25,7 +26,6 @@ from sync.models import (
     SyncConfig,
     SyncPlan,
     SyncScope,
-    UnitMapping,
 )
 from sync.sources.partitions import (
     AllSelection,
@@ -190,9 +190,9 @@ class TestSchemaConfiguration:
                                         rls=[
                                             RlsRule(
                                                 conditions=[
-                                                    UnitMapping(
+                                                    AttributeMapping(
                                                         column="unit_id",
-                                                        unit_type="unit",
+                                                        attribute="unit",
                                                     )
                                                 ]
                                             )
@@ -438,12 +438,12 @@ class TestTableSignatureFields:
         without = FullTable(name="p.d.t")
         with_rule = FullTable(
             name="p.d.t",
-            rls=[RlsRule(conditions=[UnitMapping(column="cpf", unit_type="cpf")])],
+            rls=[RlsRule(conditions=[AttributeMapping(column="cpf", attribute="cpf")])],
         )
 
         assert without.config_signature_fields()["rls"] is None
         assert with_rule.config_signature_fields()["rls"] == [
-            {"conditions": [{"column": "cpf", "unit_type": "cpf"}]}
+            {"conditions": [{"column": "cpf", "attribute": "cpf"}]}
         ]
 
 
@@ -488,10 +488,10 @@ class TestProjectConfig:
             SyncConfig.model_validate({"projects": projects})
 
 
-class TestUnitMapping:
-    def test_rejects_an_empty_unit_type(self) -> None:
-        with pytest.raises(ValidationError, match="unit_type"):
-            UnitMapping(column="unit_id", unit_type="")
+class TestAttributeMapping:
+    def test_rejects_an_empty_attribute(self) -> None:
+        with pytest.raises(ValidationError, match="attribute"):
+            AttributeMapping(column="unit_id", attribute="")
 
 
 class TestRlsConfiguration:
@@ -501,11 +501,11 @@ class TestRlsConfiguration:
         """Signatures contain the ordered conditions of every rule."""
         one = {
             "conditions": [
-                {"column": "a", "unit_type": "x"},
-                {"column": "b", "unit_type": "y"},
+                {"column": "a", "attribute": "x"},
+                {"column": "b", "attribute": "y"},
             ]
         }
-        two = {"conditions": [{"column": "c", "unit_type": "z"}]}
+        two = {"conditions": [{"column": "c", "attribute": "z"}]}
 
         def signature(rls: Sequence[Mapping[str, object]]) -> object:
             table = FullTable.model_validate(
@@ -523,10 +523,10 @@ class TestRlsConfiguration:
             pytest.param({"conditions": []}, id="a-group-with-no-condition"),
             pytest.param({"conditions": "a"}, id="a-group-that-is-not-a-list"),
             pytest.param(
-                {"column": "a", "unit_type": "x", "group": 1}, id="a-group-number"
+                {"column": "a", "attribute": "x", "group": 1}, id="a-group-number"
             ),
             pytest.param(
-                {"conditions": [{"column": "a", "unit_type": "x", "conditions": []}]},
+                {"conditions": [{"column": "a", "attribute": "x", "conditions": []}]},
                 id="a-group-inside-a-group",
             ),
         ],
@@ -566,7 +566,7 @@ class TestSimpleNames:
     def test_accepts_a_plain_word(self, name: str) -> None:
         """Keep every name that postgrest.pre_request() turns into a setting."""
         assert SchemaConfig(claim=name).claim == name
-        assert UnitMapping(column="c", unit_type=name).unit_type == name
+        assert AttributeMapping(column="c", attribute=name).attribute == name
 
     @pytest.mark.parametrize(
         "name",
@@ -588,10 +588,22 @@ class TestSimpleNames:
 
 
 @pytest.mark.parametrize("label", ["geo-zone", "área responsável", "tax'id"])
-def test_unit_type_is_nonempty_data(label: str) -> None:
-    assert UnitMapping(column="cpf", unit_type=label).unit_type == label
+def test_attribute_is_nonempty_data(label: str) -> None:
+    assert AttributeMapping(column="cpf", attribute=label).attribute == label
 
 
-def test_unit_type_cannot_be_empty() -> None:
+def test_attribute_cannot_be_empty() -> None:
     with pytest.raises(ValidationError, match="at least 1 character"):
-        UnitMapping(column="cpf", unit_type="")
+        AttributeMapping(column="cpf", attribute="")
+
+
+def test_reads_attribute_row_mapping() -> None:
+    mapping = AttributeMapping.model_validate(
+        {"column": "region_id", "attribute": "region"}
+    )
+    assert mapping.model_dump() == {"column": "region_id", "attribute": "region"}
+
+
+def test_removed_mapping_key_is_not_an_alias() -> None:
+    with pytest.raises(ValidationError):
+        AttributeMapping.model_validate({"column": "region_id", "unit_type": "region"})

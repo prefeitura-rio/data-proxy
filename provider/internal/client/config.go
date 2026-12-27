@@ -81,7 +81,7 @@ type TableUpdate struct {
 // RLSCondition is one condition: the column that holds the unit and the type of the unit.
 type RLSCondition struct {
 	ColumnName string `json:"column"`
-	UnitType   string `json:"unit_type"`
+	Attribute  string `json:"attribute"`
 }
 
 // RLSRule is a row policy of a table: one condition or more, and every one must match. A rule of two conditions or

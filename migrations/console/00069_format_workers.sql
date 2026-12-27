@@ -185,9 +185,9 @@ COMMENT ON SCHEMA rbac IS
 'Permission checks of the request roles
 Loads the rules of migrations/rbac.json from the token claims and answers rbac.can() and rbac.reaches().';
 
-COMMENT ON FUNCTION access.normalize_range() IS
+COMMENT ON FUNCTION access.normalize_interval() IS
 'Trigger: check and normalize a range grant
-Calls access.validate_range() and raises for an invalid range.';
+Calls access.validate_interval() and raises for an invalid range.';
 
 COMMENT ON FUNCTION config.rules(text, jsonb) IS
 'Replace the row rules of one table

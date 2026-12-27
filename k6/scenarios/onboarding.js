@@ -24,7 +24,7 @@ const project = "e2ejourney";
 const schema = `${project}__orders`;
 const source = "test.datasets.new_schema_table";
 const table = "new_schema_table";
-const rule = [{ conditions: [{ column: "unit_id", unit_type: "unit" }] }];
+const rule = [{ conditions: [{ column: "unit_id", attribute: "unit" }] }];
 /**
  * @returns {void}
  */
@@ -100,8 +100,8 @@ function configure() {
     postgrestCall("access", "POST", "/policies", "operator", {
       scope: `${project}.orders`,
       subject: "test_operator",
-      unit_type: "*",
-      unit_id: "*",
+      attribute: "*",
+      value: "*",
     }),
     201,
   );

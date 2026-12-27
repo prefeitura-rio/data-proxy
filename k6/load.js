@@ -120,14 +120,12 @@ export const options = {
 };
 
 const ACCESS_POLICY_ROWS = [
-  { subject: "test_user_1", unit_type: "unit", unit_id: "unit_1" },
-  { subject: "test_user_1", unit_type: "region", unit_id: "region_1" },
-  { subject: "test_user_1", unit_type: "group", unit_id: "group_1" },
+  { subject: "test_user_1", attribute: "unit", value: "unit_1" },
+  { subject: "test_user_1", attribute: "region", value: "region_1" },
+  { subject: "test_user_1", attribute: "group", value: "group_1" },
 ];
 
-const SECOND_ACCESS_POLICY_ROWS = [
-  { subject: "test_user_2", unit_type: "unit", unit_id: "unit_2" },
-];
+const SECOND_ACCESS_POLICY_ROWS = [{ subject: "test_user_2", attribute: "unit", value: "unit_2" }];
 
 /**
  * Verifies that a user without a policy gets a 200 with zero rows.
@@ -219,7 +217,7 @@ function prepare() {
   accepted(
     consoleCall("POST", "/rpc/rules", "admin", {
       table: "test.datasets.load_table",
-      groups: [{ conditions: [{ column: "unit_id", unit_type: "unit" }] }],
+      groups: [{ conditions: [{ column: "unit_id", attribute: "unit" }] }],
     }),
     204,
   );

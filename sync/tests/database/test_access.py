@@ -44,7 +44,7 @@ class TestRangeGrants:
         assert (
             await refusal(
                 console_api,
-                "INSERT INTO access.policies (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
+                "INSERT INTO access.policies (subject, scope, attribute, \"interval\") VALUES ('u', 'default', 'account', %s)",
                 Jsonb(grant),
             )
             == "23514"
@@ -56,12 +56,12 @@ class TestRangeGrants:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         grant = {"type": "number", "lower": "1", "upper": "1000", "bounds": "[)"}
         await console_api.connection.execute(
-            "INSERT INTO access.policies (subject, scope, unit_type, \"range\") VALUES ('u', 'default', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, attribute, \"interval\") VALUES ('u', 'default', 'account', %s)",
             (Jsonb(grant),),
         )
         assert (
             await scalar(
-                console_api, "SELECT \"range\" FROM access.audit WHERE subject = 'u'"
+                console_api, "SELECT \"interval\" FROM access.audit WHERE subject = 'u'"
             )
             == grant
         )
@@ -154,7 +154,7 @@ class TestPolicyRows:
         await act_as(console_api, *TOKENS[token])
 
         cursor = await console_api.connection.execute(
-            b"UPDATE access.policies SET unit_id = '9' WHERE scope = %s::ltree",
+            b"UPDATE access.policies SET value = '9' WHERE scope = %s::ltree",
             (scope,),
         )
 
@@ -208,7 +208,7 @@ class TestPolicyColumns:
             pytest.param(
                 "INSERT INTO access.policies VALUES ('a', 'p', NULL, '1')",
                 NOT_NULL_VIOLATION,
-                id="no-unit-type",
+                id="no-attribute",
             ),
             pytest.param(
                 "INSERT INTO access.policies VALUES ('a', 'p', 'cpf', NULL)",
@@ -250,13 +250,11 @@ class TestPolicyLog:
         await console_api.connection.execute(
             b"INSERT INTO access.policies VALUES ('ana', 'sales.orders', 'unit', 'u1')"
         )
-        await console_api.connection.execute(
-            b"UPDATE access.policies SET unit_id = 'u2'"
-        )
+        await console_api.connection.execute(b"UPDATE access.policies SET value = 'u2'")
         await console_api.connection.execute(b"DELETE FROM access.policies")
 
         cursor = await console_api.connection.execute(
-            b"SELECT subject, scope::text, unit_type, unit_id, action FROM access.audit ORDER BY changed_at, action"
+            b"SELECT subject, scope::text, attribute, value, action FROM access.audit ORDER BY changed_at, action"
         )
 
         assert sorted(await cursor.fetchall()) == [
@@ -334,7 +332,7 @@ class TestPolicyCommit:
 
         for statement in (
             "INSERT INTO access.policies VALUES ('ana', 'sales', 'unit', 'u1'), ('bia', 'sales', 'unit', 'u2')",
-            "UPDATE access.policies SET unit_id = 'u3'",
+            "UPDATE access.policies SET value = 'u3'",
             "DELETE FROM access.policies",
         ):
             await console_api.connection.execute(statement.encode())

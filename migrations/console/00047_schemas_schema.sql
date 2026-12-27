@@ -346,7 +346,7 @@ rules AS (
         c.key,
         CASE WHEN bool_or(c.action = 'delete')
             AND bool_or(c.action = 'insert') THEN
-            CASE WHEN max(c.old_row ->> 'unit_type') FILTER (WHERE c.action = 'delete') IS NOT DISTINCT FROM max(c.new_row ->> 'unit_type') FILTER (WHERE c.action = 'insert') THEN
+            CASE WHEN max(c.old_row ->> 'attribute') FILTER (WHERE c.action = 'delete') IS NOT DISTINCT FROM max(c.new_row ->> 'attribute') FILTER (WHERE c.action = 'insert') THEN
                 'unchanged'
             ELSE
                 'update'
@@ -787,7 +787,7 @@ rules AS (
         c.key,
         CASE WHEN bool_or(c.action = 'delete')
             AND bool_or(c.action = 'insert') THEN
-            CASE WHEN max(c.old_row ->> 'unit_type') FILTER (WHERE c.action = 'delete') IS NOT DISTINCT FROM max(c.new_row ->> 'unit_type') FILTER (WHERE c.action = 'insert') THEN
+            CASE WHEN max(c.old_row ->> 'attribute') FILTER (WHERE c.action = 'delete') IS NOT DISTINCT FROM max(c.new_row ->> 'attribute') FILTER (WHERE c.action = 'insert') THEN
                 'unchanged'
             ELSE
                 'update'

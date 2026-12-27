@@ -39,16 +39,16 @@ type grantResource struct {
 
 // grantModel is the Terraform state of a grant.
 type grantModel struct {
-	ID       types.String     `tfsdk:"id"`
-	Scope    types.String     `tfsdk:"scope"`
-	Subject  types.String     `tfsdk:"subject"`
-	UnitType types.String     `tfsdk:"unit_type"`
-	UnitID   types.String     `tfsdk:"unit_id"`
-	Range    *grantRangeModel `tfsdk:"range"`
+	ID        types.String        `tfsdk:"id"`
+	Scope     types.String        `tfsdk:"scope"`
+	Subject   types.String        `tfsdk:"subject"`
+	Attribute types.String        `tfsdk:"attribute"`
+	Value     types.String        `tfsdk:"value"`
+	Interval  *grantIntervalModel `tfsdk:"interval"`
 }
 
-// grantRangeModel keeps endpoints as strings, including exact decimals and timezone offsets.
-type grantRangeModel struct {
+// grantIntervalModel keeps endpoints as strings, including exact decimals and timezone offsets.
+type grantIntervalModel struct {
 	Type   types.String `tfsdk:"type"`
 	Lower  types.String `tfsdk:"lower"`
 	Upper  types.String `tfsdk:"upper"`
@@ -62,48 +62,48 @@ func newGrantResource() resource.Resource {
 
 // grantID joins the four columns of a grant into its ID.
 func grantID(grant client.Grant) (string, error) {
-	if grant.Range == nil {
-		return strings.Join([]string{grant.Scope, grant.Subject, grant.UnitType, grant.UnitID}, "/"), nil
+	if grant.Interval == nil {
+		return strings.Join([]string{grant.Scope, grant.Subject, grant.Attribute, grant.Value}, "/"), nil
 	}
-	normalized := grant.Range.Normalized()
-	grant.Range = &normalized
+	normalized := grant.Interval.Normalized()
+	grant.Interval = &normalized
 	encoded, err := json.Marshal(grant)
 	if err != nil {
-		return "", fmt.Errorf("encode range identity: %w", err)
+		return "", fmt.Errorf("encode interval identity: %w", err)
 	}
-	return "range:" + base64.RawURLEncoding.EncodeToString(encoded), nil
+	return "interval:" + base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
 // The errors of an import ID that is not a grant, for [errors.Is].
 var (
 	// errGrantIDParts is an ID that has fewer than four parts.
-	errGrantIDParts = errors.New("must be scope/subject/unit_type/unit_id")
-	// errGrantIDValue is an ID that has a bad scope, or an empty subject or unit.
-	errGrantIDValue = errors.New("needs a scope, a subject and the two units")
+	errGrantIDParts = errors.New("must be scope/subject/attribute/value")
+	// errGrantIDValue is an ID that has a bad scope, or an empty subject, attribute or value.
+	errGrantIDValue = errors.New("needs a scope, a subject and the attribute and value")
 )
 
-// grantIDParts is the number of parts of a grant ID: the scope, the subject, the unit type and the unit ID.
+// grantIDParts is the number of parts of a grant ID: the scope, the subject, the attribute and the value.
 const grantIDParts = 4
 
-// parseGrantID splits an import ID into a grant. The subject can hold slashes, because the ID ends with the two units.
+// parseGrantID splits an import ID into a grant. The subject can hold slashes, because the ID ends with the attribute and value.
 func parseGrantID(importID string) (client.Grant, error) {
-	if strings.HasPrefix(importID, "range:") {
-		encoded, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(importID, "range:"))
+	if strings.HasPrefix(importID, "interval:") {
+		encoded, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(importID, "interval:"))
 		if err != nil {
-			return client.Grant{}, fmt.Errorf("decode range identity: %w", err)
+			return client.Grant{}, fmt.Errorf("decode interval identity: %w", err)
 		}
 		var grant client.Grant
 		if err := json.Unmarshal(encoded, &grant); err != nil {
-			return client.Grant{}, fmt.Errorf("decode range grant: %w", err)
+			return client.Grant{}, fmt.Errorf("decode interval grant: %w", err)
 		}
-		if !grantScope.MatchString(grant.Scope) || grant.Subject == "" || grant.UnitType == "" || grant.UnitType == "*" || grant.UnitID != "" || grant.Range == nil {
+		if !grantScope.MatchString(grant.Scope) || grant.Subject == "" || grant.Attribute == "" || grant.Attribute == "*" || grant.Value != "" || grant.Interval == nil {
 			return client.Grant{}, errGrantIDValue
 		}
-		normalized := grant.Range.Normalized()
+		normalized := grant.Interval.Normalized()
 		if err := normalized.Validate(); err != nil {
 			return client.Grant{}, err
 		}
-		grant.Range = &normalized
+		grant.Interval = &normalized
 		return grant, nil
 	}
 	parts := strings.Split(importID, "/")
@@ -113,13 +113,13 @@ func parseGrantID(importID string) (client.Grant, error) {
 
 	last := len(parts) - 1
 	grant := client.Grant{
-		Scope:    parts[0],
-		Subject:  strings.Join(parts[1:last-1], "/"),
-		UnitType: parts[last-1],
-		UnitID:   parts[last],
+		Scope:     parts[0],
+		Subject:   strings.Join(parts[1:last-1], "/"),
+		Attribute: parts[last-1],
+		Value:     parts[last],
 	}
 
-	if !grantScope.MatchString(grant.Scope) || grant.Subject == "" || grant.UnitType == "" || grant.UnitID == "" {
+	if !grantScope.MatchString(grant.Scope) || grant.Subject == "" || grant.Attribute == "" || grant.Value == "" {
 		return client.Grant{}, fmt.Errorf("the ID %q %w", importID, errGrantIDValue)
 	}
 
@@ -129,13 +129,13 @@ func parseGrantID(importID string) (client.Grant, error) {
 // grantFromModel reads the grant that the state or the plan describes.
 func grantFromModel(model grantModel) client.Grant {
 	grant := client.Grant{
-		Scope:    model.Scope.ValueString(),
-		Subject:  model.Subject.ValueString(),
-		UnitType: model.UnitType.ValueString(),
-		UnitID:   model.UnitID.ValueString(),
+		Scope:     model.Scope.ValueString(),
+		Subject:   model.Subject.ValueString(),
+		Attribute: model.Attribute.ValueString(),
+		Value:     model.Value.ValueString(),
 	}
-	if model.Range != nil {
-		grant.Range = &client.Range{Type: model.Range.Type.ValueString(), Lower: model.Range.Lower.ValueStringPointer(), Upper: model.Range.Upper.ValueStringPointer(), Bounds: model.Range.Bounds.ValueString()}
+	if model.Interval != nil {
+		grant.Interval = &client.Interval{Type: model.Interval.Type.ValueString(), Lower: model.Interval.Lower.ValueStringPointer(), Upper: model.Interval.Upper.ValueStringPointer(), Bounds: model.Interval.Bounds.ValueString()}
 	}
 	return grant
 }
@@ -151,15 +151,15 @@ func (gr *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 	notEmpty := []validator.String{stringvalidator.LengthAtLeast(1)}
 
 	resp.Schema = schema.Schema{
-		Description: "A grant of the access policy: the subject may read the rows of one unit, in a project, a schema or " +
+		Description: "A grant of the access policy: the subject may read the rows of one value, in a project, a schema or " +
 			"a table. " +
-			"The unit `*` of type `*` is every row. Manage only static grants, such as the grants of service accounts, " +
+			"Attribute `*` with value `*` grants every row in scope. Manage only static grants, such as the grants of service accounts, " +
 			"because an application " +
 			"that registers its own grants would delete rows that it didn't write.",
 		Attributes: map[string]schema.Attribute{
-			"range": schema.SingleNestedAttribute{
+			"interval": schema.SingleNestedAttribute{
 				Optional:    true,
-				Description: "A numeric or temporal interval, instead of unit_id. Endpoints are precise strings.",
+				Description: "A numeric or temporal interval, instead of value. Endpoints are precise strings.",
 				Attributes: map[string]schema.Attribute{
 					"type":   schema.StringAttribute{Required: true, Validators: []validator.String{stringvalidator.OneOf("number", "date", "timestamp", "timestamptz")}, PlanModifiers: replace},
 					"lower":  schema.StringAttribute{Optional: true, Validators: notEmpty, PlanModifiers: replace},
@@ -168,7 +168,7 @@ func (gr *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				},
 			},
 			"id": schema.StringAttribute{
-				Description:   "The scope, the subject, the unit type and the unit ID joined with slashes.",
+				Description:   "The scope, the subject, the attribute and the value joined with slashes.",
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
@@ -188,14 +188,14 @@ func (gr *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Validators:    notEmpty,
 				PlanModifiers: replace,
 			},
-			attrUnitType: schema.StringAttribute{
-				Description:   "The type of the unit, or `*` with the unit `*` for every row. Changing it replaces the grant.",
+			attrAttribute: schema.StringAttribute{
+				Description:   "The attribute label. Attribute `*` with value `*` grants every row. Changing it replaces the grant.",
 				Required:      true,
 				Validators:    notEmpty,
 				PlanModifiers: replace,
 			},
-			"unit_id": schema.StringAttribute{
-				Description:   "The exact unit. Set unit_id or range, never both. Changing it replaces the grant.",
+			"value": schema.StringAttribute{
+				Description:   "The exact value. Set value or interval, never both. Changing it replaces the grant.",
 				Optional:      true,
 				Validators:    notEmpty,
 				PlanModifiers: replace,
@@ -204,32 +204,32 @@ func (gr *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 	}
 }
 
-// ValidateConfig requires exactly one permission value and validates typed range endpoints.
+// ValidateConfig requires exactly one permission value and validates typed interval endpoints.
 func (gr *grantResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var raw types.Object
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("range"), &raw)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("interval"), &raw)...)
 	if resp.Diagnostics.HasError() || raw.IsUnknown() {
 		return
 	}
 	var model grantModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &model)...)
-	if resp.Diagnostics.HasError() || model.UnitID.IsUnknown() {
+	if resp.Diagnostics.HasError() || model.Value.IsUnknown() {
 		return
 	}
-	if (model.Range == nil) == model.UnitID.IsNull() {
-		resp.Diagnostics.AddError("Invalid grant", "Set exactly one of unit_id and range.")
+	if (model.Interval == nil) == model.Value.IsNull() {
+		resp.Diagnostics.AddError("Invalid grant", "Set exactly one of value and interval.")
 		return
 	}
-	if model.Range != nil {
-		if model.Range.Type.IsUnknown() || model.Range.Lower.IsUnknown() || model.Range.Upper.IsUnknown() || model.Range.Bounds.IsUnknown() {
+	if model.Interval != nil {
+		if model.Interval.Type.IsUnknown() || model.Interval.Lower.IsUnknown() || model.Interval.Upper.IsUnknown() || model.Interval.Bounds.IsUnknown() {
 			return
 		}
-		if model.UnitType.ValueString() == "*" {
-			resp.Diagnostics.AddError("Invalid range", "A range needs a non-wildcard unit type.")
+		if model.Attribute.ValueString() == "*" {
+			resp.Diagnostics.AddError("Invalid interval", "A interval needs a non-wildcard attribute.")
 			return
 		}
-		if err := grantFromModel(model).Range.Validate(); err != nil {
-			resp.Diagnostics.AddError("Invalid range", err.Error())
+		if err := grantFromModel(model).Interval.Validate(); err != nil {
+			resp.Diagnostics.AddError("Invalid interval", err.Error())
 		}
 	}
 }
@@ -249,8 +249,8 @@ func (gr *grantResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	if (plan.Range == nil) == plan.UnitID.IsNull() {
-		resp.Diagnostics.AddError("Invalid grant", "Set exactly one of unit_id and range.")
+	if (plan.Interval == nil) == plan.Value.IsNull() {
+		resp.Diagnostics.AddError("Invalid grant", "Set exactly one of value and interval.")
 		return
 	}
 	grant := grantFromModel(plan)
@@ -323,7 +323,7 @@ func (gr *grantResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
-// ImportState reads the row by an ID of the form scope/subject/unit_type/unit_id.
+// ImportState reads the row by an ID of the form scope/subject/attribute/value.
 func (gr *grantResource) ImportState(
 	ctx context.Context,
 	req resource.ImportStateRequest,
@@ -339,13 +339,13 @@ func (gr *grantResource) ImportState(
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("scope"), grant.Scope)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("subject"), grant.Subject)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("unit_type"), grant.UnitType)...)
-	if grant.Range == nil {
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("unit_id"), grant.UnitID)...)
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("range"), (*grantRangeModel)(nil))...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("attribute"), grant.Attribute)...)
+	if grant.Interval == nil {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("value"), grant.Value)...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("interval"), (*grantIntervalModel)(nil))...)
 	} else {
-		value := grant.Range.Normalized()
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("unit_id"), types.StringNull())...)
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("range"), &grantRangeModel{Type: types.StringValue(value.Type), Lower: types.StringPointerValue(value.Lower), Upper: types.StringPointerValue(value.Upper), Bounds: types.StringValue(value.Bounds)})...)
+		value := grant.Interval.Normalized()
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("value"), types.StringNull())...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("interval"), &grantIntervalModel{Type: types.StringValue(value.Type), Lower: types.StringPointerValue(value.Lower), Upper: types.StringPointerValue(value.Upper), Bounds: types.StringValue(value.Bounds)})...)
 	}
 }

@@ -46,7 +46,7 @@ async def add_table(
     cache_ttl: int | None = None,
     rls: tuple[str, str] | None = None,
 ) -> None:
-    """Add a table of a schema, with a row rule when `rls` has a column and a unit type."""
+    """Add a table of a schema, with a row rule when `rls` has a column and a attribute."""
     await pg.connection.execute(
         "INSERT INTO config.tables (name, schema, cache_ttl) VALUES (%s, %s, %s)",
         (name, schema, cache_ttl),
@@ -54,7 +54,7 @@ async def add_table(
 
     if rls is not None:
         await pg.connection.execute(
-            "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES (%s, %s, %s)",
+            "INSERT INTO config.rls (table_name, column_name, attribute) VALUES (%s, %s, %s)",
             (name, *rls),
         )
 
@@ -169,7 +169,7 @@ async def seed(pg: Postgres) -> None:
         pg, "p.d.orders", "default__sales", cache_ttl=60, rls=("cpf", "cpf")
     )
     await pg.connection.execute(
-        "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
+        "INSERT INTO config.rls (table_name, column_name, attribute) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
     )
     await add_table(pg, "p.d.staff", "default__hr")
     await pg.connection.execute(
@@ -189,10 +189,10 @@ async def add_policy_schema(
     await add_schema(pg, name, claim=claim)
     scope = name.replace("__", ".", 1)
     for subject, units in grants.items():
-        for unit_type, unit_id in units:
+        for attribute, value in units:
             await pg.connection.execute(
-                "INSERT INTO access.policies (subject, scope, unit_type, unit_id) VALUES (%s, %s, %s, %s)",
-                (subject, scope, unit_type, unit_id),
+                "INSERT INTO access.policies (subject, scope, attribute, value) VALUES (%s, %s, %s, %s)",
+                (subject, scope, attribute, value),
             )
 
 

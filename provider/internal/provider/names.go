@@ -10,7 +10,7 @@ const (
 	attrName       = "name"
 	attrProject    = "project"
 	attrSchema     = "schema"
-	attrUnitType   = "unit_type"
+	attrAttribute  = "attribute"
 	attrColumnName = "column_name"
 	attrUpdatedAt  = "updated_at"
 	attrUpdatedBy  = "updated_by"

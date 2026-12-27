@@ -26,8 +26,8 @@ import (
 const (
 	tableRowJSON = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
-	rlsRowsJSON = `[{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
-		`{"conditions":[{"column":"region_id","unit_type":"region"}]}]}]`
+	rlsRowsJSON = `[{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","attribute":"unit"}]},` +
+		`{"conditions":[{"column":"region_id","attribute":"region"}]}]}]`
 )
 
 // newTestTable returns the resource with a client that the steps drive, and no wait between reads.
@@ -68,17 +68,17 @@ func ruleModel(column, unit string) provider.RlsModel {
 	return provider.EncodeRule(rule(column, unit))
 }
 
-// groupModel returns an rls block with one condition block for each pair of a column and a unit type.
+// groupModel returns an rls block with one condition block for each pair of a column and an attribute.
 func groupModel(pairs ...string) provider.RlsModel {
 	return provider.EncodeRule(rule(pairs...))
 }
 
-// rule returns a client rule with one condition for each pair of a column and a unit type.
+// rule returns a client rule with one condition for each pair of a column and an attribute.
 func rule(pairs ...string) client.RLSRule {
 	conditions := make([]client.RLSCondition, 0, len(pairs)/2)
 	for pair := range slices.Chunk(pairs, 2) {
 		if len(pair) == 2 {
-			conditions = append(conditions, client.RLSCondition{ColumnName: pair[0], UnitType: pair[1]})
+			conditions = append(conditions, client.RLSCondition{ColumnName: pair[0], Attribute: pair[1]})
 		}
 	}
 
@@ -125,7 +125,7 @@ func TestApplyTableRowWritesOneConditionFlatAndTwoAsConditionBlocks(t *testing.T
 		t.Fatalf("RLS = %+v, want one block of two conditions, then one flat block", model.RLS)
 	}
 
-	if !model.RLS[0].ColumnName.IsNull() || !model.RLS[0].UnitType.IsNull() {
+	if !model.RLS[0].ColumnName.IsNull() || !model.RLS[0].Attribute.IsNull() {
 		t.Errorf("a block of two conditions sets column_name = %v, want null", model.RLS[0].ColumnName)
 	}
 
@@ -146,11 +146,11 @@ func TestRLSRuleJSONHasNoNumber(t *testing.T) {
 		rule client.RLSRule
 		want string
 	}{
-		{name: "a condition", rule: rule("a", "x"), want: `{"conditions":[{"column":"a","unit_type":"x"}]}`},
+		{name: "a condition", rule: rule("a", "x"), want: `{"conditions":[{"column":"a","attribute":"x"}]}`},
 		{
 			name: "a group",
 			rule: rule("a", "x", "b", "y"),
-			want: `{"conditions":[{"column":"a","unit_type":"x"},{"column":"b","unit_type":"y"}]}`,
+			want: `{"conditions":[{"column":"a","attribute":"x"},{"column":"b","attribute":"y"}]}`,
 		},
 	}
 
@@ -192,8 +192,8 @@ func TestTableCreate(t *testing.T) {
 		uri:      "/rpc/rules",
 		profile:  "config",
 		response: nullJSON,
-		body: `{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","unit_type":"unit"}]},` +
-			`{"conditions":[{"column":"region_id","unit_type":"region"}]}]}`,
+		body: `{"table":"sales.orders","groups":[{"conditions":[{"column":"unit_id","attribute":"unit"}]},` +
+			`{"conditions":[{"column":"region_id","attribute":"region"}]}]}`,
 	}
 
 	tests := []struct {
@@ -549,7 +549,7 @@ func TestTableValidateConfigWithUnknownRLS(t *testing.T) {
 
 				return tftypes.NewValue(rlsType, []tftypes.Value{tftypes.NewValue(blockType, map[string]tftypes.Value{
 					"column_name": tftypes.NewValue(tftypes.String, nil),
-					"unit_type":   tftypes.NewValue(tftypes.String, nil),
+					"attribute":   tftypes.NewValue(tftypes.String, nil),
 					"condition":   tftypes.NewValue(blockType.AttributeTypes["condition"], tftypes.UnknownValue),
 				})})
 			},
@@ -563,12 +563,12 @@ func TestTableValidateConfigWithUnknownRLS(t *testing.T) {
 				conditionType := blockType.AttributeTypes["condition"].(tftypes.List)
 				condition := tftypes.NewValue(conditionType.ElementType, map[string]tftypes.Value{
 					"column_name": tftypes.NewValue(tftypes.String, "region_id"),
-					"unit_type":   tftypes.NewValue(tftypes.String, "region"),
+					"attribute":   tftypes.NewValue(tftypes.String, "region"),
 				})
 
 				return tftypes.NewValue(rlsType, []tftypes.Value{tftypes.NewValue(blockType, map[string]tftypes.Value{
 					"column_name": tftypes.NewValue(tftypes.String, "unit_id"),
-					"unit_type":   tftypes.NewValue(tftypes.String, "unit"),
+					"attribute":   tftypes.NewValue(tftypes.String, "unit"),
 					"condition":   tftypes.NewValue(conditionType, []tftypes.Value{condition}),
 				})})
 			},
@@ -674,46 +674,46 @@ func TestRLSProblem(t *testing.T) {
 	t.Parallel()
 
 	text := types.StringValue("a")
-	two := []provider.ConditionModel{{ColumnName: text, UnitType: text}, {ColumnName: text, UnitType: text}}
+	two := []provider.ConditionModel{{ColumnName: text, Attribute: text}, {ColumnName: text, Attribute: text}}
 
 	tests := []struct {
 		name  string
 		block provider.RlsModel
 		want  bool
 	}{
-		{name: "a flat block", block: provider.RlsModel{ColumnName: text, UnitType: text}},
+		{name: "a flat block", block: provider.RlsModel{ColumnName: text, Attribute: text}},
 		{
 			name:  "two condition blocks",
-			block: provider.RlsModel{ColumnName: types.StringNull(), UnitType: types.StringNull(), Conditions: two},
+			block: provider.RlsModel{ColumnName: types.StringNull(), Attribute: types.StringNull(), Conditions: two},
 		},
 		{
 			name:  "a flat block with unknown values",
-			block: provider.RlsModel{ColumnName: types.StringUnknown(), UnitType: types.StringUnknown()},
+			block: provider.RlsModel{ColumnName: types.StringUnknown(), Attribute: types.StringUnknown()},
 		},
-		{name: "both forms", block: provider.RlsModel{ColumnName: text, UnitType: text, Conditions: two}, want: true},
+		{name: "both forms", block: provider.RlsModel{ColumnName: text, Attribute: text, Conditions: two}, want: true},
 		{
 			name:  "a column and conditions",
-			block: provider.RlsModel{ColumnName: text, UnitType: types.StringNull(), Conditions: two},
+			block: provider.RlsModel{ColumnName: text, Attribute: types.StringNull(), Conditions: two},
 			want:  true,
 		},
 		{
 			name:  "neither form",
-			block: provider.RlsModel{ColumnName: types.StringNull(), UnitType: types.StringNull()},
+			block: provider.RlsModel{ColumnName: types.StringNull(), Attribute: types.StringNull()},
 			want:  true,
 		},
 		{
-			name:  "a flat block with no unit type",
-			block: provider.RlsModel{ColumnName: text, UnitType: types.StringNull()},
+			name:  "a flat block with no attribute",
+			block: provider.RlsModel{ColumnName: text, Attribute: types.StringNull()},
 			want:  true,
 		},
 		{
 			name:  "a flat block with no column",
-			block: provider.RlsModel{ColumnName: types.StringNull(), UnitType: text},
+			block: provider.RlsModel{ColumnName: types.StringNull(), Attribute: text},
 			want:  true,
 		},
 		{
 			name:  "one condition block",
-			block: provider.RlsModel{ColumnName: types.StringNull(), UnitType: types.StringNull(), Conditions: two[:1]},
+			block: provider.RlsModel{ColumnName: types.StringNull(), Attribute: types.StringNull(), Conditions: two[:1]},
 			want:  true,
 		},
 	}
@@ -767,7 +767,7 @@ func tableAccConfig(project, table string, cacheTTL int, rules ...[2]string) str
 		fmt.Fprintf(&blocksSb543, `
   rls {
     column_name = %q
-    unit_type   = %q
+    attribute   = %q
   }
 `, rule[0], rule[1])
 	}
@@ -808,7 +808,7 @@ func TestAccTableResource(t *testing.T) {
 					acc.TestCheckResourceAttr("data_proxy_table.this", "cache_ttl", "60"),
 					acc.TestCheckResourceAttr("data_proxy_table.this", "rls.#", "2"),
 					acc.TestCheckResourceAttr("data_proxy_table.this", "rls.0.column_name", "unit_id"),
-					acc.TestCheckResourceAttr("data_proxy_table.this", "rls.1.unit_type", "region"),
+					acc.TestCheckResourceAttr("data_proxy_table.this", "rls.1.attribute", "region"),
 				),
 			},
 			{
@@ -965,17 +965,17 @@ resource "data_proxy_table" "this" {
   rls {
     condition {
       column_name = "region_id"
-      unit_type   = "region"
+      attribute   = "region"
     }
     condition {
       column_name = "unit_id"
-      unit_type   = "unit"
+      attribute   = "unit"
     }
   }
 
   rls {
     column_name = "area"
-    unit_type   = "area"
+    attribute   = "area"
   }
 }
 `, table)
@@ -1028,7 +1028,7 @@ resource "data_proxy_table" "this" {
 
   rls {
     column_name = "unit_id"
-    unit_type   = "unit"
+    attribute   = "unit"
   }
 }
 `, table)
@@ -1075,14 +1075,14 @@ func TestAccTableResourceRefusesAnRLSBlockThatMixesBothForms(t *testing.T) {
 			block: `
   rls {
     column_name = "a"
-    unit_type   = "x"
+    attribute   = "x"
     condition {
       column_name = "b"
-      unit_type   = "y"
+      attribute   = "y"
     }
     condition {
       column_name = "c"
-      unit_type   = "z"
+      attribute   = "z"
     }
   }`,
 			want: `both a column and conditions`,
@@ -1093,13 +1093,13 @@ func TestAccTableResourceRefusesAnRLSBlockThatMixesBothForms(t *testing.T) {
   rls {
     condition {
       column_name = "a"
-      unit_type   = "x"
+      attribute   = "x"
     }
   }`,
 			want: `written flat`,
 		},
 		{name: "an empty block", block: `
-  rls {}`, want: `needs column_name and unit_type`},
+  rls {}`, want: `needs column_name and attribute`},
 	}
 
 	for _, test := range tests { //nolint:paralleltest // Acceptance tests share one OpenTofu run.

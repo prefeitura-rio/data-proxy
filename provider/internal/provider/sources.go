@@ -153,7 +153,7 @@ func newSchemaDataSource() datasource.DataSource {
 			},
 			"source":    computedString("The source of the data."),
 			"settings":  computedString("The settings of the source as a JSON object."),
-			"claim":     computedString("The claim of the token that names the unit of a reader."),
+			"claim":     computedString("The token claim that identifies the grant subject."),
 			"encrypted": schema.BoolAttribute{Description: "Whether the files of the schema are encrypted.", Computed: true},
 		}),
 		validators: []datasource.ConfigValidator{
@@ -220,18 +220,18 @@ func newTableDataSource() datasource.DataSource {
 				Computed:    true,
 			},
 			"rls": schema.ListNestedAttribute{
-				Description: "The row policies in order. A policy of one condition sets `column_name` and `unit_type`. A " +
+				Description: "The row policies in order. A policy of one condition sets `column_name` and `attribute`. A " +
 					"policy of two or more sets `condition`, and all must match.",
 				Computed: true,
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					attrColumnName: computedString("The column that holds the unit, for a policy of one condition."),
-					attrUnitType:   computedString("The type of the unit, for a policy of one condition."),
+					attrColumnName: computedString("The source column for a policy with one condition."),
+					attrAttribute:  computedString("The attribute label for a policy with one condition."),
 					"condition": schema.ListNestedAttribute{
 						Description: "The conditions of a policy of two or more.",
 						Computed:    true,
 						NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-							attrColumnName: computedString("The column that holds the unit."),
-							attrUnitType:   computedString("The type of the unit."),
+							attrColumnName: computedString("The source column that the condition restricts."),
+							attrAttribute:  computedString("The attribute label that links the column to grants."),
 						}},
 					},
 				}},

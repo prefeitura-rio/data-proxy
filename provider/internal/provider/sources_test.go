@@ -409,7 +409,7 @@ data "data_proxy_audit" "this" {
 					acc.TestCheckResourceAttr("data.data_proxy_schema.by_parts", "name", project+"__orders"),
 					acc.TestCheckResourceAttr("data.data_proxy_schema.by_parts", "claim", "preferred_username"),
 					acc.TestCheckResourceAttr("data.data_proxy_table.this", "cache_ttl", "30"),
-					acc.TestCheckResourceAttr("data.data_proxy_table.this", "rls.0.unit_type", "unit"),
+					acc.TestCheckResourceAttr("data.data_proxy_table.this", "rls.0.attribute", "unit"),
 					acc.TestCheckResourceAttrWith("data.data_proxy_audit.this", "entries.#", func(value string) error {
 						if value == "0" {
 							return fmt.Errorf("%w: the history of %s", errNoEntry, project)

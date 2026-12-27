@@ -181,47 +181,47 @@ static void policy_values(StringInfo sql, JsonbContainer *rule, const PolicyColu
     appendStringInfoString(sql, list ? "])" : ")");
 }
 
-/** Render ranges through the shared numeric and temporal renderer. Refuse unknown range keys before rendering. */
-static void policy_ranges(StringInfo sql, JsonbContainer *rule, const char *name, const char *type)
+/** Render intervals through the shared numeric and temporal renderer. Refuse unknown interval keys before rendering. */
+static void policy_intervals(StringInfo sql, JsonbContainer *rule, const char *name, const char *type)
 {
     static const char *const keys[] = {"type", "lower", "upper", "bounds"};
-    JsonbContainer *ranges = policy_array(policy_member(rule, "ranges"));
+    JsonbContainer *intervals = policy_array(policy_member(rule, "intervals"));
 
-    for (uint32 index = 0; index < JsonContainerSize(ranges); index++) {
-        JsonbValue *range = getIthJsonbValueFromContainer(ranges, index);
+    for (uint32 index = 0; index < JsonContainerSize(intervals); index++) {
+        JsonbValue *interval = getIthJsonbValueFromContainer(intervals, index);
 
-        policy_object(policy_container(range), keys, sizeof(keys) / sizeof(keys[0]));
+        policy_object(policy_container(interval), keys, sizeof(keys) / sizeof(keys[0]));
         appendStringInfo(sql, "%s%s", index == 0 ? "" : " OR ",
-                         pg_data_proxy_render_range(JsonbValueToJsonb(range), name, type));
+                         pg_data_proxy_render_interval(JsonbValueToJsonb(interval), name, type));
     }
 }
 
-/** Values and ranges on one rule are alternatives. Different rules in a group are conjuncts. */
+/** Values and intervals on one rule are alternatives. Different rules in a group are conjuncts. */
 static void policy_rule(StringInfo sql, JsonbContainer *rule)
 {
-    static const char *const keys[] = {"column", "type", "values", "ranges"};
+    static const char *const keys[] = {"column", "type", "values", "intervals"};
     const char *name;
     const char *type;
     bool values;
-    bool ranges;
+    bool intervals;
 
     policy_object(rule, keys, sizeof(keys) / sizeof(keys[0]));
     name = policy_string(policy_member(rule, "column"));
     type = policy_string(policy_member(rule, "type"));
     values = policy_member(rule, "values") != NULL;
-    ranges = policy_member(rule, "ranges") != NULL;
-    if (*name == '\0' || (!values && !ranges)) {
+    intervals = policy_member(rule, "intervals") != NULL;
+    if (*name == '\0' || (!values && !intervals)) {
         invalid_policy();
     }
     appendStringInfoChar(sql, '(');
     if (values) {
         policy_values(sql, rule, &(PolicyColumn){.name = name, .type = type});
     }
-    if (ranges) {
+    if (intervals) {
         if (values) {
             appendStringInfoString(sql, " OR ");
         }
-        policy_ranges(sql, rule, name, type);
+        policy_intervals(sql, rule, name, type);
     }
     appendStringInfoChar(sql, ')');
 }

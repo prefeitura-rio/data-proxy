@@ -15,7 +15,7 @@ INSERT INTO data_proxy.meta
 (schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings,backends)
 VALUES ('default__plugin', 'compose_input', 'p.default__plugin.rows', 'default.plugin.rows', 'app.claim_sub',
 '{"data_path":"s3://test-bucket/plugin/"}'::jsonb, ARRAY['id','name'],
-'[{"col":"id","ut":"id","ty":"BIGINT","grp":null}]','[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]');
+'[{"col":"id","attr":"id","ty":"BIGINT","grp":null}]','[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]');
 
 CREATE FUNCTION plugin_test.composed_ids() RETURNS text LANGUAGE sql STABLE AS $$
   SELECT coalesce(string_agg(id::text,',' ORDER BY id),'') FROM default__plugin.compose_input

@@ -143,7 +143,7 @@ func sourceAttributes() map[string]schema.Attribute {
 			Validators:  []validator.String{jsonObject()},
 		},
 		"claim": schema.StringAttribute{
-			Description: "The claim of the token that names the unit of a reader, such as `preferred_username`. A table " +
+			Description: "The token claim that identifies the grant subject, such as `preferred_username`. A table " +
 				"with a row policy needs it.",
 			Optional:   true,
 			Validators: []validator.String{stringvalidator.LengthAtLeast(1)},

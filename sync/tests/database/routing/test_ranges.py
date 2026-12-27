@@ -56,7 +56,7 @@ async def test_migration_validator_endpoint_limits(
 ) -> None:
     if valid:
         assert await scalar(
-            postgres, "SELECT access.validate_range(%s::jsonb)", json.dumps(grant)
+            postgres, "SELECT access.validate_interval(%s::jsonb)", json.dumps(grant)
         ) == {
             **{key: value for key, value in grant.items() if value is not None},
             "bounds": "[]",
@@ -66,7 +66,7 @@ async def test_migration_validator_endpoint_limits(
             async with postgres.connection.transaction():
                 await scalar(
                     postgres,
-                    "SELECT access.validate_range(%s::jsonb)",
+                    "SELECT access.validate_interval(%s::jsonb)",
                     json.dumps(grant),
                 )
         assert error.value.sqlstate == "23514"
@@ -79,7 +79,7 @@ async def test_native_numeric_parser_forms(postgres: Postgres, endpoint: str) ->
     """The numeric parser of PostgreSQL reads the form, and the stored endpoint is its shortest spelling."""
     grant = {"type": "number", "lower": endpoint}
     assert await scalar(
-        postgres, "SELECT access.validate_range(%s::jsonb)", json.dumps(grant)
+        postgres, "SELECT access.validate_interval(%s::jsonb)", json.dumps(grant)
     ) == {"type": "number", "lower": "10", "bounds": "[]"}
 
 
@@ -115,7 +115,7 @@ async def test_temporal_parsing_preserves_strict_iso(
         async with postgres.connection.transaction():
             await scalar(
                 postgres,
-                "SELECT access.validate_range(%s::jsonb)",
+                "SELECT access.validate_interval(%s::jsonb)",
                 json.dumps({"type": kind, "lower": endpoint}),
             )
     assert error.value.sqlstate == "23514"
@@ -131,7 +131,7 @@ async def test_temporal_validation_preserves_grant_identity(
     }
     assert (
         await scalar(
-            postgres, "SELECT access.validate_range(%s::jsonb)", json.dumps(grant)
+            postgres, "SELECT access.validate_interval(%s::jsonb)", json.dumps(grant)
         )
         == grant
     )

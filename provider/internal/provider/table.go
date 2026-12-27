@@ -45,14 +45,14 @@ type tableResource struct {
 // conditionModel maps one condition block.
 type conditionModel struct {
 	ColumnName types.String `tfsdk:"column_name"`
-	UnitType   types.String `tfsdk:"unit_type"`
+	Attribute  types.String `tfsdk:"attribute"`
 }
 
 // rlsModel maps one rls block: a rule whose conditions all must match. A rule of one condition sets column_name and
-// unit_type. A rule of two or more conditions sets condition blocks.
+// attribute. A rule of two or more conditions sets condition blocks.
 type rlsModel struct {
 	ColumnName types.String     `tfsdk:"column_name"`
-	UnitType   types.String     `tfsdk:"unit_type"`
+	Attribute  types.String     `tfsdk:"attribute"`
 	Conditions []conditionModel `tfsdk:"condition"`
 }
 
@@ -61,15 +61,15 @@ func encodeRule(rule client.RLSRule) rlsModel {
 	if len(rule.Conditions) == 1 {
 		return rlsModel{
 			ColumnName: types.StringValue(rule.Conditions[0].ColumnName),
-			UnitType:   types.StringValue(rule.Conditions[0].UnitType),
+			Attribute:  types.StringValue(rule.Conditions[0].Attribute),
 		}
 	}
 
-	block := rlsModel{ColumnName: types.StringNull(), UnitType: types.StringNull()}
+	block := rlsModel{ColumnName: types.StringNull(), Attribute: types.StringNull()}
 	for _, condition := range rule.Conditions {
 		block.Conditions = append(block.Conditions, conditionModel{
 			ColumnName: types.StringValue(condition.ColumnName),
-			UnitType:   types.StringValue(condition.UnitType),
+			Attribute:  types.StringValue(condition.Attribute),
 		})
 	}
 
@@ -81,7 +81,7 @@ func decodeRule(block rlsModel) client.RLSRule {
 	if len(block.Conditions) == 0 {
 		return client.RLSRule{Conditions: []client.RLSCondition{{
 			ColumnName: block.ColumnName.ValueString(),
-			UnitType:   block.UnitType.ValueString(),
+			Attribute:  block.Attribute.ValueString(),
 		}}}
 	}
 
@@ -89,7 +89,7 @@ func decodeRule(block rlsModel) client.RLSRule {
 	for _, condition := range block.Conditions {
 		conditions = append(conditions, client.RLSCondition{
 			ColumnName: condition.ColumnName.ValueString(),
-			UnitType:   condition.UnitType.ValueString(),
+			Attribute:  condition.Attribute.ValueString(),
 		})
 	}
 
@@ -133,34 +133,34 @@ func syncAttributes() map[string]schema.Attribute {
 // rlsBlock declares the rls block of a table: a policy of one condition written flat, or two or more condition blocks.
 func rlsBlock() schema.ListNestedBlock {
 	return schema.ListNestedBlock{
-		Description: "A row policy. Write one condition as `column_name` and `unit_type`. Write two or more conditions " +
+		Description: "A row policy. Write one condition as `column_name` and `attribute`. Write two or more conditions " +
 			"that all must match as `condition` blocks. A reader needs a grant for each condition, or the policy gives no " +
 			"row. Policies are alternatives to each other. The schema needs a `claim`.",
 		NestedObject: schema.NestedBlockObject{
 			Attributes: map[string]schema.Attribute{
 				attrColumnName: schema.StringAttribute{
-					Description: "The column that holds the unit, for a policy of one condition.",
+					Description: "The source column for a policy with one condition.",
 					Optional:    true,
 					Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
 				},
-				attrUnitType: schema.StringAttribute{
-					Description: "The type of the unit, for a policy of one condition.",
+				attrAttribute: schema.StringAttribute{
+					Description: "The attribute label for a policy with one condition.",
 					Optional:    true,
 					Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
 				},
 			},
 			Blocks: map[string]schema.Block{
 				"condition": schema.ListNestedBlock{
-					Description: "A condition of the policy: the column that holds the unit, and the type of the unit.",
+					Description: "A policy condition: the source column and its attribute label.",
 					NestedObject: schema.NestedBlockObject{
 						Attributes: map[string]schema.Attribute{
 							attrColumnName: schema.StringAttribute{
-								Description: "The column that holds the unit.",
+								Description: "The source column that the condition restricts.",
 								Required:    true,
 								Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
 							},
-							attrUnitType: schema.StringAttribute{
-								Description: "The type of the unit.",
+							attrAttribute: schema.StringAttribute{
+								Description: "The attribute label that links the column to grants.",
 								Required:    true,
 								Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
 							},
@@ -174,28 +174,28 @@ func rlsBlock() schema.ListNestedBlock {
 
 // rlsProblem returns why an rls block is wrong, or the empty text. It skips a value that is not known yet.
 func rlsProblem(block rlsModel) string {
-	if !block.ColumnName.IsNull() || !block.UnitType.IsNull() {
+	if !block.ColumnName.IsNull() || !block.Attribute.IsNull() {
 		return flatBlockProblem(block)
 	}
 
 	switch len(block.Conditions) {
 	case 0:
-		return "An rls block needs column_name and unit_type, or two or more condition blocks."
+		return "An rls block needs column_name and attribute, or two or more condition blocks."
 	case 1:
-		return "An rls block with one condition is written flat: use column_name and unit_type, with no condition block."
+		return "An rls block with one condition is written flat: use column_name and attribute, with no condition block."
 	default:
 		return ""
 	}
 }
 
-// flatBlockProblem returns why an rls block that has a column or a unit type is wrong, or the empty text.
+// flatBlockProblem returns why an rls block that has a column or an attribute is wrong, or the empty text.
 func flatBlockProblem(block rlsModel) string {
 	switch {
 	case len(block.Conditions) > 0:
-		return "An rls block has both a column and conditions. Write one condition as column_name and unit_type, or " +
+		return "An rls block has both a column and conditions. Write one condition as column_name and attribute, or " +
 			"write two or more condition blocks."
-	case block.ColumnName.IsNull() || block.UnitType.IsNull():
-		return "A flat rls block needs both column_name and unit_type."
+	case block.ColumnName.IsNull() || block.Attribute.IsNull():
+		return "A flat rls block needs both column_name and attribute."
 	default:
 		return ""
 	}

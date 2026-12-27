@@ -1,19 +1,19 @@
 import { grantLabel } from './policy';
-import type { GrantRange } from './types';
+import type { GrantInterval } from './types';
 
 import * as v from 'valibot';
 
 /** The word that names a card of conditions in the editor and in its messages. */
 export const GROUP = 'Group';
 
-export type Rule = { column: string; unit_type: string };
+export type Rule = { column: string; attribute: string };
 export type Editor = { any: Rule[]; cards: Rule[][] };
 /** A rule as the database stores it: the conditions that all must match. A group holds two or more. No number exists. */
 export type Stored = { conditions: Rule[] };
 
-const key = (rule: Rule) => `${rule.column}\u0000${rule.unit_type}`;
+const key = (rule: Rule) => `${rule.column}\u0000${rule.attribute}`;
 
-const copy = (rule: Rule): Rule => ({ column: rule.column, unit_type: rule.unit_type });
+const copy = (rule: Rule): Rule => ({ column: rule.column, attribute: rule.attribute });
 
 /** Split the rules of a table into the alternatives and the cards. A rule of one condition is an alternative. */
 export function toEditor(rules: Stored[]): Editor {
@@ -44,7 +44,7 @@ export function toRows(editor: Editor): Stored[] {
 	return rules;
 }
 
-const condition = (rule: Rule) => `its ${rule.column} matches one of their ${rule.unit_type} units`;
+const condition = (rule: Rule) => `its ${rule.column} matches one of their ${rule.attribute} values`;
 
 const joined = (items: string[]) =>
 	items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
@@ -69,7 +69,7 @@ export function warnings(editor: Editor): string[] {
 
 	editor.cards.forEach((card, index) => {
 		const name = `${GROUP} ${index + 1}`;
-		const types = [...new Set(card.map((rule) => rule.unit_type))];
+		const types = [...new Set(card.map((rule) => rule.attribute))];
 
 		if (card.length === 1) {
 			found.push(`${name} has one condition, so it works like a condition on its own.`);
@@ -81,7 +81,7 @@ export function warnings(editor: Editor): string[] {
 
 		if (types.length > 1) {
 			found.push(
-				`${name} mixes the unit types ${joined(types)}. A user needs a grant of each type, or sees no row from it.`
+				`${name} mixes the attributes ${joined(types)}. A user needs a grant of each type, or sees no row from it.`
 			);
 		}
 	});
@@ -91,7 +91,7 @@ export function warnings(editor: Editor): string[] {
 
 const Entry = v.object({
 	column: v.pipe(v.string(), v.trim(), v.minLength(1)),
-	unit_type: v.pipe(v.string(), v.trim(), v.minLength(1)),
+	attribute: v.pipe(v.string(), v.trim(), v.minLength(1)),
 	group: v.pipe(v.string(), v.regex(/^\d+$/))
 });
 
@@ -99,11 +99,11 @@ export type Parsed = { ok: true; rows: Stored[] } | { ok: false; message: string
 
 /**
  * Read the rules of the editor from the form. Each condition sends three fields in the same order: `rule_column`,
- * `rule_unit_type` and `rule_group`. A group of 0 is an alternative. Conditions with the same group number make one card.
+ * `rule_attribute` and `rule_group`. A group of 0 is an alternative. Conditions with the same group number make one card.
  */
 export function parseRules(form: FormData): Parsed {
 	const columns = form.getAll('rule_column');
-	const types = form.getAll('rule_unit_type');
+	const types = form.getAll('rule_attribute');
 	const groups = form.getAll('rule_group');
 
 	if (columns.length !== types.length || columns.length !== groups.length) {
@@ -115,7 +115,7 @@ export function parseRules(form: FormData): Parsed {
 	const seen = new Set<string>();
 
 	for (let index = 0; index < columns.length; index += 1) {
-		const entry = v.safeParse(Entry, { column: columns[index], unit_type: types[index], group: groups[index] });
+		const entry = v.safeParse(Entry, { column: columns[index], attribute: types[index], group: groups[index] });
 
 		if (!entry.success) {
 			const groupProblem = entry.issues.some((issue) => issue.path?.some((part) => part.key === 'group'));
@@ -124,14 +124,14 @@ export function parseRules(form: FormData): Parsed {
 				ok: false,
 				message: groupProblem
 					? 'A condition has a wrong group.'
-					: 'Fill the column and the unit type of every condition.'
+					: 'Fill the column and the attribute of every condition.'
 			};
 		}
 
-		const rule = { column: entry.output.column, unit_type: entry.output.unit_type };
+		const rule = { column: entry.output.column, attribute: entry.output.attribute };
 
 		if (seen.has(key(rule))) {
-			return { ok: false, message: `The rule ${rule.column} with the unit type ${rule.unit_type} appears twice.` };
+			return { ok: false, message: `The rule ${rule.column} with the attribute ${rule.attribute} appears twice.` };
 		}
 
 		seen.add(key(rule));
@@ -155,7 +155,7 @@ export type Item = Rule & { id: string; card: string | null };
 type Card = { id: string; items: Item[] };
 export type Groups = { any: Item[]; cards: Card[] };
 
-const blank = (id: string, card: string | null): Item => ({ id, card, column: '', unit_type: '' });
+const blank = (id: string, card: string | null): Item => ({ id, card, column: '', attribute: '' });
 
 /** Build the state of the editor for the rules of one table. `ids` makes the ids, so a test can fix them. */
 export function startGroups(rows: Stored[], ids: () => string): Groups {
@@ -257,16 +257,16 @@ export function intoNewCard(groups: Groups, id: string, card: string, second: st
 	return { ...rest, cards: [...rest.cards, { id: card, items: [{ ...entry, card }, blank(second, card)] }] };
 }
 
-export type Grant = { unit_type: string | null; unit_id: string | null; range?: GrantRange | null };
-type Found = { column: string; unit_type: string; values: string[] };
+export type Grant = { attribute: string | null; value: string | null; interval?: GrantInterval | null };
+type Found = { column: string; attribute: string; values: string[] };
 type CardResult = { active: boolean; missing: string[]; conditions: Found[] };
 export type Explained = { everything: boolean; any: Found[]; cards: CardResult[]; rows: string };
 
 const WILDCARD = '*';
 
-const listGrantValues = (grants: Grant[], unitType: string) => [
+const listGrantValues = (grants: Grant[], attribute: string) => [
 	...new Set(
-		grants.filter((grant) => grant.unit_type === unitType && (grant.unit_id !== null || grant.range)).map(grantLabel)
+		grants.filter((grant) => grant.attribute === attribute && (grant.value !== null || grant.interval)).map(grantLabel)
 	)
 ];
 
@@ -281,19 +281,19 @@ const clause = (found: Found) => `its ${found.column} is ${found.values.join(' o
 export function explain(editor: Editor, grants: Grant[]): Explained {
 	const find = (rule: Rule): Found => ({
 		column: rule.column,
-		unit_type: rule.unit_type,
-		values: listGrantValues(grants, rule.unit_type)
+		attribute: rule.attribute,
+		values: listGrantValues(grants, rule.attribute)
 	});
 	const any = editor.any.map(find);
 	const cards = editor.cards
 		.filter((card) => card.length > 0)
 		.map((card): CardResult => {
 			const conditions = card.map(find);
-			const missing = conditions.filter((found) => !isOne(found)).map((found) => found.unit_type);
+			const missing = conditions.filter((found) => !isOne(found)).map((found) => found.attribute);
 
 			return { active: missing.length === 0, missing, conditions };
 		});
-	const everything = grants.some((grant) => grant.unit_type === WILDCARD && grant.unit_id === WILDCARD);
+	const everything = grants.some((grant) => grant.attribute === WILDCARD && grant.value === WILDCARD);
 
 	if (everything) {
 		return { everything, any, cards, rows: 'The subject sees every row, because it holds the grant * on * .' };

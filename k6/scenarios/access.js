@@ -106,8 +106,8 @@ function access() {
       postgrestCall("access", "POST", `/${resource}`, "admin", {
         scope,
         subject,
-        unit_type: "unit",
-        unit_id: "unit_2",
+        attribute: "unit",
+        value: "unit_2",
       }),
       201,
     );
@@ -129,8 +129,8 @@ function access() {
       }),
     );
     accepted(
-      postgrestCall("access", "PATCH", `${target}&unit_id=eq.unit_2`, "admin", {
-        unit_id: "unit_3",
+      postgrestCall("access", "PATCH", `${target}&value=eq.unit_2`, "admin", {
+        value: "unit_3",
       }),
     );
     test.expect(
@@ -165,8 +165,8 @@ function access() {
     postgrestCall("access", "POST", "/policies", "api", {
       scope,
       subject,
-      unit_type: "*",
-      unit_id: "*",
+      attribute: "*",
+      value: "*",
     }).status === 403,
   );
   test.expect(
@@ -174,8 +174,8 @@ function access() {
     postgrestCall("access", "POST", "/policies", "admin_other", {
       scope,
       subject,
-      unit_type: "*",
-      unit_id: "*",
+      attribute: "*",
+      value: "*",
     }).status === 403,
   );
   for (const [profile, views] of /** @type {const} */ ([
@@ -196,7 +196,7 @@ function access() {
 /**
  * @returns {void}
  */
-function ranges() {
+function intervals() {
   const subject = String(tokenClaims("api_no_policy").preferred_username);
   const unit = "journey_dates";
   const saved = acceptedRows(consoleCall("GET", "/rpc/rules", "admin")).find(
@@ -209,32 +209,33 @@ function ranges() {
   test.requirePrecondition("the fixture spans distinct dates", dates.length === 2, {});
   for (const method of /** @type {const} */ (["GET", "POST"])) {
     const value = { type: "date", lower: dates[0], upper: dates[0], bounds: "[]" };
-    postgrestRpc("access", method, "validate_range", { value });
+    postgrestRpc("access", method, "validate_interval", { value });
     test.expect(
       `${method} permits the policy owner scope`,
       safeJson(postgrestRpc("access", method, "reaches", { p_scope: scope })) === true,
     );
   }
   test.expect(
-    "invalid range types are refused",
-    postgrestCall("access", "POST", "/rpc/validate_range", "admin", { value: { type: "invalid" } })
-      .status === 400,
+    "invalid interval types are refused",
+    postgrestCall("access", "POST", "/rpc/validate_interval", "admin", {
+      value: { type: "invalid" },
+    }).status === 400,
   );
-  const target = `/policies?scope=eq.${scope}.${PARTITIONED_TABLE}&subject=eq.${encodeURIComponent(subject)}&unit_type=eq.${unit}`;
+  const target = `/policies?scope=eq.${scope}.${PARTITIONED_TABLE}&subject=eq.${encodeURIComponent(subject)}&attribute=eq.${unit}`;
   try {
     accepted(
       postgrestCall("access", "POST", "/policies", "admin", {
         scope: `${scope}.${PARTITIONED_TABLE}`,
         subject,
-        unit_type: unit,
-        range: { type: "date", lower: dates[0], upper: dates[0], bounds: "[]" },
+        attribute: unit,
+        interval: { type: "date", lower: dates[0], upper: dates[0], bounds: "[]" },
       }),
       201,
     );
     accepted(
       consoleCall("POST", "/rpc/rules", "admin", {
         table: PARTITIONED_SOURCE,
-        groups: [{ conditions: [{ column: "date", unit_type: unit }] }],
+        groups: [{ conditions: [{ column: "date", attribute: unit }] }],
       }),
       204,
     );
@@ -255,7 +256,7 @@ function ranges() {
       gateway("GET", `/${PARTITIONED_TABLE}?select=date,count()`, "api_no_policy"),
     );
     test.expect(
-      "aggregation preserves the range restriction",
+      "aggregation preserves the interval restriction",
       counts.length === 1 && counts[0]?.date === dates[0],
     );
   } finally {
@@ -278,8 +279,8 @@ export const steps = [
   },
   {
     scenario: "access",
-    name: "restrict data with a date range",
+    name: "restrict data with a date interval",
     stage: 40,
-    run: ranges,
+    run: intervals,
   },
 ];

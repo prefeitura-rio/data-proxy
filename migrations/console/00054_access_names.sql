@@ -61,28 +61,52 @@ WHERE
 -- squawk-ignore prefer-robust-stmts,renaming-table
 ALTER TABLE access.policy RENAME TO policies;
 
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.policies RENAME COLUMN unit_type TO attribute;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.policies RENAME COLUMN unit_id TO value;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.policies RENAME COLUMN range TO interval;
+ALTER TABLE access.policies
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT policy_unit_type_check
+    TO policies_attribute_check;
+ALTER TABLE access.policies
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT policy_unit_id_check
+    TO policies_value_check;
+-- squawk-ignore renaming-object,prefer-robust-stmts
+ALTER FUNCTION access.normalize_range() RENAME TO normalize_interval;
+
 ALTER INDEX access.policy_range_key
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
-RENAME TO policies_range_key;
+-- squawk-ignore renaming-object,prefer-robust-stmts
+RENAME TO policies_interval_key;
 
 ALTER INDEX access.policy_scope
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 RENAME TO policies_scope;
 
 ALTER INDEX access.policy_subject_scope_unit_type_unit_id_key
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
-RENAME TO policies_subject_scope_unit_type_unit_id_key;
+-- squawk-ignore renaming-object,prefer-robust-stmts
+RENAME TO policies_subject_scope_attribute_value_key;
 
 -- The same release updates callers while PostgreSQL preserves table identity.
 -- squawk-ignore prefer-robust-stmts,renaming-table
 ALTER TABLE access.log RENAME TO audit;
 
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.audit RENAME COLUMN unit_type TO attribute;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.audit RENAME COLUMN unit_id TO value;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.audit RENAME COLUMN range TO interval;
+
 ALTER INDEX access.log_changed_at
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 RENAME TO audit_changed_at;
 
 -- Move the existing object with its grants and dependent identities.
@@ -90,7 +114,7 @@ RENAME TO audit_changed_at;
 ALTER FUNCTION data_proxy.in_reach(ltree) SET SCHEMA access;
 
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 ALTER FUNCTION access.in_reach(ltree) RENAME TO reaches;
 
 -- Move the existing object with its grants and dependent identities.
@@ -102,11 +126,11 @@ ALTER FUNCTION data_proxy.covers(ltree, text) SET SCHEMA access;
 ALTER FUNCTION data_proxy.checked_range(jsonb) SET SCHEMA access;
 
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
-ALTER FUNCTION access.checked_range(jsonb) RENAME TO validate_range;
+-- squawk-ignore renaming-object,prefer-robust-stmts
+ALTER FUNCTION access.checked_range(jsonb) RENAME TO validate_interval;
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION access.validate_range(value jsonb)
+CREATE OR REPLACE FUNCTION access.validate_interval(value jsonb)
     RETURNS jsonb
     LANGUAGE plpgsql
     IMMUTABLE STRICT
@@ -134,7 +158,7 @@ DECLARE
     END;
 BEGIN
     IF jsonb_typeof(value) IS DISTINCT FROM 'object' THEN
-        RAISE EXCEPTION 'A range needs a supported type, string bounds and at least one endpoint'
+        RAISE EXCEPTION 'A interval needs a supported type, string bounds and at least one endpoint'
             USING ERRCODE = 'check_violation';
     END IF;
     IF kind IS NULL OR kind NOT IN ('number', 'date', 'timestamp', 'timestamptz') OR bounds NOT IN ('[]', '[)', '(]', '()') OR (endpoints[1] IS NULL AND endpoints[2] IS NULL) OR EXISTS (
@@ -144,7 +168,7 @@ BEGIN
     WHERE
         item.key NOT IN ('type', 'lower', 'upper', 'bounds') OR jsonb_typeof(item.value)
         NOT IN ('string', 'null')) OR (value ? 'bounds' AND jsonb_typeof(value -> 'bounds') <> 'string') THEN
-        RAISE EXCEPTION 'A range needs a supported type, string bounds and at least one endpoint'
+        RAISE EXCEPTION 'A interval needs a supported type, string bounds and at least one endpoint'
             USING ERRCODE = 'check_violation';
     END IF;
 
@@ -155,13 +179,13 @@ BEGIN
         CASE kind
         WHEN 'number' THEN
             IF length(endpoint) > 128 THEN
-                RAISE EXCEPTION 'Numeric range endpoints must be finite and fit 38 decimal digits'
+                RAISE EXCEPTION 'Numeric interval endpoints must be finite and fit 38 decimal digits'
                     USING ERRCODE = 'check_violation';
                 END IF;
         numbers[position] := endpoint::numeric;
         digits := length(ltrim(split_part(abs(numbers[position])::text, '.', 1), '0'));
         IF numbers[position] IN ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric) OR digits + scale(trim_scale(numbers[position])) > 38 THEN
-            RAISE EXCEPTION 'Numeric range endpoints must be finite and fit 38 decimal digits'
+            RAISE EXCEPTION 'Numeric interval endpoints must be finite and fit 38 decimal digits'
                 USING ERRCODE = 'check_violation';
         END IF;
     ELSE
@@ -222,7 +246,7 @@ BEGIN
         empty := isempty(tstzrange(endpoints[1]::timestamptz, endpoints[2]::timestamptz, bounds));
     END CASE;
     IF empty THEN
-        RAISE EXCEPTION 'A range cannot be empty'
+        RAISE EXCEPTION 'A interval cannot be empty'
             USING ERRCODE = 'check_violation';
     END IF;
     IF kind = 'number' THEN
@@ -239,19 +263,19 @@ BEGIN
     RETURN jsonb_strip_nulls(value) || jsonb_build_object('bounds', bounds);
 EXCEPTION
     WHEN data_exception THEN
-        RAISE EXCEPTION 'Invalid or reversed range endpoints' USING ERRCODE = 'check_violation';
+        RAISE EXCEPTION 'Invalid or reversed interval endpoints' USING ERRCODE = 'check_violation';
 END
 $function$;
 
 -- +goose StatementEnd
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION access.normalize_range()
+CREATE OR REPLACE FUNCTION access.normalize_interval()
     RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $function$
 BEGIN
-    NEW.range := access.validate_range(NEW.range);
+    NEW.interval := access.validate_interval(NEW.interval);
     RETURN NEW;
 END
 $function$;
@@ -271,8 +295,8 @@ DECLARE
         OLD
     END;
 BEGIN
-    INSERT INTO access.audit(subject, scope, unit_type, unit_id, range, action)
-        VALUES (changed.subject, changed.scope, changed.unit_type, changed.unit_id, changed.range, lower(TG_OP));
+    INSERT INTO access.audit(subject, scope, attribute, value, interval, action)
+        VALUES (changed.subject, changed.scope, changed.attribute, changed.value, changed.interval, lower(TG_OP));
     RETURN NULL;
 END
 $function$;
@@ -316,12 +340,12 @@ END IF;
                 FROM(
                     SELECT
                         subject,
-                        encode(sha256(convert_to(jsonb_agg(jsonb_build_array(scope::text, unit_type, CASE WHEN RANGE IS NULL THEN
-                                                jsonb_build_object('unit', unit_id)
+                        encode(sha256(convert_to(jsonb_agg(jsonb_build_array(scope::text, attribute, CASE WHEN interval IS NULL THEN
+                                                jsonb_build_object('value', value)
                                             ELSE
-                                                jsonb_build_object('range', RANGE)
+                                                jsonb_build_object('interval', interval)
                                             END)
-                                    ORDER BY scope::text COLLATE "C", unit_type COLLATE "C", unit_id COLLATE "C", RANGE::text COLLATE "C")::text, 'UTF8')), 'hex') AS digest
+                                    ORDER BY scope::text COLLATE "C", attribute COLLATE "C", value COLLATE "C", interval::text COLLATE "C")::text, 'UTF8')), 'hex') AS digest
                     FROM
                         access.policies
                     GROUP BY
@@ -330,22 +354,23 @@ END
 $function$;
 
 -- +goose StatementEnd
-CREATE TRIGGER normalize_range
+CREATE TRIGGER normalize_interval
     BEFORE INSERT OR UPDATE ON access.policies
     FOR EACH ROW
-    EXECUTE FUNCTION access.normalize_range();
-COMMENT ON TRIGGER normalize_range ON access.policies IS
-'Validate and canonicalize typed range grants before writes';
+    EXECUTE FUNCTION access.normalize_interval();
+COMMENT ON TRIGGER normalize_interval ON access.policies IS
+'Validate and canonicalize typed interval grants before writes';
 
 ALTER TABLE access.policies
     -- Configuration tables are small and require immediate validation.
     -- squawk-ignore constraint-missing-not-valid,prefer-robust-stmts
-    ADD CONSTRAINT policies_range_valid CHECK (
-        range IS NULL OR (unit_type <> '*' AND range = access.validate_range(range))
+    ADD CONSTRAINT policies_interval_valid CHECK (
+        interval IS NULL
+        OR (attribute <> '*' AND interval = access.validate_interval(interval))
     );
 
 -- +goose ENVSUB ON
-REVOKE ALL ON FUNCTION access.validate_range(jsonb) FROM public;
+REVOKE ALL ON FUNCTION access.validate_interval(jsonb) FROM public;
 
 REVOKE ALL ON FUNCTION access.covers(ltree, text) FROM public, "${AUTH_USER_ROLE}";
 
@@ -355,30 +380,53 @@ GRANT EXECUTE ON FUNCTION access.reaches(ltree) TO "${AUTH_USER_ROLE}";
 -- +goose Down
 
 
-DROP TRIGGER normalize_range ON access.policies;
+DROP TRIGGER normalize_interval ON access.policies;
 
 ALTER TABLE access.policies
     -- The same transaction replaces the validation constraint.
     -- squawk-ignore ban-drop-constraint,prefer-robust-stmts
-    DROP CONSTRAINT policies_range_valid;
+    DROP CONSTRAINT policies_interval_valid;
+
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.policies RENAME COLUMN attribute TO unit_type;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.policies RENAME COLUMN value TO unit_id;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.policies RENAME COLUMN interval TO range;
+ALTER TABLE access.policies
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT policies_attribute_check
+    TO policy_unit_type_check;
+ALTER TABLE access.policies
+    -- squawk-ignore renaming-object,prefer-robust-stmts
+    RENAME CONSTRAINT policies_value_check
+    TO policy_unit_id_check;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.audit RENAME COLUMN attribute TO unit_type;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.audit RENAME COLUMN value TO unit_id;
+-- squawk-ignore renaming-column,prefer-robust-stmts
+ALTER TABLE access.audit RENAME COLUMN interval TO range;
+-- squawk-ignore renaming-object,prefer-robust-stmts
+ALTER FUNCTION access.normalize_interval() RENAME TO normalize_range;
 
 -- The same release updates callers while PostgreSQL preserves table identity.
 -- squawk-ignore prefer-robust-stmts,renaming-table
 ALTER TABLE access.policies RENAME TO policy;
 
-ALTER INDEX access.policies_range_key
+ALTER INDEX access.policies_interval_key
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 RENAME TO policy_range_key;
 
 ALTER INDEX access.policies_scope
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 RENAME TO policy_scope;
 
-ALTER INDEX access.policies_subject_scope_unit_type_unit_id_key
+ALTER INDEX access.policies_subject_scope_attribute_value_key
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 RENAME TO policy_subject_scope_unit_type_unit_id_key;
 
 -- The same release updates callers while PostgreSQL preserves table identity.
@@ -387,11 +435,11 @@ ALTER TABLE access.audit RENAME TO log;
 
 ALTER INDEX access.audit_changed_at
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 RENAME TO log_changed_at;
 
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
+-- squawk-ignore renaming-object,prefer-robust-stmts
 ALTER FUNCTION access.reaches(ltree) RENAME TO in_reach;
 
 -- Move the existing object with its grants and dependent identities.
@@ -408,8 +456,8 @@ GRANT EXECUTE ON FUNCTION data_proxy.covers(ltree, text) TO "${AUTH_USER_ROLE}";
 -- +goose ENVSUB OFF
 
 -- The same release updates callers while PostgreSQL preserves object identity.
--- squawk-ignore renaming-object
-ALTER FUNCTION access.validate_range(jsonb) RENAME TO checked_range;
+-- squawk-ignore renaming-object,prefer-robust-stmts
+ALTER FUNCTION access.validate_interval(jsonb) RENAME TO checked_range;
 
 -- Move the existing object with its grants and dependent identities.
 -- squawk-ignore ban-set-schema

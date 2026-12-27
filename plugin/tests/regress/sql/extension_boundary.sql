@@ -27,7 +27,7 @@ DO $$ BEGIN
     OR to_regprocedure('api.current_snapshot()') IS NOT NULL
     OR to_regprocedure('api.changes(text,bigint,bigint)') IS NOT NULL
     OR to_regprocedure('api.approx_count_distinct(text,text,text[],integer,text)') IS NOT NULL
-    OR to_regprocedure('backends.duckdb__range_filter(jsonb,text,text)') IS NOT NULL THEN
+    OR to_regprocedure('backends.duckdb__interval_filter(jsonb,text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'DuckDB objects survived extension removal';
   END IF;
   IF to_regnamespace('backends') IS NULL

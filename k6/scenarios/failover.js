@@ -32,8 +32,8 @@ const PROBE_ROW = [
   {
     scope: SCHEMA.replace("__", "."),
     subject: "e2e_failover_probe",
-    unit_type: "unit",
-    unit_id: "unit_failover",
+    attribute: "unit",
+    value: "unit_failover",
   },
 ];
 

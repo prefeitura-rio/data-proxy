@@ -4,7 +4,13 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 import sync.views.mappings as utils
-from sync.models import BackendConfig, FullTable, PartitionedTable, RlsRule, UnitMapping
+from sync.models import (
+    AttributeMapping,
+    BackendConfig,
+    FullTable,
+    PartitionedTable,
+    RlsRule,
+)
 from sync.templates import render_template
 
 
@@ -133,7 +139,9 @@ class TestListColumns:
         table = FullTable(
             name="p.d.people",
             resolved_source="bigquery",
-            rls=[RlsRule(conditions=[UnitMapping(column="area", unit_type="area")])],
+            rls=[
+                RlsRule(conditions=[AttributeMapping(column="area", attribute="area")])
+            ],
         )
 
         mapping = utils.publication_definition(
@@ -141,19 +149,19 @@ class TestListColumns:
         )
 
         assert decoded_mappings(mapping) == [
-            {"col": "area", "ut": "area", "ty": duckdb_type, "grp": None}
+            {"col": "area", "attr": "area", "ty": duckdb_type, "grp": None}
         ]
 
     @pytest.mark.parametrize(
         ("rls", "expected"),
         [
             pytest.param(
-                [{"conditions": [{"column": "a", "unit_type": "x"}]}],
+                [{"conditions": [{"column": "a", "attribute": "x"}]}],
                 [("a", "x", "")],
                 id="a-rule-of-one-condition-has-no-group",
             ),
             pytest.param(
-                [{"column": "a", "unit_type": "x"}],
+                [{"column": "a", "attribute": "x"}],
                 [("a", "x", "")],
                 id="a-flat-condition-reads-as-a-rule-of-one",
             ),
@@ -161,8 +169,8 @@ class TestListColumns:
                 [
                     {
                         "conditions": [
-                            {"column": "a", "unit_type": "x"},
-                            {"column": "b", "unit_type": "y"},
+                            {"column": "a", "attribute": "x"},
+                            {"column": "b", "attribute": "y"},
                         ]
                     }
                 ],
@@ -173,15 +181,15 @@ class TestListColumns:
                 [
                     {
                         "conditions": [
-                            {"column": "a", "unit_type": "x"},
-                            {"column": "b", "unit_type": "y"},
+                            {"column": "a", "attribute": "x"},
+                            {"column": "b", "attribute": "y"},
                         ]
                     },
-                    {"conditions": [{"column": "c", "unit_type": "z"}]},
+                    {"conditions": [{"column": "c", "attribute": "z"}]},
                     {
                         "conditions": [
-                            {"column": "d", "unit_type": "w"},
-                            {"column": "e", "unit_type": "v"},
+                            {"column": "d", "attribute": "w"},
+                            {"column": "e", "attribute": "v"},
                         ]
                     },
                 ],
@@ -210,7 +218,7 @@ class TestListColumns:
         assert [
             (
                 entry["col"],
-                entry["ut"],
+                entry["attr"],
                 "" if entry["grp"] is None else str(entry["grp"]),
             )
             for entry in decoded_mappings(mapping)
@@ -283,7 +291,11 @@ class TestPublicationMetadata:
     def test_maps_scope_claim_and_rules(self) -> None:
         table = FullTable(
             name="p.d.people",
-            rls=[RlsRule(conditions=[UnitMapping(column="unit_id", unit_type="unit")])],
+            rls=[
+                RlsRule(
+                    conditions=[AttributeMapping(column="unit_id", attribute="unit")]
+                )
+            ],
         )
         definition = utils.publication_definition(
             "p__d", table, [("unit_id", "VARCHAR"), ("qty", "BIGINT")], "email"
@@ -292,7 +304,7 @@ class TestPublicationMetadata:
         assert definition["scope"] == "p.d.people"
         assert "max_rows" not in definition
         assert decoded_mappings(definition) == [
-            {"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": None}
+            {"col": "unit_id", "attr": "unit", "ty": "VARCHAR", "grp": None}
         ]
 
     @pytest.mark.parametrize(
@@ -308,7 +320,11 @@ class TestPublicationMetadata:
         table = FullTable(
             name="p.d.people",
             backends=[backend],
-            rls=[RlsRule(conditions=[UnitMapping(column="unit_id", unit_type="unit")])],
+            rls=[
+                RlsRule(
+                    conditions=[AttributeMapping(column="unit_id", attribute="unit")]
+                )
+            ],
         )
         definition = utils.publication_definition(
             "app", table, [("unit_id", "VARCHAR")], "sub"
@@ -316,20 +332,22 @@ class TestPublicationMetadata:
         assert definition["backends"] == [backend.model_dump(exclude_none=True)]
         assert definition["claim"] == "app.claim_sub"
         assert decoded_mappings(definition) == [
-            {"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": None}
+            {"col": "unit_id", "attr": "unit", "ty": "VARCHAR", "grp": None}
         ]
 
 
 @pytest.mark.parametrize("claim", ["sub'", "sub', true); PERFORM pg_sleep(60); --"])
 def test_keeps_claims_and_rule_values_as_data(claim: str) -> None:
-    condition = UnitMapping.model_construct(column="unit_id", unit_type="unit'quoted")
+    condition = AttributeMapping.model_construct(
+        column="unit_id", attribute="unit'quoted"
+    )
     table = FullTable(name="p.d.people", rls=[RlsRule(conditions=[condition])])
     definition = utils.publication_definition(
         "app", table, [("unit_id", "VARCHAR")], claim
     )
     assert definition["claim"] == f"app.claim_{claim}"
     assert decoded_mappings(definition) == [
-        {"col": "unit_id", "ut": "unit'quoted", "ty": "VARCHAR", "grp": None}
+        {"col": "unit_id", "attr": "unit'quoted", "ty": "VARCHAR", "grp": None}
     ]
     statement = render_template(
         "postgres/publish",

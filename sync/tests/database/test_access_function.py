@@ -19,10 +19,10 @@ from tests.helpers.core import scalar, set_setting
 from tests.helpers.state import partition, partitioned, put_state
 
 INSUFFICIENT: Final = "42501"
-UNIT: Final = [{"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": None}]
+UNIT: Final = [{"col": "unit_id", "attr": "unit", "ty": "VARCHAR", "grp": None}]
 FULL: Final = TableState(strategy=Strategy.FULL, signature="s")
 ALL: Final = [{"type": "all"}]
-ONE_RANGE: Final = {"type": "number", "lower": "1", "upper": "10", "bounds": "[)"}
+ONE_INTERVAL: Final = {"type": "number", "lower": "1", "upper": "10", "bounds": "[)"}
 
 
 async def seed_table(
@@ -70,20 +70,20 @@ async def grant(
     pg: Postgres,
     *,
     subject: str = "u",
-    unit_type: str = "unit",
-    unit_id: str | None = None,
-    value_range: dict[str, str] | None = None,
+    attribute: str = "unit",
+    value: str | None = None,
+    interval: dict[str, str] | None = None,
     scope: str | None = None,
 ) -> None:
     """Insert one grant. The scope is the schema of the test unless the test gives another."""
     await pg.connection.execute(
-        "INSERT INTO access.policies (subject, scope, unit_type, unit_id, range) VALUES (%s, %s::ltree, %s, %s, %s)",
+        "INSERT INTO access.policies (subject, scope, attribute, value, interval) VALUES (%s, %s::ltree, %s, %s, %s)",
         (
             subject,
             scope_path(pg.namespace.schema) if scope is None else scope,
-            unit_type,
-            unit_id,
-            None if value_range is None else Jsonb(value_range),
+            attribute,
+            value,
+            None if interval is None else Jsonb(interval),
         ),
     )
 
@@ -131,7 +131,7 @@ class TestToken:
     ) -> None:
         """A schema outside the claim of the token raises an error and does not return an empty answer."""
         table = await seed_table(postgres)
-        await grant(postgres, unit_id="u1")
+        await grant(postgres, value="u1")
         await become(postgres, schemas="default__elsewhere")
 
         assert await refusal(postgres, table) == INSUFFICIENT
@@ -159,13 +159,13 @@ class TestPolicy:
         [
             pytest.param([], None, None, id="no-grant"),
             pytest.param(
-                [{"unit_id": "u1"}],
+                [{"value": "u1"}],
                 [],
                 None,
                 id="grant-but-no-rule",
             ),
             pytest.param(
-                [{"unit_id": "u1"}],
+                [{"value": "u1"}],
                 None,
                 {
                     "any_of": [
@@ -184,9 +184,9 @@ class TestPolicy:
             ),
             pytest.param(
                 [
-                    {"unit_id": "u2"},
-                    {"unit_id": "u1"},
-                    {"unit_id": "u1", "scope": "default"},
+                    {"value": "u2"},
+                    {"value": "u1"},
+                    {"value": "u1", "scope": "default"},
                 ],
                 None,
                 {
@@ -205,7 +205,7 @@ class TestPolicy:
                 id="units-sorted-and-unique",
             ),
             pytest.param(
-                [{"value_range": ONE_RANGE, "unit_type": "unit"}],
+                [{"interval": ONE_INTERVAL, "attribute": "unit"}],
                 None,
                 {
                     "any_of": [
@@ -214,7 +214,7 @@ class TestPolicy:
                                 {
                                     "column": "unit_id",
                                     "type": "VARCHAR",
-                                    "ranges": [ONE_RANGE],
+                                    "intervals": [ONE_INTERVAL],
                                 }
                             ]
                         }
@@ -223,7 +223,7 @@ class TestPolicy:
                 id="one-range",
             ),
             pytest.param(
-                [{"unit_id": "u1"}, {"value_range": ONE_RANGE}],
+                [{"value": "u1"}, {"interval": ONE_INTERVAL}],
                 None,
                 {
                     "any_of": [
@@ -233,7 +233,7 @@ class TestPolicy:
                                     "column": "unit_id",
                                     "type": "VARCHAR",
                                     "values": ["u1"],
-                                    "ranges": [ONE_RANGE],
+                                    "intervals": [ONE_INTERVAL],
                                 }
                             ]
                         }
@@ -242,25 +242,25 @@ class TestPolicy:
                 id="unit-and-range-on-one-column",
             ),
             pytest.param(
-                [{"unit_type": "*", "unit_id": "*"}],
+                [{"attribute": "*", "value": "*"}],
                 None,
                 {"all": True},
                 id="wildcard-grant",
             ),
             pytest.param(
-                [{"unit_id": "u1", "subject": "someone-else"}],
+                [{"value": "u1", "subject": "someone-else"}],
                 None,
                 None,
                 id="grant-of-another-subject",
             ),
             pytest.param(
-                [{"unit_id": "u1", "scope": "default.other"}],
+                [{"value": "u1", "scope": "default.other"}],
                 None,
                 None,
                 id="grant-of-another-scope",
             ),
             pytest.param(
-                [{"unit_id": "u1", "scope": "default"}],
+                [{"value": "u1", "scope": "default"}],
                 None,
                 {
                     "any_of": [
@@ -313,18 +313,18 @@ class TestPolicy:
     ) -> None:
         """Rules of one group are ANDed, so one missing grant drops the group. Groups are ORed."""
         rules = [
-            {"col": "unit_id", "ut": "unit", "ty": "VARCHAR", "grp": 1},
-            {"col": "qty", "ut": "quantity", "ty": "BIGINT", "grp": 1},
-            {"col": "unit_id", "ut": "owner", "ty": "VARCHAR", "grp": 2},
+            {"col": "unit_id", "attr": "unit", "ty": "VARCHAR", "grp": 1},
+            {"col": "qty", "attr": "quantity", "ty": "BIGINT", "grp": 1},
+            {"col": "unit_id", "attr": "owner", "ty": "VARCHAR", "grp": 2},
         ]
         table = await seed_table(postgres, rules=rules)
         await put_state(postgres, ROUTED_TABLE, FULL)
-        await grant(postgres, unit_id="u1")
-        await grant(postgres, unit_type="owner", unit_id="o1")
+        await grant(postgres, value="u1")
+        await grant(postgres, attribute="owner", value="o1")
         await become(postgres)
 
         only_one_rule = await entries(postgres, table)
-        await grant(postgres, unit_type="quantity", unit_id="7")
+        await grant(postgres, attribute="quantity", value="7")
         both_rules = await entries(postgres, table)
 
         assert [row[3] for row in only_one_rule] == [
@@ -362,8 +362,8 @@ class TestPolicy:
         """Two subjects on one connection get two policies. Nothing stays between calls."""
         table = await seed_table(postgres)
         await put_state(postgres, ROUTED_TABLE, FULL)
-        await grant(postgres, subject="a", unit_id="ua")
-        await grant(postgres, subject="b", unit_id="ub")
+        await grant(postgres, subject="a", value="ua")
+        await grant(postgres, subject="b", value="ub")
 
         await become(postgres, subject="a")
         first = [row[3] for row in await entries(postgres, table)]
@@ -542,7 +542,7 @@ class TestSources:
         """DuckLake first, then the first fallback with the rows that DuckLake lacks."""
         table = await seed_table(postgres, fallbacks=fallbacks)
         await put_state(postgres, ROUTED_TABLE, state)
-        await grant(postgres, subject="u", unit_type="*", unit_id="*")
+        await grant(postgres, subject="u", attribute="*", value="*")
         await become(postgres)
 
         rows = await entries(postgres, table)
@@ -558,7 +558,7 @@ class TestSources:
         """Nothing holds the rows, so the answer is PT404."""
         table = await seed_table(postgres)
         await put_state(postgres, ROUTED_TABLE, None)
-        await grant(postgres, unit_type="*", unit_id="*")
+        await grant(postgres, attribute="*", value="*")
         await become(postgres)
 
         assert await refusal(postgres, table) == "PT404"
@@ -597,7 +597,7 @@ class TestGenericCoverage:
             ),
         )
         await put_state(postgres, ROUTED_TABLE, ranges((10, 20)))
-        await grant(postgres, unit_type="*", unit_id="*")
+        await grant(postgres, attribute="*", value="*")
         await become(postgres)
         result = await entries(postgres, table)
         assert [row[0] for row in result] == ["archive", "crm"]

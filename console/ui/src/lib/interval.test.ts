@@ -7,14 +7,14 @@ const form = (values: Record<string, string>) => {
 	return data;
 };
 
-describe('range grants', () => {
+describe('interval grants', () => {
 	it('preserves decimal strings and boundary flags', () => {
 		expect(
 			parseGrant(
 				form({
-					mode: 'range',
-					unit_type: 'account',
-					range_type: 'number',
+					mode: 'interval',
+					attribute: 'account',
+					interval_type: 'number',
 					lower: '9007199254740993',
 					upper: '9007199254740994',
 					bounds: '[)'
@@ -24,21 +24,21 @@ describe('range grants', () => {
 			ok: true,
 			rows: [
 				{
-					unit_type: 'account',
-					range: { type: 'number', lower: '9007199254740993', upper: '9007199254740994', bounds: '[)' }
+					attribute: 'account',
+					interval: { type: 'number', lower: '9007199254740993', upper: '9007199254740994', bounds: '[)' }
 				}
 			]
 		});
 	});
-	it('rejects an unbounded range', () => {
-		expect(parseGrant(form({ mode: 'range', unit_type: 'account', range_type: 'number' })).ok).toBe(false);
+	it('rejects an unbounded interval', () => {
+		expect(parseGrant(form({ mode: 'interval', attribute: 'account', interval_type: 'number' })).ok).toBe(false);
 	});
 	it('keeps exact bulk grants unchanged', () => {
-		expect(parseGrant(form({ unit_type: 'unit', unit_id: 'one,two' }))).toEqual({
+		expect(parseGrant(form({ attribute: 'unit', value: 'one,two' }))).toEqual({
 			ok: true,
 			rows: [
-				{ unit_type: 'unit', unit_id: 'one' },
-				{ unit_type: 'unit', unit_id: 'two' }
+				{ attribute: 'unit', value: 'one' },
+				{ attribute: 'unit', value: 'two' }
 			]
 		});
 	});
@@ -46,11 +46,11 @@ describe('range grants', () => {
 		const first = {
 			scope: '',
 			subject: 'ana',
-			unit_type: 'account',
-			unit_id: null,
-			range: { type: 'number' as const, lower: '1', upper: '10', bounds: '[]' as const }
+			attribute: 'account',
+			value: null,
+			interval: { type: 'number' as const, lower: '1', upper: '10', bounds: '[]' as const }
 		};
-		const second = { ...first, range: { ...first.range, upper: '100' } };
+		const second = { ...first, interval: { ...first.interval, upper: '100' } };
 		expect(policyKey(first)).not.toBe(policyKey(second));
 		expect(grantLabel(second)).toContain('[1, 100]');
 	});

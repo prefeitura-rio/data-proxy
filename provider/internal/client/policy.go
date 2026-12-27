@@ -15,11 +15,11 @@ const accessProfile = "access"
 // Grant is a row of access.policies. The scope is `*` for every project, or `project`, `project.schema` or
 // `project.schema.table`.
 type Grant struct {
-	Scope    string `json:"scope"`
-	Subject  string `json:"subject"`
-	UnitType string `json:"unit_type"`
-	UnitID   string `json:"unit_id,omitempty"`
-	Range    *Range `json:"range,omitempty"`
+	Scope     string    `json:"scope"`
+	Subject   string    `json:"subject"`
+	Attribute string    `json:"attribute"`
+	Value     string    `json:"value,omitempty"`
+	Interval  *Interval `json:"interval,omitempty"`
 }
 
 // provisionInterval is the time between two checks while the client waits for the sync.
@@ -51,36 +51,36 @@ func grantBody(grant Grant) map[string]any {
 	body := map[string]any{
 		"scope":     scopePath(grant.Scope),
 		"subject":   grant.Subject,
-		"unit_type": grant.UnitType,
+		"attribute": grant.Attribute,
 	}
-	if grant.Range != nil {
-		body["range"] = grant.Range.Normalized()
+	if grant.Interval != nil {
+		body["interval"] = grant.Interval.Normalized()
 	} else {
-		body["unit_id"] = grant.UnitID
+		body["value"] = grant.Value
 	}
 	return body
 }
 
 // grantFilters builds the filters that select one grant by its four columns.
 func grantFilters(grant Grant) ([]Filter, error) {
-	if grant.Range != nil && grant.UnitID != "" {
-		return nil, fmt.Errorf("%w: choose unit_id or range", ErrInvalidRange)
+	if grant.Interval != nil && grant.Value != "" {
+		return nil, fmt.Errorf("%w: choose value or interval", ErrInvalidInterval)
 	}
-	filters := []Filter{Eq("scope", scopePath(grant.Scope)), Eq("subject", grant.Subject), Eq("unit_type", grant.UnitType)}
-	if grant.Range == nil {
-		return append(filters, Eq("unit_id", grant.UnitID)), nil
+	filters := []Filter{Eq("scope", scopePath(grant.Scope)), Eq("subject", grant.Subject), Eq("attribute", grant.Attribute)}
+	if grant.Interval == nil {
+		return append(filters, Eq("value", grant.Value)), nil
 	}
-	encoded, err := json.Marshal(grant.Range.Normalized())
+	encoded, err := json.Marshal(grant.Interval.Normalized())
 	if err != nil {
-		return nil, fmt.Errorf("encode range filter: %w", err)
+		return nil, fmt.Errorf("encode interval filter: %w", err)
 	}
-	return append(filters, IsNull("unit_id"), Eq("range", string(encoded))), nil
+	return append(filters, IsNull("value"), Eq("interval", string(encoded))), nil
 }
 
 // CreateGrant adds the row to access.policies.
 func (c *Client) CreateGrant(ctx context.Context, grant Grant) error {
-	if grant.Range != nil && grant.UnitID != "" {
-		return fmt.Errorf("%w: choose unit_id or range", ErrInvalidRange)
+	if grant.Interval != nil && grant.Value != "" {
+		return fmt.Errorf("%w: choose value or interval", ErrInvalidInterval)
 	}
 	return c.Insert(ctx, accessProfile, "policies", grantBody(grant), nil)
 }

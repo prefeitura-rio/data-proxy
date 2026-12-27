@@ -20,28 +20,28 @@ const setup = scenario("setup");
 const SCOPE = SCHEMA.replace("__", ".");
 
 const ACCESS_POLICY_ROWS = [
-  { subject: "test_admin", unit_type: "*", unit_id: "*" },
-  { subject: "test_operator", unit_type: "*", unit_id: "*" },
+  { subject: "test_admin", attribute: "*", value: "*" },
+  { subject: "test_operator", attribute: "*", value: "*" },
   {
     subject: "test_user_1",
-    unit_type: "unit",
-    unit_id: "unit_1",
+    attribute: "unit",
+    value: "unit_1",
   },
   {
     subject: "test_user_1",
-    unit_type: "region",
-    unit_id: "region_1",
+    attribute: "region",
+    value: "region_1",
   },
   {
     subject: "test_user_1",
-    unit_type: "group",
-    unit_id: "group_1",
+    attribute: "group",
+    value: "group_1",
   },
   // The roles that read the table with a schema claim: one in the claim and one outside it.
-  { subject: "test_admin", unit_type: "unit", unit_id: "unit_1" },
-  { subject: "test_admin", unit_type: "region", unit_id: "region_1" },
-  { subject: "test_admin", unit_type: "group", unit_id: "group_1" },
-  { subject: "test_admin_other", unit_type: "unit", unit_id: "unit_1" },
+  { subject: "test_admin", attribute: "unit", value: "unit_1" },
+  { subject: "test_admin", attribute: "region", value: "region_1" },
+  { subject: "test_admin", attribute: "group", value: "group_1" },
+  { subject: "test_admin_other", attribute: "unit", value: "unit_1" },
 ];
 
 /**

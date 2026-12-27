@@ -10,7 +10,7 @@ from pydantic import JsonValue
 
 from sync.ducklake import data_path
 from sync.executor import Executor
-from sync.models import RlsRule, TableConfig, UnitMapping
+from sync.models import AttributeMapping, RlsRule, TableConfig
 from sync.sources.registry import sources
 from sync.types import DescribeRow
 from sync.utils import json_digest
@@ -38,12 +38,12 @@ def is_list(duckdb_type: str) -> bool:
     return duckdb_type.endswith("[]")
 
 
-def flatten_rules(rls: list[RlsRule]) -> list[tuple[UnitMapping, str]]:
+def flatten_rules(rls: list[RlsRule]) -> list[tuple[AttributeMapping, str]]:
     """Return each condition with the number of its group, or the empty text for a rule of one condition.
 
     The number is the position of the group among the groups, from 1. Only the template reads it.
     """
-    flat: list[tuple[UnitMapping, str]] = []
+    flat: list[tuple[AttributeMapping, str]] = []
     number = 0
 
     for rule in rls:
@@ -61,7 +61,7 @@ def rls_mapping_entries(
 ) -> list[dict[str, TemplateValue]]:
     """Return the rls mappings with the DuckDB type of each column, which the macro uses to choose the predicate.
 
-    A list column matches a grant when one of its values equals the unit id, so only a list of text can work.
+    A list column matches a grant when one of its values equals the exact value, so only a list of text can work.
     """
     types = dict(columns)
     entries: list[dict[str, TemplateValue]] = []
@@ -82,7 +82,7 @@ def rls_mapping_entries(
         entries.append(
             {
                 "column": mapping.column,
-                "unit_type": mapping.unit_type,
+                "attribute": mapping.attribute,
                 "duckdb_type": duckdb_type.upper(),
                 "group": group,
             }
@@ -94,14 +94,14 @@ def rls_mapping_entries(
 def rls_mappings_json(
     entries: Sequence[Mapping[str, TemplateValue]],
 ) -> list[dict[str, str | int | None]]:
-    """Return the unit mappings in the shape that `rls_where` reads: the column, the unit type, the type and the group.
+    """Return the attribute mappings in the shape that `rls_where` reads: the column, the attribute, the type and the group.
 
     The table function and the generic functions both pass this list, so the row policy has one input and one function.
     """
     return [
         {
             "col": str(entry["column"]),
-            "ut": str(entry["unit_type"]),
+            "attr": str(entry["attribute"]),
             "ty": str(entry["duckdb_type"]),
             "grp": None if entry["group"] == "" else int(str(entry["group"])),
         }

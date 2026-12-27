@@ -4,6 +4,8 @@ import (
 	"context"
 	"data-proxy/internal/client"
 	"data-proxy/internal/provider"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -26,18 +28,18 @@ func newTestGrant(t *testing.T, steps []step) resource.Resource {
 // grantConfig returns the model of a grant. The ID is the one that the test passes.
 func grantConfig(id types.String) provider.GrantModel {
 	return provider.GrantModel{
-		ID:       id,
-		Scope:    types.StringValue("sales.orders"),
-		Subject:  types.StringValue("reader@example.org"),
-		UnitType: types.StringValue("unit"),
-		UnitID:   types.StringValue("42"),
+		ID:        id,
+		Scope:     types.StringValue("sales.orders"),
+		Subject:   types.StringValue("reader@example.org"),
+		Attribute: types.StringValue("unit"),
+		Value:     types.StringValue("42"),
 	}
 }
 
 // The request and the row of the tests: a grant of the unit 42 on the schema sales.orders.
 const (
-	grantURI  = "/policies?scope=eq.sales.orders&subject=eq.reader%40example.org&unit_type=eq.unit&unit_id=eq.42"
-	grantJSON = `{"scope":"sales.orders","subject":"reader@example.org","unit_type":"unit","unit_id":"42"}`
+	grantURI  = "/policies?scope=eq.sales.orders&subject=eq.reader%40example.org&attribute=eq.unit&value=eq.42"
+	grantJSON = `{"scope":"sales.orders","subject":"reader@example.org","attribute":"unit","value":"42"}`
 )
 
 func TestGrantCreate(t *testing.T) {
@@ -230,13 +232,13 @@ func TestParseGrantID(t *testing.T) {
 		{
 			name: "a unit",
 			id:   "s.t/me@example.org/unit/42",
-			want: client.Grant{Scope: "s.t", Subject: "me@example.org", UnitType: "unit", UnitID: "42"},
+			want: client.Grant{Scope: "s.t", Subject: "me@example.org", Attribute: "unit", Value: "42"},
 		},
-		{name: "every project", id: "*/svc/*/*", want: client.Grant{Scope: "*", Subject: "svc", UnitType: "*", UnitID: "*"}},
+		{name: "every project", id: "*/svc/*/*", want: client.Grant{Scope: "*", Subject: "svc", Attribute: "*", Value: "*"}},
 		{
 			name: "a subject with slashes",
 			id:   "s/a/b/c/unit/7",
-			want: client.Grant{Scope: "s", Subject: "a/b/c", UnitType: "unit", UnitID: "7"},
+			want: client.Grant{Scope: "s", Subject: "a/b/c", Attribute: "unit", Value: "7"},
 		},
 		{name: "too few parts", id: "s/me", wantErr: true},
 		{name: "no scope", id: "/me/unit/1", wantErr: true},
@@ -284,7 +286,7 @@ func TestGrantImport(t *testing.T) {
 		resp.State.Get(context.Background(), &state)
 
 		if state.Scope.ValueString() != "s.t" || state.Subject.ValueString() != "me@example.org" ||
-			state.UnitID.ValueString() != "42" {
+			state.Value.ValueString() != "42" {
 			t.Errorf("state = %+v, want the parts of the ID", state)
 		}
 	})
@@ -327,8 +329,8 @@ resource "data_proxy_grant" "this" {
   provider  = data-proxy
   scope     = %q
   subject   = %q
-  unit_type = "unit"
-  unit_id   = "1"
+  attribute = "unit"
+  value   = "1"
 }
 `, scope, subject)
 
@@ -340,7 +342,7 @@ resource "data_proxy_grant" "this" {
 
 		rows, err := c.ListGrants(
 			context.Background(),
-			client.Grant{Scope: scope, Subject: subject, UnitType: "unit", UnitID: "1"},
+			client.Grant{Scope: scope, Subject: subject, Attribute: "unit", Value: "1"},
 		)
 		if err != nil {
 			return fmt.Errorf("list the grants of %s: %w", subject, err)
@@ -372,15 +374,15 @@ resource "data_proxy_grant" "this" {
 	})
 }
 
-func TestRangeGrantCreate(t *testing.T) {
+func TestIntervalGrantCreate(t *testing.T) {
 	t.Parallel()
-	body := `{"scope":"sales.orders","subject":"reader@example.org","unit_type":"account","range":{"type":"number","lower":"1","upper":"1000","bounds":"[)"}}`
+	body := `{"scope":"sales.orders","subject":"reader@example.org","attribute":"account","interval":{"type":"number","lower":"1","upper":"1000","bounds":"[)"}}`
 	res := newTestGrant(t, []step{{method: "POST", uri: "/policies", body: body, status: 201, response: "[]"}})
 	schema := resourceSchema(t, res)
 	model := grantConfig(types.StringNull())
-	model.UnitType = types.StringValue("account")
-	model.UnitID = types.StringNull()
-	model.Range = &provider.GrantRangeModel{Type: types.StringValue("number"), Lower: types.StringValue("1"), Upper: types.StringValue("1000"), Bounds: types.StringValue("[)")}
+	model.Attribute = types.StringValue("account")
+	model.Value = types.StringNull()
+	model.Interval = &provider.GrantIntervalModel{Type: types.StringValue("number"), Lower: types.StringValue("1"), Upper: types.StringValue("1000"), Bounds: types.StringValue("[)")}
 	resp := resource.CreateResponse{State: nullState(schema)}
 	res.Create(context.Background(), resource.CreateRequest{Plan: makePlan(t, schema, model)}, &resp)
 	if resp.Diagnostics.HasError() {
@@ -391,13 +393,13 @@ func TestRangeGrantCreate(t *testing.T) {
 		t.Fatal(diags)
 	}
 	parsed, err := provider.ParseGrantID(saved.ID.ValueString())
-	if err != nil || parsed.Range == nil || *parsed.Range.Lower != "1" || parsed.Range.Bounds != "[)" {
-		t.Fatalf("range identity = %+v, %v", parsed, err)
+	if err != nil || parsed.Interval == nil || *parsed.Interval.Lower != "1" || parsed.Interval.Bounds != "[)" {
+		t.Fatalf("interval identity = %+v, %v", parsed, err)
 	}
 }
 
 //nolint:paralleltest // Acceptance tests share one OpenTofu run.
-func TestAccRangeGrantResource(t *testing.T) {
+func TestAccIntervalGrantResource(t *testing.T) {
 	for _, tc := range []struct{ name, kind, lower, upper string }{
 		{"large-integers", "number", "9007199254740993", "9007199254740994"},
 		{"timezone-identity", "timestamptz", "2026-01-01T01:00:00+01:00", "2026-01-01T02:00:00Z"},
@@ -410,8 +412,8 @@ resource "data_proxy_grant" "this" {
   provider = data-proxy
   scope = %q
   subject = %q
-  unit_type = "account"
-  range = {
+  attribute = "account"
+  interval = {
     type = %q
     lower = %q
     upper = %q
@@ -424,14 +426,34 @@ resource "data_proxy_grant" "this" {
 				ProtoV6ProviderFactories: testAccProviderFactories(),
 				Steps: []acc.TestStep{
 					{Config: config, Check: acc.ComposeTestCheckFunc(
-						acc.TestCheckResourceAttr("data_proxy_grant.this", "range.lower", tc.lower),
-						acc.TestCheckResourceAttr("data_proxy_grant.this", "range.upper", tc.upper),
-						acc.TestCheckResourceAttr("data_proxy_grant.this", "range.bounds", "[)"),
+						acc.TestCheckResourceAttr("data_proxy_grant.this", "interval.lower", tc.lower),
+						acc.TestCheckResourceAttr("data_proxy_grant.this", "interval.upper", tc.upper),
+						acc.TestCheckResourceAttr("data_proxy_grant.this", "interval.bounds", "[)"),
 					)},
 					{ResourceName: "data_proxy_grant.this", ImportState: true, ImportStateVerify: true},
 					{Config: config, PlanOnly: true},
 				},
 			})
 		})
+	}
+}
+
+func TestIntervalIDRejectsLegacyPrefix(t *testing.T) {
+	t.Parallel()
+	lower := "1"
+	payload, err := json.Marshal(client.Grant{
+		Scope: "default.test", Subject: "reader", Attribute: "region",
+		Interval: &client.Interval{Type: "number", Lower: &lower, Bounds: "[]"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "interval:" + base64.RawURLEncoding.EncodeToString(payload)
+	if _, err := provider.ParseGrantID(id); err != nil {
+		t.Fatal(err)
+	}
+	legacy := "range:" + strings.TrimPrefix(id, "interval:")
+	if _, err := provider.ParseGrantID(legacy); err == nil {
+		t.Fatal("accepted the removed range prefix")
 	}
 }

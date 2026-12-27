@@ -1,6 +1,6 @@
-{# Render typed scalar comparisons for validated range grants. #}
+{# Render typed scalar comparisons for validated interval grants. #}
 -- noqa: disable=CP02,LT05
-CREATE OR REPLACE FUNCTION {{ schema }}.range_predicate(value jsonb, column_type text, column_name text) RETURNS text
+CREATE OR REPLACE FUNCTION {{ schema }}.interval_predicate(value jsonb, column_type text, column_name text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp SET timezone = 'UTC' AS $$
 DECLARE
     kind text := value ->> 'type';
@@ -78,4 +78,4 @@ BEGIN
 END
 $$;
 
-REVOKE ALL ON FUNCTION {{ schema }}.range_predicate(jsonb, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION {{ schema }}.interval_predicate(jsonb, text, text) FROM PUBLIC;

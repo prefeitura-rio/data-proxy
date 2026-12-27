@@ -55,8 +55,8 @@ type DocumentModel = documentModel
 // GrantModel is grantModel, for the tests.
 type GrantModel = grantModel
 
-// GrantRangeModel is the typed range in a grant, for the tests.
-type GrantRangeModel = grantRangeModel
+// GrantIntervalModel is the typed range in a grant, for the tests.
+type GrantIntervalModel = grantIntervalModel
 
 // GrantResource is grantResource, for the tests.
 type GrantResource = grantResource

@@ -4,18 +4,18 @@
 \pset tuples_only on
 
 -- =============================================================================
--- ranges: the C renderer of a range grant keeps the rows that the old range_predicate keeps.
+-- intervals: the C renderer of an interval grant keeps the rows that the old interval_predicate keeps.
 --
 -- Proves:
---   * For each grant, DuckDB keeps the same rows with backends.duckdb__range_filter and with
---     plugin_reference.range_predicate. The text of a timestamp may differ. The rows are the contract.
+--   * For each grant, DuckDB keeps the same rows with backends.duckdb__interval_filter and with
+--     plugin_reference.interval_predicate. The text of a timestamp may differ. The rows are the contract.
 --   * Those rows are the expected rows: the four bound flags, a decimal that
 --     must not round, integers above 2^53, a date, an open timestamp and a timestamptz with an offset.
---   * A grant that the column cannot hold fails with 22023: a text column, a date range on a number
---     column, a bound that needs more than 38 digits, a range type that does not exist.
+--   * A grant that the column cannot hold fails with 22023: a text column, a date interval on a number
+--     column, a bound that needs more than 38 digits, an interval type that does not exist.
 --
 -- Needs:  the application fixture (the old routing functions and DuckDB). No row of the application is read.
--- Output: each `ok - ...` line in expected/ranges.out is one passed group of checks.
+-- Output: each `ok - ...` line in expected/intervals.out is one passed group of checks.
 -- =============================================================================
 
 \o /dev/null
@@ -38,30 +38,30 @@ END $$;
 
 -- Check one grant: DuckDB keeps the expected ids with the C condition, and the same ids with the old one.
 -- The text may differ, because PostgreSQL prints a timestamp in its own ISO form and the old code used to_char.
-CREATE FUNCTION plugin_test.range_case(p_label text, p_range jsonb, p_type text, p_values text[], p_expected text)
+CREATE FUNCTION plugin_test.range_case(p_label text, p_interval jsonb, p_type text, p_values text[], p_expected text)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE kept text; old text;
 BEGIN
-  kept := plugin_test.range_ids(p_type, p_values, backends.duckdb__range_filter(p_range, p_type, 'Mixed Case'));
-  old := plugin_test.range_ids(p_type, p_values, plugin_reference.range_predicate(p_range, p_type, 'Mixed Case'));
+  kept := plugin_test.range_ids(p_type, p_values, backends.duckdb__interval_filter(p_interval, p_type, 'Mixed Case'));
+  old := plugin_test.range_ids(p_type, p_values, plugin_reference.interval_predicate(p_interval, p_type, 'Mixed Case'));
   IF old IS DISTINCT FROM p_expected THEN
-    RAISE EXCEPTION 'range %: the old condition keeps % and not %', p_label, old, p_expected;
+    RAISE EXCEPTION 'interval %: the old condition keeps % and not %', p_label, old, p_expected;
   END IF;
   IF kept IS DISTINCT FROM p_expected THEN
-    RAISE EXCEPTION 'range % keeps % and not %', p_label, kept, p_expected;
+    RAISE EXCEPTION 'interval % keeps % and not %', p_label, kept, p_expected;
   END IF;
 END $$;
 
 -- Check that a grant is refused with 22023.
-CREATE FUNCTION plugin_test.range_refused(p_label text, p_range jsonb, p_type text) RETURNS void
+CREATE FUNCTION plugin_test.range_refused(p_label text, p_interval jsonb, p_type text) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
   BEGIN
-    PERFORM backends.duckdb__range_filter(p_range, p_type, 'Mixed Case');
+    PERFORM backends.duckdb__interval_filter(p_interval, p_type, 'Mixed Case');
   EXCEPTION WHEN invalid_parameter_value THEN
     RETURN;
   END;
-  RAISE EXCEPTION 'range % was not refused', p_label;
+  RAISE EXCEPTION 'interval % was not refused', p_label;
 END $$;
 
 -- ==== Check: the four bound flags of a number ===================================
@@ -108,11 +108,11 @@ SELECT plugin_test.range_case('DECIMAL(38,2) with a 36 digit bound',
 SELECT plugin_test.range_case('date',
   '{"type":"date","lower":"2026-01-01","upper":"2026-02-01","bounds":"[)"}', 'DATE',
   ARRAY['2025-12-31', '2026-01-01', '2026-02-01'], '1');
-SELECT plugin_test.range_case('infinite dates stay out of a range with an open end',
+SELECT plugin_test.range_case('infinite dates stay out of an interval with an open end',
   '{"type":"date","lower":"2025-01-01","bounds":"[]"}', 'DATE', ARRAY['2026-01-01', 'infinity', '-infinity'], '0');
-SELECT plugin_test.range_case('infinite dates stay out of a range with an open start',
+SELECT plugin_test.range_case('infinite dates stay out of an interval with an open start',
   '{"type":"date","upper":"2025-01-01","bounds":"[]"}', 'DATE', ARRAY['2024-01-01', 'infinity', '-infinity'], '0');
-SELECT plugin_test.range_case('infinite floats stay out of a range with an open end',
+SELECT plugin_test.range_case('infinite floats stay out of an interval with an open end',
   '{"type":"number","lower":"1","bounds":"[]"}', 'DOUBLE', ARRAY['1.5', 'inf', '-inf'], '0');
 SELECT plugin_test.range_case('open timestamp',
   '{"type":"timestamp","upper":"2026-01-01T00:00:00","bounds":"(]"}', 'TIMESTAMP',
@@ -142,13 +142,13 @@ RESET TimeZone;
 
 -- ==== Check: a grant that the column cannot hold ================================
 SELECT plugin_test.range_refused('text column', '{"type":"number","lower":"1","bounds":"[]"}', 'VARCHAR');
-SELECT plugin_test.range_refused('date range on a number column', '{"type":"date","lower":"2026-01-01","bounds":"[]"}', 'BIGINT');
-SELECT plugin_test.range_refused('number range on a date column', '{"type":"number","lower":"1","bounds":"[]"}', 'DATE');
-SELECT plugin_test.range_refused('timestamp range on a timestamptz column',
+SELECT plugin_test.range_refused('date interval on a number column', '{"type":"date","lower":"2026-01-01","bounds":"[]"}', 'BIGINT');
+SELECT plugin_test.range_refused('number interval on a date column', '{"type":"number","lower":"1","bounds":"[]"}', 'DATE');
+SELECT plugin_test.range_refused('timestamp interval on a timestamptz column',
   '{"type":"timestamp","lower":"2026-01-01T00:00:00","bounds":"[]"}', 'TIMESTAMPTZ');
-SELECT plugin_test.range_refused('timestamptz range on a timestamp column',
+SELECT plugin_test.range_refused('timestamptz interval on a timestamp column',
   '{"type":"timestamptz","lower":"2026-01-01T00:00:00Z","bounds":"[]"}', 'TIMESTAMP');
-SELECT plugin_test.range_refused('an unknown range type', '{"type":"uuid","lower":"a","bounds":"[]"}', 'UUID');
+SELECT plugin_test.range_refused('an unknown interval type', '{"type":"uuid","lower":"a","bounds":"[]"}', 'UUID');
 SELECT plugin_test.range_refused('a bound and a column that need more than 38 digits',
   '{"type":"number","lower":"0.00000000000000000000000000000000000001","bounds":"[]"}', 'DECIMAL(20,0)');
 SELECT plugin_test.range_refused('a column of 38 digits with a fraction bound',
@@ -158,16 +158,16 @@ SELECT plugin_test.range_refused('a bound of 37 digits against DECIMAL(38,2)',
 SELECT plugin_test.range_refused('a bound of 3 decimals against DECIMAL(38,2) needs 39 digits',
   '{"type":"number","lower":"1.001","bounds":"[]"}', 'DECIMAL(38,2)');
 SELECT plugin_test.range_refused('a bound that is not a number', '{"type":"number","lower":"NaN","bounds":"[]"}', 'BIGINT');
-SELECT plugin_test.range_refused('a range with no bound', '{"type":"number","bounds":"[]"}', 'BIGINT');
+SELECT plugin_test.range_refused('an interval with no bound', '{"type":"number","bounds":"[]"}', 'BIGINT');
 SELECT plugin_test.range_refused('a bounds flag of one character', '{"type":"number","lower":"1","bounds":"["}', 'BIGINT');
 SELECT plugin_test.range_refused('a bounds flag of three characters', '{"type":"number","lower":"1","bounds":"[]]"}', 'BIGINT');
-SELECT plugin_test.range_refused('a range with no bounds flags', '{"type":"number","lower":"1"}', 'BIGINT');
+SELECT plugin_test.range_refused('an interval with no bounds flags', '{"type":"number","lower":"1"}', 'BIGINT');
 \echo ok - a column that cannot hold the grant, a bound that is not finite and a grant without a bound fail with 22023
 
 -- ==== Check: the function is private ============================================
 -- The migration owner is a superuser, so has_function_privilege would say yes. Read the ACL, as the install test does.
 DO $$
-DECLARE entry regprocedure := 'backends.duckdb__range_filter(jsonb, text, text)'::regprocedure;
+DECLARE entry regprocedure := 'backends.duckdb__interval_filter(jsonb, text, text)'::regprocedure;
 DECLARE extra text;
 BEGIN
   SELECT string_agg(a.grantee::regrole::text || ':' || a.privilege_type, ',') INTO extra
@@ -185,4 +185,4 @@ DROP FUNCTION plugin_test.range_refused(text, jsonb, text);
 DROP FUNCTION plugin_test.range_case(text, jsonb, text, text[], text);
 DROP FUNCTION plugin_test.range_ids(text, text[], text);
 \o
-SELECT 'pg_data_proxy range renderer passed';
+SELECT 'pg_data_proxy interval renderer passed';

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestRangeValidation(t *testing.T) {
+func TestIntervalValidation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, kind, lower, upper, bounds string
@@ -31,7 +31,7 @@ func TestRangeValidation(t *testing.T) {
 			if tc.upper != "" {
 				upper = &tc.upper
 			}
-			r := client.Range{Type: tc.kind, Lower: lower, Upper: upper, Bounds: tc.bounds}
+			r := client.Interval{Type: tc.kind, Lower: lower, Upper: upper, Bounds: tc.bounds}
 			if err := r.Validate(); (err == nil) != tc.valid {
 				t.Fatalf("Validate() = %v, want valid=%t", err, tc.valid)
 			}

@@ -9,8 +9,8 @@ from tests.helpers.core import (
 async def insert_access_policy(
     pg: Postgres,
     subject: str,
-    unit_type: str,
-    unit_id: str,
+    attribute: str,
+    value: str,
     *,
     scope: str | None = None,
 ) -> None:
@@ -21,8 +21,8 @@ async def insert_access_policy(
         params={
             "subject": subject,
             "scope": scope_path(pg.namespace.schema) if scope is None else scope,
-            "unit_type": unit_type,
-            "unit_id": unit_id,
+            "attribute": attribute,
+            "value": value,
         },
     )
 

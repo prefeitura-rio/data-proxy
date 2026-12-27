@@ -26,11 +26,11 @@ CREATE FUNCTION backends.duckdb(jsonb) RETURNS SETOF record
 AS 'MODULE_PATHNAME', 'pg_data_proxy_duckdb_handler' LANGUAGE c STABLE;
 COMMENT ON FUNCTION backends.duckdb(jsonb) IS 'Library handler. Dispatch uses the public pg_data_proxy_backend ABI.';
 REVOKE ALL ON FUNCTION backends.duckdb(jsonb) FROM public;
-CREATE FUNCTION backends.duckdb__range_filter(jsonb, text, text) RETURNS text
-AS 'MODULE_PATHNAME', 'pg_data_proxy_range_filter' LANGUAGE c STRICT STABLE;
-COMMENT ON FUNCTION backends.duckdb__range_filter(jsonb, text, text) IS
-'Owner-only DuckDB range renderer.';
-REVOKE ALL ON FUNCTION backends.duckdb__range_filter(jsonb, text, text) FROM public;
+CREATE FUNCTION backends.duckdb__interval_filter(jsonb, text, text) RETURNS text
+AS 'MODULE_PATHNAME', 'pg_data_proxy_interval_filter' LANGUAGE c STRICT STABLE;
+COMMENT ON FUNCTION backends.duckdb__interval_filter(jsonb, text, text) IS
+'Owner-only DuckDB interval renderer.';
+REVOKE ALL ON FUNCTION backends.duckdb__interval_filter(jsonb, text, text) FROM public;
 CREATE FUNCTION backends.duckdb__policy_filter(jsonb) RETURNS text
 AS 'MODULE_PATHNAME', 'pg_data_proxy_policy_filter' LANGUAGE c STABLE;
 COMMENT ON FUNCTION backends.duckdb__policy_filter(jsonb) IS 'Owner-only DuckDB policy renderer.';

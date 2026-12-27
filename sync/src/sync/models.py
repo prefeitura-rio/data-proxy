@@ -17,7 +17,7 @@ from pydantic import (
 from .constants import DEFAULT_SOURCE
 from .sources.partitions import PhysicalPartition, TaskSelection
 from .sources.registry import sources
-from .types import ClaimName, NonEmptyString, UnitType
+from .types import Attribute, ClaimName, NonEmptyString
 from .utils import destination_name, sha256_hex
 
 
@@ -28,13 +28,13 @@ class Strategy(StrEnum):
     PARTITIONED = "partitioned"
 
 
-class UnitMapping(BaseModel):
-    """One row column that identifies membership in a unit of the given type."""
+class AttributeMapping(BaseModel):
+    """One source column mapped to an access attribute."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
     column: NonEmptyString
-    unit_type: UnitType
+    attribute: Attribute
 
 
 class RlsRule(BaseModel):
@@ -42,12 +42,12 @@ class RlsRule(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
-    conditions: list[UnitMapping] = Field(min_length=1)
+    conditions: list[AttributeMapping] = Field(min_length=1)
 
     @model_validator(mode="before")
     @classmethod
     def read_a_lone_condition(cls, data: object) -> object:
-        """Read a flat `{column, unit_type}` as a rule of that one condition."""
+        """Read a flat `{column, attribute}` as a rule of that one condition."""
         if isinstance(data, dict) and "conditions" not in data:
             return {"conditions": [data]}
         return data

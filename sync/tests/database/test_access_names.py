@@ -1,4 +1,4 @@
-"""The access schema names its objects by what they are: policies, audit, reaches, covers and validate_range."""
+"""The access schema names its objects by what they are: policies, audit, reaches, covers and validate_interval."""
 
 import json
 from typing import Final
@@ -25,8 +25,8 @@ class TestPolicyTable:
 
         inserted = await (
             await console_api.connection.execute(
-                "INSERT INTO access.policies (subject, scope, unit_type, unit_id) "
-                "VALUES ('via-table', 'default', 'unit', '1') RETURNING subject, scope::text, unit_id"
+                "INSERT INTO access.policies (subject, scope, attribute, value) "
+                "VALUES ('via-table', 'default', 'unit', '1') RETURNING subject, scope::text, value"
             )
         ).fetchall()
         read = await (
@@ -53,7 +53,7 @@ class TestPolicyTable:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
         await console_api.connection.execute("RESET ROLE")
         await console_api.connection.execute(
-            "INSERT INTO access.policies (subject, scope, unit_type, unit_id) "
+            "INSERT INTO access.policies (subject, scope, attribute, value) "
             "VALUES ('mine', 'default', 'unit', '1'), ('theirs', 'other', 'unit', '1')"
         )
         await as_token(
@@ -77,14 +77,14 @@ class TestPolicyTable:
         assert (
             await refusal(
                 console_api,
-                "INSERT INTO access.policies (subject, scope, unit_type, unit_id) VALUES ('x', 'default', 'unit', '1')",
+                "INSERT INTO access.policies (subject, scope, attribute, value) VALUES ('x', 'default', 'unit', '1')",
             )
             is not None
         )
 
 
-class TestCanonicalRange:
-    """One range has one spelling, so policy_range_key sees a duplicate."""
+class TestCanonicalInterval:
+    """One interval has one spelling, so policy_range_key sees a duplicate."""
 
     @pytest.mark.parametrize(
         ("given", "stored"),
@@ -125,12 +125,12 @@ class TestCanonicalRange:
         given: dict[str, str | None],
         stored: dict[str, str],
     ) -> None:
-        """validate_range returns trim_scale of each endpoint, so 10, 10.0, +10 and 1e1 are the same text."""
+        """validate_interval returns trim_scale of each endpoint, so 10, 10.0, +10 and 1e1 are the same text."""
         grant = {"type": "number", "bounds": "[]", **given}
 
         result = await scalar(
             console_api,
-            "SELECT access.validate_range(%s::jsonb)::text",
+            "SELECT access.validate_interval(%s::jsonb)::text",
             json.dumps(grant),
         )
 
@@ -141,13 +141,13 @@ class TestCanonicalRange:
     ) -> None:
         """The unique index sees a duplicate after the trigger stores the canonical form."""
         await console_api.connection.execute(
-            "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('dup', 'default', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, attribute, interval) VALUES ('dup', 'default', 'account', %s)",
             (Jsonb({"type": "number", "lower": "10", "upper": "20", "bounds": "[]"}),),
         )
 
         code = await refusal(
             console_api,
-            "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('dup', 'default', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, attribute, interval) VALUES ('dup', 'default', 'account', %s)",
             Jsonb({"type": "number", "lower": "10.0", "upper": "2e1", "bounds": "[]"}),
         )
 
@@ -166,7 +166,7 @@ class TestCanonicalRange:
 
         result = await scalar(
             console_api,
-            "SELECT access.validate_range(%s::jsonb)::text",
+            "SELECT access.validate_interval(%s::jsonb)::text",
             json.dumps(grant),
         )
 
@@ -175,17 +175,17 @@ class TestCanonicalRange:
     async def test_a_stored_range_is_its_own_canonical_form(
         self, console_api: Postgres
     ) -> None:
-        """The CHECK compares the column with validate_range of the column, so the function is idempotent."""
+        """The CHECK compares the column with validate_interval of the column, so the function is idempotent."""
         grant = {"type": "number", "lower": "1.5", "upper": "10", "bounds": "[)"}
 
         once = await scalar(
             console_api,
-            "SELECT access.validate_range(%s::jsonb)::text",
+            "SELECT access.validate_interval(%s::jsonb)::text",
             json.dumps(grant),
         )
         twice = await scalar(
             console_api,
-            "SELECT access.validate_range(access.validate_range(%s::jsonb))::text",
+            "SELECT access.validate_interval(access.validate_interval(%s::jsonb))::text",
             json.dumps(grant),
         )
 
@@ -210,14 +210,14 @@ class TestGrants:
 
         assert (reaches, covers) == (True, False)
 
-    async def test_validate_range_is_closed_to_public_and_open_to_the_request_role(
+    async def test_validate_interval_is_closed_to_public_and_open_to_the_request_role(
         self, console_api: Postgres
     ) -> None:
         """A CHECK constraint runs its function as the caller, so dp_api needs EXECUTE. PUBLIC and anon do not."""
         rows = await (
             await console_api.connection.execute(
                 "SELECT r.rolname FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a "
-                "LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE p.oid = 'access.validate_range(jsonb)'::regprocedure "
+                "LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE p.oid = 'access.validate_interval(jsonb)'::regprocedure "
                 "AND a.grantee <> p.proowner ORDER BY 1"
             )
         ).fetchall()
@@ -231,13 +231,13 @@ class TestGrants:
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
         await console_api.connection.execute(
-            "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('rw', 'default', 'account', %s)",
+            "INSERT INTO access.policies (subject, scope, attribute, interval) VALUES ('rw', 'default', 'account', %s)",
             (Jsonb({"type": "number", "lower": "1.0", "bounds": "[]"}),),
         )
 
         stored = await scalar(
             console_api,
-            "SELECT range ->> 'lower' FROM access.policies WHERE subject = 'rw'",
+            "SELECT interval ->> 'lower' FROM access.policies WHERE subject = 'rw'",
         )
         assert stored == "1"
 
@@ -250,7 +250,7 @@ class TestGrants:
         assert (
             await refusal(
                 console_api,
-                "INSERT INTO access.policies (subject, scope, unit_type, range) VALUES ('bad', 'default', 'account', %s)",
+                "INSERT INTO access.policies (subject, scope, attribute, interval) VALUES ('bad', 'default', 'account', %s)",
                 Jsonb({"type": "number", "lower": "NaN"}),
             )
             == CHECK_VIOLATION

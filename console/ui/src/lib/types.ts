@@ -153,7 +153,7 @@ export const TableRow = v.object({
 
 export const TableName = v.pick(TableRow, ['name', 'schema']);
 
-const Condition = v.object({ column: v.string(), unit_type: v.string() });
+const Condition = v.object({ column: v.string(), attribute: v.string() });
 
 /** The rules of one table, as `config.rules()` gives them: each rule holds its conditions, in order, with no number. */
 export const RulesRow = v.object({
@@ -175,20 +175,20 @@ export const Synced = v.object({
 	partition_count: v.number()
 });
 
-export const GrantRange = v.object({
+export const GrantInterval = v.object({
 	type: v.picklist(['number', 'date', 'timestamp', 'timestamptz']),
 	lower: v.optional(v.string()),
 	upper: v.optional(v.string()),
 	bounds: v.optional(v.picklist(['[]', '[)', '(]', '()']), '[]')
 });
-export type GrantRange = v.InferOutput<typeof GrantRange>;
+export type GrantInterval = v.InferOutput<typeof GrantInterval>;
 
 export const PolicyRow = v.object({
 	subject: v.string(),
 	scope: v.string(),
-	unit_type: nullableString,
-	unit_id: nullableString,
-	range: v.optional(v.nullable(GrantRange), null)
+	attribute: nullableString,
+	value: nullableString,
+	interval: v.optional(v.nullable(GrantInterval), null)
 });
 
 export const AccessLogRow = v.object({

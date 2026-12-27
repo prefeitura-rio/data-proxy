@@ -33,8 +33,8 @@ SELECT plugin_test.policy_case(label, policy, expected) FROM (VALUES
  ('one unit', '{"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":["u1"]}]}]}'::jsonb, '1'),
  ('decimal unit', '{"any_of":[{"all_of":[{"column":"qty","type":"DECIMAL(10,2)","values":["20.00"]}]}]}'::jsonb, '2'),
  ('two units', '{"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":["u1","u3"]}]}]}'::jsonb, '1,3'),
- ('range', '{"any_of":[{"all_of":[{"column":"qty","type":"BIGINT","ranges":[{"type":"number","lower":"10","upper":"30","bounds":"[)"}]}]}]}'::jsonb, '1,2'),
- ('units or ranges', '{"any_of":[{"all_of":[{"column":"qty","type":"BIGINT","values":["30"],"ranges":[{"type":"number","upper":"10","bounds":"[]"}]}]}]}'::jsonb, '1,3'),
+ ('interval', '{"any_of":[{"all_of":[{"column":"qty","type":"BIGINT","intervals":[{"type":"number","lower":"10","upper":"30","bounds":"[)"}]}]}]}'::jsonb, '1,2'),
+ ('units or intervals', '{"any_of":[{"all_of":[{"column":"qty","type":"BIGINT","values":["30"],"intervals":[{"type":"number","upper":"10","bounds":"[]"}]}]}]}'::jsonb, '1,3'),
  ('rules in one group', '{"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":["u1","u2"]},{"column":"qty","type":"BIGINT","values":["20"]}]}]}'::jsonb, '2'),
  ('several groups', '{"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":["u1"]}]},{"all_of":[{"column":"qty","type":"BIGINT","values":["30"]}]}]}'::jsonb, '1,3'),
  ('quoted value', '{"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":["u1'') OR true --"]}]}]}'::jsonb, '')
@@ -47,13 +47,14 @@ BEGIN
     'SELECT count(*) = 1 AS ok FROM (VALUES ([''u1'', ''u2''], true), ([''u2''], false), ([''u3''], true)) t(flags, enabled) WHERE ' || condition) INTO actual;
   IF actual IS NOT TRUE THEN RAISE EXCEPTION 'list and boolean policy failed'; END IF;
 END $$;
-\echo ok - policies preserve groups, values and ranges under a pushed OR true
+\echo ok - policies preserve groups, values and intervals under a pushed OR true
 
 DO $$
 DECLARE policy jsonb; rejected boolean;
 BEGIN
   FOR policy IN SELECT value FROM jsonb_array_elements('[
     {}, {"all":false}, {"all":true,"sql":"true"}, {"any_of":[]},
+    {"any_of":[{"all_of":[{"column":"qty","type":"BIGINT","ranges":[{"type":"number","lower":"1","bounds":"[]"}]}]}]},
     {"any_of":[{"all_of":[]}]},
     {"any_of":[{"all_of":[],"sql":"true"}]},
     {"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":["u1"],"sql":"true"}]}]},
@@ -61,7 +62,7 @@ BEGIN
     {"any_of":[{"all_of":[{"column":"qty","type":"BIGINT); SELECT 1; --","values":["1"]}]}]},
     {"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":[]}]}]},
     {"any_of":[{"all_of":[{"column":"unit","type":"VARCHAR","values":[null]}]}]},
-    {"any_of":[{"all_of":[{"column":"qty","type":"BIGINT","ranges":[{"type":"number","lower":"1","bounds":"[]","sql":"true"}]}]}]}
+    {"any_of":[{"all_of":[{"column":"qty","type":"BIGINT","intervals":[{"type":"number","lower":"1","bounds":"[]","sql":"true"}]}]}]}
   ]'::jsonb) LOOP
     rejected := false;
     BEGIN

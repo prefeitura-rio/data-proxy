@@ -7,7 +7,7 @@ import { can } from '#lib/permissions.js';
 import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
 import { CONFIG, type Result } from '#lib/server/postgrest.js';
-import { AccessLogRow, CatalogPath, GrantRange, PolicyRow, ProjectRow } from '#lib/types.js';
+import { AccessLogRow, CatalogPath, GrantInterval, PolicyRow, ProjectRow } from '#lib/types.js';
 import type { Actions, PageServerLoad } from './$types';
 
 const PAGE = 50;
@@ -57,7 +57,7 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 	const scopeFilter = `&scope=eq.${encodeURIComponent(scope)}`;
 	const [policy, log] = await Promise.all([
 		client.page(
-			`/policies?order=subject,unit_type,unit_id&${rangeQuery(policyPage)}${scopeFilter}${containsFilter(['subject', 'unit_id', 'range->>lower', 'range->>upper'], url.searchParams.get('q') ?? '')}`,
+			`/policies?order=subject,attribute,value&${rangeQuery(policyPage)}${scopeFilter}${containsFilter(['subject', 'value', 'interval->>lower', 'interval->>upper'], url.searchParams.get('q') ?? '')}`,
 			v.array(PolicyRow),
 			ACCESS
 		),
@@ -95,22 +95,22 @@ const addedMessage = (asked: number, added: number) =>
 	added === asked ? 'Saved.' : `Saved ${added}, skipped ${asked - added} that already exist.`;
 
 const match = (form: FormData, prefix: string) => {
-	const filters = ['scope', 'subject', 'unit_type'].map(
+	const filters = ['scope', 'subject', 'attribute'].map(
 		(column) => `${column}=eq.${encodeURIComponent(text(form, `${prefix}${column}`))}`
 	);
-	const raw = text(form, `${prefix}range`);
+	const raw = text(form, `${prefix}interval`);
 	if (raw !== '' && raw !== 'null') {
-		let range: unknown;
+		let interval: unknown;
 		try {
-			range = JSON.parse(raw);
+			interval = JSON.parse(raw);
 		} catch {
-			error(400, 'Invalid range identity.');
+			error(400, 'Invalid interval identity.');
 		}
-		const parsed = v.safeParse(GrantRange, range);
-		if (!parsed.success) error(400, 'Invalid range identity.');
-		filters.push('unit_id=is.null', `range=eq.${encodeURIComponent(JSON.stringify(parsed.output))}`);
+		const parsed = v.safeParse(GrantInterval, interval);
+		if (!parsed.success) error(400, 'Invalid interval identity.');
+		filters.push('value=is.null', `interval=eq.${encodeURIComponent(JSON.stringify(parsed.output))}`);
 	} else {
-		filters.push(`unit_id=eq.${encodeURIComponent(text(form, `${prefix}unit_id`))}`);
+		filters.push(`value=eq.${encodeURIComponent(text(form, `${prefix}value`))}`);
 	}
 	return filters.join('&');
 };
@@ -130,7 +130,7 @@ export const actions: Actions = {
 			'/policies',
 			units.rows.map((row) => ({ scope, subject, ...row })),
 			ACCESS,
-			units.rows[0]?.range ? undefined : { skipDuplicates: ['subject', 'scope', 'unit_type', 'unit_id'] }
+			units.rows[0]?.interval ? undefined : { skipDuplicates: ['subject', 'scope', 'attribute', 'value'] }
 		);
 
 		if (!result.ok) {
@@ -148,7 +148,7 @@ export const actions: Actions = {
 		}
 
 		if (units.rows.length !== 1) {
-			return fail(400, { message: 'Edit one unit id at a time. Use Add for a list.' });
+			return fail(400, { message: 'Edit one value at a time. Use Add for a list.' });
 		}
 
 		return done(
@@ -158,8 +158,8 @@ export const actions: Actions = {
 					scope: text(form, 'old_scope'),
 					subject: text(form, 'subject'),
 					...units.rows[0],
-					unit_id: units.rows[0]?.unit_id ?? null,
-					range: units.rows[0]?.range ?? null
+					value: units.rows[0]?.value ?? null,
+					interval: units.rows[0]?.interval ?? null
 				},
 				ACCESS
 			)
