@@ -44,7 +44,6 @@
 ---@field retry_after_seconds string Value of the Retry-After header of the 503 answer.
 ---@field ok_status integer The status of a good answer.
 ---@field partial_status integer The status of an answer that holds part of the rows.
----@field answer_statuses table<integer, boolean> The statuses of an aggregate answer: 200, and 206 for the cap.
 ---@field success_from integer The first status of the success range.
 ---@field success_before integer The first status above the success range.
 
