@@ -36,7 +36,7 @@
     "duckdb-bigquery": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-jQUCd+1HvHnSiOBK4McHY7qNFGXUFT3MPAPEvYfID+c=",
+        "narHash": "sha256-CfXjOP19Dx67vE7hH27iLXOdB71VQce00uTMMQBJUKo=",
         "type": "file",
         "url": "https://community-extensions.duckdb.org/v2.0.1/linux_amd64/bigquery.duckdb_extension.gz"
       },

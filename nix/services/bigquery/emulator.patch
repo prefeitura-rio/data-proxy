@@ -97,7 +97,33 @@ diff -ruN a/server/handler.go b/server/handler.go
 diff -ruN a/server/storage_handler.go b/server/storage_handler.go
 --- a/server/storage_handler.go
 +++ b/server/storage_handler.go
-@@ -85,9 +85,6 @@
+@@ -46,15 +46,16 @@
+ }
+ 
+ type readStreamStatus struct {
+-	projectID     string
+-	datasetID     string
+-	tableID       string
+-	outputColumns []string
+-	condition     string
+-	dataFormat    storagepb.DataFormat
+-	avroSchema    *types.AVROSchema
+-	arrowSchema   *arrow.Schema
+-	schemaText    string
++	projectID        string
++	datasetID        string
++	tableID          string
++	outputColumns    []string
++	condition        string
++	dataFormat       storagepb.DataFormat
++	avroSchema       *types.AVROSchema
++	arrowSchema      *arrow.Schema
++	arrowCompression storagepb.ArrowSerializationOptions_CompressionCodec
++	schemaText       string
+ }
+ 
+ type AVROSchema struct {
+@@ -85,9 +86,6 @@
  	// returns at least one stream when data is available; the emulator only
  	// supports a single stream, so treat any non-1 request (including the
  	// unset 0) as 1 rather than producing a session with zero streams.
@@ -107,7 +133,7 @@ diff -ruN a/server/storage_handler.go b/server/storage_handler.go
  	streamID := randomID()
  	streamName := fmt.Sprintf("%s/streams/%s", sessionName, streamID)
  	streams := []*storagepb.ReadStream{{Name: streamName}}
-@@ -118,6 +115,18 @@
+@@ -118,13 +116,26 @@
  	for _, outputColumn := range outputColumns {
  		outputColumnMap[outputColumn] = struct{}{}
  	}
@@ -124,9 +150,23 @@ diff -ruN a/server/storage_handler.go b/server/storage_handler.go
 +		}
 +	}
  	status := &readStreamStatus{
- 		projectID:     projectID,
- 		datasetID:     datasetID,
-@@ -173,8 +182,17 @@
+-		projectID:     projectID,
+-		datasetID:     datasetID,
+-		tableID:       tableID,
+-		outputColumns: outputColumns,
+-		condition:     condition,
+-		dataFormat:    readSession.DataFormat,
++		projectID:        projectID,
++		datasetID:        datasetID,
++		tableID:          tableID,
++		outputColumns:    outputColumns,
++		condition:        condition,
++		dataFormat:       readSession.DataFormat,
++		arrowCompression: readSession.GetReadOptions().GetArrowSerializationOptions().GetBufferCompression(),
+ 	}
+ 	switch readSession.DataFormat {
+ 	case storagepb.DataFormat_AVRO:
+@@ -173,8 +184,17 @@
  			return err
  		}
  	case storagepb.DataFormat_ARROW:
@@ -146,7 +186,7 @@ diff -ruN a/server/storage_handler.go b/server/storage_handler.go
  		}
  	}
  	return nil
-@@ -317,17 +335,10 @@
+@@ -317,17 +337,10 @@
  }
  
  func (s *storageReadServer) getSerializedARROWSchema(schema *arrow.Schema) ([]byte, error) {
@@ -167,24 +207,32 @@ diff -ruN a/server/storage_handler.go b/server/storage_handler.go
  		return nil, err
  	}
  	return buf.Bytes(), nil
-@@ -346,14 +357,16 @@
+@@ -346,14 +359,23 @@
  			return err
  		}
  	}
 +
  	record := builder.NewRecord()
--	buf := new(bytes.Buffer)
++	defer record.Release()
++	options := []ipc.Option{ipc.WithAllocator(mem)}
++	switch status.arrowCompression {
++	case storagepb.ArrowSerializationOptions_LZ4_FRAME:
++		options = append(options, ipc.WithLZ4())
++	case storagepb.ArrowSerializationOptions_ZSTD:
++		options = append(options, ipc.WithZstd())
++	}
++	payload, err := ipc.GetRecordBatchPayload(record, options...)
++	if err != nil {
++		return err
++	}
++	defer payload.Release()
+ 	buf := new(bytes.Buffer)
 -	writer := ipc.NewWriter(buf, ipc.WithAllocator(mem), ipc.WithSchema(status.arrowSchema))
 -	if err := writer.Write(record); err != nil {
-+	defer record.Release()
-+	payload, err := ipc.GetRecordBatchPayload(record, ipc.WithAllocator(mem))
-+	if err != nil {
- 		return err
- 	}
+-		return err
+-	}
 -	record.Release()
 -	if err := writer.Close(); err != nil {
-+	defer payload.Release()
-+	buf := new(bytes.Buffer)
 +	if _, err := payload.WritePayload(buf); err != nil {
  		return err
  	}
