@@ -38,8 +38,6 @@ spec:
         value: load
       - name: K6_PEAK_RATE
         value: "25"
-      - name: K6_BOTTLENECK_SHARE
-        value: "0.0"
       - name: K6_THRESHOLD_MODE
         value: strict
       - name: K6_MAX_VUS_MULTIPLIER

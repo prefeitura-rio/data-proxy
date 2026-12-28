@@ -1,6 +1,7 @@
 /** @import { Kubernetes } from 'k6/x/kubernetes' */
 import {
   catalogTableGone,
+  cleanupIdle,
   identityExists,
   identityGone,
   identityMade,
@@ -44,6 +45,16 @@ function cleanup(k8s) {
   );
 
   requirePrecondition(
+    "earlier cleanup workflows finish",
+    waitUntil(
+      CLEANUP_TIMEOUT_SECONDS,
+      () => cleanupIdle(k8s),
+      "earlier cleanup workflows to finish",
+    ),
+    {},
+  );
+
+  requirePrecondition(
     "an identity of a schema that does not exist is made",
     identityMade(k8s, STALE_IDENTITY),
     {},
@@ -58,6 +69,7 @@ function cleanup(k8s) {
     const created = [
       consoleCall("POST", "/schemas", "admin", {
         ...schemaIdentity(SCHEMA),
+        connection: "test",
         claim: "preferred_username",
       }),
       consoleCall("POST", "/tables", "admin", {

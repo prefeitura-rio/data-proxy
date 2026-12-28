@@ -227,7 +227,11 @@ function listFiles() {
 function refuseRequests() {
   test.expect(
     "an invalid schema name is refused",
-    consoleCall("POST", "/schemas", "operator", { project, short_name: "Bad-Name" }).status === 400,
+    consoleCall("POST", "/schemas", "operator", {
+      project,
+      short_name: "Bad-Name",
+      connection: "test",
+    }).status === 400,
   );
   test.expect(
     "a data user cannot import a configuration",
@@ -272,11 +276,19 @@ function projectScope() {
   try {
     accepted(consoleCall("POST", "/projects", "project_user", { name }), 201);
     accepted(
-      consoleCall("POST", "/schemas", "project_user", { project: name, short_name: "first" }),
+      consoleCall("POST", "/schemas", "project_user", {
+        project: name,
+        short_name: "first",
+        connection: "test",
+      }),
       201,
     );
     accepted(
-      consoleCall("POST", "/schemas", "project_user", { project: name, short_name: "second" }),
+      consoleCall("POST", "/schemas", "project_user", {
+        project: name,
+        short_name: "second",
+        connection: "test",
+      }),
       201,
     );
     test.expect(
@@ -293,8 +305,11 @@ function projectScope() {
     );
     test.expect(
       "another project cannot create a schema there",
-      consoleCall("POST", "/schemas", "project_other", { project: name, short_name: "intruder" })
-        .status === 403,
+      consoleCall("POST", "/schemas", "project_other", {
+        project: name,
+        short_name: "intruder",
+        connection: "test",
+      }).status === 403,
     );
     test.expect(
       "a nonempty project cannot be deleted",

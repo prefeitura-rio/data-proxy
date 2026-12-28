@@ -272,7 +272,7 @@ def run-profile [
     if $cache_ttl > 0 {
         let image_tag = local-image-tag
         log info $'Applying proxy cache TTL ($cache_ttl)s...'
-        wrap-helmfile $kubecfg --image-tag $image_tag sync --selector name=data-proxy --state-values-set $'proxy.cacheTtl=($cache_ttl)'
+        wrap-helmfile $kubecfg --image-tag $image_tag sync --selector name=data-proxy --set $'proxy.cacheTtl=($cache_ttl)'
         [
             data-proxy/data-proxy-proxy
             data-proxy/data-proxy-postgrest

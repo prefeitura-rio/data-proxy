@@ -116,6 +116,7 @@ const scalingEvents = new Counter("autoscaling_events");
 export const options = {
   summaryTrendStats: ["avg", "min", "med", "max", "p(90)", "p(95)", "p(99)"],
   setupTimeout: "20m",
+  teardownTimeout: "20m",
   scenarios: buildScenarios(),
   thresholds: THRESHOLDS,
 };

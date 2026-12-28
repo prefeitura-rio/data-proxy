@@ -114,9 +114,7 @@ function access() {
     test.expect(
       "the policy owner reads the committed grant",
       waitUntil(SHORT_WAIT_SECONDS, () =>
-        readRows(postgrestCall("access", "GET", target, "admin")).some(
-          (r) => r.unit_id === "unit_2",
-        ),
+        readRows(postgrestCall("access", "GET", target, "admin")).some((r) => r.value === "unit_2"),
       ),
     );
     test.expect(

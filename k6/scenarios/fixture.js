@@ -66,9 +66,7 @@ export function contract() {
   requirePrecondition(
     "the partitioned fixture has a fallback",
     Array.isArray(partitioned?.backends) &&
-      partitioned.backends.some(
-        (entry) => entry.backend === "duckdb" && entry.source === "test",
-      ),
+      partitioned.backends.some((entry) => entry.backend === "duckdb" && entry.source === "test"),
     {},
   );
   requirePrecondition(

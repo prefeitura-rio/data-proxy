@@ -62,6 +62,20 @@ export function appSchemaGone(k8s, schema) {
 }
 
 /**
+ * Reports whether earlier schema and table cleanup workflows are idle.
+ * @param {Kubernetes} k8s
+ * @returns {boolean}
+ */
+export function cleanupIdle(k8s) {
+  const query =
+    "SELECT count(*) FROM dbos.workflow_status WHERE name IN ('provision_schemas', 'cleanup_tables') AND status IN ('PENDING', 'ENQUEUED')";
+
+  return succeeds(() =>
+    runCommandJob(k8s, "check-cleanup-idle", sqlEquals(query, "0", '"$PG_DATABASE_URL"')),
+  );
+}
+
+/**
  * The metadata schema is gone from the catalog database.
  * @param {Kubernetes} k8s
  * @param {string} schema
