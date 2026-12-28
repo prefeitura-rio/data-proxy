@@ -66,7 +66,7 @@ spec:
           command:
             - sh
             - -c
-            - ': "${AUTH_ANON_ROLE:?}" "${AUTH_USER_ROLE:?}" "${AUTH_SERVING_ROLE:?}" "${AUTH_SIGNER_ROLE:?}" "${SERVING_PASSWORD:?}" "${SIGNER_PASSWORD:?}" "${PGUSER:?}" && goose -dir /app/migrations/bootstrap -table goose_bootstrap postgres "$PG_DATABASE_URL" up && dbos migrate --sys-db-url "$DBOS_SYSTEM_DATABASE_URL" --schema "$DBOS_SYSTEM_SCHEMA" && RBAC_RULES="$(base64 --wrap=0 /app/migrations/rbac.json)" goose -dir /app/migrations/console postgres "$PG_DATABASE_URL" up && goose -dir /app/migrations/ducklake postgres "$DUCKLAKE_ADMIN_URL" up'
+            - ': "${AUTH_ANON_ROLE:?}" "${AUTH_USER_ROLE:?}" "${AUTH_SERVING_ROLE:?}" "${AUTH_SIGNER_ROLE:?}" "${SERVING_PASSWORD:?}" "${SIGNER_PASSWORD:?}" "${PGUSER:?}" && goose -dir /app/migrations/bootstrap -table goose_bootstrap postgres "$PG_DATABASE_URL" up && dbos migrate --sys-db-url "$DBOS_SYSTEM_DATABASE_URL" --schema "$DBOS_SYSTEM_SCHEMA" && RBAC_RULES="$(base64 -w 0 /app/migrations/rbac.json)" && export RBAC_RULES && goose -dir /app/migrations/console postgres "$PG_DATABASE_URL" up && goose -dir /app/migrations/ducklake postgres "$DUCKLAKE_ADMIN_URL" up'
           env:
             {{- include "data-proxy.appEnv" . | nindent 12 }}
             {{- include "data-proxy.pluginsEnv" . | nindent 12 }}
