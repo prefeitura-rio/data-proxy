@@ -64,7 +64,7 @@ EVENTS: Document = {
     "n": 4,
     "backends": [
         {"backend": "duckdb", "source": "ducklake"},
-        {"backend": "duckdb", "source": "bigquery"},
+        {"backend": "duckdb", "source": "test"},
     ],
     "ducklake": {"partitioning": [{"column": "dt"}], "sort": ["dt", "id"]},
 }
@@ -74,7 +74,7 @@ def hr_schema(claim: str = "cpf") -> Document:
     """Build the export of the schema hr."""
     return {
         "claim": claim,
-        "source": {"type": "bigquery"},
+        "connection": "test",
         "tables": [{"name": "p.d.staff", "strategy": "full"}],
     }
 
@@ -88,7 +88,7 @@ def sales_schema(ttl: int = 60, rules: list[JsonValue] | None = None) -> Documen
         "rls": RULES if rules is None else rules,
     }
 
-    return {"claim": "cpf", "source": {"type": "bigquery"}, "tables": [EVENTS, orders]}
+    return {"claim": "cpf", "connection": "test", "tables": [EVENTS, orders]}
 
 
 def exported(
@@ -129,7 +129,7 @@ def member(project: str, short_name: str) -> Document:
     """Build the export of one schema of a project, with one table that carries the names of both."""
     table: Document = {"name": f"p.d.{project}_{short_name}", "strategy": "full"}
 
-    return {"claim": "cpf", "source": {"type": "bigquery"}, "tables": [table]}
+    return {"claim": "cpf", "connection": "test", "tables": [table]}
 
 
 def projects_document(*schemas: tuple[str, str]) -> Document:
@@ -137,6 +137,7 @@ def projects_document(*schemas: tuple[str, str]) -> Document:
     projects: dict[str, dict[str, JsonValue]] = {}
     for project, short_name in schemas:
         projects.setdefault(project, {})[short_name] = {
+            "connection": "test",
             "claim": "cpf",
             "tables": member(project, short_name)["tables"],
         }
@@ -147,7 +148,7 @@ def projects_document(*schemas: tuple[str, str]) -> Document:
 
 
 ADD_PROJECT = "INSERT INTO config.projects (name) VALUES (%s)"
-ADD_SCHEMA = "INSERT INTO config.schemas (project, short_name) VALUES (%s, %s)"
+ADD_SCHEMA = "INSERT INTO config.schemas (connection, project, short_name) VALUES ('test', %s, %s)"
 
 
 async def add_projects(pg: Postgres, *projects: str) -> None:

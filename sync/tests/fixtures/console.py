@@ -28,7 +28,7 @@ async def add_schema(
     """Add a schema to the console by its name `<project>__<schema>`. A provisioned schema exists in the database."""
     project, _, short_name = name.partition("__")
     await pg.connection.execute(
-        "INSERT INTO config.schemas (project, short_name, claim) VALUES (%s, %s, %s)",
+        "INSERT INTO config.schemas (connection, project, short_name, claim) VALUES ('test', %s, %s, %s)",
         (project, short_name, claim),
     )
 
@@ -176,7 +176,7 @@ async def seed(pg: Postgres) -> None:
         """
         INSERT INTO config.tables (name, schema, strategy, n, backends, partitioning, sort)
         VALUES ('p.d.events', 'default__sales', 'partitioned', 4,
-          '[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"bigquery"}]',
+          '[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"test"}]',
           '[{"column": "dt"}]', ARRAY['dt', 'id'])
         """
     )

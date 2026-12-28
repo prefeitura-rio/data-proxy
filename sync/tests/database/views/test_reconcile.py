@@ -144,7 +144,7 @@ class TestInstalledObjects:
             [("cpf", "BIGINT")],
             backends=[
                 BackendConfig(backend="duckdb", source="ducklake"),
-                BackendConfig(backend="duckdb", source="bigquery"),
+                BackendConfig(backend="duckdb", source="test"),
             ],
         )
         assert not await function_exists(
@@ -156,7 +156,7 @@ class TestInstalledObjects:
             postgres.namespace.schema,
         ) == [
             {"backend": "duckdb", "source": "ducklake"},
-            {"backend": "duckdb", "source": "bigquery"},
+            {"backend": "duckdb", "source": "test"},
         ]
 
     async def test_reconcile_replaces_the_columns_of_the_view_after_a_source_change(
@@ -190,10 +190,11 @@ class TestInstalledObjects:
                 schema.split("__", 1)[0]: ProjectConfig(
                     schemas={
                         schema.split("__", 1)[1]: SchemaConfig(
+                            connection="test",
                             tables=[
                                 FullTable(name=f"p.{schema}.people"),
                                 FullTable(name=f"p.{schema}.pets"),
-                            ]
+                            ],
                         )
                     }
                 )
@@ -238,7 +239,8 @@ class TestInstalledObjects:
                 schema.split("__", 1)[0]: ProjectConfig(
                     schemas={
                         schema.split("__", 1)[1]: SchemaConfig(
-                            tables=[FullTable(name=f"p.{schema}.{'t' * 60}")]
+                            connection="test",
+                            tables=[FullTable(name=f"p.{schema}.{'t' * 60}")],
                         )
                     }
                 )
@@ -266,7 +268,8 @@ class TestInstalledObjects:
                 schema.split("__", 1)[0]: ProjectConfig(
                     schemas={
                         schema.split("__", 1)[1]: SchemaConfig(
-                            tables=[FullTable(name=f"p.{schema}.people")]
+                            connection="test",
+                            tables=[FullTable(name=f"p.{schema}.people")],
                         )
                     }
                 )
@@ -316,7 +319,11 @@ class TestInstalledObjects:
             SyncConfig(
                 projects={
                     schema.split("__", 1)[0]: ProjectConfig(
-                        schemas={schema.split("__", 1)[1]: SchemaConfig(tables=[])}
+                        schemas={
+                            schema.split("__", 1)[1]: SchemaConfig(
+                                connection="test", tables=[]
+                            )
+                        }
                     )
                 }
             ),

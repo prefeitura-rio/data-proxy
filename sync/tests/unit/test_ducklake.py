@@ -266,7 +266,7 @@ def test_each_schema_gets_its_own_metadata_schema_in_the_catalog_database(
 
     assert paths == DuckLakePaths(
         catalog=f"ducklake:postgres:{settings.DUCKLAKE_CATALOG_URL.get_secret_value()}",
-        data=f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{schema}",
+        data=f"s3://{settings.S3_BUCKET}/{settings.duckdb_backend.ducklake.catalog_path}/{schema}",
         metadata_schema=schema,
     )
 
@@ -307,7 +307,7 @@ def test_the_files_of_a_table_live_under_its_own_folder_of_the_schema_data_path(
     """Address the folder that holds the data files of one table, without the bucket."""
     assert (
         table_prefix("app", "people")
-        == f"{settings.DUCKLAKE_CATALOG_PATH}/app/main/people"
+        == f"{settings.duckdb_backend.ducklake.catalog_path}/app/main/people"
     )
 
 

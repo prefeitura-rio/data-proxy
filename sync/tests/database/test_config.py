@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from typing import ClassVar, LiteralString
 
 import psycopg
@@ -62,6 +63,252 @@ RESTRICT_VIOLATION = "23001"
 
 
 INSUFFICIENT = "42501"
+
+
+class TestNamedConnections:
+    async def test_owner_provisions_names_and_types_only(
+        self, isolated_postgres: Postgres
+    ) -> None:
+        """Keep credentials and adapter settings outside the public registry."""
+        pg = isolated_postgres
+        await pg.connection.execute(
+            "SELECT config.provision_connections(%s)",
+            (
+                Jsonb(
+                    {
+                        "primary": {
+                            "type": "bigquery",
+                            "settings": {},
+                            "credentialsDirectory": "/sources/primary",
+                        }
+                    }
+                ),
+            ),
+        )
+        cursor = await pg.connection.execute(
+            "SELECT to_jsonb(c) FROM config.connections AS c"
+        )
+        assert await cursor.fetchall() == [({"name": "primary", "type": "bigquery"},)]
+
+    @pytest.mark.parametrize(
+        "document",
+        [
+            pytest.param([], id="not-an-object"),
+            pytest.param({"": {"type": "bigquery"}}, id="empty-name"),
+            pytest.param({"test": dict[str, str]()}, id="missing-type"),
+            pytest.param({"test": {"type": ""}}, id="empty-type"),
+            pytest.param(
+                {"test": {"type": "bigquery", "settings": []}}, id="invalid-settings"
+            ),
+            pytest.param(
+                {"test": {"type": "bigquery", "credentialsDirectory": ""}},
+                id="empty-directory",
+            ),
+            pytest.param(
+                {"test": {"type": "bigquery", "unknown": True}}, id="unknown-field"
+            ),
+        ],
+    )
+    async def test_rejects_invalid_deployment_documents(
+        self, isolated_postgres: Postgres, document: object
+    ) -> None:
+        """Reject malformed provisioning input at the database boundary."""
+        assert (
+            await refusal(
+                isolated_postgres,
+                "SELECT config.provision_connections(%s)",
+                Jsonb(document),
+            )
+            == "22023"
+        )
+
+    @pytest.mark.parametrize(
+        ("body", "sqlstate"),
+        [
+            pytest.param({}, "22023", id="missing-connection"),
+            pytest.param({"connection": ""}, "22023", id="empty-connection"),
+            pytest.param({"connection": "unknown"}, "23503", id="unknown-connection"),
+            pytest.param(
+                {"source": {"type": "bigquery"}}, "22023", id="old-source-document"
+            ),
+            pytest.param(
+                {"connection": "test", "source": {"type": "bigquery"}},
+                "22023",
+                id="source-alias",
+            ),
+            pytest.param(
+                {"connection": "test", "settings": {}}, "22023", id="old-settings"
+            ),
+        ],
+    )
+    async def test_public_import_requires_a_known_connection(
+        self, console_api: Postgres, body: dict[str, JsonValue], sqlstate: str
+    ) -> None:
+        """Reject legacy fields and unknown names without a partial import."""
+        await as_token(console_api, "dp_admin", ["*"], database_role=True)
+        document = {"projects": {"default": {"schemas": {"named": body}}}}
+        assert (
+            await refusal(
+                console_api, "SELECT config.current(document => %s)", Jsonb(document)
+            )
+            == sqlstate
+        )
+        assert await scalar(console_api, "SELECT count(*) FROM config.schemas") == 0
+
+    async def test_registry_is_read_only_for_request_roles(
+        self, isolated_postgres: Postgres
+    ) -> None:
+        """Give request roles registry reads without provisioning or mutation rights."""
+        pg = isolated_postgres
+        assert (
+            await scalar(
+                pg,
+                "SELECT has_table_privilege('dp_api', 'config.connections', 'SELECT')",
+            )
+            is True
+        )
+        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+            assert (
+                await scalar(
+                    pg,
+                    "SELECT has_table_privilege('dp_api', 'config.connections', %s)",
+                    privilege,
+                )
+                is False
+            )
+        assert (
+            await scalar(
+                pg,
+                "SELECT has_function_privilege('dp_api', 'config.provision_connections(jsonb)', 'EXECUTE')",
+            )
+            is False
+        )
+
+    async def test_referenced_connections_survive_failed_reprovisioning(
+        self, isolated_postgres: Postgres
+    ) -> None:
+        """Reject removal or type changes without losing existing schemas."""
+        pg = isolated_postgres
+        await pg.connection.execute(
+            'SELECT config.provision_connections(\'{"primary":{"type":"bigquery"}}\')'
+        )
+        await pg.connection.execute(
+            "INSERT INTO config.schemas (project, short_name, connection) VALUES ('default', 'named', 'primary')"
+        )
+        documents: list[dict[str, JsonValue]] = [{}, {"primary": {"type": "postgres"}}]
+        for document in documents:
+            assert (
+                await refusal(
+                    pg, "SELECT config.provision_connections(%s)", Jsonb(document)
+                )
+                is not None
+            )
+        assert (
+            await scalar(
+                pg,
+                "SELECT connection FROM config.schemas WHERE name = 'default__named'",
+            )
+            == "primary"
+        )
+        assert (
+            await scalar(
+                pg, "SELECT type FROM config.connections WHERE name = 'primary'"
+            )
+            == "bigquery"
+        )
+
+    async def test_backend_source_preserves_connection_names(
+        self, isolated_postgres: Postgres
+    ) -> None:
+        """Treat connection names as data, not SQL identifiers."""
+        assert (
+            await scalar(
+                isolated_postgres,
+                "SELECT data_proxy.valid_backends(%s)",
+                json.dumps([{"backend": "duckdb", "source": "My-BQ.Connection"}]),
+            )
+            is True
+        )
+        assert (
+            await scalar(
+                isolated_postgres,
+                "SELECT data_proxy.valid_backends(%s)",
+                json.dumps([{"backend": "duckdb", "source": ""}]),
+            )
+            is False
+        )
+
+
+class TestConnectionMigration:
+    async def test_requires_an_explicit_mapping_and_preserves_rows_and_history(
+        self, isolated_postgres: Postgres
+    ) -> None:
+        """Abort an unavailable conversion, then preserve the mapped schema and its audit history."""
+        pg = isolated_postgres
+        await pg.connection.execute(
+            "ALTER TABLE config.schemas DROP COLUMN connection; "
+            "DROP TABLE config.connections; "
+            "DROP FUNCTION config.provision_connections(jsonb); "
+            "ALTER TABLE config.schemas ADD COLUMN source text NOT NULL DEFAULT 'bigquery', ADD COLUMN settings jsonb; "
+            "INSERT INTO config.schemas (project, short_name, claim, encrypted, settings) "
+            "VALUES ('default', 'existing', 'cpf', true, NULL)"
+        )
+        history = await scalar(
+            pg, "SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM config.audit AS a"
+        )
+        versions = await scalar(
+            pg, "SELECT jsonb_agg(to_jsonb(v) ORDER BY id) FROM goose_db_version AS v"
+        )
+        migration = (
+            Path(__file__).parents[3] / "migrations/console/00045_rls_schema.sql"
+        ).read_text()
+        conversion = migration.split("-- Move row-rule operations", 1)[0]
+        conversion = conversion.replace("${AUTH_USER_ROLE}", "dp_api").replace(
+            "${AUTH_ANON_ROLE}", "anon"
+        )
+
+        with pytest.raises(
+            psycopg.errors.InvalidParameterValue, match="requires matching"
+        ):
+            async with pg.connection.transaction():
+                await pg.connection.execute(conversion.encode())
+        assert (
+            await scalar(
+                pg, "SELECT source FROM config.schemas WHERE name = 'default__existing'"
+            )
+            == "bigquery"
+        )
+
+        await pg.connection.execute(
+            "SELECT set_config('config.connections_document', %s, true)",
+            (json.dumps({"primary": {"type": "bigquery", "settings": {}}}),),
+        )
+        await pg.connection.execute(
+            "SELECT set_config('config.schema_connections', %s, true)",
+            (json.dumps({"default__existing": "primary"}),),
+        )
+        await pg.connection.execute(conversion.encode())
+
+        cursor = await pg.connection.execute(
+            "SELECT name, connection, claim, encrypted FROM config.schemas"
+        )
+        assert await cursor.fetchall() == [
+            ("default__existing", "primary", "cpf", True)
+        ]
+        assert (
+            await scalar(
+                pg,
+                "SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM config.audit AS a WHERE action = 'insert'",
+            )
+            == history
+        )
+        assert (
+            await scalar(
+                pg,
+                "SELECT jsonb_agg(to_jsonb(v) ORDER BY id) FROM goose_db_version AS v",
+            )
+            == versions
+        )
 
 
 class TestUniqueKey:
@@ -179,7 +426,7 @@ class TestProjectNames:
     ) -> None:
         """Let an insert that gives only the name work, when the name starts with its project."""
         await console_api.connection.execute(
-            b"INSERT INTO config.schemas (name) VALUES ('default__hr')"
+            b"INSERT INTO config.schemas (connection, name) VALUES ('test', 'default__hr')"
         )
 
         cursor = await console_api.connection.execute(
@@ -273,12 +520,12 @@ class TestProjectNames:
                 id="project",
             ),
             pytest.param(
-                "INSERT INTO config.schemas (project, short_name) VALUES ('default', %s)",
+                "INSERT INTO config.schemas (connection, project, short_name) VALUES ('test', 'default', %s)",
                 ("A!",),
                 id="schema",
             ),
             pytest.param(
-                "INSERT INTO config.schemas (project, short_name, claim) VALUES ('default', 'ok', %s)",
+                "INSERT INTO config.schemas (connection, project, short_name, claim) VALUES ('test', 'default', 'ok', %s)",
                 ("1x",),
                 id="claim",
             ),
@@ -813,13 +1060,13 @@ class TestSyncConfig:
 
         assert await export(console_api) == exported()
 
-    async def test_marks_an_encrypted_schema_and_keeps_the_source_settings(
+    async def test_marks_an_encrypted_schema_and_keeps_the_connection(
         self, console_api: Postgres
     ) -> None:
         """Write the ducklake block only for an encrypted schema."""
         await console_api.connection.execute(
-            "INSERT INTO config.schemas (name, source, settings, encrypted) VALUES "
-            "('default__vault', 'bigquery', '{\"project\": \"p\"}', TRUE)"
+            "INSERT INTO config.schemas (name, connection, encrypted) VALUES "
+            "('default__vault', 'test', TRUE)"
         )
         await as_token(console_api, "dp_admin", ["*"], database_role=True)
 
@@ -830,10 +1077,7 @@ class TestSyncConfig:
                 "default": {
                     "schemas": {
                         "vault": {
-                            "source": {
-                                "type": "bigquery",
-                                "settings": {"project": "p"},
-                            },
+                            "connection": "test",
                             "ducklake": {"encrypted": True},
                             "tables": [],
                         }
@@ -902,6 +1146,7 @@ class TestImportPreview:
                 exported(
                     more={
                         "new": {
+                            "connection": "test",
                             "claim": "cpf",
                             "tables": [{"name": "p.d.fresh", "strategy": "full"}],
                         }
@@ -1022,7 +1267,13 @@ class TestImportConfig:
                     {
                         "projects": {
                             "default": {
-                                "schemas": {"sales": {"claim": "cpf", "tables": []}}
+                                "schemas": {
+                                    "sales": {
+                                        "connection": "test",
+                                        "claim": "cpf",
+                                        "tables": [],
+                                    }
+                                }
                             }
                         }
                     }
@@ -1055,7 +1306,15 @@ class TestImportConfig:
             Jsonb(
                 {
                     "projects": {
-                        "default": {"schemas": {"hr": {"claim": "cpf", "tables": []}}}
+                        "default": {
+                            "schemas": {
+                                "hr": {
+                                    "connection": "test",
+                                    "claim": "cpf",
+                                    "tables": [],
+                                }
+                            }
+                        }
                     }
                 }
             ),
@@ -1073,12 +1332,13 @@ class TestImportConfig:
                 "default": {
                     "schemas": {
                         "open": {
+                            "connection": "test",
                             "tables": [
                                 {
                                     "name": "p.d.t",
                                     "rls": [{"column": "cpf", "attribute": "cpf"}],
                                 }
-                            ]
+                            ],
                         }
                     }
                 }
@@ -1691,6 +1951,7 @@ class TestProjectDocument:
                             project: {
                                 "schemas": {
                                     "ledger": {
+                                        "connection": "test",
                                         "claim": "cpf",
                                         "tables": [{"name": "p.d.ledger"}],
                                     }
@@ -1714,7 +1975,7 @@ class TestConfigHistory:
         await as_token(console_api, "dp_admin", ["*"], user="lia", database_role=True)
 
         await console_api.connection.execute(
-            "INSERT INTO config.schemas (name, claim) VALUES ('default__sales', 'cpf')"
+            "INSERT INTO config.schemas (connection, name, claim) VALUES ('test', 'default__sales', 'cpf')"
         )
         await console_api.connection.execute(
             "UPDATE config.schemas SET claim = 'tax' WHERE name = 'default__sales'"
@@ -1794,7 +2055,7 @@ class TestProxyConfig:
                     "tables": [
                         {"name": "p.d.events"},
                         {"name": "p.d.orders", "cache_ttl": 60},
-                    ]
+                    ],
                 },
             },
         }
@@ -1987,7 +2248,7 @@ class TestWorkerContract:
         assert (events.n, events.ducklake.sort) == (4, ["dt", "id"])
         assert [entry.model_dump(exclude_none=True) for entry in events.backends] == [
             {"backend": "duckdb", "source": "ducklake"},
-            {"backend": "duckdb", "source": "bigquery"},
+            {"backend": "duckdb", "source": "test"},
         ]
         partitioning = events.ducklake.partitioning
         assert partitioning is not None
@@ -2256,7 +2517,7 @@ class TestSchemasSchema:
             "INSERT INTO config.projects (name) VALUES ('acme')"
         )
         await console_api.connection.execute(
-            "INSERT INTO config.schemas (project, short_name, claim) VALUES ('acme', 'sales', 'cpf')"
+            "INSERT INTO config.schemas (connection, project, short_name, claim) VALUES ('test', 'acme', 'sales', 'cpf')"
         )
         await console_api.connection.execute("SELECT schemas.rename(false)")
         await console_api.connection.execute(
@@ -2513,12 +2774,12 @@ class TestReloadAndTriggers:
         ("statement", "expected"),
         [
             pytest.param(
-                "INSERT INTO config.schemas (name) VALUES ('default__a') ON CONFLICT DO NOTHING",
+                "INSERT INTO config.schemas (connection, name) VALUES ('test', 'default__a') ON CONFLICT DO NOTHING",
                 ["provision_schemas", "reconcile_schedules", "reload_proxy"],
                 id="schema-added",
             ),
             pytest.param(
-                "UPDATE config.schemas SET settings = settings",
+                "UPDATE config.schemas SET connection = connection",
                 ["provision_schemas", "reload_proxy"],
                 id="schema-changed",
             ),
@@ -2589,7 +2850,9 @@ class TestReloadAndTriggers:
         """The queue runs one reconcile at a time, so two changes never create the same schedule twice."""
         await empty_queues(rbac, dbos_schema)
         await rbac.connection.execute(
-            SQL("INSERT INTO config.schemas (name) VALUES ('default__a')")
+            SQL(
+                "INSERT INTO config.schemas (connection, name) VALUES ('test', 'default__a')"
+            )
         )
 
         cursor = await rbac.connection.execute(
@@ -2605,7 +2868,7 @@ class TestReloadAndTriggers:
         """A renamed schema needs the schedule of its new name, and its old schedule must go. The trigger keep_name refuses a rename today, so the test turns it off in its own transaction."""
         await rbac.connection.execute(
             SQL(
-                "INSERT INTO config.schemas (project, short_name) VALUES ('default', 'a')"
+                "INSERT INTO config.schemas (connection, project, short_name) VALUES ('test', 'default', 'a')"
             )
         )
         await rbac.connection.execute(
@@ -2631,7 +2894,9 @@ class TestReloadAndTriggers:
         """A change that arrives during a run waits for the next run, because the running one may have read the data already."""
         await empty_queues(rbac, dbos_schema)
         await rbac.connection.execute(
-            SQL("INSERT INTO config.schemas (name) VALUES ('default__a')")
+            SQL(
+                "INSERT INTO config.schemas (connection, name) VALUES ('test', 'default__a')"
+            )
         )
         await rbac.connection.execute(
             SQL(
@@ -2640,10 +2905,14 @@ class TestReloadAndTriggers:
         )
 
         await rbac.connection.execute(
-            SQL("INSERT INTO config.schemas (name) VALUES ('default__b')")
+            SQL(
+                "INSERT INTO config.schemas (connection, name) VALUES ('test', 'default__b')"
+            )
         )
         await rbac.connection.execute(
-            SQL("INSERT INTO config.schemas (name) VALUES ('default__c')")
+            SQL(
+                "INSERT INTO config.schemas (connection, name) VALUES ('test', 'default__c')"
+            )
         )
 
         cursor = await rbac.connection.execute(

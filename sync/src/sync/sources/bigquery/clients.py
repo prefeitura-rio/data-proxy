@@ -9,6 +9,7 @@ from google.cloud.bigquery import Client, QueryJobConfig
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
+    from pathlib import Path
 
     from google.cloud.bigquery.table import Row, Table
 
@@ -20,8 +21,14 @@ class BigQuery:
     client: Client
 
     @classmethod
-    async def create(cls, project: str) -> BigQuery:
-        """Build a client for one project off the event loop."""
+    async def create(cls, project: str, key_path: Path | None = None) -> BigQuery:
+        """Build a client with this connection's key, or workload identity."""
+        if key_path is not None:
+            return cls(
+                client=await asyncify(Client.from_service_account_json)(
+                    str(key_path), project=project
+                )
+            )
         return cls(client=await asyncify(Client)(project=project))
 
     @classmethod

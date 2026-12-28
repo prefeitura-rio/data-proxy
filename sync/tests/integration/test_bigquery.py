@@ -23,6 +23,7 @@ from sync.models import (
     TableState,
 )
 from sync.planning import detect_changes
+from sync.settings import settings
 from sync.sources.bigquery.clients import BigQuery
 from sync.sources.bigquery.partitions import (
     PartitionMetadata,
@@ -31,6 +32,7 @@ from sync.sources.bigquery.partitions import (
     table_modified,
 )
 from sync.sources.bigquery.source import BigQuerySource
+from sync.sources.connections import Connection
 from sync.state import read_table_state, write_table_state
 from tests.constants import MODIFIED
 from tests.fixtures.types import Postgres
@@ -251,7 +253,8 @@ async def test_missing_source_metadata_preserves_state_and_plans_its_neighbor(
             postgres.namespace.schema.split("__", 1)[0]: ProjectConfig(
                 schemas={
                     postgres.namespace.schema.split("__", 1)[1]: SchemaConfig(
-                        tables=[FullTable(name=missing), FullTable(name=healthy)]
+                        connection="test",
+                        tables=[FullTable(name=missing), FullTable(name=healthy)],
                     )
                 }
             )
@@ -269,6 +272,53 @@ async def test_missing_source_metadata_preserves_state_and_plans_its_neighbor(
         (missing,),
     )
     assert await result.fetchall() == [("source_metadata_failed", missing)]
+
+
+async def test_unavailable_connection_preserves_state_and_plans_another_schema(
+    bigquery: BigQuery,
+    bigquery_table: Table,
+    postgres: Postgres,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unavailable = f"test.{bigquery_table.dataset_id}.unavailable"
+    healthy = str(bigquery_table.reference)
+    previous = TableState(strategy=Strategy.FULL, signature="previous")
+    await write_table_state(postgres.backend, unavailable, previous)
+    monkeypatch.setitem(
+        settings.connections,
+        "unavailable",
+        Connection.model_validate(
+            {"type": "bigquery", "credentials_directory": str(tmp_path / "missing")}
+        ),
+    )
+    project, schema = postgres.namespace.schema.split("__", 1)
+    config = SyncConfig(
+        projects={
+            project: ProjectConfig(
+                schemas={
+                    schema: SchemaConfig(
+                        connection="test", tables=[FullTable(name=healthy)]
+                    ),
+                    "unavailable": SchemaConfig(
+                        connection="unavailable", tables=[FullTable(name=unavailable)]
+                    ),
+                }
+            )
+        }
+    )
+    failed: set[str] = set()
+
+    changed = await detect_changes(postgres.backend, config, failed)
+
+    assert failed == {unavailable}
+    assert set(changed) == {healthy}
+    assert await read_table_state(postgres.backend, unavailable) == previous
+    result = await postgres.connection.execute(
+        "SELECT reason FROM syncs.error_log WHERE fields->>'table'=%s",
+        (unavailable,),
+    )
+    assert await result.fetchall() == [("source_metadata_failed",)]
 
 
 async def test_date_literals_do_not_follow_the_host_timezone(

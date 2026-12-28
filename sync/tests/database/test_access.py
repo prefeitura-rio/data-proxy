@@ -368,7 +368,7 @@ class TestPolicyCommit:
 async def add_history_row(pg: Postgres) -> None:
     """Write one row of the configuration history, as the trigger record_change does."""
     await pg.connection.execute(
-        "INSERT INTO config.schemas (name, project, short_name) VALUES ('default__hist', 'default', 'hist')"
+        "INSERT INTO config.schemas (connection, name, project, short_name) VALUES ('test', 'default__hist', 'default', 'hist')"
     )
 
 

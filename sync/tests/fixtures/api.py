@@ -1,5 +1,5 @@
 from asyncio import to_thread
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from os import environ
@@ -54,12 +54,20 @@ async def bigquery(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[BigQuery]:
     address = urlsplit(endpoint)
     if address.scheme != "https" or address.hostname not in {"localhost", "127.0.0.1"}:
         raise ValueError("BigQuery tests require the local TLS emulator")
-    factory = partial(
-        Client,
-        credentials=AnonymousCredentials(),
-        client_options=ClientOptions(api_endpoint=endpoint),
+
+    def emulator_constructor[**P](
+        initialize: Callable[P, None],
+    ) -> Callable[P, None]:
+        def construct(*args: P.args, **kwargs: P.kwargs) -> None:
+            kwargs["credentials"] = AnonymousCredentials()
+            kwargs["client_options"] = ClientOptions(api_endpoint=endpoint)
+            initialize(*args, **kwargs)
+
+        return construct
+
+    monkeypatch.setattr(
+        bigquery_clients.Client, "__init__", emulator_constructor(Client.__init__)
     )
-    monkeypatch.setattr(bigquery_clients, "Client", factory)
     connection = await BigQuery.create("test")
     client = connection.client
     monkeypatch.setattr(

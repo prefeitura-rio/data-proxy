@@ -27,7 +27,6 @@ db.execute(
             "s3_secret_key": Literal(settings.S3_SECRET_KEY.get_secret_value()),
             "s3_endpoint": Literal(settings.S3_ENDPOINT),
             "s3_use_ssl": "true" if settings.S3_USE_SSL else "false",
-            "source_extensions": [],
         },
     )
 )

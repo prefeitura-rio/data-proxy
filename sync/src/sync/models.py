@@ -14,7 +14,6 @@ from pydantic import (
     model_validator,
 )
 
-from .constants import DEFAULT_SOURCE
 from .sources.partitions import PhysicalPartition, TaskSelection
 from .sources.registry import sources
 from .types import Attribute, ClaimName, NonEmptyString
@@ -116,7 +115,7 @@ class BackendConfig(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
 
     backend: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    source: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+    source: NonEmptyString | None = None
     coverage: Literal["synced"] | None = None
     reference: NonEmptyString | None = None
 
@@ -148,10 +147,8 @@ class Table(BaseModel):
     ducklake: DuckLakeTableConfig = Field(default_factory=DuckLakeTableConfig)
     resolved_schema: str = ""
     """The schema this table is nested under. Stamped by SyncConfig, never user input."""
-    resolved_source: str = ""
-    """The schema source type. Stamped by SyncConfig, never user input."""
-    resolved_source_settings: dict[str, JsonValue] | None = None
-    """The schema source settings. Stamped by SyncConfig, never user input."""
+    resolved_connection: str = ""
+    """The schema connection name. SyncConfig assigns this value."""
 
     @property
     def table_name(self) -> str:
@@ -160,12 +157,9 @@ class Table(BaseModel):
 
     def config_signature_fields(self) -> dict[str, JsonValue]:
         """Return the configuration fields that identify this table for a sync."""
-        source: dict[str, JsonValue] = {"type": self.resolved_source}
-        if self.resolved_source_settings is not None:
-            source["settings"] = self.resolved_source_settings
         return {
             "name": self.name,
-            "source": source,
+            "connection": self.resolved_connection,
             "rls": [r.model_dump() for r in self.rls]
             if self.rls is not None and len(self.rls) > 0
             else None,
@@ -192,8 +186,7 @@ class Table(BaseModel):
         return DumpTask(
             run_id=run_id,
             table=self.name,
-            source=self.resolved_source,
-            source_settings=self.resolved_source_settings,
+            connection=self.resolved_connection,
             target_schema=self.resolved_schema,
             bucket_path=(
                 prefix
@@ -240,26 +233,12 @@ TableConfig = Annotated[
 ]
 
 
-class SourceConfig(BaseModel):
-    """Non-secret configuration for one schema ingestion source."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
-
-    type: NonEmptyString = DEFAULT_SOURCE
-    settings: dict[str, JsonValue] | None = None
-
-    @model_validator(mode="after")
-    def reject_empty_settings(self) -> Self:
-        """Require empty settings to be omitted from source configuration."""
-        if self.settings == {}:
-            raise ValueError("Empty source settings must be omitted")
-        return self
-
-
 class SchemaConfig(BaseModel):
     """A PostgreSQL schema, its ingestion source, and its synced tables."""
 
-    source: SourceConfig = Field(default_factory=SourceConfig)
+    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
+
+    connection: NonEmptyString
     claim: ClaimName | None = None
     ducklake: DuckLakeSchemaConfig = Field(default_factory=DuckLakeSchemaConfig)
     tables: list[TableConfig] = Field(default_factory=list)
@@ -341,8 +320,7 @@ class SyncConfig(BaseModel):
         for name, schema in self.schemas.items():
             for table in schema.tables:
                 table.resolved_schema = name
-                table.resolved_source = schema.source.type
-                table.resolved_source_settings = schema.source.settings
+                table.resolved_connection = schema.connection
 
         return self
 
@@ -350,7 +328,7 @@ class SyncConfig(BaseModel):
     def validate_schema_sources(self) -> Self:
         """Require each schema to use a registered source for every table."""
         for schema in self.schemas.values():
-            source = sources.configure(schema.source.type, schema.source.settings)
+            source = sources.configure(schema.connection)
             for table in schema.tables:
                 source.validate(table.name)
         return self
@@ -405,10 +383,11 @@ class SyncConfig(BaseModel):
 class DumpTask(BaseModel):
     """One extraction unit and its scratch Parquet destinations."""
 
+    model_config: ClassVar[ConfigDict] = ConfigDict({"extra": "forbid"})
+
     run_id: str
     table: str
-    source: NonEmptyString
-    source_settings: dict[str, JsonValue] | None = None
+    connection: NonEmptyString
     target_schema: str
     bucket_path: str
     selections: Annotated[list[TaskSelection], Field(min_length=1)]

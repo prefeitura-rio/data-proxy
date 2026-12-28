@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 
 if TYPE_CHECKING:
     from psycopg.sql import Composable
-    from pydantic import JsonValue
 
+    from .connections import Connection
     from .partitions import PartitionRequest, PhysicalPartition
 
 
@@ -14,15 +14,17 @@ class Source(Protocol):
     """One configured external synchronization source."""
 
     name: str
-    load: str
-    extensions: tuple[str, ...]
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> Self:
-        """Return a fresh source configured with non-secret settings."""
+    def configure(self, name: str, connection: Connection) -> Self:
+        """Return a fresh adapter configured for one named connection."""
         ...
 
     def validate(self, table: str) -> None:
         """Reject a table reference that this source cannot read."""
+        ...
+
+    def prepare(self, table: str) -> Composable:
+        """Return the DuckDB setup statements for this connection and table."""
         ...
 
     def scan(self, table: str) -> Composable:
@@ -63,16 +65,17 @@ class Sources:
             self.sources[source.name] = source
         return self
 
-    def all(self) -> list[Source]:
-        """Return every registered source instance."""
-        return list(self.sources.values())
+    def configure(self, name: str) -> Source:
+        """Resolve a connection name, then configure its registered adapter type."""
+        from sync.settings import settings
 
-    def configure(self, name: str, settings: dict[str, JsonValue] | None) -> Source:
-        """Return a fresh configured source or fail with a clear error."""
-        source = self.sources.get(name)
-
+        connection = settings.connections.get(name)
+        if connection is None:
+            raise ValueError(f"unknown connection: {name}")
+        source = self.sources.get(connection.type)
         if source is None:
             known = ", ".join(sorted(self.sources))
-            raise ValueError(f"unknown source: {name} (known sources: {known})")
-
-        return source.with_settings(settings)
+            raise ValueError(
+                f"unknown source type: {connection.type} (known sources: {known})"
+            )
+        return source.configure(name, connection)

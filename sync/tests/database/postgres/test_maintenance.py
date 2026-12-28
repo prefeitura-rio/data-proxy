@@ -67,7 +67,8 @@ class TestMaintenanceTemplates:
                                 "default": {
                                     "schemas": {
                                         schema.split("__", 1)[1]: {
-                                            "tables": [{"name": f"p.{schema}.kept"}]
+                                            "connection": "test",
+                                            "tables": [{"name": f"p.{schema}.kept"}],
                                         }
                                     }
                                 }
@@ -122,7 +123,7 @@ class TestMaintenanceTemplates:
                                         "schemas": {
                                             postgres.namespace.schema.split("__", 1)[
                                                 1
-                                            ]: {"tables": []}
+                                            ]: {"connection": "test", "tables": []}
                                         }
                                     }
                                 }
@@ -190,7 +191,8 @@ class TestMaintenanceTemplates:
                                 "default": {
                                     "schemas": {
                                         schema.split("__", 1)[1]: {
-                                            "tables": [{"name": "p.d.kept"}]
+                                            "connection": "test",
+                                            "tables": [{"name": "p.d.kept"}],
                                         }
                                         for schema in [first, sibling]
                                     }

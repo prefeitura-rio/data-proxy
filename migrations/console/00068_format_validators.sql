@@ -263,7 +263,7 @@ CREATE OR REPLACE FUNCTION schemas.export()
             s.name,
             jsonb_strip_nulls(
                 jsonb_build_object(
-                    'source', jsonb_build_object('type', s.source, 'settings', s.settings),
+                    'connection', s.connection,
                     'claim', s.claim,
                     'ducklake', nullif(
                         jsonb_strip_nulls(jsonb_build_object('encrypted', nullif(s.encrypted, FALSE))),
@@ -332,7 +332,19 @@ BEGIN
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
 
-    INSERT INTO config.projects (name)
+        IF EXISTS (
+        SELECT FROM schemas.parse(document) AS s
+        WHERE jsonb_typeof(s.body) IS DISTINCT FROM 'object'
+            OR jsonb_typeof(s.body -> 'connection') IS DISTINCT FROM 'string'
+            OR s.body ->> 'connection' = ''
+            OR s.body ? 'source'
+            OR s.body ? 'settings'
+    ) THEN
+        RAISE EXCEPTION 'Each schema requires a non-empty connection and does not accept source or settings'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+
+INSERT INTO config.projects (name)
     SELECT p.key
     FROM jsonb_each(coalesce(document -> 'projects', '{}'::jsonb)) AS p
     WHERE p.key <> 'default'
@@ -342,19 +354,17 @@ BEGIN
             WHERE c.name = p.key
         );
 
-    INSERT INTO config.schemas (project, short_name, source, settings, claim, encrypted)
+    INSERT INTO config.schemas (project, short_name, connection, claim, encrypted)
     SELECT
         s.project,
         s.short_name,
-        coalesce(s.body #>> '{source,type}', 'bigquery'),
-        s.body #> '{source,settings}',
+        s.body ->> 'connection',
         s.body ->> 'claim',
         coalesce((s.body #>> '{ducklake,encrypted}')::boolean, FALSE)
     FROM schemas.parse(document) AS s
     ON CONFLICT (name) DO UPDATE
     SET
-        source = excluded.source,
-        settings = excluded.settings,
+        connection = excluded.connection,
         claim = excluded.claim,
         encrypted = excluded.encrypted;
 

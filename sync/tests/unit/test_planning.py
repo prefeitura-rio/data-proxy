@@ -33,6 +33,7 @@ from sync.planning import (
 from sync.postgres import Postgres
 from sync.sources.partitions import (
     RangeSelection,
+    RemainderSelection,
     partition_sort_key,
 )
 from sync.sources.source import Source
@@ -116,7 +117,7 @@ class TestRemovalOnlyPartitionPlanning:
     ) -> None:
         """Return a deletion plan and no extraction tasks when all rows disappear."""
         table = PartitionedTable(
-            name="p.d.t", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.t", resolved_schema="app", resolved_connection="test"
         )
         previous = partition("1", signature="old")
         stored = TableState(
@@ -188,7 +189,7 @@ class TestChangedPartitionPlanning:
     ) -> None:
         """Extract changed partitions with the discovered JSON columns."""
         table = PartitionedTable(
-            name="p.d.t", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.t", resolved_schema="app", resolved_connection="test"
         )
         current = {"1": partition("1", signature="new")}
         source = MagicMock()
@@ -226,21 +227,22 @@ class TestDetectChanges:
     ) -> None:
         """Skip unchanged and partitioned tables."""
         unchanged = FullTable(
-            name="p.d.unchanged", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.unchanged", resolved_schema="app", resolved_connection="test"
         )
         changed = FullTable(
-            name="p.d.changed", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.changed", resolved_schema="app", resolved_connection="test"
         )
         config = SyncConfig(
             projects={
                 "default": ProjectConfig(
                     schemas={
                         "app": SchemaConfig(
+                            connection="test",
                             tables=[
                                 unchanged,
                                 changed,
                                 PartitionedTable(name="p.d.part"),
-                            ]
+                            ],
                         )
                     }
                 )
@@ -292,7 +294,7 @@ class TestConfiguredSources:
             AsyncMock(spec=DuckDB),
             [
                 FullTable(
-                    name="p.d.one", resolved_schema="app", resolved_source="bigquery"
+                    name="p.d.one", resolved_schema="app", resolved_connection="test"
                 )
             ],
             "bucket",
@@ -301,10 +303,10 @@ class TestConfiguredSources:
 
         source.close.assert_awaited_once()
 
-    def test_scopes_cached_sources_to_the_schema(
+    def test_scopes_cached_sources_to_the_connection(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Do not reuse one source type across schema-specific settings."""
+        """Do not reuse one adapter across different connections."""
         first = MagicMock()
         second = MagicMock()
         configure = MagicMock(side_effect=[first, second])
@@ -313,18 +315,22 @@ class TestConfiguredSources:
         one = FullTable(
             name="p.d.one",
             resolved_schema="one",
-            resolved_source="example",
-            resolved_source_settings={"location": "one"},
+            resolved_connection="first",
         )
         two = FullTable(
             name="p.d.two",
             resolved_schema="two",
-            resolved_source="example",
-            resolved_source_settings={"location": "two"},
+            resolved_connection="second",
         )
 
         assert configured_source(one, active) is first
         assert configured_source(two, active) is second
+        assert (
+            configured_source(
+                one.model_copy(update={"resolved_schema": "third"}), active
+            )
+            is first
+        )
         assert configure.call_count == 2
 
 
@@ -341,7 +347,8 @@ class TestSourceCapabilities:
                 "default": ProjectConfig(
                     schemas={
                         "app": SchemaConfig(
-                            tables=[PartitionedTable(name="p.d.events")]
+                            connection="test",
+                            tables=[PartitionedTable(name="p.d.events")],
                         )
                     }
                 )
@@ -530,10 +537,10 @@ class TestTableSignature:
         self, schema_x: str, schema_y: str
     ) -> None:
         table_x = FullTable(
-            name="p.d.t", resolved_schema=schema_x, resolved_source="bigquery"
+            name="p.d.t", resolved_schema=schema_x, resolved_connection="test"
         )
         table_y = FullTable(
-            name="p.d.t", resolved_schema=schema_y, resolved_source="bigquery"
+            name="p.d.t", resolved_schema=schema_y, resolved_connection="test"
         )
         assert table_signature(table_x, None, "m") == table_signature(
             table_y, None, "m"
@@ -556,8 +563,26 @@ class TestPartitionOrdering:
             ),
         ],
     )
-    def test_sorts_ids_by_value(self, ids: list[str], expected: list[str]) -> None:
-        assert sorted(ids, key=partition_sort_key) == expected
+    def test_sorts_partitions_by_bounds(
+        self, ids: list[str], expected: list[str]
+    ) -> None:
+        partitions = [
+            partition(
+                partition_id,
+                RemainderSelection(column="id", start=0, end=10)
+                if partition_id == "__NULL__"
+                else RangeSelection(
+                    partition_id=partition_id,
+                    column="id",
+                    lower=int(partition_id),
+                    upper=int(partition_id) + 1,
+                ),
+            )
+            for partition_id in ids
+        ]
+        assert [
+            item.partition_id for item in sorted(partitions, key=partition_sort_key)
+        ] == expected
 
 
 class TestSchemaPlanGrouping:
@@ -568,10 +593,10 @@ class TestSchemaPlanGrouping:
         """Group full-table plans under their resolved schemas."""
         tables = [
             FullTable(
-                name="p.one.first", resolved_schema="one", resolved_source="bigquery"
+                name="p.one.first", resolved_schema="one", resolved_connection="test"
             ),
             FullTable(
-                name="p.two.second", resolved_schema="two", resolved_source="bigquery"
+                name="p.two.second", resolved_schema="two", resolved_connection="test"
             ),
         ]
         selected = [
@@ -583,8 +608,8 @@ class TestSchemaPlanGrouping:
             projects={
                 "default": ProjectConfig(
                     schemas={
-                        "one": SchemaConfig(tables=[tables[0]]),
-                        "two": SchemaConfig(tables=[tables[1]]),
+                        "one": SchemaConfig(connection="test", tables=[tables[0]]),
+                        "two": SchemaConfig(connection="test", tables=[tables[1]]),
                     }
                 )
             }

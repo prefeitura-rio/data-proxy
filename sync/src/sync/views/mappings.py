@@ -162,13 +162,15 @@ async def column_types_from_duckdb(
     pg_conn: Postgres, table: TableConfig
 ) -> list[tuple[str, str]]:
     """Return column names and DuckDB types for the configured source table."""
-    source = sources.configure(table.resolved_source, table.resolved_source_settings)
+    source = sources.configure(table.resolved_connection)
 
     executor: Executor[PostgresParams, list[TupleRow]] = Executor(conn=pg_conn)
     try:
         await executor.execute(
             "postgres/load_source",
-            mapping={"load_statement": Literal(f"{source.load};")},
+            mapping={
+                "load_statement": Literal(source.prepare(table.name).as_string(None))
+            },
         )
 
         rows = await executor.query(

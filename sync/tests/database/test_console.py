@@ -516,7 +516,8 @@ class TestViewsAreScopedBySchema:
         await as_token(console_api, role, schemas, database_role=True)
 
         state = await refusal(
-            console_api, "INSERT INTO config.schemas (name) VALUES ('default__sales')"
+            console_api,
+            "INSERT INTO config.schemas (connection, name) VALUES ('test', 'default__sales')",
         )
 
         assert state == (INSUFFICIENT if refused else None)

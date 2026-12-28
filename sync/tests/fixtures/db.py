@@ -98,6 +98,9 @@ async def postgres(storage: Storage, database: str) -> AsyncIterator[Postgres]:
                     ).encode()
                 )
                 await connection.set_autocommit(False)
+                await connection.execute(
+                    'SELECT config.provision_connections(\'{"test":{"type":"bigquery"}}\')'
+                )
                 with pytest.MonkeyPatch.context() as patch:
                     patch.setattr(settings, "DBOS_SYSTEM_DATABASE_URL", SecretStr(dsn))
                     try:
@@ -199,7 +202,7 @@ async def ducklake_view(
             schema.split("__", 1)[0]: ProjectConfig(
                 schemas={
                     schema.split("__", 1)[1]: SchemaConfig(
-                        tables=[FullTable(name=f"p.{schema}.people")]
+                        connection="test", tables=[FullTable(name=f"p.{schema}.people")]
                     )
                 }
             )
@@ -213,7 +216,7 @@ async def ducklake_view(
     await initialize_schemas(ducklake_catalog.backend, config)
     await reconcile_views(ducklake_catalog.backend, config)
     await ducklake_catalog.connection.execute(
-        "INSERT INTO config.schemas(project,short_name) VALUES ('default',%s)",
+        "INSERT INTO config.schemas (connection, project,short_name) VALUES ('test', 'default',%s)",
         (schema.removeprefix("default__"),),
     )
     await ducklake_catalog.connection.execute(

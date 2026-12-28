@@ -25,10 +25,13 @@ class TestExtractionReports:
         """Each partition gets a line with its rows and the size of its file, in the order of the selections."""
 
         class Twenty:
+            def prepare(self, table: str) -> Composable:
+                return SQL("SELECT 1;")
+
             def scan(self, table: str) -> Composable:
                 return SQL("(SELECT i AS cpf FROM range(20) AS t(i))")
 
-        def configure(name: str, settings: object) -> Twenty:
+        def configure(name: str) -> Twenty:
             return Twenty()
 
         monkeypatch.setattr(sources, "configure", configure)

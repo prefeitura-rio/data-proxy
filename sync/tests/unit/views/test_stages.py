@@ -68,7 +68,11 @@ class TestMissingPublication:
         config = SyncConfig(
             projects={
                 "default": ProjectConfig(
-                    schemas={"app": SchemaConfig(tables=[FullTable(name="p.d.people")])}
+                    schemas={
+                        "app": SchemaConfig(
+                            connection="test", tables=[FullTable(name="p.d.people")]
+                        )
+                    }
                 )
             }
         )
@@ -94,7 +98,9 @@ class TestSharedRpcPublication:
         monkeypatch.setattr(stages, "Executor", factory)
         config = SyncConfig(
             projects={
-                "default": ProjectConfig(schemas={"app": SchemaConfig(tables=[])})
+                "default": ProjectConfig(
+                    schemas={"app": SchemaConfig(connection="test", tables=[])}
+                )
             }
         )
         await stages.reconcile_schema(AsyncMock(), "default__app", config, {}, None)
@@ -178,7 +184,7 @@ class TestTableMetadata:
 
     def test_puts_the_row_of_meta_in_the_serving_signature(self) -> None:
         """Change the signature when a column or a rule changes, so the next reconcile writes the row again."""
-        table = FullTable(name="p.d.people", resolved_source="bigquery")
+        table = FullTable(name="p.d.people", resolved_connection="test")
 
         before = utils.serving_definition_signature(
             "default__app", table, [("qty", "BIGINT")], "sub"
@@ -198,10 +204,11 @@ class TestViewDefinition:
                 "default": ProjectConfig(
                     schemas={
                         "app": SchemaConfig(
+                            connection="test",
                             tables=[
                                 PartitionedTable(name="p.d.people"),
                                 FullTable(name="p.d.private"),
-                            ]
+                            ],
                         )
                     }
                 )
@@ -215,7 +222,7 @@ class TestViewDefinition:
 
     def test_keeps_the_same_signature_for_equal_serving_definitions(self) -> None:
         """Do not recreate a view when generated serving SQL is unchanged."""
-        table = FullTable(name="p.d.people", resolved_source="bigquery")
+        table = FullTable(name="p.d.people", resolved_connection="test")
 
         first = utils.serving_definition_signature(
             "default__app", table, [("id", "BIGINT")], "sub"
@@ -239,10 +246,11 @@ async def test_retains_failed_publication_while_reconciling_its_neighbor(
             "default": ProjectConfig(
                 schemas={
                     "app": SchemaConfig(
+                        connection="test",
                         tables=[
                             FullTable(name="p.d.missing"),
                             FullTable(name="p.d.healthy"),
-                        ]
+                        ],
                     )
                 }
             )

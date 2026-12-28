@@ -9,9 +9,9 @@ from dbos import error as dbos_error
 from minio import Minio
 from psycopg import AsyncConnection
 from psycopg.sql import SQL, Identifier
-from pydantic import JsonValue
 
 from sync.postgres import Postgres as Pg
+from sync.sources.connections import Connection
 from sync.sources.partitions import PhysicalPartition
 from tests.constants import POSTGRES_HOST, POSTGRES_PORT
 
@@ -61,15 +61,17 @@ class NoFallbackSource:
     """Source test double without PostgreSQL fallback support."""
 
     name: str = "no-fallback"
-    load: str = ""
-    extensions: tuple[str, ...] = ()
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> NoFallbackSource:
+    def configure(self, name: str, connection: Connection) -> NoFallbackSource:
         """Build a settings-free test source."""
         return NoFallbackSource()
 
     def validate(self, table: str) -> None:
         """Accept every test source reference."""
+
+    def prepare(self, table: str) -> SQL:
+        """Require no external setup for the test source."""
+        return SQL("SELECT 1;")
 
     def scan(self, table: str) -> SQL:
         """Return a safe test scan expression."""
@@ -89,15 +91,17 @@ class FullOnlySource:
     """Source test double without physical partition support."""
 
     name: str = "full-only"
-    load: str = ""
-    extensions: tuple[str, ...] = ()
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> FullOnlySource:
+    def configure(self, name: str, connection: Connection) -> FullOnlySource:
         """Build a settings-free test source."""
         return FullOnlySource()
 
     def validate(self, table: str) -> None:
         """Accept every test table reference."""
+
+    def prepare(self, table: str) -> SQL:
+        """Require no external setup for the test source."""
+        return SQL("SELECT 1;")
 
     def scan(self, table: str) -> SQL:
         """Return a safe test scan expression."""

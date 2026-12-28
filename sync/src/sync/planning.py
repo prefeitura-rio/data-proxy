@@ -37,14 +37,12 @@ if TYPE_CHECKING:
 
 
 def configured_source(table: TableConfig, active: dict[str, Source]) -> Source:
-    """Return the cached configured source for one table schema."""
-    source = active.get(table.resolved_schema)
+    """Return the cached adapter for one named connection."""
+    source = active.get(table.resolved_connection)
 
     if source is None:
-        source = registry.sources.configure(
-            table.resolved_source, table.resolved_source_settings
-        )
-        active[table.resolved_schema] = source
+        source = registry.sources.configure(table.resolved_connection)
+        active[table.resolved_connection] = source
     return source
 
 
@@ -58,6 +56,7 @@ async def discover_json_columns(
     duckdb_conn: DuckDB, source: Source, table: str
 ) -> list[str]:
     """Return column names whose DuckDB type contains STRUCT."""
+    await duckdb_conn.execute(source.prepare(table).as_string(None))
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/describe_source",
         {"source_expression": source.scan(table)},

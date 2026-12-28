@@ -445,7 +445,9 @@ def config(*schemas: str) -> LoadedConfig:
             projects={
                 project: ProjectConfig(
                     schemas={
-                        schema.split("__", 1)[1]: SchemaConfig()
+                        schema.split("__", 1)[1]: SchemaConfig(
+                            connection="test",
+                        )
                         for schema in schemas
                         if schema.split("__", 1)[0] == project
                     }

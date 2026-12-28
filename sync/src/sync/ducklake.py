@@ -51,7 +51,7 @@ def data_folder(schema: str) -> str:
 
 def data_path(schema: str) -> str:
     """Return the S3 location of the DuckLake data files of a schema."""
-    return f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{quote(data_folder(schema), safe='')}"
+    return f"s3://{settings.S3_BUCKET}/{settings.duckdb_backend.ducklake.catalog_path}/{quote(data_folder(schema), safe='')}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,7 +326,7 @@ async def table_exists(duckdb_conn: DuckDB, table_name: str) -> bool:
 
 def table_prefix(schema: str, table: str) -> str:
     """Return the key prefix of the folder that holds the data files of one table."""
-    return f"{settings.DUCKLAKE_CATALOG_PATH}/{quote(data_folder(schema), safe='')}/main/{table}"
+    return f"{settings.duckdb_backend.ducklake.catalog_path}/{quote(data_folder(schema), safe='')}/main/{table}"
 
 
 async def drop_tables_except(duckdb_conn: DuckDB, keep: set[str]) -> list[str]:
@@ -558,7 +558,7 @@ async def configure_catalog(
         "duckdb/set_option",
         mapping={
             "option_name": "target_file_size",
-            "option_value": Literal(settings.DUCKLAKE_TARGET_FILE_SIZE),
+            "option_value": Literal(settings.duckdb_backend.ducklake.target_file_size),
         },
     )
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
@@ -586,20 +586,22 @@ async def apply_maintenance(
     await executor.execute(
         "duckdb/maintenance",
         mapping={
-            "max_compacted_files": Literal(settings.DUCKLAKE_MAX_COMPACTED_FILES),
+            "max_compacted_files": Literal(
+                settings.duckdb_backend.ducklake.max_compacted_files
+            ),
             "rewrite_delete_threshold": Literal(
-                settings.DUCKLAKE_REWRITE_DELETE_THRESHOLD
+                settings.duckdb_backend.ducklake.rewrite_delete_threshold
             ),
         },
     )
     interval = Literal(
-        f"{settings.DUCKLAKE_SNAPSHOT_EXPIRATION.removesuffix('d')} days"
+        f"{settings.duckdb_backend.ducklake.snapshot_expiration.removesuffix('d')} days"
     )
     expired = await executor.query(
         "duckdb/expired_snapshots",
         mapping={
             "retention_interval": interval,
-            "max_snapshots": Literal(settings.DUCKLAKE_MAX_SNAPSHOTS),
+            "max_snapshots": Literal(settings.duckdb_backend.ducklake.max_snapshots),
         },
         expect=tuple[int],
     )

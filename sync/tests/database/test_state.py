@@ -106,7 +106,8 @@ async def test_published_state_changes_without_overwriting_unpublished_state(
             "default": ProjectConfig(
                 schemas={
                     "d": SchemaConfig(
-                        tables=[FullTable(name=published), FullTable(name=unpublished)]
+                        connection="test",
+                        tables=[FullTable(name=published), FullTable(name=unpublished)],
                     )
                 }
             )

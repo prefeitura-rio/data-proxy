@@ -5,17 +5,19 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
+from sync.sources.bigquery.models import (
+    RangeConfig,
+    TimeConfig,
+    TimeGranularity,
+)
 from sync.sources.bigquery.partitions import (
     PartitionMetadata,
     PartitionNormalizer,
     parse_table_reference,
 )
 from sync.sources.partitions import (
-    RangeConfig,
     RangeSelection,
     RemainderSelection,
-    TimeConfig,
-    TimeGranularity,
     TimeRangeSelection,
 )
 from tests.helpers.core import exactly

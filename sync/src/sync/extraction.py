@@ -35,9 +35,7 @@ def build_extraction_query(
 ) -> tuple[str, dict[str, TemplateValue]]:
     """Return one extraction template and its values."""
     mapping: dict[str, TemplateValue] = {
-        "source_expression": sources.configure(task.source, task.source_settings).scan(
-            task.table
-        ),
+        "source_expression": sources.configure(task.connection).scan(task.table),
         "parquet_path": Literal(path),
         "json_columns": [
             Identifier(column).as_string(None) for column in task.json_columns
@@ -78,9 +76,11 @@ FIRST_REQUEST = threading.Lock()
 async def run_extraction(duckdb_conn: DuckDB, task: DumpTask, report: Report) -> None:
     """Extract each selection to its own scratch Parquet file, and report each step."""
     executor: Executor[DuckDBParams, list[DatabaseRow]] = Executor(conn=duckdb_conn)
-    scan = sources.configure(task.source, task.source_settings).scan(task.table)
+    source = sources.configure(task.connection)
+    scan = source.scan(task.table)
     await asyncify(FIRST_REQUEST.acquire)()
     try:
+        await duckdb_conn.execute(source.prepare(task.table).as_string(None))
         columns = await executor.query(
             "duckdb/describe_source",
             {"source_expression": scan},

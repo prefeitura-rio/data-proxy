@@ -13,7 +13,7 @@ def test_publication_uses_source_types_and_read_backends() -> None:
     table = FullTable.model_validate(
         {
             "name": "p.d.orders",
-            "resolved_source": "bigquery",
+            "resolved_connection": "test",
             "backends": [{"backend": "crm", "reference": "orders"}],
         }
     )
@@ -40,7 +40,7 @@ async def test_reconciliation_executes_only_publication(
     await stages.create_table_views(
         AsyncMock(),
         "app",
-        FullTable(name="p.d.orders", resolved_source="bigquery"),
+        FullTable(name="p.d.orders", resolved_connection="test"),
         [("id", "BIGINT")],
         None,
     )
@@ -49,11 +49,11 @@ async def test_reconciliation_executes_only_publication(
 
 
 def test_backend_changes_update_only_the_serving_signature() -> None:
-    first = FullTable(name="p.d.orders", resolved_source="bigquery")
+    first = FullTable(name="p.d.orders", resolved_connection="test")
     second = FullTable.model_validate(
         {
             "name": "p.d.orders",
-            "resolved_source": "bigquery",
+            "resolved_connection": "test",
             "backends": [{"backend": "crm", "reference": "orders"}],
         }
     )

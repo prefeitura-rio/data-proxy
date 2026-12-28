@@ -14,7 +14,7 @@ from sync.sources.bigquery.config import (
     range_config,
     time_config,
 )
-from sync.sources.partitions import (
+from sync.sources.bigquery.models import (
     RangeConfig,
     TimeConfig,
     TimeGranularity,

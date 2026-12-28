@@ -57,7 +57,7 @@ def sync_config(
             schema_name.split("__", 1)[0]: ProjectConfig(
                 schemas={
                     schema_name.split("__", 1)[1]: SchemaConfig(
-                        tables=tables, claim=claim
+                        connection="test", tables=tables, claim=claim
                     )
                 }
             )
@@ -76,7 +76,7 @@ def dump_task(
     return DumpTask(
         run_id=run_id,
         table=table,
-        source="bigquery",
+        connection="test",
         target_schema="default__app",
         bucket_path=bucket_path,
         selections=[AllSelection()] if selections is None else selections,
@@ -142,7 +142,7 @@ def metadata_row(
 def partitioned_table() -> PartitionedTable:
     """Build the partitioned table p.d.t of the schema app, from the source bigquery."""
     return PartitionedTable(
-        name="p.d.t", resolved_schema="default__app", resolved_source="bigquery"
+        name="p.d.t", resolved_schema="default__app", resolved_connection="test"
     )
 
 
@@ -212,7 +212,12 @@ def remove_change(partition_id: str, previous: PhysicalPartition) -> PartitionCh
 DOCUMENT = SyncConfig(
     projects={
         "default": ProjectConfig(
-            schemas={name: SchemaConfig() for name in ("app", "one", "other", "two")}
+            schemas={
+                name: SchemaConfig(
+                    connection="test",
+                )
+                for name in ("app", "one", "other", "two")
+            }
         )
     }
 ).model_dump_json()
@@ -264,7 +269,11 @@ async def reconcile_one_table(
     config = SyncConfig(
         projects={
             schema.split("__", 1)[0]: ProjectConfig(
-                schemas={schema.split("__", 1)[1]: SchemaConfig(tables=[table])}
+                schemas={
+                    schema.split("__", 1)[1]: SchemaConfig(
+                        connection="test", tables=[table]
+                    )
+                }
             )
         }
     )

@@ -109,7 +109,7 @@ def runs(
     changed: Collection[str],
     max_bytes: int | None,
 ) -> list[Run]:
-    """Group the changed partitions into runs, in the order of their key.
+    """Group changed partitions into runs, in selection order.
 
     A partition that did not change ends a run, so a run never covers rows that the sync does not replace.
     A gap with no partition does not end a run, because no rows live there. A run also ends at max_bytes of
@@ -119,8 +119,8 @@ def runs(
     closed: list[Run | None] = []
     builder = Builder()
 
-    for partition_id in sorted(partitions, key=partition_sort_key):
-        item = partitions[partition_id]
+    for item in sorted(partitions.values(), key=partition_sort_key):
+        partition_id = item.partition_id
 
         if partition_id not in changed or not builder.accepts(item, max_bytes):
             closed.append(builder.close())

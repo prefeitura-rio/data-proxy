@@ -1,12 +1,21 @@
 """Application settings loaded from environment variables."""
 
 from functools import cached_property
+from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from redis.asyncio import Redis
+
+from .plugins import (
+    DuckDBBackend,
+    DuckDBWorker,
+    read_duckdb_backend,
+    read_duckdb_worker,
+)
+from .sources.connections import Connection
 
 if TYPE_CHECKING:
     from dbos._queue import QueueRateLimit
@@ -26,18 +35,9 @@ class Settings(BaseSettings):
     DBOS_SHUTDOWN_TIMEOUT_SECONDS: int = Field(default=300, gt=0)
     DBOS_SYSTEM_DATABASE_URL: SecretStr = Field(default=...)
     DBOS_SYSTEM_SCHEMA: str = "dbos"
-    DUCKLAKE_CATALOG_PATH: str = "ducklake"
     DUCKLAKE_CATALOG_URL: SecretStr = Field(default=...)
     DUCKLAKE_COMMIT_MAX_ATTEMPTS: int = Field(default=60, gt=0)
     DUCKLAKE_COMMIT_RETRY_SECONDS: float = Field(default=1.0, gt=0)
-    DUCKLAKE_MAX_COMPACTED_FILES: int = Field(default=10, gt=0)
-    DUCKLAKE_REWRITE_DELETE_THRESHOLD: float = Field(default=0.95, gt=0, le=1)
-    DUCKLAKE_SNAPSHOT_EXPIRATION: str = "7d"
-    DUCKLAKE_MAX_SNAPSHOTS: int = Field(default=5, gt=0)
-    DUCKLAKE_TARGET_FILE_SIZE: str = "512MB"
-    DUCKDB_MEMORY_LIMIT: str = "1GB"
-    DUCKDB_TEMP_DIRECTORY: str = "/tmp/duckdb"  # ruff: ignore[hardcoded-temp-file]
-    DUCKDB_THREADS: int = Field(default=2, gt=0)
     DUMP_BATCH_BYTES: int = Field(default=268_435_456, gt=0)
     DUMP_QUEUE_MAX_ATTEMPTS: int = Field(default=3, gt=0)
     DUMP_QUEUE_RATE_LIMIT: int = Field(default=0, ge=0)
@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     OTLP_LOGS_ENDPOINT: str = Field(default="")
     OTLP_METRICS_ENDPOINT: str = Field(default="")
     OTLP_TRACES_ENDPOINT: str = Field(default="")
+    PLUGINS_CONFIG_DIR: Path = Path("/plugins")
     PG_DATABASE_URL: SecretStr = Field(default=...)
     PROXY_CACHE_REDIS_DB: int = Field(default=1, ge=0)
     REDIS_WRITE: SecretStr = SecretStr("redis://localhost:6379/0")
@@ -69,20 +70,27 @@ class Settings(BaseSettings):
     PROVISION_TIMEOUT_SECONDS: int = Field(default=600, gt=0)
 
     @cached_property
+    def duckdb(self) -> DuckDBWorker:
+        """Read the `duckdb` entry of the sync plugin file once for this worker."""
+        return read_duckdb_worker(self.PLUGINS_CONFIG_DIR)
+
+    @cached_property
+    def duckdb_backend(self) -> DuckDBBackend:
+        """Read the `pg_data_proxy_duckdb` entry of the data-proxy plugin file once for this worker."""
+        return read_duckdb_backend(self.PLUGINS_CONFIG_DIR)
+
+    @cached_property
+    def connections(self) -> dict[str, Connection]:
+        """Return the named connections of the DuckDB backend entry."""
+        return self.duckdb_backend.connections
+
+    @cached_property
     def dump_queue_limiter(self) -> QueueRateLimit | None:
         """Return the dump queue rate limiter configuration, or None when disabled."""
         if self.DUMP_QUEUE_RATE_LIMIT <= 0:
             return None
 
         return {"limit": self.DUMP_QUEUE_RATE_LIMIT, "period": 60.0}
-
-    @field_validator("DUCKLAKE_SNAPSHOT_EXPIRATION")
-    @classmethod
-    def validate_snapshot_expiration(cls, v: str) -> str:
-        """Require a positive integer followed by d (days)."""
-        if not v.endswith("d") or not v[:-1].isdigit() or int(v[:-1]) <= 0:
-            raise ValueError("DUCKLAKE_SNAPSHOT_EXPIRATION must be like '7d'")
-        return v
 
     def redis(self, db: int) -> Redis:
         """Return a Redis client for the write address, on the database that the caller picks."""

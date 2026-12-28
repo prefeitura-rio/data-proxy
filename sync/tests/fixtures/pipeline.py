@@ -10,7 +10,7 @@ import duckdb
 import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier
-from pydantic import JsonValue, SecretStr
+from pydantic import SecretStr
 
 from sync import extraction
 from sync.dbos import steps, workflows
@@ -21,11 +21,11 @@ from sync.models import (
     LoadedConfig,
     ProjectConfig,
     SchemaConfig,
-    SourceConfig,
     SyncConfig,
 )
 from sync.settings import settings
 from sync.sources import registry
+from sync.sources.connections import Connection
 from sync.views import stages
 from tests.constants import S3_ACCESS_KEY, S3_ENDPOINT, S3_SECRET_KEY
 from tests.fixtures.types import Postgres, RecordedOptions
@@ -41,15 +41,17 @@ class RangeSource:
     """A source of 20 rows. A table named broken fails when DuckDB reads it, and not when it plans."""
 
     name: str = "range"
-    load: str = ""
-    extensions: tuple[str, ...] = ()
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> RangeSource:
+    def configure(self, name: str, connection: Connection) -> RangeSource:
         """Build a settings-free test source."""
         return RangeSource()
 
     def validate(self, table: str) -> None:
         """Accept every test table reference."""
+
+    def prepare(self, table: str) -> SQL:
+        """Require no external setup for the test source."""
+        return SQL("SELECT 1;")
 
     def scan(self, table: str) -> SQL:
         """Return the rows of the table as a DuckDB expression."""
@@ -194,12 +196,13 @@ async def pipeline(
     request.getfixturevalue("duckdb_extensions")
     schema = postgres.namespace.schema
     monkeypatch.setattr(registry.sources, "sources", {"range": RangeSource()})
+    monkeypatch.setitem(settings.connections, "range", Connection(type="range"))
     config = SyncConfig(
         projects={
             schema.split("__", 1)[0]: ProjectConfig(
                 schemas={
                     schema.split("__", 1)[1]: SchemaConfig(
-                        source=SourceConfig(type="range"),
+                        connection="range",
                         tables=[
                             FullTable(name=f"p.{schema}.people"),
                             FullTable(name=f"p.{schema}.broken"),

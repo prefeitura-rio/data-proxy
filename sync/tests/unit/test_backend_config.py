@@ -8,7 +8,6 @@ from sync.models import (
     PartitionedTable,
     ProjectConfig,
     SchemaConfig,
-    SourceConfig,
     SyncConfig,
 )
 
@@ -30,16 +29,12 @@ def test_keeps_ingestion_source_separate_from_read_backends() -> None:
     config = SyncConfig(
         projects={
             "default": ProjectConfig(
-                schemas={
-                    "app": SchemaConfig(
-                        source=SourceConfig(type="bigquery"), tables=[table]
-                    )
-                }
+                schemas={"app": SchemaConfig(connection="test", tables=[table])}
             )
         }
     )
     resolved = config.schemas["default__app"].tables[0]
-    assert resolved.resolved_source == "bigquery"
+    assert resolved.resolved_connection == "test"
     assert resolved.backends[0].backend == "crm"
     assert resolved.backends[0].reference == "orders"
 
@@ -50,9 +45,7 @@ def test_keeps_ingestion_source_separate_from_read_backends() -> None:
         pytest.param([], id="empty-list"),
         pytest.param([{"backend": "duckdb"}], id="duckdb-without-source"),
         pytest.param([{"backend": "bad;sql"}], id="invalid-backend-name"),
-        pytest.param(
-            [{"backend": "duckdb", "source": "bad;sql"}], id="invalid-source-name"
-        ),
+        pytest.param([{"backend": "duckdb", "source": ""}], id="empty-source-name"),
         pytest.param([{"backend": "crm", "reference": ""}], id="empty-reference"),
         pytest.param([{"backend": "crm", "unknown": True}], id="unknown-entry-field"),
     ],
@@ -68,6 +61,16 @@ def test_rejects_the_removed_fallback_flag(
 ) -> None:
     with pytest.raises(ValidationError, match="fallback"):
         model.model_validate({"name": "p.d.orders", "fallback": True})
+
+
+def test_duckdb_source_accepts_a_connection_name() -> None:
+    table = FullTable.model_validate(
+        {
+            "name": "p.d.orders",
+            "backends": [{"backend": "duckdb", "source": "My-BQ.Connection"}],
+        }
+    )
+    assert table.backends[0].source == "My-BQ.Connection"
 
 
 def test_custom_backend_can_declare_a_source() -> None:

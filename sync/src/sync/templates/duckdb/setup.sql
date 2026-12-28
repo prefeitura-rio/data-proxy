@@ -2,9 +2,6 @@
 -- noqa: PRS
 LOAD httpfs;
 LOAD ducklake;
-{% for extension in source_extensions | default([]) %}
-LOAD {{ extension }};
-{% endfor %}
 LOAD postgres_scanner;
 CREATE SECRET (
     TYPE s3,

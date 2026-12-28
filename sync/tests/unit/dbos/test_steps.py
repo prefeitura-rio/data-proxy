@@ -234,7 +234,14 @@ class TestPublishSwaggerSchemas:
         document = SyncConfig(
             projects={
                 "default": ProjectConfig(
-                    schemas={"b": SchemaConfig(), "a": SchemaConfig()}
+                    schemas={
+                        "b": SchemaConfig(
+                            connection="test",
+                        ),
+                        "a": SchemaConfig(
+                            connection="test",
+                        ),
+                    }
                 )
             }
         ).model_dump_json()
@@ -410,12 +417,15 @@ class TestReconcileIdleSchemasStep:
                 "default": ProjectConfig(
                     schemas={
                         "app": SchemaConfig(
+                            connection="test",
                             tables=[
                                 FullTable(name="p.app.a"),
                                 FullTable(name="p.app.b"),
-                            ]
+                            ],
                         ),
-                        "other": SchemaConfig(tables=[FullTable(name="p.other.c")]),
+                        "other": SchemaConfig(
+                            connection="test", tables=[FullTable(name="p.other.c")]
+                        ),
                     }
                 )
             }
@@ -459,12 +469,15 @@ class TestSeedSchemasStep:
                 "default": ProjectConfig(
                     schemas={
                         "app": SchemaConfig(
+                            connection="test",
                             tables=[
                                 FullTable(name="p.app.a"),
                                 FullTable(name="p.app.b"),
-                            ]
+                            ],
                         ),
-                        "other": SchemaConfig(tables=[FullTable(name="p.other.c")]),
+                        "other": SchemaConfig(
+                            connection="test", tables=[FullTable(name="p.other.c")]
+                        ),
                     }
                 )
             }

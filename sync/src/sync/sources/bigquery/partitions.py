@@ -11,14 +11,16 @@ from pydantic import BaseModel, ConfigDict
 from whenever import Instant, PlainDateTime
 
 from sync.executor import Executor
-from sync.sources.partitions import (
+from sync.sources.bigquery.models import (
     PartitionKindConfig,
-    PhysicalPartition,
     RangeConfig,
-    RangeSelection,
-    RemainderSelection,
     TimeConfig,
     TimeGranularity,
+)
+from sync.sources.partitions import (
+    PhysicalPartition,
+    RangeSelection,
+    RemainderSelection,
     TimeRangeSelection,
 )
 from sync.utils import sha256_hex

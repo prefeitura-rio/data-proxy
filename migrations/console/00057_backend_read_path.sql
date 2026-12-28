@@ -37,7 +37,7 @@ BEGIN
                 OR item ->> 'backend' ~ '__' THEN
                 RETURN FALSE;
         END IF;
-    IF item ? 'source' AND (jsonb_typeof(item -> 'source') IS DISTINCT FROM 'string' OR NOT coalesce(item ->> 'source' ~ '^[a-z][a-z0-9_]*$', FALSE)) THEN
+    IF item ? 'source' AND (jsonb_typeof(item -> 'source') IS DISTINCT FROM 'string' OR item ->> 'source' = '') THEN
         RETURN FALSE;
     END IF;
     IF item ? 'coverage' AND item ->> 'coverage' IS DISTINCT FROM 'synced' THEN

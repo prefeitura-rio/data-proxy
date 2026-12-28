@@ -1,20 +1,20 @@
 """BigQuery partition metadata configuration helpers."""
 
+from dataclasses import asdict
+
 from google.cloud.bigquery import (
     RangePartitioning,
     Table,
     TimePartitioning,
 )
 
-from sync.sources.partitions import (
+from sync.sources.bigquery.models import (
     PartitionKindConfig,
     RangeConfig,
     TimeConfig,
     TimeGranularity,
 )
-from sync.sources.partitions import (
-    partitioned_table_signature as source_partitioned_table_signature,
-)
+from sync.utils import json_digest
 
 
 def range_config(partitioning: RangePartitioning, table: str) -> RangeConfig:
@@ -78,8 +78,6 @@ def partitioned_table_signature(
     metadata: Table, config_json: str, kind_config: PartitionKindConfig
 ) -> str:
     """Hash BigQuery schema, partition metadata, and sync configuration."""
-    return source_partitioned_table_signature(
-        config_json,
-        kind_config,
-        repr(metadata.schema),
+    return json_digest(
+        {"config": config_json, **asdict(kind_config), "schema": repr(metadata.schema)}
     )

@@ -325,7 +325,9 @@ class TestApplyMaintenance:
         monkeypatch: pytest.MonkeyPatch,
         expiration: str,
     ) -> None:
-        monkeypatch.setattr(settings, "DUCKLAKE_SNAPSHOT_EXPIRATION", expiration)
+        monkeypatch.setattr(
+            settings.duckdb_backend.ducklake, "snapshot_expiration", expiration
+        )
         await attach_catalog(duckdb, catalog_paths, encrypted=False)
         duckdb.connection.execute("CREATE TABLE dl.items (id INTEGER)")
         duckdb.connection.execute("INSERT INTO dl.items VALUES (1)")
@@ -358,7 +360,7 @@ async def test_maintenance_limits_snapshot_count_without_losing_current_rows(
     duckdb: DuckDB, maintenance_paths: DuckLakePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Expire by count even when every snapshot is younger than the age cap."""
-    monkeypatch.setattr(settings, "DUCKLAKE_MAX_SNAPSHOTS", 5)
+    monkeypatch.setattr(settings.duckdb_backend.ducklake, "max_snapshots", 5)
     await attach_catalog(duckdb, maintenance_paths, encrypted=False)
     duckdb.connection.execute("CREATE TABLE dl.items (id INTEGER)")
     for value in range(8):
@@ -389,7 +391,7 @@ async def test_retention_expires_old_snapshots_even_inside_the_count_window(
     monkeypatch: pytest.MonkeyPatch,
     maximum: int,
 ) -> None:
-    monkeypatch.setattr(settings, "DUCKLAKE_MAX_SNAPSHOTS", maximum)
+    monkeypatch.setattr(settings.duckdb_backend.ducklake, "max_snapshots", maximum)
     await attach_catalog(duckdb, maintenance_paths, encrypted=False)
     duckdb.connection.execute("CREATE TABLE dl.items(id INTEGER)")
     for i in range(8):
@@ -517,7 +519,11 @@ async def test_scheduled_maintenance_preserves_idle_data_without_creating_catalo
     document = SyncConfig(
         projects={
             schema.split("__", 1)[0]: ProjectConfig(
-                schemas={schema.split("__", 1)[1]: SchemaConfig()}
+                schemas={
+                    schema.split("__", 1)[1]: SchemaConfig(
+                        connection="test",
+                    )
+                }
             )
         }
     ).model_dump_json()

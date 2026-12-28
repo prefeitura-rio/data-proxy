@@ -6,6 +6,8 @@ import pytest
 
 from sync.duckdb import DuckDB
 from sync.extraction import build_extraction_query, run_extraction
+from sync.sources.bigquery.source import BigQuerySource
+from sync.sources.connections import Connection
 from sync.sources.partitions import (
     AllSelection,
     RangeSelection,
@@ -19,7 +21,10 @@ from tests.helpers.dbos import silent
 from tests.helpers.state import dump_task
 
 BASE_MAPPING: Final[dict[str, str | list[str]]] = {
-    "source_expression": "bigquery_scan('p.d.t')",
+    "source_expression": BigQuerySource()
+    .configure("test", Connection(type="bigquery"))
+    .scan("p.d.t")
+    .as_string(None),
     "parquet_path": "'s3://b/t'",
     "json_columns": [],
 }

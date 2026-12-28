@@ -52,7 +52,9 @@ class TestReconciliationChange:
                 projects={
                     "default": ProjectConfig(
                         schemas={
-                            "app": SchemaConfig(tables=[FullTable(name="p.d.people")])
+                            "app": SchemaConfig(
+                                connection="test", tables=[FullTable(name="p.d.people")]
+                            )
                         }
                     )
                 }
@@ -77,8 +79,12 @@ class TestReconciliationChange:
                 projects={
                     "default": ProjectConfig(
                         schemas={
-                            "one": SchemaConfig(tables=[FullTable(name="p.d.one")]),
-                            "two": SchemaConfig(tables=[FullTable(name="p.d.two")]),
+                            "one": SchemaConfig(
+                                connection="test", tables=[FullTable(name="p.d.one")]
+                            ),
+                            "two": SchemaConfig(
+                                connection="test", tables=[FullTable(name="p.d.two")]
+                            ),
                         }
                     )
                 }
@@ -105,7 +111,9 @@ class TestReconciliationChange:
                 projects={
                     "default": ProjectConfig(
                         schemas={
-                            "app": SchemaConfig(tables=[FullTable(name="p.d.people")])
+                            "app": SchemaConfig(
+                                connection="test", tables=[FullTable(name="p.d.people")]
+                            )
                         }
                     )
                 }

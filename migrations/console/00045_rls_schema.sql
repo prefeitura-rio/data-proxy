@@ -1,4 +1,140 @@
 -- +goose Up
+-- Named connections come from the deployment, never an inferred adapter name.
+-- Goose rolls back the whole migration on failure.
+-- squawk-ignore prefer-robust-stmts
+CREATE TABLE config.connections (
+    name text PRIMARY KEY CHECK (name <> ''),
+    type text NOT NULL CHECK (type <> '')
+);
+
+COMMENT ON TABLE config.connections IS
+'Owner-provisioned named ingestion connections
+Request roles can read names and adapter types. Credentials and settings stay in the deployment configuration.';
+COMMENT ON COLUMN config.connections.name IS 'Deployment connection name';
+COMMENT ON COLUMN config.connections.type IS 'Registered ingestion adapter type';
+
+ALTER TABLE config.schemas
+    -- The transaction supplies every existing row before it adds the constraint.
+    -- squawk-ignore prefer-robust-stmts
+    ADD COLUMN connection text;
+
+-- +goose StatementBegin
+CREATE FUNCTION config.provision_connections(document jsonb)
+    RETURNS void
+    LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp
+    AS $function$
+BEGIN
+    IF CURRENT_USER <> pg_get_userbyid((
+        SELECT relowner FROM pg_class WHERE oid = 'config.connections'::regclass
+    )) THEN
+        RAISE EXCEPTION 'Only the configuration owner can provision connections'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF jsonb_typeof(document) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'Connections must be an object'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    IF EXISTS (
+        SELECT FROM jsonb_each(document) AS c
+        WHERE c.key = '' OR jsonb_typeof(c.value) IS DISTINCT FROM 'object'
+    ) THEN
+        RAISE EXCEPTION 'Each named connection requires an object and a non-empty name'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    IF EXISTS (
+        SELECT FROM jsonb_each(document) AS c
+        WHERE jsonb_typeof(c.value -> 'type') IS DISTINCT FROM 'string'
+            OR c.value ->> 'type' = ''
+            OR (c.value ? 'settings' AND jsonb_typeof(c.value -> 'settings') IS DISTINCT FROM 'object')
+            OR (c.value ? 'credentialsDirectory'
+                AND c.value -> 'credentialsDirectory' <> 'null'::jsonb
+                AND (jsonb_typeof(c.value -> 'credentialsDirectory') IS DISTINCT FROM 'string'
+                    OR c.value ->> 'credentialsDirectory' = ''))
+            OR EXISTS (
+                SELECT FROM jsonb_object_keys(c.value) AS k
+                WHERE k NOT IN ('type', 'settings', 'credentialsDirectory')
+            )
+    ) THEN
+        RAISE EXCEPTION 'A connection has an unknown field or an invalid type, settings or credentials directory'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+
+    LOCK TABLE config.connections, config.schemas IN SHARE ROW EXCLUSIVE MODE;
+    IF EXISTS (
+        SELECT FROM config.connections AS c
+        INNER JOIN config.schemas AS s ON s.connection = c.name
+        WHERE document -> c.name ->> 'type' IS DISTINCT FROM c.type
+    ) THEN
+        RAISE EXCEPTION 'Cannot remove or change the type of a referenced connection'
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    INSERT INTO config.connections (name, type)
+    SELECT c.key, c.value ->> 'type' FROM jsonb_each(document) AS c
+    ON CONFLICT (name) DO UPDATE SET type = excluded.type;
+
+    DELETE FROM config.connections WHERE NOT document ? name;
+END
+$function$;
+-- +goose StatementEnd
+
+COMMENT ON FUNCTION config.provision_connections(jsonb) IS
+'Reconcile named connections from the complete deployment document
+Only the owner can call this function. Reject removal or type changes while schemas reference a connection.';
+
+-- +goose ENVSUB ON
+REVOKE ALL ON config.connections FROM public, "${AUTH_USER_ROLE}", "${AUTH_ANON_ROLE}";
+GRANT SELECT ON config.connections TO "${AUTH_USER_ROLE}";
+REVOKE ALL ON FUNCTION config.provision_connections(jsonb)
+FROM public, "${AUTH_USER_ROLE}", "${AUTH_ANON_ROLE}";
+GRANT INSERT (connection), UPDATE (connection) ON config.schemas TO "${AUTH_USER_ROLE}";
+-- +goose ENVSUB OFF
+
+-- Deployment supplies both session settings on the migration connection.
+-- No mapping means no conversion. Goose rolls back this whole migration on failure.
+-- +goose StatementBegin
+DO $function$
+DECLARE
+    connections jsonb := coalesce(nullif(current_setting('config.connections_document', TRUE), '')::jsonb, '{}'::jsonb);
+    mappings jsonb := coalesce(nullif(current_setting('config.schema_connections', TRUE), '')::jsonb, '{}'::jsonb);
+BEGIN
+    IF jsonb_typeof(mappings) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'config.schema_connections must map existing schema names to connection names'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    PERFORM config.provision_connections(connections);
+    IF EXISTS (
+        SELECT FROM config.schemas AS s
+        LEFT JOIN config.connections AS c ON c.name = mappings ->> s.name
+        WHERE jsonb_typeof(mappings -> s.name) IS DISTINCT FROM 'string'
+            OR c.name IS NULL
+            OR c.type <> s.source
+            OR coalesce(connections -> c.name -> 'settings', '{}'::jsonb) IS DISTINCT FROM coalesce(s.settings, '{}'::jsonb)
+    ) THEN
+        RAISE EXCEPTION 'Named connection migration requires matching config.connections_document and config.schema_connections for every existing schema'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    UPDATE config.schemas SET connection = mappings ->> name;
+END
+$function$;
+-- +goose StatementEnd
+
+ALTER TABLE config.schemas
+    -- Configuration tables are small. The migration validates every existing row first.
+    -- squawk-ignore adding-not-nullable-field,prefer-robust-stmts
+    ALTER COLUMN connection SET NOT NULL,
+    -- This small configuration table already holds the migration's exclusive lock.
+    -- squawk-ignore constraint-missing-not-valid,adding-foreign-key-constraint,prefer-robust-stmts
+    ADD CONSTRAINT schemas_connection_fkey FOREIGN KEY (connection)
+    REFERENCES config.connections (name),
+    -- The explicit mapping preserves the ingestion identity before removing the old fields.
+    -- squawk-ignore ban-drop-column,prefer-robust-stmts
+    DROP COLUMN source,
+    -- squawk-ignore ban-drop-column,prefer-robust-stmts
+    DROP COLUMN settings;
+
+COMMENT ON COLUMN config.schemas.connection IS 'Named deployment connection for schema ingestion';
+
 -- Move row-rule operations into their own schema.
 -- Preserve grants and update callers to the moved functions.
 -- The same release updates callers while PostgreSQL preserves column identity.
@@ -238,7 +374,7 @@ members AS(
     GROUP BY
         t.schema)
     SELECT
-        jsonb_build_object('schemas', coalesce(jsonb_object_agg(s.name, jsonb_strip_nulls(jsonb_build_object('source', jsonb_build_object('type', s.source, 'settings', s.settings), 'claim', s.claim, 'ducklake', nullif(jsonb_strip_nulls(jsonb_build_object('encrypted', nullif(s.encrypted, FALSE))), '{}'), 'tables', coalesce(m.tables, '[]'::jsonb)))), '{}'::jsonb))
+        jsonb_build_object('schemas', coalesce(jsonb_object_agg(s.name, jsonb_strip_nulls(jsonb_build_object('connection', s.connection, 'claim', s.claim, 'ducklake', nullif(jsonb_strip_nulls(jsonb_build_object('encrypted', nullif(s.encrypted, FALSE))), '{}'), 'tables', coalesce(m.tables, '[]'::jsonb)))), '{}'::jsonb))
     FROM
         config.schemas AS s
     LEFT JOIN members AS m ON s.name = m.schema
@@ -269,7 +405,19 @@ END IF;
                 USING ERRCODE = 'insufficient_privilege';
         END IF;
 
-    INSERT INTO config.projects(name)
+        IF EXISTS (
+        SELECT FROM data_proxy.import_schemas(document) AS s
+        WHERE jsonb_typeof(s.body) IS DISTINCT FROM 'object'
+            OR jsonb_typeof(s.body -> 'connection') IS DISTINCT FROM 'string'
+            OR s.body ->> 'connection' = ''
+            OR s.body ? 'source'
+            OR s.body ? 'settings'
+    ) THEN
+        RAISE EXCEPTION 'Each schema requires a non-empty connection and does not accept source or settings'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+
+INSERT INTO config.projects(name)
     SELECT
         p.key
     FROM
@@ -283,20 +431,18 @@ WHERE
         WHERE
             c.name = p.key);
 
-    INSERT INTO config.schemas(project, short_name, source, settings, claim, encrypted)
+    INSERT INTO config.schemas(project, short_name, connection, claim, encrypted)
     SELECT
         s.project,
         s.short_name,
-        coalesce(s.body #>> '{source,type}', 'bigquery'),
-        s.body #> '{source,settings}',
+        s.body ->> 'connection',
         s.body ->> 'claim',
         coalesce((s.body #>> '{ducklake,encrypted}')::boolean, FALSE)
     FROM
         data_proxy.import_schemas(document) AS s
 ON CONFLICT(name)
     DO UPDATE SET
-        source = excluded.source,
-        settings = excluded.settings,
+        connection = excluded.connection,
         claim = excluded.claim,
         encrypted = excluded.encrypted;
 
@@ -384,6 +530,13 @@ COMMENT ON FUNCTION rls.reaches(text) IS
 'Tell whether the token reaches the schema of a table';
 
 -- +goose Down
+-- +goose StatementBegin
+DO $$
+BEGIN
+    RAISE EXCEPTION 'Named connection conversion requires a forward migration. Restore the database to roll back this release.';
+END
+$$;
+-- +goose StatementEnd
 
 -- squawk-ignore renaming-column,prefer-robust-stmts
 ALTER TABLE config.rls RENAME COLUMN attribute TO unit_type;
@@ -618,7 +771,7 @@ members AS(
     GROUP BY
         t.schema)
     SELECT
-        jsonb_build_object('schemas', coalesce(jsonb_object_agg(s.name, jsonb_strip_nulls(jsonb_build_object('source', jsonb_build_object('type', s.source, 'settings', s.settings), 'claim', s.claim, 'ducklake', nullif(jsonb_strip_nulls(jsonb_build_object('encrypted', nullif(s.encrypted, FALSE))), '{}'), 'tables', coalesce(m.tables, '[]'::jsonb)))), '{}'::jsonb))
+        jsonb_build_object('schemas', coalesce(jsonb_object_agg(s.name, jsonb_strip_nulls(jsonb_build_object('connection', s.connection, 'claim', s.claim, 'ducklake', nullif(jsonb_strip_nulls(jsonb_build_object('encrypted', nullif(s.encrypted, FALSE))), '{}'), 'tables', coalesce(m.tables, '[]'::jsonb)))), '{}'::jsonb))
     FROM
         config.schemas AS s
     LEFT JOIN members AS m ON s.name = m.schema
@@ -649,7 +802,19 @@ END IF;
                 USING ERRCODE = 'insufficient_privilege';
         END IF;
 
-    INSERT INTO config.projects(name)
+        IF EXISTS (
+        SELECT FROM data_proxy.import_schemas(document) AS s
+        WHERE jsonb_typeof(s.body) IS DISTINCT FROM 'object'
+            OR jsonb_typeof(s.body -> 'connection') IS DISTINCT FROM 'string'
+            OR s.body ->> 'connection' = ''
+            OR s.body ? 'source'
+            OR s.body ? 'settings'
+    ) THEN
+        RAISE EXCEPTION 'Each schema requires a non-empty connection and does not accept source or settings'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+
+INSERT INTO config.projects(name)
     SELECT
         p.key
     FROM
@@ -663,20 +828,18 @@ WHERE
         WHERE
             c.name = p.key);
 
-    INSERT INTO config.schemas(project, short_name, source, settings, claim, encrypted)
+    INSERT INTO config.schemas(project, short_name, connection, claim, encrypted)
     SELECT
         s.project,
         s.short_name,
-        coalesce(s.body #>> '{source,type}', 'bigquery'),
-        s.body #> '{source,settings}',
+        s.body ->> 'connection',
         s.body ->> 'claim',
         coalesce((s.body #>> '{ducklake,encrypted}')::boolean, FALSE)
     FROM
         data_proxy.import_schemas(document) AS s
 ON CONFLICT(name)
     DO UPDATE SET
-        source = excluded.source,
-        settings = excluded.settings,
+        connection = excluded.connection,
         claim = excluded.claim,
         encrypted = excluded.encrypted;
 

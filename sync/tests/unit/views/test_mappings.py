@@ -40,7 +40,7 @@ class TestForeignTableMapping:
             name="p.d.people",
             backends=[
                 BackendConfig(backend="duckdb", source="ducklake"),
-                BackendConfig(backend="duckdb", source="bigquery"),
+                BackendConfig(backend="duckdb", source="test"),
             ],
         )
         rendered = render_template(
@@ -138,7 +138,7 @@ class TestListColumns:
         """Publication preserves the source type of the policy column."""
         table = FullTable(
             name="p.d.people",
-            resolved_source="bigquery",
+            resolved_connection="test",
             rls=[
                 RlsRule(conditions=[AttributeMapping(column="area", attribute="area")])
             ],
@@ -209,7 +209,7 @@ class TestListColumns:
     ) -> None:
         """Publication preserves the grouping of policy conditions."""
         table = FullTable.model_validate(
-            {"name": "p.d.people", "resolved_source": "bigquery", "rls": rls}
+            {"name": "p.d.people", "resolved_connection": "test", "rls": rls}
         )
         columns: list[tuple[str, str]] = [(name, "VARCHAR") for name in "abcde"]
 
