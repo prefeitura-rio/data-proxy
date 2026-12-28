@@ -30,7 +30,8 @@ DO $$ BEGIN
 END $$;
 \echo ok - a forged routing header cannot expand token reach
 SELECT plugin_test.authenticate('all');
-INSERT INTO config.schemas(project,short_name) VALUES('default','plugin') ON CONFLICT DO NOTHING;
+INSERT INTO config.connections(name,type) VALUES('test','bigquery') ON CONFLICT DO NOTHING;
+INSERT INTO config.schemas(project,short_name,connection) VALUES('default','plugin','test') ON CONFLICT DO NOTHING;
 INSERT INTO config.tables(name,schema) VALUES('p.default__plugin.shared_rpc_input','default__plugin');
 UPDATE data_proxy.meta SET source_table='p.default__plugin.shared_rpc_input',
   backends='[{"backend":"duckdb","source":"ducklake","reference":"rows"}]'

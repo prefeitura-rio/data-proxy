@@ -1,26 +1,72 @@
 -- DuckDB is an ordinary library backend. PostgreSQL tracks every object in this script.
 CREATE TABLE backends.duckdb__sources (
-    name text PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9_]*$'),
+    name text PRIMARY KEY CHECK (name <> ''),
+    type text NOT NULL CHECK (type IN ('ducklake','bigquery'))
+        CHECK ((name = 'ducklake') = (type = 'ducklake')),
     load text NOT NULL,
     scan_function text
 );
 COMMENT ON TABLE backends.duckdb__sources IS
-'Owner-supplied DuckDB extension load statements and scan functions. These are
-sources, not independent backends.';
+'Named source connections with owner-controlled adapter types, loaders and scan functions.';
+COMMENT ON COLUMN backends.duckdb__sources.type IS
+'Adapter type, independent of the connection name.';
 COMMENT ON COLUMN backends.duckdb__sources.scan_function IS
 'Scan function for the source reference. DuckLake uses its attached catalog instead.';
 INSERT INTO backends.duckdb__sources VALUES
-('ducklake', 'LOAD ducklake', NULL),
-('bigquery', 'LOAD bigquery', 'bigquery_scan');
+('ducklake', 'ducklake', 'LOAD ducklake', NULL);
 
 ALTER TABLE backends.duckdb__sources ADD CONSTRAINT sources_scan_identifier
-CHECK ((name = 'ducklake' AND scan_function IS NULL)
-  OR (name <> 'ducklake' AND scan_function ~ '^[a-z_][a-z0-9_]*$' AND scan_function IS NOT NULL));
+CHECK ((type = 'ducklake' AND scan_function IS NULL)
+  OR (type <> 'ducklake' AND scan_function ~ '^[a-z_][a-z0-9_]*$' AND scan_function IS NOT NULL));
 REVOKE ALL ON backends.duckdb__sources FROM public;
 CREATE TRIGGER invalidate_sources AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
 ON backends.duckdb__sources FOR EACH STATEMENT EXECUTE FUNCTION data_proxy.invalidate_backends();
 COMMENT ON TRIGGER invalidate_sources ON backends.duckdb__sources IS
 'Invalidate foreign table plans after a DuckDB source definition changes.';
+
+CREATE FUNCTION backends.duckdb__provision_connections(document jsonb) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE item record; directory text; loader text; identity text;
+BEGIN
+  IF document IS NULL OR jsonb_typeof(document)<>'object' THEN
+    RAISE EXCEPTION 'Connections must be a JSON object' USING ERRCODE='invalid_parameter_value';
+  END IF;
+  FOR item IN SELECT key AS name,value FROM jsonb_each(document) LOOP
+    IF item.name='' OR item.name='ducklake'
+      OR jsonb_typeof(item.value)<>'object' THEN
+      RAISE EXCEPTION 'Invalid source connection name or definition: %',item.name USING ERRCODE='invalid_parameter_value';
+    END IF;
+    IF item.value->>'type' IS DISTINCT FROM 'bigquery'
+      OR coalesce(item.value->'settings','{}'::jsonb)<>'{}'::jsonb
+      OR EXISTS (SELECT FROM jsonb_object_keys(item.value) k WHERE k NOT IN ('type','settings','credentialsDirectory')) THEN
+      RAISE EXCEPTION 'Unsupported source connection type, settings or keys: %',item.name USING ERRCODE='invalid_parameter_value';
+    END IF;
+    IF item.value ? 'credentialsDirectory' AND item.value->'credentialsDirectory'<>'null'::jsonb
+      AND (jsonb_typeof(item.value->'credentialsDirectory')<>'string'
+        OR item.value->>'credentialsDirectory' NOT LIKE '/%') THEN
+      RAISE EXCEPTION 'Connection credentialsDirectory must be an absolute directory: %',item.name USING ERRCODE='invalid_parameter_value';
+    END IF;
+  END LOOP;
+  LOCK TABLE backends.duckdb__sources IN SHARE ROW EXCLUSIVE MODE;
+  DELETE FROM backends.duckdb__sources WHERE type<>'ducklake' AND NOT document ? name;
+  FOR item IN SELECT key AS name,value FROM jsonb_each(document) LOOP
+    directory := item.value->>'credentialsDirectory';
+    identity := 'data_proxy_source_'||item.name;
+    IF directory IS NULL THEN
+      loader := format('LOAD bigquery; DROP SECRET IF EXISTS %I',identity);
+    ELSE
+      -- Only explicit ATTACH may select these secrets, including for the same project.
+      loader := format('LOAD bigquery; CREATE OR REPLACE SECRET %I (TYPE bigquery, SERVICE_ACCOUNT_PATH %L, SCOPE %L)',
+        identity,rtrim(directory,'/')||'/key.json','bq://connection/'||item.name);
+    END IF;
+    INSERT INTO backends.duckdb__sources(name,type,load,scan_function)
+      VALUES(item.name,'bigquery',loader,'bigquery_scan')
+      ON CONFLICT(name) DO UPDATE SET type=excluded.type,load=excluded.load,scan_function=excluded.scan_function;
+  END LOOP;
+END $$;
+COMMENT ON FUNCTION backends.duckdb__provision_connections(jsonb) IS
+'Owner-only replacement of named BigQuery connections. Keep credential contents in mounted files and secrets in each DuckDB instance.';
+REVOKE ALL ON FUNCTION backends.duckdb__provision_connections(jsonb) FROM public;
 
 CREATE FUNCTION backends.duckdb(jsonb) RETURNS SETOF record
 AS 'MODULE_PATHNAME', 'pg_data_proxy_duckdb_handler' LANGUAGE c STABLE;

@@ -142,13 +142,20 @@ static const char *compose_source_reference(JsonbContainer *source, const char *
     Oid type = TEXTOID;
     Datum argument = CStringGetTextDatum(name);
     const char *function;
+    const char *adapter;
 
-    if (SPI_execute_with_args("SELECT scan_function FROM backends.duckdb__sources WHERE name = $1", 1, &type, &argument,
-                              NULL, true, 1) != SPI_OK_SELECT ||
-        SPI_processed != 1) {
+    if (SPI_execute_with_args("SELECT type, scan_function, load FROM backends.duckdb__sources WHERE name = $1", 1,
+                              &type, &argument, NULL, true, 1) != SPI_OK_SELECT) {
         invalid_source();
     }
-    if (strcmp(name, "ducklake") == 0) {
+    if (SPI_processed != 1) {
+        pg_data_proxy_unknown_connection(name);
+    }
+    adapter = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
+    if (adapter == NULL) {
+        invalid_source();
+    }
+    if (strcmp(adapter, "ducklake") == 0) {
         if (getKeyJsonValueFromContainer(&table->root, "source", (int)strlen("source"), &default_reference) != NULL &&
             default_reference.type == jbvString && default_reference.val.string.len == (int)strlen(reference) &&
             memcmp(default_reference.val.string.val, reference, strlen(reference)) == 0) {
@@ -160,11 +167,21 @@ static const char *compose_source_reference(JsonbContainer *source, const char *
         }
         return psprintf("%s.main.%s", schema, duckdb_identifier(reference));
     }
-    function = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
+    function = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2);
     if (function == NULL) {
         invalid_source();
     }
-    return psprintf("%s(%s)", duckdb_identifier(function), quote_literal_cstr(reference));
+    if (strcmp(adapter, "bigquery") == 0) {
+        const char *loader = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 3);
+
+        if (loader == NULL) {
+            invalid_source();
+        }
+        return psprintf("%s(%s, %s)", duckdb_identifier(function),
+                        quote_literal_cstr(pg_data_proxy_bigquery_catalog(name, reference, loader)),
+                        quote_literal_cstr(reference));
+    }
+    invalid_source();
 }
 
 /** Only the protocol type alphabet may enter SQL casts. */

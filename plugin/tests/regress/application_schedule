@@ -13,6 +13,7 @@ test: compose
 test: owner_context
 test: read_path
 test: backend_compose
+test: source_connections
 test: approx
 test: shared_rpc
 test: extension_boundary

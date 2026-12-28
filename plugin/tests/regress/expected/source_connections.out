@@ -1,0 +1,7 @@
+\set ECHO none
+ok - named BigQuery connections retain separate credentials and support workload identity
+ok - scans isolate same-project connections and reject unknown names and invalid references
+ok - invalid connection maps fail atomically without an adapter default
+ok - owner-only provisioning replaces named connections and preserves DuckLake
+ok - native explicit-secret attachments isolate two connections and workload identity removes old credentials
+pg_data_proxy named source connections passed

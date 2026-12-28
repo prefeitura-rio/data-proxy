@@ -24,6 +24,7 @@ DO $$ BEGIN
     OR to_regprocedure('backends.duckdb__attach_schema(text)') IS NOT NULL
     OR to_regprocedure('api.files(text,text)') IS NOT NULL
     OR to_regprocedure('backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text)') IS NOT NULL
+    OR to_regprocedure('backends.duckdb__provision_connections(jsonb)') IS NOT NULL
     OR to_regprocedure('api.current_snapshot()') IS NOT NULL
     OR to_regprocedure('api.changes(text,bigint,bigint)') IS NOT NULL
     OR to_regprocedure('api.approx_count_distinct(text,text,text[],integer,text)') IS NOT NULL

@@ -6,15 +6,17 @@
 SET client_min_messages = warning;
 CREATE FUNCTION plugin_test.backend_query(jsonb) RETURNS text
 AS '$libdir/pg_data_proxy_duckdb', 'pg_data_proxy_compose_backend_query' LANGUAGE C STABLE STRICT;
-SELECT duckdb.raw_query($q$CREATE OR REPLACE MACRO proxy_fixture(ref) AS TABLE
+SELECT duckdb.raw_query($q$CREATE OR REPLACE MACRO proxy_fixture(catalog,ref) AS TABLE
   SELECT * FROM (VALUES (1::BIGINT,'one',true),(2::BIGINT,'two',false),(3::BIGINT,NULL,NULL)) rows(id,name,active)$q$);
-INSERT INTO backends.duckdb__sources VALUES ('fixture','','proxy_fixture');
+INSERT INTO backends.duckdb__sources VALUES ('fixture','bigquery',
+  'LOAD bigquery; CREATE OR REPLACE SECRET data_proxy_source_fixture (TYPE bigquery, ACCESS_TOKEN ''fixture-token'', SCOPE ''bq://connection/fixture'')',
+  'proxy_fixture');
 CREATE FUNCTION plugin_test.backend_ids(work jsonb) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE request jsonb; query text; ids text;
 BEGIN
   request := '{"version":1,"operation":"scan","table":{"schema":"default__plugin","name":"rows"},
     "columns":[{"name":"id","type":"BIGINT"},{"name":"name","type":"VARCHAR"},{"name":"active","type":"BOOLEAN"}],
-    "policy":{"all":true},"sources":[{"name":"fixture","reference":"x","include":[{"type":"all"}],"exclude":[]}]}'::jsonb || work;
+    "policy":{"all":true},"sources":[{"name":"fixture","reference":"project.dataset.rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb || work;
   query := plugin_test.backend_query(request);
   EXECUTE format($q$SELECT string_agg(r['id']::text,',' ORDER BY r['id']::bigint) FROM duckdb.query(%L) r$q$,query) INTO ids;
   RETURN ids;
@@ -50,7 +52,7 @@ DO $$ BEGIN
   BEGIN
     PERFORM plugin_test.backend_query('{"version":1,"table":{"schema":"default__plugin","name":"rows"},
       "columns":[{"name":"id","type":"BIGINT"}],"policy":{"all":true},
-      "sources":[{"name":"fixture","reference":"x","include":[{"type":"all","unknown":true}],"exclude":[]}]}');
+      "sources":[{"name":"fixture","reference":"project.dataset.rows","include":[{"type":"all","unknown":true}],"exclude":[]}]}');
     RAISE EXCEPTION 'unknown selection keys succeeded';
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
@@ -61,7 +63,7 @@ SELECT data_proxy.publish('default__plugin','composed_aggregate','{
   "source":"p.default__plugin.rows","scope":"default.plugin.rows","claim":"app.claim_sub",
   "settings":{"data_path":"s3://test-bucket/plugin/"},"rls":[],
   "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"name","type":"text","source_type":"VARCHAR"},{"name":"active","type":"boolean","source_type":"BOOLEAN"}],
-  "backends":[{"backend":"duckdb","source":"fixture","reference":"x"}]}'::jsonb);
+  "backends":[{"backend":"duckdb","source":"fixture","reference":"project.dataset.rows"}]}'::jsonb);
 CREATE TEMP TABLE saved_backend_capabilities AS SELECT capabilities FROM data_proxy.backends WHERE name='duckdb';
 UPDATE data_proxy.backends SET capabilities='{"aggregates":["count","sum","avg","min","max"]}' WHERE name='duckdb';
 DO $$ DECLARE actual record; BEGIN
