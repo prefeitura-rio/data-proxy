@@ -112,12 +112,16 @@ export const ProjectRow = v.object({
 	updated_by: v.string()
 });
 
-export const SchemaRow = v.object({
+export const ConnectionRow = v.object({
+	name: v.string(),
+	type: v.string()
+});
+
+export const SchemaRow = v.strictObject({
 	name: v.string(),
 	project: v.string(),
 	short_name: v.string(),
-	source: v.string(),
-	settings: fields,
+	connection: v.string(),
 	claim: nullableString,
 	encrypted: v.boolean(),
 	updated_at: v.string(),
@@ -216,6 +220,7 @@ export type Schedule = v.InferOutput<typeof Schedule>;
 export type ErrorRow = v.InferOutput<typeof ErrorRow>;
 export type LogLine = v.InferOutput<typeof LogLine>;
 export type ProjectRow = v.InferOutput<typeof ProjectRow>;
+export type ConnectionRow = v.InferOutput<typeof ConnectionRow>;
 export type SchemaRow = v.InferOutput<typeof SchemaRow>;
 export type TableRow = v.InferOutput<typeof TableRow>;
 export type RulesRow = v.InferOutput<typeof RulesRow>;

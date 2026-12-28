@@ -23,16 +23,15 @@ type projectDataModel struct {
 
 // schemaDataModel is the state of the data source data_proxy_schema.
 type schemaDataModel struct {
-	ID        types.String `tfsdk:"id"`
-	Project   types.String `tfsdk:"project"`
-	ShortName types.String `tfsdk:"short_name"`
-	Name      types.String `tfsdk:"name"`
-	Source    types.String `tfsdk:"source"`
-	Settings  types.String `tfsdk:"settings"`
-	Claim     types.String `tfsdk:"claim"`
-	Encrypted types.Bool   `tfsdk:"encrypted"`
-	UpdatedAt types.String `tfsdk:"updated_at"`
-	UpdatedBy types.String `tfsdk:"updated_by"`
+	ID         types.String `tfsdk:"id"`
+	Project    types.String `tfsdk:"project"`
+	ShortName  types.String `tfsdk:"short_name"`
+	Name       types.String `tfsdk:"name"`
+	Connection types.String `tfsdk:"connection_name"`
+	Claim      types.String `tfsdk:"claim"`
+	Encrypted  types.Bool   `tfsdk:"encrypted"`
+	UpdatedAt  types.String `tfsdk:"updated_at"`
+	UpdatedBy  types.String `tfsdk:"updated_by"`
 }
 
 // documentModel is the state of a data source that returns one JSON document.
@@ -151,10 +150,9 @@ func newSchemaDataSource() datasource.DataSource {
 				Optional:    true,
 				Computed:    true,
 			},
-			"source":    computedString("The source of the data."),
-			"settings":  computedString("The settings of the source as a JSON object."),
-			"claim":     computedString("The token claim that identifies the grant subject."),
-			"encrypted": schema.BoolAttribute{Description: "Whether the files of the schema are encrypted.", Computed: true},
+			"connection_name": computedString("The name of the connection from the deployment."),
+			"claim":           computedString("The token claim that identifies the grant subject."),
+			"encrypted":       schema.BoolAttribute{Description: "Whether the files of the schema are encrypted.", Computed: true},
 		}),
 		validators: []datasource.ConfigValidator{
 			datasourcevalidator.ExactlyOneOf(path.MatchRoot("name"), path.MatchRoot("short_name")),
@@ -185,16 +183,15 @@ func readSchema(ctx context.Context, apiClient *client.Client, model *schemaData
 	}
 
 	*model = schemaDataModel{
-		ID:        types.StringValue(row.Name),
-		Project:   types.StringValue(row.Project),
-		ShortName: types.StringValue(row.ShortName),
-		Name:      types.StringValue(row.Name),
-		Source:    types.StringValue(row.Source),
-		Settings:  jsonValue(row.Settings, types.StringNull()),
-		Claim:     stringValue(row.Claim),
-		Encrypted: types.BoolValue(row.Encrypted),
-		UpdatedAt: types.StringValue(row.UpdatedAt),
-		UpdatedBy: types.StringValue(row.UpdatedBy),
+		ID:         types.StringValue(row.Name),
+		Project:    types.StringValue(row.Project),
+		ShortName:  types.StringValue(row.ShortName),
+		Name:       types.StringValue(row.Name),
+		Connection: types.StringValue(row.Connection),
+		Claim:      stringValue(row.Claim),
+		Encrypted:  types.BoolValue(row.Encrypted),
+		UpdatedAt:  types.StringValue(row.UpdatedAt),
+		UpdatedBy:  types.StringValue(row.UpdatedBy),
 	}
 
 	return nil

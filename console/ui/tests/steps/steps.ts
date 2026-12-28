@@ -446,6 +446,7 @@ When('I add the schema {name}', async ({ page, world }, name: string) => {
 		.getByPlaceholder('short name', { exact: true })
 		.first()
 		.fill(name.replace(/^default__/, ''));
+	await page.locator('form[action="?/createSchema"] select[name=connection]').selectOption('test');
 	await page.getByRole('button', { name: 'Add schema' }).click();
 	await expect(listOf(page, 'Encrypted').rows.getByRole('cell', { name, exact: true })).toBeVisible();
 });
@@ -480,6 +481,7 @@ When('I add the schema {name} to the project {string}', async ({ page, world }, 
 	world.schemas.push(physicalName(project, schema));
 	await expect(page.locator('form[action="?/createSchema"] input[name=project]')).toHaveValue(project);
 	await page.getByPlaceholder('short name', { exact: true }).first().fill(schema);
+	await page.locator('form[action="?/createSchema"] select[name=connection]').selectOption('test');
 	await page.getByRole('button', { name: 'Add schema' }).click();
 });
 
@@ -761,7 +763,23 @@ When('I export the configuration', async ({ page, world }) => {
 });
 
 Then('the exported file lists the schema {string}', async ({ world }, schema: string) => {
-	expect(await readFile(world.exported, 'utf8')).toContain(`"${schema}"`);
+	const Document = v.object({
+		projects: v.record(
+			v.string(),
+			v.object({ schemas: v.record(v.string(), v.looseObject({ connection: v.string() })) })
+		)
+	});
+	const text = await readFile(world.exported, 'utf8');
+	const document = v.parse(Document, JSON.parse(text));
+
+	expect(text).toContain(`"${schema}"`);
+	for (const project of Object.values(document.projects)) {
+		for (const entry of Object.values(project.schemas)) {
+			expect(entry.connection).toBe('test');
+			expect(entry).not.toHaveProperty('source');
+			expect(entry).not.toHaveProperty('settings');
+		}
+	}
 });
 
 When('I preview the import of the exported file', async ({ page, world }) => {
@@ -776,7 +794,10 @@ When('I apply the previewed import', async ({ page }) => {
 When('I set the cache TTL of every table in the exported file to {int}', async ({ world }, ttl: number) => {
 	const Tables = v.array(v.looseObject({ name: v.string() }));
 	const Document = v.looseObject({
-		projects: v.record(v.string(), v.looseObject({ schemas: v.record(v.string(), v.looseObject({ tables: Tables })) }))
+		projects: v.record(
+			v.string(),
+			v.looseObject({ schemas: v.record(v.string(), v.looseObject({ connection: v.string(), tables: Tables })) })
+		)
 	});
 	const document = v.parse(Document, JSON.parse(await readFile(world.exported, 'utf8')));
 	const changed = {

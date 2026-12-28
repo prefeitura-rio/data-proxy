@@ -5,6 +5,7 @@ import {
 	inProject,
 	physicalName,
 	projectProblem,
+	schemaConnectionProblem,
 	schemaPayload,
 	schemaPattern,
 	schemaProblem
@@ -37,6 +38,7 @@ describe('schemaPayload', () => {
 			form({
 				project: 'sales',
 				short_name: ' orders ',
+				connection: ' test ',
 				claim: 'cpf',
 				encrypted: 'on'
 			})
@@ -45,7 +47,7 @@ describe('schemaPayload', () => {
 		expect(body).toEqual({
 			project: 'sales',
 			short_name: 'orders',
-			source: 'bigquery',
+			connection: 'test',
 			claim: 'cpf',
 			encrypted: true
 		});
@@ -59,12 +61,28 @@ describe('schemaPayload', () => {
 		expect(schemaPayload(form(entries)).project).toBe(project);
 	});
 
-	it('keeps the source that the form names, and leaves a blank claim empty', () => {
-		const body = schemaPayload(form({ project: 'sales', short_name: 'x', source: 'other', claim: ' ' }));
+	it('keeps the connection that the form names, and leaves a blank claim empty', () => {
+		const body = schemaPayload(form({ project: 'sales', short_name: 'x', connection: 'warehouse', claim: ' ' }));
 
-		expect(body.source).toBe('other');
+		expect(body.connection).toBe('warehouse');
 		expect(body.claim).toBeNull();
 		expect(body.encrypted).toBe(false);
+	});
+
+	it('does not default a missing connection', () => {
+		expect(schemaPayload(form({ short_name: 'orders' })).connection).toBe('');
+	});
+});
+
+describe('schemaConnectionProblem', () => {
+	it.each([
+		['a named connection', { connection: 'test' }, null],
+		['no connection', {}, 'Choose a connection.'],
+		['a blank connection', { connection: ' ' }, 'Choose a connection.'],
+		['an obsolete source', { connection: 'test', source: 'bigquery' }, 'Use connection, not source or settings.'],
+		['obsolete settings', { connection: 'test', settings: '{}' }, 'Use connection, not source or settings.']
+	])('%s', (_name, entries, expected) => {
+		expect(schemaConnectionProblem(form(entries))).toBe(expected);
 	});
 });
 

@@ -85,11 +85,6 @@ func JsonArray() validator.String {
 	return jsonArray()
 }
 
-// JsonObject is jsonObject, for the tests.
-func JsonObject() validator.String {
-	return jsonObject()
-}
-
 // JsonRaw is jsonRaw, for the tests.
 func JsonRaw(value types.String) json.RawMessage {
 	return jsonRaw(value)

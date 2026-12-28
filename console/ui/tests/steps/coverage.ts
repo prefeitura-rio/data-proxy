@@ -107,6 +107,7 @@ Then('the grant lists {int} tables', ({ world }, count: number) => {
 
 When('I try to add the schema {string}', async ({ page }, name: string) => {
 	await page.getByPlaceholder('short name', { exact: true }).first().fill(name);
+	await page.locator('form[action="?/createSchema"] select[name=connection]').selectOption('test');
 	await page.getByRole('button', { name: 'Add schema' }).click();
 });
 

@@ -368,7 +368,7 @@ func TestAccProjectResourceRefusesToDeleteAProjectWithSchemas(t *testing.T) {
 
 					_, err = apiClient.CreateSchema(
 						context.Background(),
-						client.SchemaInput{Project: name, ShortName: "orders"},
+						client.SchemaInput{Project: name, ShortName: "orders", Connection: "test"},
 					)
 					if err != nil {
 						t.Fatalf("add a schema outside Terraform: %v", err)

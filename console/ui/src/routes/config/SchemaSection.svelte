@@ -13,16 +13,23 @@
 	import { Submission } from '#lib/enhance.svelte.js';
 	import type { Can } from '#lib/permissions.js';
 	import { DEFAULT_PROJECT, groupByProject, physicalName } from '#lib/projects.js';
-	import type { Health, ProjectRow, SchemaRow } from '#lib/types.js';
+	import type { ConnectionRow, Health, ProjectRow, SchemaRow } from '#lib/types.js';
 
 	let {
+		connections,
 		projects,
 		schemas,
 		health,
 		can,
 		boundProject
-	}: { projects: ProjectRow[]; schemas: SchemaRow[]; health: Health[]; can: Can; boundProject: string | null } =
-		$props();
+	}: {
+		connections: ConnectionRow[];
+		projects: ProjectRow[];
+		schemas: SchemaRow[];
+		health: Health[];
+		can: Can;
+		boundProject: string | null;
+	} = $props();
 
 	let editing = $state<SchemaRow | null>(null);
 	let removing = $state<SchemaRow | null>(null);
@@ -64,7 +71,7 @@
 
 <Section title="Schemas">
 	<Table
-		head={['Name', 'Project', 'Source', 'Claim', 'Encrypted', 'Health', '']}
+		head={['Name', 'Project', 'Connection', 'Claim', 'Encrypted', 'Health', '']}
 		caption="Schemas"
 		count={rows.length}
 		empty="No schema yet."
@@ -74,7 +81,7 @@
 				<tr>
 					<td>{schema.name}</td>
 					<td>{schema.project}</td>
-					<td>{schema.source}</td>
+					<td>{schema.connection}</td>
 					<td>{schema.claim ?? ''}</td>
 					<td>
 						{#if schema.encrypted}<span class="badge badge-soft badge-sm badge-warning">yes</span>{:else}no{/if}
@@ -119,7 +126,15 @@
 				required
 				oninput={(event: Event & { currentTarget: HTMLInputElement }) => (shortName = event.currentTarget.value)}
 			/>
-			<Field label="Source" name="source" placeholder="source (bigquery)" />
+			<label class="flex flex-col gap-1 text-sm">
+				<span>Connection</span>
+				<select class="select select-sm" name="connection" required value="">
+					<option value="" disabled>Choose a connection</option>
+					{#each connections as connection (connection.name)}
+						<option value={connection.name}>{connection.name} ({connection.type})</option>
+					{/each}
+				</select>
+			</label>
 			<Field label="Claim" name="claim" placeholder="claim" />
 			<Check label="encrypted" name="encrypted" />
 			<SubmitButton class="btn-primary btn-sm" pending={create.pending}><Plus size={14} /> Add schema</SubmitButton>
@@ -139,6 +154,15 @@
 >
 	{#if editing}
 		<input type="hidden" name="name" value={editing.name} />
+		<label class="flex flex-col gap-1 text-sm">
+			<span>Connection</span>
+			<select class="select w-full" name="connection" required value={editing.connection}>
+				<option value="" disabled>Choose a connection</option>
+				{#each connections as connection (connection.name)}
+					<option value={connection.name}>{connection.name} ({connection.type})</option>
+				{/each}
+			</select>
+		</label>
 		<Field label="Claim" name="claim" placeholder="claim" value={editing.claim ?? ''} />
 		<Check label="encrypted" name="encrypted" checked={editing.encrypted} />
 	{/if}

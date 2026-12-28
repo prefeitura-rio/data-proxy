@@ -43,11 +43,20 @@ export const schemaProblem = (project: string, shortName: string) => {
 export const physicalName = (project: string, shortName: string) =>
 	`${project === '' ? DEFAULT_PROJECT : project}__${shortName}`;
 
+/** Reject obsolete schema input and require an explicit connection. */
+export const schemaConnectionProblem = (form: FormData) => {
+	if (form.has('source') || form.has('settings')) {
+		return 'Use connection, not source or settings.';
+	}
+
+	return text(form, 'connection') === '' ? 'Choose a connection.' : null;
+};
+
 /** The body of the request that adds a schema. The database builds the name from the project and the short name. */
 export const schemaPayload = (form: FormData) => ({
 	project: text(form, 'project') || DEFAULT_PROJECT,
 	short_name: text(form, 'short_name'),
-	source: text(form, 'source') || 'bigquery',
+	connection: text(form, 'connection'),
 	claim: optional(form, 'claim'),
 	encrypted: form.get('encrypted') === 'on'
 });

@@ -13,7 +13,7 @@ import (
 // The rows that the test server answers: a project, a schema and a table.
 const (
 	projectRow = `{"name":"sales","updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
-	schemaRow  = `{"name":"sales_orders","project":"sales","short_name":"orders","source":"bigquery","settings":null,` +
+	schemaRow  = `{"name":"sales_orders","project":"sales","short_name":"orders","connection":"test",` +
 		`"claim":"preferred_username","encrypted":false,"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
 	tableRow = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"backends":[{"backend":"duckdb","source":"ducklake"}],` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"t","updated_by":"u"}`
@@ -24,8 +24,8 @@ func TestConfigOperations(t *testing.T) {
 
 	wantProject := client.Project{Name: "sales", UpdatedAt: "2026-01-01T00:00:00Z", UpdatedBy: "terraform"}
 	wantSchema := client.Schema{
-		Name: "sales_orders", Project: "sales", ShortName: "orders", Source: "bigquery",
-		Settings: json.RawMessage("null"), Claim: new("preferred_username"),
+		Name: "sales_orders", Project: "sales", ShortName: "orders", Connection: "test",
+		Claim:     new("preferred_username"),
 		UpdatedAt: "2026-01-01T00:00:00Z", UpdatedBy: "terraform",
 	}
 	wantTable := client.Table{
@@ -75,13 +75,13 @@ func TestConfigOperations(t *testing.T) {
 			name: "create a schema from a project and a short name",
 			steps: []step{{
 				method: "POST", uri: "/schemas", contentProfile: "config",
-				body:   `{"project":"sales","short_name":"orders","claim":"preferred_username","encrypted":false}`,
+				body:   `{"project":"sales","short_name":"orders","connection":"test","claim":"preferred_username","encrypted":false}`,
 				status: 201, response: "[" + schemaRow + "]",
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return c.CreateSchema(
 					ctx,
-					client.SchemaInput{Project: "sales", ShortName: "orders", Claim: new("preferred_username")},
+					client.SchemaInput{Project: "sales", ShortName: "orders", Connection: "test", Claim: new("preferred_username")},
 				)
 			},
 			want: wantSchema,
@@ -105,17 +105,17 @@ func TestConfigOperations(t *testing.T) {
 			want: wantSchema,
 		},
 		{
-			name: "update a schema and clear its settings",
+			name: "update a schema connection",
 			steps: []step{{
 				method: "PATCH", uri: "/schemas?name=eq.sales_orders", contentProfile: "config",
-				body:     `{"source":"bigquery","settings":null,"claim":"preferred_username","encrypted":false}`,
+				body:     `{"connection":"test","claim":"preferred_username","encrypted":false}`,
 				response: "[" + schemaRow + "]",
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return c.UpdateSchema(
 					ctx,
 					"sales_orders",
-					client.SchemaUpdate{Source: "bigquery", Claim: new("preferred_username")},
+					client.SchemaUpdate{Connection: "test", Claim: new("preferred_username")},
 				)
 			},
 			want: wantSchema,
@@ -295,10 +295,13 @@ func TestConfigOperations(t *testing.T) {
 			want:  []client.HistoryEntry{},
 		},
 		{
-			name:  "export the configuration",
-			steps: []step{{method: "GET", uri: "/rpc/current", acceptProfile: "config", response: `{"projects":{}}`}},
-			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.Config(ctx) },
-			want:  json.RawMessage(`{"projects":{}}`),
+			name: "export the configuration with a named connection",
+			steps: []step{{
+				method: "GET", uri: "/rpc/current", acceptProfile: "config",
+				response: `{"projects":{"sales":{"schemas":{"orders":{"connection":"test","tables":[]}}}}}`,
+			}},
+			run:  func(ctx context.Context, c *client.Client) (any, error) { return c.Config(ctx) },
+			want: json.RawMessage(`{"projects":{"sales":{"schemas":{"orders":{"connection":"test","tables":[]}}}}}`),
 		},
 	}
 

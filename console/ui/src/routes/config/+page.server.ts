@@ -2,7 +2,7 @@ import * as v from 'valibot';
 import { error, fail } from '@sveltejs/kit';
 import { list, optional, text, whole } from '#lib/forms.js';
 import { containsFilter, parsePage, rangeQuery } from '#lib/list.js';
-import { projectProblem, schemaPattern, schemaPayload, schemaProblem } from '#lib/projects.js';
+import { projectProblem, schemaConnectionProblem, schemaPattern, schemaPayload, schemaProblem } from '#lib/projects.js';
 import { parseRules } from '#lib/rules.js';
 import { can } from '#lib/permissions.js';
 import { decodeIdentity } from '#lib/identity.js';
@@ -10,6 +10,7 @@ import { writeMessage } from '#lib/messages.js';
 import { api, need } from '#lib/server/api.js';
 import { API, CONFIG, type Result } from '#lib/server/postgrest.js';
 import {
+	ConnectionRow,
 	HistoryRow,
 	Health,
 	ImportChange,
@@ -38,7 +39,8 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 	const tablesPage = parsePage(url.searchParams, TABLES_PAGE, 'tables_page');
 	const historyPage = parsePage(url.searchParams, HISTORY_PAGE, 'history_page');
 	const like = project === null ? '' : `like.${schemaPattern(project)}`;
-	const [projects, schemas, tableNames, rls, health] = await Promise.all([
+	const [connections, projects, schemas, tableNames, rls, health] = await Promise.all([
+		client.get('/connections?select=name,type&order=name', v.array(ConnectionRow), CONFIG),
 		client.get(
 			`/projects?order=name${project === null ? '' : `&name=eq.${encodeURIComponent(project)}`}`,
 			v.array(ProjectRow),
@@ -91,6 +93,7 @@ export const load: PageServerLoad = async ({ locals, parent, url, depends }) => 
 	return {
 		boundProject: project,
 		operator: identity?.project === '*',
+		connections: need(connections),
 		projects: need(projects),
 		schemas: schemaRows,
 		tables: shown.rows,
@@ -165,7 +168,12 @@ export const actions: Actions = {
 		return done(await api(locals.session).delete(`/projects?name=eq.${name}`, CONFIG));
 	},
 	createSchema: async ({ locals, request }) => {
-		const payload = schemaPayload(await request.formData());
+		const form = await request.formData();
+		const connectionProblem = schemaConnectionProblem(form);
+		if (connectionProblem) {
+			return fail(400, { message: connectionProblem });
+		}
+		const payload = schemaPayload(form);
 		if (!reaches(locals.session.accessToken, payload.project)) {
 			return fail(403, { message: 'The project must match the token.' });
 		}
@@ -177,12 +185,17 @@ export const actions: Actions = {
 	},
 	updateSchema: async ({ locals, request }) => {
 		const form = await request.formData();
+		const problem = schemaConnectionProblem(form);
+		if (problem) {
+			return fail(400, { message: problem });
+		}
 		const name = encodeURIComponent(text(form, 'name'));
 
 		return done(
 			await api(locals.session).patch(
 				`/schemas?name=eq.${name}`,
 				{
+					connection: text(form, 'connection'),
 					claim: optional(form, 'claim'),
 					encrypted: form.get('encrypted') === 'on'
 				},

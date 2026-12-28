@@ -859,7 +859,7 @@ func TestAccRLSHelpersAreNotServed(t *testing.T) {
 		t.Fatalf("add the project: %v", err)
 	}
 
-	schemaRow := map[string]any{"project": project, "short_name": "orders", "claim": "preferred_username"}
+	schemaRow := map[string]any{"project": project, "short_name": "orders", "connection": "test", "claim": "preferred_username"}
 
 	err = apiClient.Insert(ctx, client.ConfigProfile, "schemas", schemaRow, nil)
 	if err != nil {
@@ -1013,6 +1013,7 @@ resource "data_proxy_schema" "this" {
   provider            = data-proxy
   project             = data_proxy_project.this.name
   short_name          = "orders"
+  connection_name     = "test"
   deletion_protection = false
 
   timeouts {

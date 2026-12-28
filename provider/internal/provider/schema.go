@@ -49,8 +49,7 @@ type schemaModel struct {
 	Project            types.String   `tfsdk:"project"`
 	ShortName          types.String   `tfsdk:"short_name"`
 	Name               types.String   `tfsdk:"name"`
-	Source             types.String   `tfsdk:"source"`
-	Settings           types.String   `tfsdk:"settings"`
+	Connection         types.String   `tfsdk:"connection_name"`
 	Claim              types.String   `tfsdk:"claim"`
 	Encrypted          types.Bool     `tfsdk:"encrypted"`
 	DeletionProtection types.Bool     `tfsdk:"deletion_protection"`
@@ -64,15 +63,13 @@ func newSchemaResource() resource.Resource {
 	return &schemaResource{backoff: client.DefaultBackoff()}
 }
 
-// applySchemaRow copies a row of the API into the model. The settings keep the layout of the current text when it
-// holds the same JSON.
+// applySchemaRow copies a row of the API into the model.
 func applySchemaRow(model *schemaModel, row client.Schema) {
 	model.ID = types.StringValue(row.Name)
 	model.Project = types.StringValue(row.Project)
 	model.ShortName = types.StringValue(row.ShortName)
 	model.Name = types.StringValue(row.Name)
-	model.Source = types.StringValue(row.Source)
-	model.Settings = jsonValue(row.Settings, model.Settings)
+	model.Connection = types.StringValue(row.Connection)
 	model.Claim = stringValue(row.Claim)
 	model.Encrypted = types.BoolValue(row.Encrypted)
 	model.UpdatedAt = types.StringValue(row.UpdatedAt)
@@ -120,27 +117,20 @@ func (sr *schemaResource) Schema(ctx context.Context, _ resource.SchemaRequest, 
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
-		}, sourceAttributes())),
+		}, connectionAttributes())),
 		Blocks: map[string]schema.Block{
 			"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true, Delete: true}),
 		},
 	}
 }
 
-// sourceAttributes declares the attributes that describe where the data comes from and how the delete is protected.
-func sourceAttributes() map[string]schema.Attribute {
+// connectionAttributes declares the connection, access and deletion protection attributes.
+func connectionAttributes() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
-		"source": schema.StringAttribute{
-			Description: "The source of the data, such as `bigquery`.",
-			Optional:    true,
-			Computed:    true,
-			Default:     stringdefault.StaticString("bigquery"),
+		"connection_name": schema.StringAttribute{
+			Description: "The name of an available connection from the deployment.",
+			Required:    true,
 			Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
-		},
-		"settings": schema.StringAttribute{
-			Description: "The settings of the source as a JSON object, such as `jsonencode({...})`. Don't put a secret in it.",
-			Optional:    true,
-			Validators:  []validator.String{jsonObject()},
 		},
 		"claim": schema.StringAttribute{
 			Description: "The token claim that identifies the grant subject, such as `preferred_username`. A table " +
@@ -209,12 +199,11 @@ func (sr *schemaResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 
 	row, err := sr.client.CreateSchema(ctx, client.SchemaInput{
-		Project:   plan.Project.ValueString(),
-		ShortName: plan.ShortName.ValueString(),
-		Source:    plan.Source.ValueString(),
-		Settings:  jsonRaw(plan.Settings),
-		Claim:     stringPointer(plan.Claim),
-		Encrypted: plan.Encrypted.ValueBool(),
+		Project:    plan.Project.ValueString(),
+		ShortName:  plan.ShortName.ValueString(),
+		Connection: plan.Connection.ValueString(),
+		Claim:      stringPointer(plan.Claim),
+		Encrypted:  plan.Encrypted.ValueBool(),
 	})
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "Couldn't create the schema", "create_config", err)
@@ -279,7 +268,7 @@ func (sr *schemaResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 }
 
-// Update changes the source, the settings, the claim and the encryption flag. The name never changes.
+// Update changes the connection, claim and encryption flag. The name never changes.
 func (sr *schemaResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan schemaModel
 
@@ -290,10 +279,9 @@ func (sr *schemaResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 
 	row, err := sr.client.UpdateSchema(ctx, plan.Name.ValueString(), client.SchemaUpdate{
-		Source:    plan.Source.ValueString(),
-		Settings:  jsonRaw(plan.Settings),
-		Claim:     stringPointer(plan.Claim),
-		Encrypted: plan.Encrypted.ValueBool(),
+		Connection: plan.Connection.ValueString(),
+		Claim:      stringPointer(plan.Claim),
+		Encrypted:  plan.Encrypted.ValueBool(),
 	})
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "Couldn't update the schema", "edit_config", err)
