@@ -20,6 +20,7 @@ try {
     goose-up console $env.PG_DATABASE_URL --roles $roles
     goose-up ducklake $env.DUCKLAKE_ADMIN_URL --roles $roles
     checked 'Configure DuckLake' nu chart/files/scripts/configure-ducklake.nu | ignore
+    checked 'Provision connections' nu chart/files/scripts/provision.nu | ignore
     let document = open $env.TEST_CONFIG_PATH | to json --raw
     "BEGIN; SELECT rbac.load(); SELECT config.current(document => :'document'::jsonb); COMMIT;"
     | checked 'Import test configuration' psql $env.PG_DATABASE_URL --no-psqlrc --quiet --set ON_ERROR_STOP=1 --set $'document=($document)'

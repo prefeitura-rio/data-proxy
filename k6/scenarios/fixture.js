@@ -42,8 +42,8 @@ export function contract() {
     {},
   );
   requirePrecondition(
-    "the sync fixture declares a source type",
-    readRecord(schema, "source").type !== undefined,
+    "the sync fixture selects the test connection",
+    schema.connection === "test",
     {},
   );
 
@@ -67,7 +67,7 @@ export function contract() {
     "the partitioned fixture has a fallback",
     Array.isArray(partitioned?.backends) &&
       partitioned.backends.some(
-        (entry) => entry.backend === "duckdb" && entry.source === "bigquery",
+        (entry) => entry.backend === "duckdb" && entry.source === "test",
       ),
     {},
   );

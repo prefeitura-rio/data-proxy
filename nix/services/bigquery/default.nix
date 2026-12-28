@@ -22,16 +22,6 @@ let
     '';
   });
 
-  credentials = pkgs.writeText "bigquery-adc.json" (
-    builtins.toJSON {
-      type = "authorized_user";
-      client_id = "emulator";
-      client_secret = "emulator";
-      refresh_token = "emulator";
-      token_uri = "https://oauth2.googleapis.com/token";
-    }
-  );
-
   seedConfig = pkgs.writeText "bigquery-seed-config.json" (
     builtins.toJSON (fromTOML (builtins.readFile ../../../sync/config/seed.toml))
   );
@@ -73,7 +63,6 @@ let
       CERTIFICATE = certificate;
       KEY = key;
       BUNDLE = bundle;
-      CREDENTIALS = credentials;
       SYSTEM_CA_BUNDLE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
     };
     text = "exec nu --no-config-file ${./tls.nu}";
@@ -88,7 +77,15 @@ in
     BIGQUERY_EMULATOR_PORT = toString tlsPort;
     BIGQUERY_EMULATOR_HOST = "https://localhost:${toString tlsPort}";
     BIGQUERY_EMULATOR_GRPC_ENDPOINT = "localhost:${toString tlsPort}";
-    GOOGLE_APPLICATION_CREDENTIALS = "${stateDir}/key.json";
+    BIGQUERY_EMULATOR_CREDENTIALS = "${stateDir}/key.json";
+    PLUGINS_CONFIG_DIR = import ../duckdb.nix {
+      inherit pkgs;
+      sources.test = {
+        type = "bigquery";
+        settings = { };
+        credentialsDirectory = stateDir;
+      };
+    };
     GRPC_DEFAULT_SSL_ROOTS_FILE_PATH = bundle;
     REQUESTS_CA_BUNDLE = bundle;
     SSL_CERT_FILE = bundle;

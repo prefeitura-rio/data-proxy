@@ -32,7 +32,6 @@ let
     DBOS_SYSTEM_SCHEMA = "dbos";
     DUCKDB_PASSWORD = postgres.passwords.duckdb;
     DUCKLAKE_ADMIN_URL = utils.postgresUrl { database = catalogDatabase; };
-    DUCKLAKE_CATALOG_PATH = "ducklake";
     DUCKLAKE_CATALOG_URL = utils.postgresUrl { database = catalogDatabase; };
     PGDATABASE = appDatabase;
     PGHOST = "127.0.0.1";
@@ -50,6 +49,13 @@ let
     S3_SECRET_KEY = storage.admin.secretKey;
     S3_USE_SSL = "false";
     TEST_CONFIG_PATH = ../../k6/fixture.json;
+    PLUGINS_CONFIG_DIR = import ./duckdb.nix {
+      inherit pkgs;
+      sources.test = {
+        type = "bigquery";
+        settings = { };
+      };
+    };
   };
 in
 {

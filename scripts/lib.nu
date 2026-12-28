@@ -256,7 +256,7 @@ export def build-local-images []: nothing -> string {
 export def bigquery-endpoint []: nothing -> record<address: string, port: int> {
     let endpoint = $env.BIGQUERY_EMULATOR_HOST?
     let ca = $env.REQUESTS_CA_BUNDLE?
-    let credentials = $env.GOOGLE_APPLICATION_CREDENTIALS?
+    let credentials = $env.BIGQUERY_EMULATOR_CREDENTIALS?
     if ($endpoint | is-empty) or ($ca | is-empty) or ($credentials | is-empty) {
         fail 'Start the host emulator first: devenv up bigquery'
     }

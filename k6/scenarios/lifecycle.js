@@ -50,7 +50,7 @@ function lifecycle({ k8s }) {
         project: "default",
         short_name: NEW_SCHEMA.replace("default__", ""),
         claim: "preferred_username",
-        source: "bigquery",
+        connection: "test",
       }),
       201,
     );

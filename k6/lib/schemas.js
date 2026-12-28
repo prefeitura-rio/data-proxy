@@ -10,6 +10,8 @@ import {
 } from "./kubernetes.js";
 
 const PROVISION_CRONJOB = "data-proxy-provision";
+const CATALOG_CONFIG =
+  "catalog_path=$(nu --no-config-file -c 'open ($env.PLUGINS_CONFIG_DIR | path join data-proxy.json) | get pg_data_proxy_duckdb.ducklake.catalogPath')";
 
 /**
  * Reports whether a command succeeds in a Job. The Job helpers throw when a command fails.
@@ -84,13 +86,13 @@ export function catalogSchemaGone(k8s, schema) {
 export function filesGone(k8s, schema) {
   const podSpec = cronJobPodSpec(k8s, PROVISION_CRONJOB);
   const scheme = '"$([ "$S3_USE_SSL" = true ] && echo https || echo http)://$S3_ENDPOINT"';
-  const prefix = `store:$S3_BUCKET/$DUCKLAKE_CATALOG_PATH/${dataFolder(schema)}`;
+  const prefix = `store:$S3_BUCKET/$catalog_path/${dataFolder(schema)}`;
 
   return succeeds(() =>
     runCommandJob(
       k8s,
       "check-files-gone",
-      `${rcloneStore(scheme)}; test "$(rclone lsf "${prefix}" --recursive 2>/dev/null | wc -l)" = 0`,
+      `${CATALOG_CONFIG} && ${rcloneStore(scheme)} && test "$(rclone lsf "${prefix}" --recursive 2>/dev/null | wc -l)" = 0`,
       { podSpec, image: firstContainer(podSpec).image },
     ),
   );
@@ -125,13 +127,13 @@ export function catalogTableGone(k8s, schema, table) {
 export function tableFilesGone(k8s, schema, table) {
   const podSpec = cronJobPodSpec(k8s, PROVISION_CRONJOB);
   const scheme = '"$([ "$S3_USE_SSL" = true ] && echo https || echo http)://$S3_ENDPOINT"';
-  const prefix = `store:$S3_BUCKET/$DUCKLAKE_CATALOG_PATH/${dataFolder(schema)}/main/${table}`;
+  const prefix = `store:$S3_BUCKET/$catalog_path/${dataFolder(schema)}/main/${table}`;
 
   return succeeds(() =>
     runCommandJob(
       k8s,
       "check-table-files-gone",
-      `${rcloneStore(scheme)}; test "$(rclone lsf "${prefix}" --recursive 2>/dev/null | wc -l)" = 0`,
+      `${CATALOG_CONFIG} && ${rcloneStore(scheme)} && test "$(rclone lsf "${prefix}" --recursive 2>/dev/null | wc -l)" = 0`,
       { podSpec, image: firstContainer(podSpec).image },
     ),
   );

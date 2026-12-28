@@ -3,9 +3,7 @@
     "default": {
       "schemas": {
         "test": {
-          "source": {
-            "type": "bigquery"
-          },
+          "connection": "test",
           "claim": "preferred_username",
           "tables": [
             {
@@ -74,7 +72,7 @@
                 },
                 {
                   "backend": "duckdb",
-                  "source": "bigquery"
+                  "source": "test"
                 }
               ],
               "n": 4,

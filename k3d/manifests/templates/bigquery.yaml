@@ -40,7 +40,7 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: gcp
+  name: source-test
   namespace: {{ .Release.Namespace }}
 type: Opaque
 stringData:

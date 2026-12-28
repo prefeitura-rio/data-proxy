@@ -44,7 +44,7 @@ const document = {
     [project]: {
       schemas: {
         orders: {
-          source: { type: "bigquery" },
+          connection: "test",
           claim: "preferred_username",
           tables: [{ name: source, strategy: "full", cache_ttl: 17, rls: rule }],
         },
@@ -70,7 +70,7 @@ function configure() {
       project,
       short_name: "orders",
       claim: "preferred_username",
-      source: "bigquery",
+      connection: "test",
     }),
     201,
   );
