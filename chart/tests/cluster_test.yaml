@@ -151,7 +151,26 @@ tests:
     set:
       cnpg.resources.limits.cpu: 4000m
       cnpg.resources.limits.memory: 8Gi
-      cnpg.duckdb.threads: 4
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - equal:
           path: spec.triggers[0].metadata.targetQueryValue
@@ -163,8 +182,27 @@ tests:
 
   - it: preserves the active-session budget for a smaller reader override
     set:
-      cnpg.resources.limits.cpu: "2"
-      cnpg.duckdb.threads: 2
+      cnpg.resources.limits.cpu: '2'
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 2
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - equal:
           path: spec.triggers[0].metadata.targetQueryValue
@@ -241,11 +279,29 @@ tests:
 
   - it: mounts every plugin image as an extension of every instance
     set:
-      plugins:
-        - name: pg_data_proxy_duckdb
-          image: ghcr.io/example/duckdb:abc1234
-        - name: pg_data_proxy_crm
-          image: ghcr.io/example/crm:def5678
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:abc1234
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
+      - name: pg_data_proxy_crm
+        image: ghcr.io/example/crm:def5678
+        config: {}
     asserts:
       - equal:
           path: spec.postgresql.extensions
@@ -258,10 +314,10 @@ tests:
                 reference: ghcr.io/example/crm:def5678
         template: cluster-cnpg.yaml
 
-  - it: declares no extension when the list of plugins is empty
+  - it: rejects a list without the required DuckDB plugin
     set:
-      plugins: []
+      dataProxy.plugins: []
     asserts:
-      - notExists:
-          path: spec.postgresql.extensions
-        template: cluster-cnpg.yaml
+      - failedTemplate:
+          errorMessage: dataProxy.plugins must include pg_data_proxy_duckdb
+        template: scaledobjects.yaml

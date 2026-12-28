@@ -9,9 +9,32 @@ trigger:
   image: registry.localhost:5001/data-proxy-jobs:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
 proxy:
   image: registry.localhost:5001/data-proxy-proxy:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
-plugins:
-  - name: pg_data_proxy_duckdb
-    image: registry.localhost:5001/data-proxy-pg_data_proxy_duckdb:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
+dataProxy:
+  plugins:
+    - name: pg_data_proxy_duckdb
+      image: registry.localhost:5001/data-proxy-pg_data_proxy_duckdb:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
+      config:
+        maxMemory: 1GB
+        threads: 4
+        sources:
+          test:
+            type: bigquery
+            settings: {}
+            credentials:
+              existingSecret: source-test
+        secrets:
+          storage:
+            size: 1Gi
+            storageClass: k3d-rwx
+            accessMode: ReadWriteMany
+        ducklake:
+          catalogPath: ducklake
+          targetFileSize: 512MB
+          snapshotExpiration: 7d
+          maxSnapshots: 5
+          maxCompactedFiles: 10
+          rewriteDeleteThreshold: 0.95
+          readerSecret: ''
 cnpg:
   init:
     image: registry.localhost:5001/data-proxy-jobs:{{ env "LOCAL_IMAGE_TAG" | default "local" }}
@@ -23,4 +46,4 @@ bigquery:
   address: {{ requiredEnv "BIGQUERY_EMULATOR_ADDRESS" | quote }}
   port: {{ requiredEnv "BIGQUERY_EMULATOR_PORT" }}
   ca: {{ readFile (requiredEnv "REQUESTS_CA_BUNDLE") | quote }}
-  credentials: {{ readFile (requiredEnv "GOOGLE_APPLICATION_CREDENTIALS") | quote }}
+  credentials: {{ readFile (requiredEnv "BIGQUERY_EMULATOR_CREDENTIALS") | quote }}

@@ -1,4 +1,4 @@
-{{- if .Values.notebooks.enabled }}
+{{- if .Values.console.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -48,5 +48,5 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 20
           resources:
-            {{- toYaml .Values.notebooks.resources | nindent 12 }}
+            {{- toYaml .Values.console.notebooks.resources | nindent 12 }}
 {{- end }}

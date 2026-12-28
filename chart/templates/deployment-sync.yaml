@@ -15,6 +15,7 @@ spec:
   template:
     metadata:
       annotations:
+        checksum/plugins: {{ include "data-proxy.pluginsConfig" (dict "plugins" .Values.dataProxy.plugins "path" "dataProxy.plugins") | sha256sum }}{{ dict "duckdb" .Values.sync.duckdb | toJson | sha256sum }}
         checksum/s3-credentials: {{ include "data-proxy.s3CredentialsChecksum" . }}
       labels:
         {{- include "data-proxy.selectorLabels" . | nindent 8 }}
@@ -49,6 +50,7 @@ spec:
           command: ["python", "-m", "sync.dbos.main"]
           env:
             {{- include "data-proxy.appEnv" . | nindent 12 }}
+            {{- include "data-proxy.pluginsEnv" . | nindent 12 }}
             - name: DUCKLAKE_CATALOG_URL
               value: {{ printf "postgresql://%s:$(PASSWORD)@%s-rw:5432/ducklake" .Values.cnpg.db.user (include "data-proxy.fullname" .) | quote }}
             - name: PROXY_ADMIN_URL
@@ -68,7 +70,8 @@ spec:
             - name: MAX_REMOVALS
               value: {{ .Values.sync.maxRemovals | quote }}
           volumeMounts:
-            {{- include "data-proxy.gcpVolumeMount" . | nindent 12 }}
+            {{- include "data-proxy.pluginsMount" . | nindent 12 }}
+            {{- include "data-proxy.duckdbSourceMounts" (dict "root" . "names" .Values.sync.duckdb.sources) | nindent 12 }}
             {{- include "data-proxy.trustedCaMount" . | nindent 12 }}
             {{ if .Values.sync.trigger.enabled }}
             - name: sync-trigger
@@ -80,7 +83,9 @@ spec:
               mountPath: {{ .Values.sync.duckdb.tempDirectory | quote }}
             {{- end }}
       volumes:
-        {{- include "data-proxy.gcpVolume" . | nindent 8 }}
+        {{- include "data-proxy.s3BootstrapCredentialsVolume" . | nindent 8 }}
+        {{- include "data-proxy.pluginsVolume" . | nindent 8 }}
+        {{- include "data-proxy.duckdbSourceVolumes" (dict "root" . "names" .Values.sync.duckdb.sources) | nindent 8 }}
         {{- include "data-proxy.trustedCaVolume" . | nindent 8 }}
         {{- include "data-proxy.s3BootstrapVolume" . | nindent 8 }}
         {{ if .Values.sync.trigger.enabled }}

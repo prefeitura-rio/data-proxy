@@ -66,17 +66,56 @@ tests:
           value: data-proxy-cnpg-duckdb
         template: secrets.yaml
 
-  - it: lets values set the duckdb password
+  - it: uses an existing Secret for the duckdb role and renders no generated Secret
     set:
-      ducklake.duckdbPassword: duckdb-secret
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: reader-existing
     asserts:
-      - equal:
-          path: stringData.password
-          value: duckdb-secret
-        documentSelector:
+      - notEqual:
           path: metadata.name
           value: data-proxy-cnpg-duckdb
         template: secrets.yaml
+      - contains:
+          path: spec.managed.roles
+          content:
+            name: duckdb
+            ensure: present
+            login: true
+            superuser: false
+            bypassrls: false
+            passwordSecret:
+              name: reader-existing
+        template: cluster-cnpg.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DUCKDB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: reader-existing
+                key: password
+        documentSelector:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: provision
+        template: jobs.yaml
 
   - it: gives the sync workers the catalog address with the ops password
     asserts:

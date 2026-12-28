@@ -15,7 +15,7 @@
       done
 {{- end }}
 
-{{- /* Return the environment of the sync engine: the database, Redis, S3 and DuckLake settings, and the Google credentials. */ -}}
+{{- /* Return the environment of the sync engine: the database, Redis, S3 and workflow settings, and the Google credentials. */ -}}
 {{- define "data-proxy.appEnv" -}}
 - name: PASSWORD
   valueFrom:
@@ -32,18 +32,6 @@
 - name: S3_IDENTITIES
   value: "true"
 {{- end }}
-- name: DUCKLAKE_CATALOG_PATH
-  value: {{ .Values.ducklake.catalogPath | quote }}
-- name: DUCKLAKE_TARGET_FILE_SIZE
-  value: {{ .Values.ducklake.targetFileSize | quote }}
-- name: DUCKLAKE_SNAPSHOT_EXPIRATION
-  value: {{ .Values.ducklake.snapshotExpiration | quote }}
-- name: DUCKLAKE_MAX_SNAPSHOTS
-  value: {{ .Values.ducklake.maxSnapshots | quote }}
-- name: DUCKLAKE_MAX_COMPACTED_FILES
-  value: {{ .Values.ducklake.maxCompactedFiles | quote }}
-- name: DUCKLAKE_REWRITE_DELETE_THRESHOLD
-  value: {{ .Values.ducklake.rewriteDeleteThreshold | quote }}
 - name: PROXY_CACHE_REDIS_DB
   value: {{ .Values.proxy.cacheRedisDb | quote }}
 - name: DUMP_QUEUE_MAX_ATTEMPTS
@@ -72,12 +60,6 @@
   value: {{ .Values.sync.schedule | quote }}
 - name: DUMP_QUEUE_WORKER_CONCURRENCY
   value: {{ .Values.sync.dumpQueueWorkerConcurrency | quote }}
-- name: DUCKDB_MEMORY_LIMIT
-  value: {{ .Values.sync.duckdb.memoryLimit | quote }}
-- name: DUCKDB_THREADS
-  value: {{ .Values.sync.duckdb.threads | quote }}
-- name: DUCKDB_TEMP_DIRECTORY
-  value: {{ .Values.sync.duckdb.tempDirectory | quote }}
 - name: SYNC_QUEUE_CONCURRENCY
   value: {{ .Values.sync.queueConcurrency | quote }}
 - name: DUMP_BATCH_BYTES
@@ -88,10 +70,6 @@
   value: {{ .Values.auth.userRole | quote }}
 - name: KUBERNETES_NAMESPACE
   value: {{ .Release.Namespace | quote }}
-{{- if .Values.gcp.existingSecret }}
-- name: GOOGLE_APPLICATION_CREDENTIALS
-  value: {{ .Values.gcp.mountPath | quote }}
-{{- end }}
 {{- end }}
 
 {{- /* Return one container of the `provision` Job. It takes `root`, `name`, `script` and `all`, which is true for the Job of a Helm revision. */ -}}
@@ -133,8 +111,6 @@
           key: password
     - name: DUCKLAKE_ADMIN_URL
       value: {{ printf "postgresql://%s@%s-rw:5432/ducklake" $root.Values.cnpg.db.user (include "data-proxy.fullname" $root) | quote }}
-    - name: DUCKLAKE_CATALOG_PATH
-      value: {{ $root.Values.ducklake.catalogPath | quote }}
     - name: S3_BUCKET
       value: {{ $root.Values.s3.bucket | quote }}
     - name: S3_ENDPOINT
@@ -151,10 +127,7 @@
         secretKeyRef:
           name: {{ include "data-proxy.s3SecretName" $root }}
           key: S3_SECRET_KEY
-    {{- if $root.Values.gcp.existingSecret }}
-    - name: GOOGLE_APPLICATION_CREDENTIALS
-      value: {{ $root.Values.gcp.mountPath | quote }}
-    {{- end }}
+    {{- include "data-proxy.pluginsEnv" $root | nindent 4 }}
     {{- if .all }}
     - name: PROVISION_ALL
       value: "true"
@@ -163,7 +136,8 @@
     - name: scripts
       mountPath: /scripts
       readOnly: true
-    {{- include "data-proxy.gcpVolumeMount" $root | nindent 4 }}
+    {{- include "data-proxy.pluginsMount" $root | nindent 4 }}
+    {{- include "data-proxy.duckdbSourceMounts" (dict "root" $root) | nindent 4 }}
     {{- include "data-proxy.trustedCaMount" $root | nindent 4 }}
 {{- end }}
 
@@ -220,7 +194,9 @@ volumes:
     configMap:
       name: {{ include "data-proxy.fullname" $root }}-db-scripts
       defaultMode: 0555
-  {{- include "data-proxy.gcpVolume" $root | nindent 2 }}
+  {{- include "data-proxy.pluginsVolume" $root | nindent 2 }}
+  {{- include "data-proxy.duckdbSourceVolumes" (dict "root" $root) | nindent 2 }}
+  {{- include "data-proxy.s3BootstrapCredentialsVolume" $root | nindent 2 }}
   {{- include "data-proxy.trustedCaVolume" $root | nindent 2 }}
 {{- end }}
 

@@ -109,7 +109,7 @@ tests:
       jobs.backup.s3.bucket: backup-bucket
       jobs.backup.s3.endpointURL: https://storage.googleapis.com
       jobs.backup.s3.existingSecret: backup-s3-creds
-      gcp.existingSecret: gcp
+      s3.bootstrap.credentials.existingSecret: gcp
     asserts:
       - documentSelector:
           path: metadata.name
@@ -118,14 +118,14 @@ tests:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
           content:
             name: GOOGLE_APPLICATION_CREDENTIALS
-            value: /gcp/key.json
+            value: /s3-bootstrap-credentials/key.json
       - documentSelector:
           path: metadata.name
           value: data-proxy-backup
         contains:
           path: spec.jobTemplate.spec.template.spec.volumes
           content:
-            name: gcp
+            name: s3-bootstrap-credentials
             secret:
               secretName: gcp
 
@@ -135,7 +135,7 @@ tests:
       jobs.backup.s3.bucket: backup-bucket
       jobs.backup.s3.endpointURL: http://seaweedfs-s3:8333
       jobs.backup.s3.existingSecret: backup-s3-creds
-      gcp.existingSecret: ""
+      s3.bootstrap.credentials.existingSecret: ""
     asserts:
       - documentSelector:
           path: metadata.name

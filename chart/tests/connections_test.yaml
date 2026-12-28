@@ -1,0 +1,70 @@
+suite: Named source connections
+release:
+  name: data-proxy
+  namespace: default
+templates:
+  - configmap-plugins.yaml
+  - deployment-sync.yaml
+set:
+  redis.host: redis-writer
+  dataProxy.plugins: [{"name":"pg_data_proxy_duckdb","image":"ghcr.io/example/duckdb:test","config":{"maxMemory":"1GB","threads":4,"sources":{"bq-prod":{"type":"bigquery","settings":{},"credentials":{"existingSecret":"prod-reader"}},"bq-other":{"type":"bigquery","settings":{},"credentials":{"existingSecret":"other-reader"}}},"secrets":{"storage":{"size":"1Gi","storageClass":"","accessMode":"ReadWriteMany"}},"ducklake":{"catalogPath":"ducklake","targetFileSize":"512MB","snapshotExpiration":"7d","maxSnapshots":5,"maxCompactedFiles":10,"rewriteDeleteThreshold":0.95,"readerSecret":""}}}]
+tests:
+  - it: renders the raw connections without a credentials directory or secret data
+    template: configmap-plugins.yaml
+    asserts:
+      - equal:
+          path: data["data-proxy.json"]
+          value: '{"pg_data_proxy_duckdb":{"ducklake":{"catalogPath":"ducklake","maxCompactedFiles":10,"maxSnapshots":5,"readerSecret":"","rewriteDeleteThreshold":0.95,"snapshotExpiration":"7d","targetFileSize":"512MB"},"maxMemory":"1GB","secrets":{"storage":{"accessMode":"ReadWriteMany","size":"1Gi","storageClass":""}},"sources":{"bq-other":{"credentials":{"existingSecret":"other-reader"},"settings":{},"type":"bigquery"},"bq-prod":{"credentials":{"existingSecret":"prod-reader"},"settings":{},"type":"bigquery"}},"threads":4}}'
+  - it: mounts each source credential in its own directory
+    template: deployment-sync.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: source-bq-prod
+            secret:
+              secretName: prod-reader
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: source-bq-other
+            mountPath: /sources/bq-other
+            readOnly: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PLUGINS_CONFIG_DIR
+            value: /plugins
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: plugins
+            mountPath: /plugins
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: plugins
+            configMap:
+              name: data-proxy-plugins
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GOOGLE_APPLICATION_CREDENTIALS
+            value: /gcp/key.json
+
+  - it: mounts only source credentials selected by the worker
+    template: deployment-sync.yaml
+    set:
+      sync.duckdb.sources: [bq-prod]
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: source-bq-prod
+            secret:
+              secretName: prod-reader
+      - notExists:
+          path: spec.template.spec.volumes[?(@.name == "source-bq-other")]
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "source-bq-other")]

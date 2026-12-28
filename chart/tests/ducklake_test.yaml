@@ -40,8 +40,27 @@ tests:
 
   - it: preserves a two-thread override for a smaller reader
     set:
-      cnpg.resources.limits.cpu: "2"
-      cnpg.duckdb.threads: 2
+      cnpg.resources.limits.cpu: '2'
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 2
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - equal:
           path: spec.postgresql.parameters["duckdb.threads"]
@@ -50,7 +69,26 @@ tests:
 
   - it: uses the reader default when the thread value is omitted
     set:
-      cnpg.duckdb.threads: null
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: null
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - equal:
           path: spec.postgresql.parameters["duckdb.threads"]
@@ -59,7 +97,26 @@ tests:
 
   - it: prepares the secret folder with the PostgreSQL image
     set:
-      ducklake.secrets.storage.storageClass: k3d-rwx
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: k3d-rwx
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - matchRegex:
           path: metadata.annotations["cnpg.io/podPatch"]
@@ -82,7 +139,26 @@ tests:
 
   - it: limits the memory-backed DuckDB spill folder to 4Gi
     set:
-      ducklake.secrets.storage.storageClass: k3d-rwx
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: k3d-rwx
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - matchRegex:
           path: metadata.annotations["cnpg.io/podPatch"]
@@ -91,7 +167,26 @@ tests:
 
   - it: shares the DuckDB secrets volume even when the values name no schema, because editors add them later
     set:
-      ducklake.secrets.storage.storageClass: k3d-rwx
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: k3d-rwx
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - hasDocuments:
           count: 1
@@ -106,8 +201,9 @@ tests:
       - hasDocuments:
           count: 0
         template: pvc-duckdb.yaml
-      - notExists:
+      - notMatchRegex:
           path: metadata.annotations["cnpg.io/podPatch"]
+          pattern: '"claimName":"data-proxy-duckdb"'
         template: cluster-cnpg.yaml
 
   - it: restarts sync pods when Secret data changes
@@ -119,7 +215,26 @@ tests:
 
   - it: gives DBOS sync workers no shared volume
     set:
-      ducklake.secrets.storage.storageClass: k3d-rwx
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: k3d-rwx
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - notContains:
           path: spec.template.spec.volumes
@@ -128,8 +243,8 @@ tests:
             persistentVolumeClaim:
               claimName: data-proxy-duckdb
         template: deployment-sync.yaml
-      - isNullOrEmpty:
-          path: spec.template.spec.containers[0].volumeMounts
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name=="duckdb")]
         template: deployment-sync.yaml
       - notContains:
           path: spec.template.spec.containers[0].env
@@ -140,7 +255,26 @@ tests:
 
   - it: keeps the shared RWX volume for the DuckDB secrets only
     set:
-      ducklake.secrets.storage.storageClass: k3d-rwx
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: k3d-rwx
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - hasDocuments:
           count: 1

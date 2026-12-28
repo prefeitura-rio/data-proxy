@@ -3,6 +3,7 @@
 # Reconcile the configured schemas with the database schemas, the catalog reader roles, the data files and PostgREST.
 
 use std/log
+use duckdb.nu connections
 use lib.nu [
     check-result
     data-prefix
@@ -31,6 +32,10 @@ try {
     log info 'Schema provisioning started'
 
     wait-for-postgres $env.PG_DATABASE_URL
+
+    let plugin = open ($env.PLUGINS_CONFIG_DIR | path join data-proxy.json) | get pg_data_proxy_duckdb
+    let connections = $plugin.sources? | default {} | connections | to json --raw
+    run-sql "SELECT config.provision_connections(:'connections'::jsonb); SELECT backends.duckdb__provision_connections(:'connections'::jsonb)" --single-transaction --vars {connections: $connections}
 
     for pass in 0..2 {
         let plan = read-plan
@@ -63,7 +68,7 @@ try {
             let names = $plan.removed | str join ','
 
             for schema in $plan.removed {
-                let prefix = data-prefix $env.S3_BUCKET $env.DUCKLAKE_CATALOG_PATH $schema
+                let prefix = data-prefix $env.S3_BUCKET $plugin.ducklake.catalogPath $schema
                 let purged = with-env ({RCLONE_CONFIG: /dev/null} | merge (rclone-env)) {
                     rclone purge $prefix | complete
                 }

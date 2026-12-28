@@ -79,9 +79,9 @@
   value: {{ .Values.s3.bootstrap.timeout | quote }}
 - name: S3_BOOTSTRAP_RETRY
   value: {{ .Values.s3.bootstrap.retry | quote }}
-{{- if .Values.gcp.existingSecret }}
+{{- if .Values.s3.bootstrap.credentials.existingSecret }}
 - name: GOOGLE_APPLICATION_CREDENTIALS
-  value: {{ .Values.gcp.mountPath | quote }}
+  value: /s3-bootstrap-credentials/key.json
 {{- end }}
 {{- end }}
 
@@ -111,7 +111,7 @@
     - name: s3-bootstrap
       mountPath: /s3-bootstrap
       readOnly: true
-    {{- include "data-proxy.gcpVolumeMount" .root | nindent 4 }}
+    {{- include "data-proxy.s3BootstrapCredentialsMount" .root | nindent 4 }}
     {{- include "data-proxy.trustedCaMount" .root | nindent 4 }}
 {{- end }}
 
@@ -138,4 +138,20 @@
   "root" .
   "env" (print $credentials "\n" (include "data-proxy.s3BootstrapSettingsEnv" .) "\n" (include "data-proxy.trustedCaEnv" .))
 ) }}
+{{- end }}
+
+{{- define "data-proxy.s3BootstrapCredentialsVolume" -}}
+{{- with .Values.s3.bootstrap.credentials.existingSecret }}
+- name: s3-bootstrap-credentials
+  secret:
+    secretName: {{ . }}
+{{- end }}
+{{- end }}
+
+{{- define "data-proxy.s3BootstrapCredentialsMount" -}}
+{{- if .Values.s3.bootstrap.credentials.existingSecret }}
+- name: s3-bootstrap-credentials
+  mountPath: /s3-bootstrap-credentials
+  readOnly: true
+{{- end }}
 {{- end }}

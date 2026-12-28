@@ -1,5 +1,5 @@
-## DBOS sync service: runs the scheduled sync workflow, BigQuery extraction,
-## and DuckLake publication. Scaled by KEDA on the DBOS workflow queue.
+## DBOS sync service: runs scheduled extraction and publication through DuckDB.
+## KEDA scales workers from the workflow queue.
 sync:
   ## Initial worker replicas. Zero stops workers and recovery and pauses KEDA for maintenance.
   ## A positive value restores normal autoscaling.
@@ -58,6 +58,7 @@ sync:
       type: ephemeral
       size: 50Gi
       storageClassName: ""
+    sources: []
   ## Recovery of DBOS workflows owned by terminated sync pods.
   recovery:
     enabled: true
@@ -180,16 +181,9 @@ observability:
   otlpLogsEndpoint: ""
   otlpTracesEndpoint: ""
   otlpMetricsEndpoint: ""
-## GCP credentials for BigQuery access.
-## In GKE, use Workload Identity via serviceAccount.annotations.
-## Locally, mount a Secret or ConfigMap containing key.json.
+## Optional CA bundle for verified connections from workers, jobs and PostgreSQL.
 trustedCa:
   existingSecret: ""
-gcp:
-  ## Existing Secret with a key.json file. When set, it is mounted at mountPath in sync and PostgreSQL pods.
-  existingSecret: ""
-  ## Path where the key file is mounted inside sync and PostgreSQL pods.
-  mountPath: /gcp/key.json
 ## S3-compatible object store that holds the Parquet files and DuckLake data.
 s3:
   bucket: data-proxy
@@ -200,6 +194,8 @@ s3:
   ## so each install that shares a bucket needs its own prefix.
   scratchPrefix: tmp
   bootstrap:
+    credentials:
+      existingSecret: ""
     createIfMissing: false
     ## The origins that the CORS rule of the bucket allows, for the notebooks. The bootstrap Job sets the rule through the
     ## S3 API with the credential of the chart. It needs the permission to change the bucket. An empty list leaves the rule alone.
@@ -207,32 +203,6 @@ s3:
     corsOrigins: []
     timeout: 30min
     retry: 5sec
-## DuckLake data and maintenance configuration. The catalogs live in the
-## `ducklake` database of the CloudNativePG cluster, one metadata schema per sync schema.
-ducklake:
-  ## Single S3 prefix for all DuckLake data: <prefix>/<schema>/<table>/*.parquet
-  catalogPath: ducklake
-  ## Target output file size for DuckLake writes.
-  targetFileSize: 512MB
-  ## Expire snapshots older than this duration after each publication.
-  snapshotExpiration: 7d
-  ## Maximum snapshots per schema catalog after maintenance, in addition to the age limit.
-  maxSnapshots: 5
-  ## Maximum compacted files produced by one maintenance call per table.
-  maxCompactedFiles: 10
-  ## Rewrite files when this fraction of rows is deleted.
-  rewriteDeleteThreshold: 0.95
-  ## Password of the duckdb role, the read-only login that pg_duckdb uses for the catalog.
-  ## Empty: generated once and kept on upgrades.
-  duckdbPassword: ""
-  ## Small volume that holds the persistent DuckDB secrets (S3 credentials), shared by every PostgreSQL Pod.
-  secrets:
-    storage:
-      size: 1Gi
-      ## RWX StorageClass for the DuckDB secrets. Set it to serve data, because the console adds
-      ## schemas after the install. Use k3d-rwx locally, filestore-rwx in GKE.
-      storageClass: ""
-      accessMode: ReadWriteMany
 ## SeaweedFS object store, deployed as a subchart.
 seaweedfs:
   enabled: true
@@ -335,21 +305,46 @@ auth:
   ## The login that the console uses to read the catalog. It has no rights of its own. Each schema has a reader role that it switches into, and that role reads the metadata of that schema only.
   signerRole: console_signer
   jwtRoleClaim: $.role
-## The backend plugins of pg_data_proxy. Every PostgreSQL instance mounts each image as a CloudNativePG extension, so a
-## plugin version does not depend on the PostgreSQL image. The core, pg_data_proxy, stays in that image. A list that you
-## set replaces this one, so keep pg_data_proxy_duckdb in it. `name` is the name of the PostgreSQL extension.
-plugins:
-  - name: pg_data_proxy_duckdb
-    image: ghcr.io/prefeitura-rio/data-proxy-pg_data_proxy_duckdb:3286ea2
+## PostgreSQL backend plugins and their configurations. Values overlays replace the whole list.
+dataProxy:
+  plugins:
+    - name: pg_data_proxy_duckdb
+      image: ghcr.io/prefeitura-rio/data-proxy-pg_data_proxy_duckdb:3286ea2
+      config:
+        ## Keep per-backend DuckDB memory bounded because several PostgREST backends can run at once.
+        ## One heavy read took about 1.4 GiB of a standby (measured), so six of them fill a 6Gi limit. In the worst case,
+        ## pgdog.poolSize x 1.4 GiB must fit cnpg.resources.limits.memory.
+        maxMemory: 1GB
+        ## Processing threads per PostgreSQL backend for the default eight-CPU reader. Use two on smaller readers and measure concurrency.
+        threads: 4
+        sources: {}
+        ## Small volume that holds the persistent DuckDB secrets (S3 credentials), shared by every PostgreSQL Pod.
+        secrets:
+          storage:
+            size: 1Gi
+            ## RWX StorageClass for the DuckDB secrets. Set it to serve data, because the console adds
+            ## schemas after the install. Use k3d-rwx locally, filestore-rwx in GKE.
+            storageClass: ""
+            accessMode: ReadWriteMany
+        ducklake:
+          ## Single S3 prefix for all DuckLake data: <prefix>/<schema>/<table>/*.parquet
+          catalogPath: ducklake
+          ## Target output file size for DuckLake writes.
+          targetFileSize: 512MB
+          ## Expire snapshots older than this duration after each publication.
+          snapshotExpiration: 7d
+          ## Maximum snapshots per schema catalog after maintenance, in addition to the age limit.
+          maxSnapshots: 5
+          ## Maximum compacted files produced by one maintenance call per table.
+          maxCompactedFiles: 10
+          ## Rewrite files when this fraction of rows is deleted.
+          rewriteDeleteThreshold: 0.95
+          ## Name of an existing Secret of type kubernetes.io/basic-auth with the keys username and password
+          ## of the duckdb role, the read-only login that pg_duckdb uses for the catalog.
+          ## Empty: the chart generates the Secret once and keeps it on upgrades.
+          readerSecret: ""
 ## CloudNativePG manages one PostgreSQL cluster.
 cnpg:
-  duckdb:
-    ## Keep per-backend DuckDB memory bounded because several PostgREST backends can run at once.
-    ## One heavy read took about 1.4 GiB of a standby (measured), so six of them fill a 6Gi limit. In the worst case,
-    ## pgdog.poolSize x 1.4 GiB must fit cnpg.resources.limits.memory.
-    maxMemory: 1GB
-    ## Processing threads per PostgreSQL backend for the default eight-CPU reader. Use two on smaller readers and measure concurrency.
-    threads: 4
   postgresql:
     parameters: {}
     ## Optional CNPG synchronous replication, for example {method: any, number: 1, dataDurability: preferred}.
@@ -437,19 +432,18 @@ console:
     adminSecret: ""
     ## The IAM endpoint of the storage. The storage endpoint above by default.
     iamEndpoint: ""
-## The static site of the notebooks. It runs on its own origin, so a notebook never shares cookies with the console.
-## It uses the image of the console, with another command.
-notebooks:
-  enabled: false
-  ## The notebooks keep their own host, so a notebook never shares an origin with the console.
-  host: ""
-  resources:
-    requests:
-      cpu: 10m
-      memory: 32Mi
-    limits:
-      cpu: 100m
-      memory: 96Mi
+  ## The static site of the notebooks. It runs on its own origin, so a notebook never shares cookies with the console.
+  ## It uses the image of the console, with another command.
+  notebooks:
+    ## The notebooks keep their own host, so a notebook never shares an origin with the console.
+    host: ""
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 100m
+        memory: 96Mi
 ## Istio VirtualService for exposing PostgREST through the Istio ingress gateway.
 ingress:
   sidecarInject: true

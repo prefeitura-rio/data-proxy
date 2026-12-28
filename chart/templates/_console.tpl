@@ -11,7 +11,7 @@
 
 {{- /* Return the public origin of the notebook site. */ -}}
 {{- define "data-proxy.notebooksOrigin" -}}
-{{- printf "%s://%s" .Values.ingress.scheme .Values.notebooks.host }}
+{{- printf "%s://%s" .Values.ingress.scheme .Values.console.notebooks.host }}
 {{- end }}
 
 {{- /* The Content Security Policy of the notebook origin. notebooks/serve.ts builds the same string. */ -}}

@@ -1,0 +1,319 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": [
+    "dataProxy",
+    "sync"
+  ],
+  "not": {
+    "anyOf": [
+      {
+        "required": [
+          "plugins"
+        ]
+      },
+      {
+        "required": [
+          "gcp"
+        ]
+      },
+      {
+        "required": [
+          "ducklake"
+        ]
+      },
+      {
+        "required": [
+          "notebooks"
+        ]
+      }
+    ]
+  },
+  "properties": {
+    "dataProxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plugins"
+      ],
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "image",
+              "config"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "image": {
+                "type": "string",
+                "minLength": 1
+              },
+              "config": {
+                "type": "object"
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "name": {
+                      "const": "pg_data_proxy_duckdb"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "maxMemory",
+                        "secrets",
+                        "ducklake"
+                      ],
+                      "properties": {
+                        "maxMemory": {
+                          "type": "string"
+                        },
+                        "threads": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "secrets": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "storage"
+                          ],
+                          "properties": {
+                            "storage": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "size": {
+                                  "type": "string"
+                                },
+                                "storageClass": {
+                                  "type": "string"
+                                },
+                                "accessMode": {
+                                  "enum": [
+                                    "ReadWriteMany",
+                                    "ReadWriteOnce",
+                                    "ReadOnlyMany"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "ducklake": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "catalogPath": {
+                              "type": "string"
+                            },
+                            "targetFileSize": {
+                              "type": "string"
+                            },
+                            "snapshotExpiration": {
+                              "type": "string"
+                            },
+                            "maxSnapshots": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "maxCompactedFiles": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "rewriteDeleteThreshold": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "readerSecret": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "catalogPath",
+                            "targetFileSize",
+                            "snapshotExpiration",
+                            "maxSnapshots",
+                            "maxCompactedFiles",
+                            "rewriteDeleteThreshold"
+                          ]
+                        },
+                        "sources": {
+                          "type": "object",
+                          "propertyNames": {
+                            "pattern": "^[a-z][a-z0-9-]{0,55}$",
+                            "not": {
+                              "const": "ducklake"
+                            }
+                          },
+                          "additionalProperties": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "type"
+                            ],
+                            "properties": {
+                              "type": {
+                                "enum": [
+                                  "bigquery"
+                                ]
+                              },
+                              "settings": {
+                                "type": "object",
+                                "additionalProperties": false
+                              },
+                              "credentials": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "existingSecret": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "sync": {
+      "type": "object",
+      "required": [
+        "duckdb"
+      ],
+      "not": {
+        "required": [
+          "plugins"
+        ]
+      },
+      "properties": {
+        "duckdb": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "memoryLimit",
+            "threads",
+            "tempDirectory",
+            "tempVolume"
+          ],
+          "properties": {
+            "memoryLimit": {
+              "type": "string"
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "tempDirectory": {
+              "type": "string"
+            },
+            "tempVolume": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "enabled",
+                "type",
+                "size"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string"
+                },
+                "storageClassName": {
+                  "type": "string"
+                }
+              }
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,55}$"
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
+    "cnpg": {
+      "type": "object",
+      "not": {
+        "required": [
+          "duckdb"
+        ]
+      }
+    },
+    "console": {
+      "type": "object",
+      "properties": {
+        "notebooks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "resources": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "s3": {
+      "type": "object",
+      "properties": {
+        "bootstrap": {
+          "type": "object",
+          "properties": {
+            "credentials": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -55,24 +55,54 @@ tests:
           value: 100Gi
         template: cluster-cnpg.yaml
 
-  - it: mounts GCP credentials into every CNPG instance
+  - it: mounts named source credentials into every CNPG instance
     set:
-      gcp.existingSecret: gcp
-      ducklake.secrets.storage.storageClass: k3d-rwx
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources:
+            test:
+              type: bigquery
+              credentials:
+                existingSecret: source-reader
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: k3d-rwx
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
       - matchRegex:
           path: metadata.annotations["cnpg.io/podPatch"]
-          pattern: '"mountPath":"/gcp","name":"gcp","readOnly":true'
+          pattern: '"mountPath":"/sources/test","name":"source-test","readOnly":true'
         template: cluster-cnpg.yaml
       - matchRegex:
           path: metadata.annotations["cnpg.io/podPatch"]
-          pattern: '"name":"gcp","secret":\{"secretName":"gcp"\}'
+          pattern: '"name":"source-test","secret":\{"secretName":"source-reader"\}'
         template: cluster-cnpg.yaml
       - contains:
           path: spec.env
           content:
-            name: GOOGLE_APPLICATION_CREDENTIALS
-            value: /gcp/key.json
+            name: PLUGINS_CONFIG_DIR
+            value: /plugins
+        template: cluster-cnpg.yaml
+      - matchRegex:
+          path: metadata.annotations["cnpg.io/podPatch"]
+          pattern: '"mountPath":"/plugins","name":"plugins","readOnly":true'
+        template: cluster-cnpg.yaml
+      - matchRegex:
+          path: metadata.annotations["cnpg.io/podPatch"]
+          pattern: '"configMap":\{"name":"data-proxy-plugins"\},"name":"plugins"'
         template: cluster-cnpg.yaml
       - notExists:
           path: spec.projectedVolumeTemplate

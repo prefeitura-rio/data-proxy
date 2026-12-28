@@ -37,24 +37,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
-{{- /* Return the volume of the Google credentials, when `gcp.existingSecret` is set. */ -}}
-{{- define "data-proxy.gcpVolume" -}}
-{{- if .Values.gcp.existingSecret }}
-- name: gcp
-  secret:
-    secretName: {{ .Values.gcp.existingSecret }}
-{{- end }}
-{{- end }}
-
-{{- /* Return the mount of the Google credentials volume, when `gcp.existingSecret` is set. */ -}}
-{{- define "data-proxy.gcpVolumeMount" -}}
-{{- if .Values.gcp.existingSecret }}
-- name: gcp
-  mountPath: {{ dir .Values.gcp.mountPath }}
-  readOnly: true
-{{- end }}
-{{- end }}
-
 {{- /* The pod settings. They are the same for every pod. */ -}}
 {{- define "data-proxy.podSecurity" -}}
 securityContext:

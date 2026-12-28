@@ -39,6 +39,23 @@ def "main package" [
 
 # Run the chart unit tests, then validate rendered manifests with kubeconform.
 def "main test" []: nothing -> nothing {
+    for case in (open chart/tests/invalid-values.json) {
+        let file = mktemp --suffix=.yaml | str trim
+
+        try {
+            $case.values | to yaml | save --force $file
+            let result = helm template data-proxy chart/ -f chart/ci/test-values.yaml -f $file | complete
+
+            if $result.exit_code == 0 or not ($result.stderr | str contains $case.error) {
+                fail $'Invalid chart values did not fail as expected: ($case.name): ($result.stderr)'
+            }
+        } catch {|err|
+            rm --force $file
+            fail $err.msg
+        }
+        rm --force $file
+    }
+
     checked 'Chart unit tests' helm unittest chart/ | print
 
     let kubernetes = $env.KUBERNETES_SCHEMAS | path join '{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}' '{{.ResourceKind}}{{.KindSuffix}}.json'

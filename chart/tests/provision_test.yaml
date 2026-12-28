@@ -182,16 +182,38 @@ tests:
           path: jobs.provision.schedule
         template: jobs.yaml
 
-  - it: gives the provision pod the catalog and the S3 settings that the removal of a schema needs
+  - it: gives the provision pod the plugin configuration and the S3 settings that the removal of a schema needs
     asserts:
       - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
           content:
-            name: DUCKLAKE_CATALOG_PATH
-            value: ducklake
+            name: PLUGINS_CONFIG_DIR
+            value: /plugins
         documentSelector:
           path: metadata.name
           value: data-proxy-provision
+        template: jobs.yaml
+      - notExists:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name == "DUCKLAKE_CATALOG_PATH")]
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-provision
+        template: jobs.yaml
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content:
+            name: plugins
+            mountPath: /plugins
+            readOnly: true
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-provision
+        template: jobs.yaml
+      - exists:
+          path: data["duckdb.nu"]
+        documentSelector:
+          path: metadata.name
+          value: data-proxy-db-scripts
         template: jobs.yaml
       - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env

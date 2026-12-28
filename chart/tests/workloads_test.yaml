@@ -4,6 +4,7 @@ templates:
   - deployment-recovery.yaml
   - scaledobjects.yaml
   - jobs.yaml
+  - configmap-plugins.yaml
 tests:
   - it: renders the mandatory S3 bootstrap Job
     set:
@@ -101,8 +102,11 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: DUCKLAKE_CATALOG_PATH
-            value: "ducklake"
+            name: PLUGINS_CONFIG_DIR
+            value: /plugins
+        template: deployment-sync.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DUCKLAKE_CATALOG_PATH")]
         template: deployment-sync.yaml
 
   - it: sync does not configure the removed reader aggregate cap
@@ -119,20 +123,21 @@ tests:
           path: spec.template.spec.containers[0].env[?(@.name == "AGGREGATE_MAX_ROWS")]
         template: deployment-sync.yaml
 
-  - it: sync limits the memory and the threads of each DuckDB connection
+  - it: sync reads the limits of each DuckDB connection from the worker configuration
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: DUCKDB_MEMORY_LIMIT
-            value: "1GB"
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DUCKDB_MEMORY_LIMIT")]
         template: deployment-sync.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: DUCKDB_THREADS
-            value: "2"
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DUCKDB_THREADS")]
         template: deployment-sync.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DUCKDB_TEMP_DIRECTORY")]
+        template: deployment-sync.yaml
+      - equal:
+          path: data["sync.json"]
+          value: '{"duckdb":{"memoryLimit":"1GB","sources":[],"tempDirectory":"/tmp/duckdb","tempVolume":{"enabled":false,"size":"50Gi","storageClassName":"","type":"ephemeral"},"threads":2}}'
+        template: configmap-plugins.yaml
 
   - it: sync reaches the database, the proxy admin address and its executor identity
     asserts:
@@ -346,24 +351,42 @@ tests:
 
   - it: limits snapshots to five by default alongside the age policy
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: DUCKLAKE_MAX_SNAPSHOTS, value: "5"}
-        template: deployment-sync.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: DUCKLAKE_SNAPSHOT_EXPIRATION, value: "7d"}
-        template: deployment-sync.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: DUCKLAKE_MAX_SNAPSHOTS, value: "5"}
+      - matchRegex:
+          path: data["data-proxy.json"]
+          pattern: '"maxSnapshots":5[,}]'
+        template: configmap-plugins.yaml
+      - matchRegex:
+          path: data["data-proxy.json"]
+          pattern: '"snapshotExpiration":"7d"'
+        template: configmap-plugins.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "DUCKLAKE_MAX_SNAPSHOTS")]
         template: deployment-recovery.yaml
 
   - it: accepts an explicit snapshot count cap
     set:
-      ducklake.maxSnapshots: 12
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          threads: 4
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 12
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: DUCKLAKE_MAX_SNAPSHOTS, value: "12"}
-        template: deployment-sync.yaml
+      - matchRegex:
+          path: data["data-proxy.json"]
+          pattern: '"maxSnapshots":12[,}]'
+        template: configmap-plugins.yaml

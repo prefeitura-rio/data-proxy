@@ -15,6 +15,8 @@ data:
 {{ .Files.Get "files/scripts/provision.nu" | nindent 4 }}
   configure-ducklake.nu: |
 {{ .Files.Get "files/scripts/configure-ducklake.nu" | nindent 4 }}
+  duckdb.nu: |
+{{ .Files.Get "files/scripts/duckdb.nu" | nindent 4 }}
   fetch-jwks.nu: |
 {{ .Files.Get "files/scripts/fetch-jwks.nu" | nindent 4 }}
 ---
@@ -59,12 +61,15 @@ spec:
           image: {{ .Values.sync.image | quote }}
           {{- include "data-proxy.containerSecurity" (dict "root" $ "component" "sync") | nindent 10 }}
           imagePullPolicy: {{ .Values.sync.imagePullPolicy }}
+          volumeMounts:
+            {{- include "data-proxy.pluginsMount" . | nindent 12 }}
           command:
             - sh
             - -c
             - ': "${AUTH_ANON_ROLE:?}" "${AUTH_USER_ROLE:?}" "${AUTH_SERVING_ROLE:?}" "${AUTH_SIGNER_ROLE:?}" "${SERVING_PASSWORD:?}" "${SIGNER_PASSWORD:?}" "${PGUSER:?}" && goose -dir /app/migrations/bootstrap -table goose_bootstrap postgres "$PG_DATABASE_URL" up && dbos migrate --sys-db-url "$DBOS_SYSTEM_DATABASE_URL" --schema "$DBOS_SYSTEM_SCHEMA" && RBAC_RULES="$(base64 --wrap=0 /app/migrations/rbac.json)" goose -dir /app/migrations/console postgres "$PG_DATABASE_URL" up && goose -dir /app/migrations/ducklake postgres "$DUCKLAKE_ADMIN_URL" up'
           env:
             {{- include "data-proxy.appEnv" . | nindent 12 }}
+            {{- include "data-proxy.pluginsEnv" . | nindent 12 }}
             - name: AUTH_SERVING_ROLE
               value: {{ .Values.auth.servingRole | quote }}
             - name: AUTH_SIGNER_ROLE
@@ -84,6 +89,7 @@ spec:
             - name: DUCKLAKE_ADMIN_URL
               value: {{ printf "postgresql://%s:$(PASSWORD)@%s-rw:5432/ducklake" .Values.cnpg.db.user (include "data-proxy.fullname" .) | quote }}
       volumes:
+        {{- include "data-proxy.pluginsVolume" . | nindent 8 }}
         - name: scripts
           configMap:
             name: {{ include "data-proxy.fullname" . }}-db-scripts
@@ -121,11 +127,11 @@ spec:
             - name: s3-bootstrap
               mountPath: /s3-bootstrap
               readOnly: true
-            {{- include "data-proxy.gcpVolumeMount" . | nindent 12 }}
+            {{- include "data-proxy.s3BootstrapCredentialsMount" . | nindent 12 }}
             {{- include "data-proxy.trustedCaMount" . | nindent 12 }}
       volumes:
         {{- include "data-proxy.s3BootstrapVolume" . | nindent 8 }}
-        {{- include "data-proxy.gcpVolume" . | nindent 8 }}
+        {{- include "data-proxy.s3BootstrapCredentialsVolume" . | nindent 8 }}
         {{- include "data-proxy.trustedCaVolume" . | nindent 8 }}
 
 ---
@@ -194,15 +200,15 @@ spec:
                       key: S3_SECRET_KEY
                 - name: ACCESS_LOG_RETENTION_DAYS
                   value: {{ $root.Values.jobs.backup.accessLog.retentionDays | quote }}
-                {{- if $root.Values.gcp.existingSecret }}
+                {{- if $root.Values.s3.bootstrap.credentials.existingSecret }}
                 - name: GOOGLE_APPLICATION_CREDENTIALS
-                  value: {{ $root.Values.gcp.mountPath | quote }}
+                  value: /s3-bootstrap-credentials/key.json
                 {{- end }}
               volumeMounts:
                 - name: scripts
                   mountPath: /scripts
                   readOnly: true
-                {{- include "data-proxy.gcpVolumeMount" $root | nindent 16 }}
+                {{- include "data-proxy.s3BootstrapCredentialsMount" $root | nindent 16 }}
                 {{- include "data-proxy.trustedCaMount" $root | nindent 16 }}
           volumes:
             - name: scripts
@@ -216,7 +222,7 @@ spec:
                     path: backup.nuon
                   - key: lib.nu
                     path: lib.nu
-            {{- include "data-proxy.gcpVolume" $root | nindent 12 }}
+            {{- include "data-proxy.s3BootstrapCredentialsVolume" $root | nindent 12 }}
             {{- include "data-proxy.trustedCaVolume" $root | nindent 12 }}
             {{- include "data-proxy.s3BootstrapVolume" $root | nindent 12 }}
 {{- end }}

@@ -83,7 +83,7 @@ spec:
         - port: 9090
     {{- end }}
 {{- range $component, $port := dict "swagger-ui" 8080 "console" 3000 "notebooks" 8080 }}
-{{- $enabled := dict "swagger-ui" $.Values.swaggerUi.enabled "console" $.Values.console.enabled "notebooks" $.Values.notebooks.enabled }}
+{{- $enabled := dict "swagger-ui" $.Values.swaggerUi.enabled "console" $.Values.console.enabled "notebooks" $.Values.console.enabled }}
 {{- if get $enabled $component }}
 ---
 apiVersion: networking.k8s.io/v1

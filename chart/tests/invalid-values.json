@@ -1,0 +1,123 @@
+[
+  {
+    "name": "removed sync plugin list",
+    "values": {
+      "sync": {
+        "plugins": []
+      }
+    },
+    "error": "not"
+  },
+  {
+    "name": "old top-level plugins",
+    "values": {
+      "plugins": []
+    },
+    "error": "not"
+  },
+  {
+    "name": "old top-level notebooks",
+    "values": {
+      "notebooks": {
+        "enabled": true
+      }
+    },
+    "error": "not"
+  },
+  {
+    "name": "unknown sync configuration",
+    "values": {
+      "sync": {
+        "duckdb": {
+          "memoryLimit": "1GB",
+          "threads": 2,
+          "tempDirectory": "/tmp/duckdb",
+          "tempVolume": {
+            "enabled": false,
+            "type": "ephemeral",
+            "size": "50Gi",
+            "storageClassName": ""
+          },
+          "sources": [],
+          "misspelled": true
+        }
+      }
+    },
+    "error": "misspelled"
+  },
+  {
+    "name": "unimplemented adapter",
+    "values": {
+      "dataProxy": {
+        "plugins": [
+          {
+            "name": "pg_data_proxy_duckdb",
+            "image": "ghcr.io/example/duckdb:test",
+            "config": {
+              "maxMemory": "1GB",
+              "threads": 4,
+              "sources": {
+                "unknown": {
+                  "type": "postgres"
+                }
+              },
+              "secrets": {
+                "storage": {
+                  "size": "1Gi",
+                  "storageClass": "",
+                  "accessMode": "ReadWriteMany"
+                }
+              },
+              "ducklake": {
+                "catalogPath": "ducklake",
+                "targetFileSize": "512MB",
+                "snapshotExpiration": "7d",
+                "maxSnapshots": 5,
+                "maxCompactedFiles": 10,
+                "rewriteDeleteThreshold": 0.95,
+                "readerSecret": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    "error": "bigquery"
+  },
+  {
+    "name": "plaintext catalog reader password",
+    "values": {
+      "dataProxy": {
+        "plugins": [
+          {
+            "name": "pg_data_proxy_duckdb",
+            "image": "ghcr.io/example/duckdb:test",
+            "config": {
+              "maxMemory": "1GB",
+              "threads": 4,
+              "sources": {},
+              "secrets": {
+                "storage": {
+                  "size": "1Gi",
+                  "storageClass": "",
+                  "accessMode": "ReadWriteMany"
+                }
+              },
+              "ducklake": {
+                "catalogPath": "ducklake",
+                "targetFileSize": "512MB",
+                "snapshotExpiration": "7d",
+                "maxSnapshots": 5,
+                "maxCompactedFiles": 10,
+                "rewriteDeleteThreshold": 0.95,
+                "readerSecret": "",
+                "readerPassword": "not-a-secret"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "error": "readerPassword"
+  }
+]
