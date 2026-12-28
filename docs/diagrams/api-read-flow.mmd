@@ -1,0 +1,17 @@
+%% API read path
+flowchart TD
+  client["Client"]
+  gateway["Gateway"]
+  proxy["Proxy"]
+  cache["Redis cache"]
+  api["PostgREST"]
+  pool["PgDog"]
+  pg["PostgreSQL"]
+  lake["DuckLake"]
+  client -->|"token and query"| gateway
+  gateway -->|"checked request"| proxy
+  proxy -->|"cache lookup"| cache
+  proxy -->|"cache miss"| api
+  api -->|"SQL"| pool
+  pool -->|"route transaction"| pg
+  pg -->|"authorized read"| lake

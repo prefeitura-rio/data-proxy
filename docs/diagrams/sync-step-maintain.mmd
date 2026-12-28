@@ -1,0 +1,10 @@
+%% Sync step: maintain
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant worker as Schema writer
+  participant files as Published files
+  participant catalog as Catalog
+  worker->>worker: Compact and rewrite data
+  worker->>files: Write compacted files
+  worker->>catalog: Expire old snapshots
+  worker->>files: Remove eligible obsolete files

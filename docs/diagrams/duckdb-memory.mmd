@@ -1,0 +1,8 @@
+%% Memory of one sync worker
+flowchart TD
+  pod["Worker pod<br/>limits.memory"] --> p["Python and extension overhead"]
+  pod --> c1["DuckDB connection 1<br/>memoryLimit"]
+  pod --> c2["DuckDB connection N<br/>memoryLimit"]
+  c1 -->|"over the limit"| s1["Spill folder 1<br/>tempDirectory/id"]
+  c2 -->|"over the limit"| s2["Spill folder N<br/>tempDirectory/id"]
+  note["Budget: N x memoryLimit + overhead < limits.memory"] -.-> pod

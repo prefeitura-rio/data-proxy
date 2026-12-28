@@ -1,0 +1,13 @@
+%% Sync step: plan
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant worker as Sync worker
+  participant source as Source
+  participant progress as Saved progress
+  participant queue as Dump queue
+  worker->>source: Read change metadata
+  source-->>worker: Table and partition versions
+  worker->>progress: Read previous versions
+  progress-->>worker: Last published state
+  worker->>worker: Compare and plan changes
+  worker->>queue: Queue extraction tasks

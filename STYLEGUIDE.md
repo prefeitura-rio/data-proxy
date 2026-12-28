@@ -8,7 +8,7 @@ Read the surrounding code and understand its constraints before changing it. Fol
 
 Use judgment when principles compete. Prefer the choice that makes behavior, ownership and failure easier to understand. Explain the tradeoff instead of adding a rule for each exception.
 
-Security, data integrity and explicit contracts protect users. Treat those constraints differently from preferences about naming or layout. The [development guide](docs/dev/index.md) describes project procedures and checks.
+Security, data integrity and explicit contracts protect users. Treat those constraints differently from preferences about naming or layout. The [development guide](docs/internals/development.md) describes project procedures and checks.
 
 Tool configuration owns formatting and static-analysis settings. A diagnostic is feedback, not permission to distort code. Propose a targeted configuration correction when a check conflicts with clear, correct code.
 
@@ -64,7 +64,7 @@ Use the logging facilities of the component so context and output stay consisten
 
 Keep external tool output intact when its format belongs to that tool. Parse it only when the integration has a defined need and contract.
 
-See [metrics and logging](docs/operations/metrics.md) for deployed log formats and operational context.
+See [metrics and logging](docs/internals/metrics.md) for deployed log formats and operational context.
 
 ## Tests
 
@@ -80,7 +80,7 @@ Wait for a condition that proves the current action completed. Avoid signals lef
 
 Fix flaky behavior at its cause and preserve a reproducing case. Never conceal a failed test by adding a retry.
 
-The [test guide](docs/dev/tests.md) owns commands, fixtures, suite organization and service requirements.
+The [test guide](docs/internals/tests.md) owns commands, fixtures, suite organization and service requirements.
 
 ## Python
 
@@ -108,7 +108,7 @@ Describe important module interfaces and table shapes so LuaLS can check their u
 
 Avoid blocking I/O in the request path. Preserve authorization and cache-isolation contracts during refactoring.
 
-The [development guide](docs/dev/index.md) owns dependency and type-library setup. The [proxy architecture](docs/architecture/serving.md) describes request boundaries.
+The [development guide](docs/internals/development.md) owns dependency and type-library setup. The [proxy architecture](docs/architecture.md#serving-layer) describes request boundaries.
 
 ## C
 
@@ -129,7 +129,7 @@ Iterate a `List` with `foreach_ptr`, `foreach_node`, `foreach_int` or `foreach_o
 
 Keep every cast and every conversion visible. Write each comment for the contract of the function, and keep the lint settings in `plugin/.clang-tidy` and `plugin/package.nix` as the owner of formatting and warnings.
 
-The [plugin guide](docs/dev/plugin.md) describes the files and the checks.
+The [plugin guide](docs/internals/plugin.md) describes the files and the checks.
 
 ## Nushell
 
@@ -162,7 +162,7 @@ Keep development and test initialization consistent. Make intentional interactiv
 
 Document useful module and function contracts with native [Nix documentation conventions](https://github.com/NixOS/rfcs/blob/master/rfcs/0145-doc-strings.md). Avoid headings and type descriptions that merely restate a declaration.
 
-The [environment guide](docs/dev/index.md) owns profile layout, task names, lifecycle dependencies and cache behavior.
+The [environment guide](docs/internals/development.md) owns profile layout, task names, lifecycle dependencies and cache behavior.
 
 ## Helm and k3d
 
@@ -176,7 +176,7 @@ Write scenarios in JavaScript with JSDoc types for shared contracts. Keep reques
 
 Wait for explicit readiness and completion conditions within bounded timeouts. Restore changed cluster settings and remove test resources during cleanup, including after failures. Keep load profiles separate from end-to-end journeys.
 
-The [test guide](docs/dev/tests.md#end-to-end-and-load-tests) owns k6 commands and execution requirements.
+The [test guide](docs/internals/tests.md#end-to-end-and-load-tests) owns k6 commands and execution requirements.
 
 ## GitHub Actions
 
@@ -194,7 +194,7 @@ Keep elevated functions narrow and give them a controlled search path. Describe 
 
 Separate reusable domain logic from query-specific composition. Preserve applied migrations rather than changing history to match a new implementation.
 
-Start each template with a plain Jinja comment, and document each persistent object with `COMMENT ON`. The [SQL template guide](docs/sql.md#documenting-sql) lists the rule for each file family and describes rendering and input contracts. [Database documentation](docs/database.md) and [authorization documentation](docs/security/authorization.md) describe storage and access boundaries.
+Start each template with a plain Jinja comment, and document each persistent object with `COMMENT ON`. The [SQL template guide](docs/internals/sql.md#documenting-sql) lists the rule for each file family and describes rendering and input contracts. [Database documentation](docs/internals/database.md) and [authorization documentation](docs/internals/serving.md#schema-and-row-authorization) describe storage and access boundaries.
 
 ## Go
 
@@ -204,7 +204,7 @@ Pass contexts through I/O calls and preserve useful error identity when adding o
 
 Use idiomatic types, names and documentation. Keep names recognizable in their scope, and avoid changing an unrelated interface to satisfy a local naming diagnostic.
 
-Use controlled HTTP and clock boundaries in tests. The [provider guide](docs/terraform.md) owns build, acceptance-test and release procedures.
+Use controlled HTTP and clock boundaries in tests. The [provider guide](docs/internals/terraform.md) owns build, acceptance-test and release procedures.
 
 ## TypeScript
 
@@ -232,7 +232,7 @@ Keep credentials outside notebook content and artifacts. Use scoped grants rathe
 
 Validate the origin and sender of messages and restrict the destination origin. Treat embedded and parent applications as distinct trust boundaries.
 
-Respect the notebook framework's data-flow constraints. The [notebook guide](docs/notebooks.md) describes the current bridge and execution model.
+Respect the notebook framework's data-flow constraints. The [notebook internals](docs/internals/console.md#notebook-runtime) describes the current bridge and execution model.
 
 ## Documentation
 
@@ -244,11 +244,14 @@ Limit sentences to 25 words and paragraphs to six sentences. Use periods rather 
 
 Make documentation an exact reflection of the current codebase. Update docs with every contract change and remove outdated paths, commands and historical migration instructions. Verify claims, commands and links against actual behavior. Give each fact an authoritative home, and link or include it elsewhere instead of maintaining copies.
 
+Keep user guides as flat Markdown files in `docs/`. Put implementation and developer references in `docs/internals/`.
+Keep `docs/internals/development.md` specific to the development process.
+
 Keep the path from a reader's question to the answer short. Separate explanation, procedures and reference material when they serve different needs.
 
 Choose diagrams that answer a useful question. Keep labels readable, relationships clear and color meaningful without making color the only signal.
 
-The [documentation workflow](docs/dev/index.md#write-the-docs) owns mdBook navigation, includes, diagram generation and publication checks. Prose-tool configuration owns mechanical editorial checks.
+The [documentation workflow](docs/internals/docs-authoring.md#write-the-docs) owns mdBook navigation, includes, diagram generation and publication checks. Prose-tool configuration owns mechanical editorial checks.
 
 ## Git
 

@@ -1,0 +1,24 @@
+%% Sync work distribution
+flowchart TD
+  subgraph plan["Plan"]
+    load["Provision and load configuration"]
+    compare["Compare source with stored state"]
+    create["Create dump tasks"]
+    load --> compare --> create
+  end
+  d1["Dump task 1"]
+  d2["Dump task 2"]
+  dx["..."]
+  dn["Dump task n"]
+  join{{"All dumps complete"}}
+  p1["Publish and maintain: schema 1"]
+  p2["Publish and maintain: schema 2"]
+  px["..."]
+  pn["Publish and maintain: schema n"]
+  finish["Finalize the run"]
+  create --> d1 & d2 & dx & dn
+  d1 & d2 & dx & dn --> join
+  join --> p1 & p2 & px & pn
+  p1 & p2 & px & pn --> finish
+  style dx stroke-dasharray: 4 4
+  style px stroke-dasharray: 4 4

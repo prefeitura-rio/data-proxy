@@ -64,6 +64,9 @@ inputs:
   penlight-types:
     url: github:goldenstein64/pl-definitions
     flake: false
+  highlightjs-terraform:
+    url: github:highlightjs/highlightjs-terraform
+    flake: false
 
 imports:
   - ./proxy

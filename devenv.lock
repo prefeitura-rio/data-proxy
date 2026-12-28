@@ -130,6 +130,22 @@
         "type": "github"
       }
     },
+    "highlightjs-terraform": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1652114167,
+        "narHash": "sha256-dUB8at+YL6aL+1rLLWPdmaxmJdiv6wyfcm47aXH2hKM=",
+        "owner": "highlightjs",
+        "repo": "highlightjs-terraform",
+        "rev": "eb1b9661e143a43dff6b58b391128ce5cdad31d4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "highlightjs",
+        "repo": "highlightjs-terraform",
+        "type": "github"
+      }
+    },
     "import-tree": {
       "locked": {
         "lastModified": 1788467110,
@@ -276,6 +292,7 @@
         "duckdb-httpfs": "duckdb-httpfs",
         "duckdb-postgres": "duckdb-postgres",
         "git-hooks": "git-hooks",
+        "highlightjs-terraform": "highlightjs-terraform",
         "import-tree": "import-tree",
         "kubernetes-schemas": "kubernetes-schemas",
         "nixpkgs": "nixpkgs",

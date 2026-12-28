@@ -80,7 +80,7 @@ try {
                 line: $'    DBOS_APPLICATION_VERSION: str = "($next)"'
             }
             {
-                file: docs/operations/environment.md
+                file: docs/internals/environment.md
                 pattern: '^\| `DBOS_APPLICATION_VERSION` \|'
                 line: $'| `DBOS_APPLICATION_VERSION` | `($next)` | DBOS application version. |'
             }

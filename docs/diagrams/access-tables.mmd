@@ -1,0 +1,30 @@
+%% Access and rules tables
+erDiagram
+
+"rbac.revision" {
+  boolean singleton
+  bigint value
+}
+"rbac.roles" {
+  text name
+  text__ permissions
+}
+"rbac.known" {
+  text permission
+}
+"access.policies" {
+  text subject
+  ltree scope
+  text attribute
+  text value
+  jsonb interval
+}
+"access.audit" {
+  text subject
+  ltree scope
+  text attribute
+  text value
+  text action
+  timestamp_with_time_zone changed_at
+  jsonb interval
+}

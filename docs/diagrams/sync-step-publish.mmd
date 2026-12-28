@@ -1,0 +1,13 @@
+%% Sync step: publish
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant worker as Publisher
+  participant temporary as Temporary files
+  participant data as Published files
+  participant catalog as Catalog
+  participant progress as Saved progress
+  worker->>temporary: Read scratch Parquet
+  temporary-->>worker: Rows to publish
+  worker->>data: Write data files
+  worker->>catalog: Commit file references
+  worker->>progress: Record table version

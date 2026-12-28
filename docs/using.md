@@ -10,17 +10,15 @@ curl \
 
 ## Request routing
 
-The proxy reads the first two path segments as the project and the schema. The project must match the token’s single `project` claim, even for administrators. The `schemas` claim contains short names, not qualified paths.
+The proxy reads the first two path segments as the project and the schema. For project-bound tokens, the project must match the single `project` claim, even for administrators. A platform token with project `*` can reach other projects. The `schemas` claim contains short names, not qualified paths.
 
 - The proxy returns 404 when the configuration has no such schema.
 - The reserved project names are `access`, `config`, `console`, `rbac`, `dbos`, `schemas`, `syncs`, `postgrest`, `api`, `public`, `duckdb`, `rpc`, `docs` and `v1`.
 - The proxy replaces any `Accept-Profile` header that the client sends.
 
-The proxy sends every request to the `postgrest` Deployment, which connects through PgDog. PgDog sends a `GET` to a standby and every write to the primary. See [Topology](operations/topology.md).
+Reads can reach a replica before recent changes arrive. See [visibility delays](behaviors.md#2-a-read-can-precede-replication-of-a-write).
 
-The sync worker tells PostgREST to reload its schema once when generated serving PostgreSQL objects change. The database waits until every standby replayed the change, then sends a `NOTIFY` on the `pgrst` channel. No pod restarts.
-
-The workflow requires its sync metric checkpoints. A failure to record a metric fails the related workflow, so operators never treat an unobserved run as successful.
+API definitions refresh after a sync changes the served tables or columns. No application restart is necessary.
 
 ## OpenAPI
 
@@ -48,9 +46,9 @@ A sync worker updates the schema list at startup, after each schema change and a
 | List           | `?id=in.(1,2,3)`                            |
 | Order and page | `?order=updated_at.desc&limit=20&offset=40` |
 
-Combine filters with `&`. PostgREST applies them with AND. row-level security (RLS) filters rows in the DuckDB scan. The FDW pushes compatible typed predicates into source reads. PostgreSQL retains unsupported filters, rechecks and pagination. See [Query pushdown](proxy/pushdown.md).
+Combine filters with `&`. PostgREST applies them with AND, and row policies limit which rows the caller can read.
 
-Compatible single-source aggregates can execute in DuckDB. Other aggregates execute in PostgreSQL over authorized foreign rows. See [Query pushdown](proxy/pushdown.md#aggregates).
+Aggregates use the rows that the caller can read. See [Aggregates and totals](#aggregates-and-totals).
 
 ## Aggregates and totals
 
@@ -64,11 +62,26 @@ curl \
   --data-urlencode "order=city"
 ```
 
-Use the shared `approx_count_distinct` RPC for approximate counts.
-Use `Prefer: count=exact` for an exact total and read `Content-Range`. Planned and estimated counts follow native PostgREST approximation semantics.
-See [execution and authorization](proxy/pushdown.md#execution-and-authorization).
+Use the shared `approx_count_distinct` RPC for approximate distinct counts.
+Use the `Prefer` header to request a row total. Distinct counts and pagination totals answer different questions.
+
+## Counts
+
+Send `Prefer: count=exact`, `Prefer: count=planned` or `Prefer: count=estimated` with a table request. The total appears in the `Content-Range` response header.
+
+| Mode        | Result                                                                    |
+| ----------- | ------------------------------------------------------------------------- |
+| `exact`     | Counts the rows that match the request and its access policy.             |
+| `planned`   | Returns a planner estimate without counting every matching row.           |
+| `estimated` | Uses an exact count for small results and an estimate for larger results. |
+
+Planned totals can differ from the number of visible rows. The default foreign-table estimate is 1000 rows, so use `exact` when the client needs an exact total.
+
+Approximate distinct counts estimate the different values of a column, not the number of rows for pagination. See [API examples](examples.md#read-exact-planned-and-estimated-totals) for count headers and [RPC reference](rpc.md#shared-serving-rpcs) for distinct counts.
 
 ## DuckLake change feed
+
+The change feed requires `read_ducklake`, which the built-in administrator roles provide. The [API examples](examples.md) cover ordinary table reads instead.
 
 Each schema has a read-only RPC named `changes`. It takes the table in the argument `table`, and it accepts `start` and an optional `end`. It returns the DuckLake change type, the snapshot ID, the row ID and the row. The row is the object `data`, with one key for each column of the table.
 
@@ -84,7 +97,7 @@ curl \
 
 A client reads a column with a JSON path, for example `data->>cpf`, and filters with `data->>cpf=eq.1`.
 
-Use the schema RPC `snapshot` to get the current cursor before or after reading a range:
+Use the schema RPC `snapshot` to get the current cursor before or after reading an interval:
 
 ```bash
 curl \
@@ -95,7 +108,7 @@ curl \
 
 Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages.
 
-The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days.
+Consumers must advance within the [snapshot retention window](sync.md#snapshot-retention). A busy catalog can shorten that window.
 
 Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404.
 
@@ -103,45 +116,14 @@ Rebuild the consumer state from current rows and obtain a new cursor with `snaps
 
 ## The configuration schema
 
-The configuration lives in the schema `config`. The console and the Terraform provider use the same endpoints. The schema `syncs` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
-
-| Object | Place |
-| --- | --- |
-| tables `projects`, `schemas`, `tables`, `rls` | `config` |
-| view `catalog` | `config` |
-| audit table | `config.audit` |
-| configuration RPC | `GET /rpc/current` and `POST /rpc/current` |
-| row-rule RPC | GET and POST `/rpc/rules` |
-| data source of the Terraform provider | `data_proxy_audit` |
-
-The audit records the projects too, with an empty schema name. The database reserves the project name `config`.
+Manage configuration through the console, [Terraform](terraform.md) or [configuration RPCs](rpc.md#configuration).
+Management requests use PostgREST rather than the public data endpoint.
 
 ### One configuration resource
 
-Internal PostgREST serves `GET /rpc/current` and `POST /rpc/current` with the `config` profile. The public data proxy refuses this profile.
-
-| Request | Result |
-| --- | --- |
-| GET with no query | Full configuration grouped by project, within the caller's scope. Includes empty projects. |
-| GET with `query={"view":"full","project":"sales","schema":"orders"}` | The same document restricted to the named project and short schema name. |
-| GET with `query={"view":"proxy"}` | Cache settings, policy revision and cache-sharing scopes. No source settings or row rules. |
-| POST with `{"document": {"projects": {}}}` | Import the document in one transaction. |
-
-URL-encode the JSON query:
-
-```bash
-curl --get "${POSTGREST_URL}/rpc/current" \
-  --header 'Accept-Profile: config' \
-  --data-urlencode 'query={"view":"proxy"}'
-```
-
-Queries accept only `view`, `project` and `schema`, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token's scope.
-
-Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports require project-grouped documents and reject the top-level `schemas` form. Imports never delete omitted schemas or tables.
-
-`/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/current` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
-
-See the [RPC reference](rpc.md) for resource names, commands and arguments.
+GET `/rpc/current` reads the configuration that your token can access. POST `/rpc/current` previews or imports a project-grouped document.
+Use the `config` profile and the required configuration permissions. Imports do not delete omitted schemas or tables.
+Preview lists the proposed changes without saving them. See the [RPC reference](rpc.md#configuration) for fields and responses.
 
 ## Response source and cache
 
@@ -152,62 +134,4 @@ The proxy compresses a JSON answer with gzip when the request has `Accept-Encodi
 
 Use the `snapshot` and `changes` RPCs for the change feed, not historical table reads.
 
-See [Security](security/index.md) for token and access-policy setup.
-
----
-
-## Try it locally
-
-Add this entry to `/etc/hosts`:
-
-```text
-127.0.0.1 data-proxy.local
-```
-
-Run each port-forward command in a separate terminal. Select the local kubeconfig and context explicitly:
-
-```bash
-kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n istio-ingress port-forward svc/istio-ingressgateway 3111:80
-kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n keycloak port-forward svc/keycloak 8180:8080
-```
-
-Request a token in Nushell. The Host header preserves the issuer that the local gateway expects. The credentials below belong only to the test realm:
-
-```nu
-let url = "http://127.0.0.1:8180/realms/dev/protocol/openid-connect/token"
-$env.TOKEN = (http post
-    --content-type application/x-www-form-urlencoded
-    --headers {Host: "keycloak.keycloak.svc.cluster.local:8080"}
-    $url
-    {grant_type: client_credentials, client_id: api, client_secret: test-secret}
-    | get access_token)
-```
-
-Use the token to query the local API:
-
-```nu
-http get --headers {Host: "data-proxy.local", Authorization: $"Bearer ($env.TOKEN)"} "http://data-proxy.local:3111/default/test/full_table?limit=1"
-```
-
-For another realm, supply `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` through your environment. Use HTTPS outside the local test realm. Native HTTP requests keep credentials out of process and Pod arguments:
-
-```nu
-let url = $"($env.OIDC_ISSUER | str trim --right --char /)/protocol/openid-connect/token"
-let form = {
-    grant_type: client_credentials
-    client_id: $env.OIDC_CLIENT_ID
-    client_secret: $env.OIDC_CLIENT_SECRET
-}
-$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $form | get access_token)
-```
-
-Add a `scope` field to request specific scopes. For a public client, omit `client_secret` from the form. If the client permits password grants, supply `OIDC_USERNAME` and `OIDC_PASSWORD` through your environment. Replace the previous token request with:
-
-```nu
-let password_form = ($form | merge {
-    grant_type: password
-    username: $env.OIDC_USERNAME
-    password: $env.OIDC_PASSWORD
-})
-$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $password_form | get access_token)
-```
+See [Security](security.md) for token and access-policy setup.

@@ -1,26 +1,23 @@
 # Working in this repository
 
-Data-proxy serves BigQuery data through PostgreSQL, DuckLake and an OpenResty proxy. Read the [style guide](STYLEGUIDE.md) for the files that you change.
+Data-proxy serves source data through PostgreSQL, DuckLake and an OpenResty proxy. Read the [style guide](STYLEGUIDE.md) for the files that you change.
 
 ## Commands
 
 Run the checks before you finish a change. Run them inside `devenv`.
 
 ```bash
-devenv --profile sync test
-devenv --profile plugin test
-devenv --profile proxy test
-devenv --profile console test
-devenv tasks run k6:lint
-devenv --profile provider test
-devenv --profile db test
-devenv --profile chart test
-devenv --profile docs tasks run docs:lint
-devenv --profile tools test
+devenv --profile default test
 ```
 
+The default test runs sync, plugin, proxy, console, provider, db, chart, docs and tools in sequence. It stops at the first failure.
+It also runs the k6 lint checks. Each component owns its services, so the default runner starts no shared services.
+
+This full run takes longer than a component run. CI keeps one component profile per job.
+For one component, use `devenv --profile <profile> test`, such as `devenv --profile sync test` or `devenv --profile docs test`.
+
 - Each `test` command runs lint and format checks before the component suites. Sync runs unit, database and integration suites in that order. Service-backed suites need local services, so run only the changed components.
-- Run one task with `devenv --profile <profile> tasks run <task>`. The [development page](docs/dev/index.md#run-the-checks) lists the checks.
+- Run one task with `devenv --profile <profile> tasks run <task>`. The [development page](docs/internals/development.md#run-the-checks) lists the checks of each component.
 
 ### Without devenv
 
@@ -41,40 +38,40 @@ cd provider && golangci-lint run ./... && go build ./... && go vet ./... && go t
 
 ## Where the code is
 
-| Path                                | Content                                          |
-| ----------------------------------- | ------------------------------------------------ |
-| `proxy/`                            | OpenResty and Lua, the request path              |
+| Path                                | Content                                                |
+| ----------------------------------- | ------------------------------------------------------ |
+| `proxy/`                            | OpenResty and Lua, the request path                    |
 | `plugin/`                           | C, the `pg_data_proxy` core and its backend extensions |
-| `sync/`                             | Python, DBOS workflows, DuckLake sync            |
-| `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site          |
-| `chart/`                             | The chart, job scripts and role bootstrap template |
-| `k6/`                               | Load and end-to-end tests                        |
-| `k3d/`                              | Local cluster values and test manifests         |
-| `.github/`                          | CI actions, workflows and release scripts       |
-| `provider/`                         | Go, the Terraform provider of Data Proxy         |
-| `migrations/`                       | The Goose SQL migrations and the `db` profile    |
-| `nix/`, `*/devenv.nix`              | The devenv profiles, processes and tasks         |
-| `scripts/`                          | Nushell commands for developers and CI           |
-| `docs/`                             | The documentation                                |
+| `sync/`                             | Python, DBOS workflows, DuckLake sync                  |
+| `console/ui/`, `console/notebooks/` | SvelteKit console and the notebook site                |
+| `chart/`                            | The chart, job scripts and role bootstrap template     |
+| `k6/`                               | Load and end-to-end tests                              |
+| `k3d/`                              | Local cluster values and test manifests                |
+| `.github/`                          | CI actions, workflows and release scripts              |
+| `provider/`                         | The Terraform provider of Data Proxy                   |
+| `migrations/`                       | The Goose SQL migrations and the `db` profile          |
+| `nix/`, `*/devenv.nix`              | The devenv profiles, processes and tasks               |
+| `scripts/`                          | Nushell commands for developers and CI                 |
+| `docs/`                             | The documentation                                      |
 
 ## Style by file
 
-| Files                                     | Section                                                                |
-| ----------------------------------------- | ---------------------------------------------------------------------- |
-| `proxy/**`                               | [Lua](STYLEGUIDE.md#lua)                                               |
-| `plugin/**/*.c`, `plugin/**/*.h`         | [C](STYLEGUIDE.md#c)                                                   |
-| `sync/**/*.py`                            | [Python](STYLEGUIDE.md#python)                                         |
-| `**/*.nu`                                | [Nushell](STYLEGUIDE.md#nushell)                                       |
-| `chart/**/*.yaml`, `chart/**/*.tpl`, `k3d/**/*.yaml*` | [Helm and k3d](STYLEGUIDE.md#helm-and-k3d)                    |
-| `k6/**/*.js`, `k6/**/*.ts`                | [k6](STYLEGUIDE.md#k6)                                                 |
-| `.github/**/*.yaml`, `.github/**/*.yml`   | [GitHub Actions](STYLEGUIDE.md#github-actions)                          |
-| `**/*.nix`, `devenv.*`                    | [Nix](STYLEGUIDE.md#nix)                                               |
-| `**/*.sql`, `rbac.json`                   | [SQL](STYLEGUIDE.md#sql)                                               |
-| `provider/**`                             | [Go](STYLEGUIDE.md#go)                                                 |
-| `console/ui/**`                           | [TypeScript](STYLEGUIDE.md#typescript), [Svelte](STYLEGUIDE.md#svelte) |
-| `console/notebooks/**`                    | [Notebooks](STYLEGUIDE.md#notebooks)                                   |
-| `docs/**`, `README.md`                    | [Documentation](STYLEGUIDE.md#documentation)                           |
-| Any test, any log line                    | [Tests](STYLEGUIDE.md#tests), [Logs](STYLEGUIDE.md#logs)               |
+| Files                                                 | Section                                                                |
+| ----------------------------------------------------- | ---------------------------------------------------------------------- |
+| `proxy/**`                                            | [Lua](STYLEGUIDE.md#lua)                                               |
+| `plugin/**/*.c`, `plugin/**/*.h`                      | [C](STYLEGUIDE.md#c)                                                   |
+| `sync/**/*.py`                                        | [Python](STYLEGUIDE.md#python)                                         |
+| `**/*.nu`                                             | [Nushell](STYLEGUIDE.md#nushell)                                       |
+| `chart/**/*.yaml`, `chart/**/*.tpl`, `k3d/**/*.yaml*` | [Helm and k3d](STYLEGUIDE.md#helm-and-k3d)                             |
+| `k6/**/*.js`, `k6/**/*.ts`                            | [k6](STYLEGUIDE.md#k6)                                                 |
+| `.github/**/*.yaml`, `.github/**/*.yml`               | [GitHub Actions](STYLEGUIDE.md#github-actions)                         |
+| `**/*.nix`, `devenv.*`                                | [Nix](STYLEGUIDE.md#nix)                                               |
+| `**/*.sql`, `rbac.json`                               | [SQL](STYLEGUIDE.md#sql)                                               |
+| `provider/**`                                         | [Go](STYLEGUIDE.md#go)                                                 |
+| `console/ui/**`                                       | [TypeScript](STYLEGUIDE.md#typescript), [Svelte](STYLEGUIDE.md#svelte) |
+| `console/notebooks/**`                                | [Notebooks](STYLEGUIDE.md#notebooks)                                   |
+| `docs/**`, `README.md`                                | [Documentation](STYLEGUIDE.md#documentation)                           |
+| Any test, any log line                                | [Tests](STYLEGUIDE.md#tests), [Logs](STYLEGUIDE.md#logs)               |
 
 ## Engineering guidance
 

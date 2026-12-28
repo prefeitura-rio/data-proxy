@@ -1,0 +1,14 @@
+%% Sync step: finish
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant worker as Sync worker
+  participant database as Reader replicas
+  participant api as API
+  participant files as Temporary files
+  participant cache as Cache
+  worker->>database: Wait if definitions changed
+  database-->>worker: Definitions available
+  worker->>api: Reload definitions if changed
+  worker->>files: Remove scratch files
+  worker->>cache: Refresh affected schemas
+  worker->>worker: Complete the run

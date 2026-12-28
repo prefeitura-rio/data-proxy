@@ -1,0 +1,19 @@
+%% Read path of one foreign table scan
+sequenceDiagram
+  autonumber
+  participant PG as PostgreSQL planner
+  participant Scan as scan.c
+  participant Acc as data_proxy.access()
+  participant Core as backend.c
+  participant BE as Backend handler
+  PG->>Scan: plan scan (no claims, no policy, no rows)
+  Scan->>Acc: first row request, run as extension owner
+  Acc-->>Scan: row policy and disjoint source selections
+  Note over Scan,Acc: A NULL policy ends the scan here. No backend runs.
+  Scan->>Core: group selections by backend
+  Core->>Core: check each registry entry (enabled, protocol)
+  Core->>BE: one request per backend (jsonb)
+  BE-->>Core: rows
+  Core-->>Scan: fill tuplestore
+  Note over Scan: Rows leave only after every backend succeeds.
+  Scan-->>PG: rows (PostgreSQL rechecks, sorts, limits)

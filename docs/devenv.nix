@@ -1,6 +1,7 @@
 {
   lib,
   pkgs,
+  inputs,
   ...
 }:
 {
@@ -14,6 +15,19 @@
         ...
       }:
       let
+        hclHighlight = pkgs.runCommand "hcl-highlight.js" { } ''
+          {
+            printf '(function () {\n'
+            cat ${inputs.highlightjs-terraform}/terraform.js
+            cat <<'JS'
+          hljs.registerLanguage("hcl", module.exports.definer);
+          document.querySelectorAll("code.language-hcl").forEach(function (block) {
+            hljs.highlightBlock(block);
+          });
+          })();
+          JS
+          } > "$out"
+        '';
         checks = utils.mkChecks {
           profile = "docs";
           files = "^(\\.vale/.*|\\.vale\\.ini|docs/.*|README\\.md|AGENTS\\.md|STYLEGUIDE\\.md|book\\.toml|lychee\\.toml|repomix\\.config\\.json)$";
@@ -71,14 +85,15 @@
             name = "vale";
             entry = toString (
               pkgs.writeShellScript "vale-hook" ''
-                ${lib.getExe pkgs.vale} sync --no-exit &&
-                  exec ${lib.getExe pkgs.vale} --no-exit "$@"
+                ${lib.getExe pkgs.vale} sync --no-exit && exec ${lib.getExe pkgs.vale} --no-exit "$@"
               ''
             );
             files = "^(sync/src/.*\\.py|scripts/.*\\.nu|chart/files/scripts/.*\\.nu)$";
             require_serial = true;
           };
         };
+
+        env.HCL_HIGHLIGHT_JS = "${hclHighlight}";
 
         processes.docs = lib.mkIf (!config.devenv.isTesting) (
           utils.mkProcess {
@@ -99,6 +114,14 @@
         );
 
         tasks = checks.tasks // {
+          "docs:build:highlight" = {
+            description = "Install the pinned HCL highlighting script.";
+            before = lib.optional (!config.devenv.isTesting) (utils.processTask "docs");
+            exec = ''
+              mkdir --parents .book/assets
+              install --mode=0644 "$HCL_HIGHLIGHT_JS" .book/assets/hcl-highlight.js
+            '';
+          };
           "docs:build:mermaid" = {
             description = "Install the Mermaid scripts for the book.";
             before = lib.optional (!config.devenv.isTesting) (utils.processTask "docs");
@@ -117,7 +140,10 @@
           };
           "docs:build:site" = {
             description = "Build the HTML, Markdown and llms.txt bundle in .book/html.";
-            after = [ "docs:build:mermaid" ];
+            after = [
+              "docs:build:mermaid"
+              "docs:build:highlight"
+            ];
             exec = lib.getExe (
               pkgs.writeShellApplication {
                 name = "docs-build-site";

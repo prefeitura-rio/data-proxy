@@ -1,0 +1,21 @@
+%% A schema edit and its background work
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant client as Client
+  participant api as PostgREST
+  participant pg as PostgreSQL
+  participant workers as Workers
+  participant proxy as Proxy pods
+  client->>api: Edit a schema
+  api->>pg: Apply configuration edit
+  pg->>pg: Queue background workflows
+  pg-->>api: Commit edit and workflows
+  api-->>client: Confirm edit
+  Note over pg,workers: Background queues run independently
+  workers->>pg: Take queued workflows
+  workers->>workers: Run provision_schemas
+  workers->>proxy: POST /reload
+  proxy->>api: Request proxy settings
+  api->>pg: Render current settings
+  pg-->>api: Configuration document
+  api-->>proxy: Configuration document

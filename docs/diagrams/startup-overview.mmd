@@ -1,0 +1,9 @@
+%% Installation startup
+flowchart TD
+  database["PostgreSQL ready"]
+  storage["Object storage ready"]
+  migrate["Apply database updates"]
+  provision["Prepare configured schemas"]
+  workers["Start workers"]
+  database --> migrate --> provision --> workers
+  storage --> provision
