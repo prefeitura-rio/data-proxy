@@ -252,7 +252,7 @@ export def build-local-images []: nothing -> string {
     $tag
 }
 
-# Check the host BigQuery emulator and its dummy credentials, start the relay for the cluster, and return the relay address.
+# Check the emulator and its service-account key, start its relay, and return the relay address.
 export def bigquery-endpoint []: nothing -> record<address: string, port: int> {
     let endpoint = $env.BIGQUERY_EMULATOR_HOST?
     let ca = $env.REQUESTS_CA_BUNDLE?
@@ -263,8 +263,8 @@ export def bigquery-endpoint []: nothing -> record<address: string, port: int> {
     let probe = curl --fail --silent --show-error --max-time 5 --cacert $ca $'($endpoint)/bigquery/v2/projects/test/datasets' | complete
     if $probe.exit_code != 0 { fail 'The host emulator is unavailable. Run: devenv up bigquery' }
     let adc = read-data $credentials
-    if $adc.type? != authorized_user or $adc.client_id? != emulator or $adc.refresh_token? != emulator {
-        fail 'Local tests require the dummy credentials from devenv up bigquery'
+    if $adc.type? != service_account or $adc.project_id? != test or $adc.client_email? != 'emulator@test.iam.gserviceaccount.com' {
+        fail 'Local tests require the emulator service-account key from devenv up bigquery'
     }
     let port = $env.BIGQUERY_EMULATOR_PORT | into int
     let target = $'TCP:host.containers.internal:($port)'

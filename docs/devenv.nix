@@ -80,7 +80,7 @@
           };
         };
 
-        processes.docs =
+        processes.docs = lib.mkIf (!config.devenv.isTesting) (
           utils.mkProcess {
             command = [
               "mdbook"
@@ -95,12 +95,13 @@
             cwd = config.devenv.root;
             ports.main.allocate = 18200;
             ready = utils.probes.http { port = data.port "docs" "main"; };
-          };
+          }
+        );
 
         tasks = checks.tasks // {
           "docs:build:mermaid" = {
             description = "Install the Mermaid scripts for the book.";
-            before = [ (utils.processTask "docs") ];
+            before = lib.optional (!config.devenv.isTesting) (utils.processTask "docs");
             exec = lib.getExe (
               pkgs.writeShellApplication {
                 name = "docs-build-mermaid";

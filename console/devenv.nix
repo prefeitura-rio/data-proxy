@@ -76,39 +76,39 @@
           profile = "console";
           files = "^console/(ui|notebooks)/.*\\.(ts|js|mjs|svelte|css|json|md)$";
           checks = {
-            ui-code = {
+            "ui:code" = {
               description = "Lint the console app.";
               exec = "pnpm lint";
               cwd = uiDir;
               after = [ "console:install:ui" ];
             };
-            ui-types = {
+            "ui:types" = {
               description = "Check console types.";
               exec = "pnpm check";
               cwd = uiDir;
               after = [ "console:install:ui" ];
               execIfModified = uiInputs;
             };
-            ui-fmt = {
+            "ui:fmt" = {
               description = "Check the format of the console app.";
               exec = "pnpm format:check";
               cwd = uiDir;
               after = [ "console:install:ui" ];
             };
-            nb-code = {
+            "nb:code" = {
               description = "Lint the notebooks.";
               exec = "pnpm lint";
               cwd = notebooksDir;
               after = [ "console:install:nb" ];
             };
-            nb-types = {
+            "nb:types" = {
               description = "Check notebook types.";
               exec = "pnpm check";
               cwd = notebooksDir;
               after = [ "console:install:nb" ];
               execIfModified = notebookInputs;
             };
-            nb-fmt = {
+            "nb:fmt" = {
               description = "Check the format of the notebooks.";
               exec = "pnpm format:check";
               cwd = notebooksDir;
