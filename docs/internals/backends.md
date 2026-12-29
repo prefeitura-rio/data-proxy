@@ -86,14 +86,16 @@ The library exports this entry point:
 const PgDataProxyBackendApi *pg_data_proxy_backend(void);
 ```
 
-It returns a `PgDataProxyBackendApi` with `abi_version`, `struct_size` and a `scan` callback.
+It returns a `PgDataProxyBackendApi` with `abi_version`, `struct_size` and `open`, `fetch` and `close` callbacks.
 The core rejects unknown ABI versions, incompatible sizes and missing callbacks before execution.
 
 ```c
 static const PgDataProxyBackendApi api = {
     .abi_version = PG_DATA_PROXY_BACKEND_ABI_VERSION,
     .struct_size = (uint32)sizeof(PgDataProxyBackendApi),
-    .scan = scan
+    .open = open_scan,
+    .fetch = fetch_rows,
+    .close = close_scan
 };
 
 const PgDataProxyBackendApi *pg_data_proxy_backend(void)
@@ -102,14 +104,22 @@ const PgDataProxyBackendApi *pg_data_proxy_backend(void)
 }
 ```
 
-`scan(const PgDataProxyBackendScan *scan)` receives the authorized request, expected descriptor and core-owned output tuplestore.
-Append rows directly to `scan->rows` using `scan->descriptor`. Do not create another store, free these objects or retain them.
+`open(PgDataProxyBackendScan *scan)` receives the authorized request and expected descriptor. Initialize the backend-owned `scan->state` in the callback memory context.
+Keep persistent allocations outside SPI procedure contexts. Named SPI portals survive `SPI_finish` and can serve later fetch callbacks.
 
-The core counts appended rows by tuplestore delta. It performs no library-row copy.
-C backends must honor the supplied descriptor.
+`fetch(scan, rows, max_rows)` appends at most `max_rows` rows to the core-owned store, using the expected descriptor.
+Return false at EOF. Return true only after appending rows, when another fetch might return more.
+A full final batch can return true and let the next fetch detect EOF.
 
-PostgreSQL input functions can enforce textual source values against it.
-Use PostgreSQL errors and cancellation checks inside the callback.
+`close(scan)` releases the backend state and cursor. The core calls it at EOF, early termination, contention and rescan.
+Use PostgreSQL resource owners for error cleanup. The core invokes every callback as the extension owner.
+Callbacks must not recursively start another proxy scan.
+
+The core permits one open backend stream per session. Before another proxy scan needs a backend, it drains the open stream and closes its cursor.
+The suspended consumer retains its unread rows. Concurrent consumers therefore use buffering instead of overlapping backend results.
+
+C backends must honor the descriptor and batch limit. Do not free or retain the request, descriptor or supplied row store.
+Use PostgreSQL errors and cancellation checks inside callbacks. A late error aborts the query after a cursor client might receive earlier rows.
 
 The entry point returns the API without source reads. The core can inspect library contracts during planning and scan initialization.
 DuckDB rejects `duckdb.force_execution` during this inspection and again at scan start.
@@ -133,6 +143,7 @@ Validate `abi_version`, `struct_size` and callbacks before use. Do not import co
 
 `column_type` and `bound_text` provide PostgreSQL typing and value binding.
 `scan` resolves access as the owner and dispatches authorized work into the supplied descriptor and tuplestore.
+Its return value counts backend calls, not rows. Zero means no authorized backend ran.
 The core rejects overrides of `table`, `sources`, `policy`, `options`, `version` and `request_id`.
 
 Extension RPCs never create a second authorization path.

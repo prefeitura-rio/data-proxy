@@ -73,3 +73,13 @@ See [DuckLake change feed](using.md#ducklake-change-feed) and [Snapshot retentio
 The project in the request path must match a project-bound token, even for administrators. Use a platform token with project `*` for cross-project access.
 
 See [Request routing](using.md#request-routing).
+
+## 13. A cursor can receive rows before a later failure
+
+Library backends stream batches. A cursor client can receive rows before a later backend or conversion fails.
+The error aborts the query. It does not make the earlier rows a complete result.
+PostgREST aggregates rows before sending the HTTP response. HTTP callers do not receive these cursor batches.
+
+Another proxy scan drains the open backend stream before it starts. Direct calls to `duckdb.query()` do not trigger that draining and can fail.
+Close the proxy cursor before issuing unrelated DuckDB queries in the same session.
+See the [executor contract](internals/plugin.md#executor-contract).

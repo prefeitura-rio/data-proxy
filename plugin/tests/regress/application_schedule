@@ -12,6 +12,10 @@ test: policy
 test: compose
 test: owner_context
 test: read_path
+test: transport
+test: transport_auto
+test: transport_wide
+test: streaming
 test: backend_compose
 test: source_connections
 test: approx

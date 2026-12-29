@@ -9,22 +9,25 @@
 /** Library backends compile against the PostgreSQL major version of their host. */
 enum { PG_DATA_PROXY_BACKEND_ABI_VERSION = 1 };
 
-/** The core owns every object. Append rows that match descriptor directly to rows.
- * Do not free or retain these objects. Honor work_mem through the supplied tuplestore.
- * Resolve no claims or privileges: the core supplies authorized policy and runs scan as its owner. */
+/** The core owns the request, descriptor and callback memory context. Backends own state.
+ * Keep persistent allocations in that context, not an SPI procedure context.
+ * The core supplies authorized policy and invokes callbacks as the extension owner. */
 typedef struct PgDataProxyBackendScan {
     Jsonb *request;
     TupleDesc descriptor;
-    Tuplestorestate *rows;
+    void *state;
 } PgDataProxyBackendScan;
 
-/** A versioned library interface. scan enforces policy, slices and every requested exact operation.
+/** A versioned stream interface. Enforce policy, slices and every requested exact operation.
  * Raise PostgreSQL errors on failure. Honor cancellation and external-call timeouts.
  * Keep the entry point free of source reads. The core may inspect the API without executing scan. */
 typedef struct PgDataProxyBackendApi {
     uint32 abi_version;
     uint32 struct_size;
-    void (*scan)(const PgDataProxyBackendScan *scan);
+    void (*open)(PgDataProxyBackendScan *scan);
+    /** Append at most max_rows rows. Return true when another fetch may produce rows. */
+    bool (*fetch)(const PgDataProxyBackendScan *scan, Tuplestorestate *rows, int max_rows);
+    void (*close)(PgDataProxyBackendScan *scan);
 } PgDataProxyBackendApi;
 
 typedef const PgDataProxyBackendApi *(*PgDataProxyBackendEntrypoint)(void);
@@ -37,6 +40,7 @@ enum { PG_DATA_PROXY_CORE_ABI_VERSION = 1 };
 typedef struct PgDataProxyCoreApi {
     uint32 abi_version;
     uint32 struct_size;
+    /** Fill rows and return the number of backend calls. Zero means no authorized backend ran. */
     uint64 (*scan)(Oid table, TupleDesc descriptor, Tuplestorestate *rows, const Jsonb *work);
     const char *(*column_type)(Oid table, AttrNumber column);
     const char *(*bound_text)(Oid type, Datum value);

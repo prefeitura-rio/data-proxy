@@ -52,7 +52,12 @@ Oid pg_data_proxy_extension_owner(void);
 ProxyOwnerContext pg_data_proxy_save_context(void);
 void pg_data_proxy_enter_owner(const ProxyOwnerContext *context);
 void pg_data_proxy_restore_context(const ProxyOwnerContext *context);
-void pg_data_proxy_backend_scan(const ProxyBackendCall *call);
+typedef struct ProxyBackendStream ProxyBackendStream;
+ProxyBackendStream *pg_data_proxy_stream_begin(Oid table, TupleDesc descriptor, const Jsonb *work);
+bool pg_data_proxy_stream_next(ProxyBackendStream *stream, TupleTableSlot *slot);
+void pg_data_proxy_stream_end(ProxyBackendStream *stream);
+void pg_data_proxy_stream_drain(void);
+List *pg_data_proxy_stream_reports(const ProxyBackendStream *stream);
 List *pg_data_proxy_table_scan(Oid table, TupleDesc descriptor, Tuplestorestate *rows, const Jsonb *work);
 void pg_data_proxy_explain_backends(const ForeignScanState *node, struct ExplainState *explain);
 

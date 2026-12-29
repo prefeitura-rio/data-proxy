@@ -253,6 +253,15 @@ def isolation-tests [connection: record, output: path]: nothing -> nothing {
     }
 }
 
+# Cancel a later native stream fetch on the application fixture.
+def streaming-isolation [output: path]: nothing -> record {
+    let tests = test-path streaming
+
+    make-dirs $output
+    ^$env.PG_ISOLATION_REGRESS --use-existing --host=127.0.0.1 $'--port=($env.TEST_POSTGRES_PORT)' --user=test $'--dbname=($DATABASE)' $'--inputdir=($tests)' $'--outputdir=($output)' $'--schedule=($tests | path join isolation_schedule)'
+    | complete
+}
+
 # Print pg_regress results before reporting failure.
 def check-regress []: record -> nothing {
     let result = $in
@@ -277,8 +286,14 @@ def "main regress" []: nothing -> nothing {
             if $core.exit_code != 0 {
                 $core
             } else {
-                pg-regress $DATABASE application_schedule ($output | path join results application) $connection --use-existing
-                | update stdout {|out| $core.stdout + $out.stdout }
+                let application = pg-regress $DATABASE application_schedule ($output | path join results application) $connection --use-existing
+
+                if $application.exit_code == 0 {
+                    streaming-isolation ($output | path join results streaming)
+                    | update stdout {|out| $core.stdout + $application.stdout + $out.stdout }
+                } else {
+                    $application | update stdout {|out| $core.stdout + $out.stdout }
+                }
             }
         }
     } finally {

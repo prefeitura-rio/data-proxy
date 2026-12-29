@@ -3,11 +3,17 @@
 #include "catalog/pg_collation_d.h"
 #include "catalog/pg_type_d.h"
 #include "executor/spi.h"
+#include "tcop/dest.h"
+#include "tcop/pquery.h"
 #include "fmgr.h"
 #include "funcapi.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
+#include "parser/parse_coerce.h"
+#include "utils/lsyscache.h"
 #include "utils/builtins.h"
+#include "utils/numeric.h"
+#include "utils/timestamp.h"
 #include "utils/fmgrprotos.h"
 #include "utils/guc.h"
 #include "utils/memutils.h"
@@ -233,10 +239,8 @@ static void backend_attach(const Jsonb *request)
 
     statement = CStringGetTextDatum(attach);
 
-    if (SPI_execute("SELECT duckdb.raw_query('LOAD httpfs; LOAD postgres_scanner; LOAD ducklake')", true, 0) !=
-            SPI_OK_SELECT ||
-        SPI_execute_with_args("SELECT duckdb.raw_query($1)", 1, &text_type, &statement, NULL, true, 0) !=
-            SPI_OK_SELECT) {
+    if (SPI_execute_with_args("SELECT duckdb.raw_query($1)", 1, &text_type, &statement, NULL, true, 0) !=
+        SPI_OK_SELECT) {
         backend_unavailable("duckdb attachment");
     }
 }
@@ -316,120 +320,295 @@ static bool backend_average(Jsonb *request, const char *name)
     return false;
 }
 
-/** Finalize AVG carriers in C. An SQL cast would let pg_duckdb translate numeric division to a fixed decimal. */
-static char *backend_average_value(char *carrier)
+typedef struct BackendColumn {
+    int attribute;
+    bool native;
+    bool average;
+    FmgrInfo coercion;
+    PGFunction scale;
+} BackendColumn;
+
+static bool backend_native_type(Oid type)
 {
-    char *separator = carrier + strcspn(carrier, "/");
-    Datum sum;
-    Datum count;
-    Datum average;
+    static const Oid types[] = {INT8OID,      INT4OID,        INT2OID,     BOOLOID,   UUIDOID,   DATEOID,
+                                TIMESTAMPOID, TIMESTAMPTZOID, TEXTOID,     FLOAT8OID, FLOAT4OID, NUMERICOID,
+                                TIMEOID,      TIMETZOID,      INTERVALOID, BYTEAOID};
 
-    if (*separator != '/') {
-        backend_wrong_shape("invalid average carrier");
+    for (size_t index = 0; index < lengthof(types); index++) {
+        if (types[index] == type) {
+            return true;
+        }
     }
-
-    *separator = '\0';
-
-    sum = DirectFunctionCall3(numeric_in, CStringGetDatum(carrier), ObjectIdGetDatum(InvalidOid), Int32GetDatum(-1));
-    count = DirectFunctionCall3(numeric_in, CStringGetDatum(separator + 1), ObjectIdGetDatum(InvalidOid),
-                                Int32GetDatum(-1));
-    average = DirectFunctionCall2(numeric_div, sum, count);
-    return DatumGetCString(DirectFunctionCall1(numeric_out, average));
+    return false;
 }
 
-/** NULL aggregate sums represent empty averages. Other text values pass directly to PostgreSQL input functions. */
-static char *backend_row_value(HeapTuple row, int column, bool average)
+static bool backend_native_column(const FormData_pg_attribute *column)
 {
-    char *value = SPI_getvalue(row, SPI_tuptable->tupdesc, column + 1);
+    const Oid element = get_element_type(column->atttypid);
 
-    return average && value != NULL ? backend_average_value(value) : value;
+    return backend_native_type(column->atttypid) ||
+           (column->atttypmod < 0 && OidIsValid(element) && backend_native_type(element));
 }
 
-/** Apply PostgreSQL input functions and typmods outside DuckDB, with bounded conversion memory per row. */
-static void backend_text_rows(const PgDataProxyBackendScan *call, Portal cursor, Jsonb *request)
+static PGFunction backend_scale(Oid type)
 {
-    AttInMetadata *input = TupleDescGetAttInMetadata(call->descriptor);
-    char **values = palloc0_array(char *, (Size)call->descriptor->natts);
-    MemoryContext row_context =
-        AllocSetContextCreate(CurrentMemoryContext, "pg_data_proxy conversion", ALLOCSET_SMALL_SIZES);
-
-    bool *averages = palloc0_array(bool, (Size)call->descriptor->natts);
-
-    for (int index = 0; index < call->descriptor->natts; index++) {
-        averages[index] = backend_average(request, NameStr(TupleDescAttr(call->descriptor, index)->attname));
+    switch (type) {
+    case NUMERICOID:
+        return numeric;
+    case TIMESTAMPOID:
+        return timestamp_scale;
+    case TIMESTAMPTZOID:
+        return timestamptz_scale;
+    case TIMEOID:
+        return time_scale;
+    case TIMETZOID:
+        return timetz_scale;
+    case INTERVALOID:
+        return interval_scale;
+    default:
+        return NULL;
     }
+}
 
-    for (;;) {
-        SPI_cursor_fetch(cursor, true, DUCKDB_FETCH_ROWS);
-        if (SPI_processed == 0) {
-            SPI_freetuptable(SPI_tuptable);
-            break;
-        }
+static bool backend_integer(Oid type)
+{
+    return type == INT2OID || type == INT4OID || type == INT8OID;
+}
 
-        if (SPI_tuptable == NULL || SPI_tuptable->tupdesc->natts != call->descriptor->natts) {
-            backend_wrong_shape("duckdb returned the wrong number of columns");
-        }
+static bool backend_coercion(Oid source, const FormData_pg_attribute *target, BackendColumn *column)
+{
+    Oid function;
+    const bool integer = backend_integer(source);
+    const bool permitted = (integer && (backend_integer(target->atttypid) || target->atttypid == NUMERICOID)) ||
+                           (source == FLOAT4OID && target->atttypid == FLOAT8OID);
 
-        for (uint64 index = 0; index < SPI_processed; index++) {
-            MemoryContext previous = MemoryContextSwitchTo(row_context);
-            HeapTuple tuple;
+    column->coercion.fn_oid = InvalidOid;
+    if (source == target->atttypid) {
+        return true;
+    }
+    if (source == NUMERICOID && backend_integer(target->atttypid)) {
+        backend_wrong_shape("numeric source cannot implicitly become an integer");
+    }
+    if (!permitted ||
+        find_coercion_pathway(target->atttypid, source, COERCION_EXPLICIT, &function) != COERCION_PATH_FUNC ||
+        !OidIsValid(function) || get_func_nargs(function) != 1) {
+        return false;
+    }
+    fmgr_info(function, &column->coercion);
+    return true;
+}
 
-            CHECK_FOR_INTERRUPTS();
-            for (int column = 0; column < call->descriptor->natts; column++) {
-                values[column] = backend_row_value(SPI_tuptable->vals[index], column, averages[column]);
+static bool backend_row_shape(const PgDataProxyBackendScan *call, BackendColumn *columns, TupleDesc actual)
+{
+    const int count = call->descriptor->natts;
+    const BackendColumn *last;
+    bool fallback = false;
+
+    if (count == 0) {
+        backend_wrong_shape("backend result requires at least one column");
+    }
+    last = &columns[count - 1];
+
+    if (actual->natts != last->attribute + (last->average ? 1 : 0)) {
+        backend_wrong_shape("duckdb returned the wrong number of columns");
+    }
+    for (int index = 0; index < count; index++) {
+        BackendColumn *column = &columns[index];
+        const Oid source = TupleDescAttr(actual, column->attribute - 1)->atttypid;
+        const FormData_pg_attribute *target = TupleDescAttr(call->descriptor, index);
+
+        if (column->average) {
+            if (source != NUMERICOID || TupleDescAttr(actual, column->attribute)->atttypid != INT8OID) {
+                backend_wrong_shape("duckdb returned the wrong average carriers");
             }
-            tuple = BuildTupleFromCStrings(input, values);
-            tuplestore_puttuple(call->rows, tuple);
-            MemoryContextSwitchTo(previous);
-            MemoryContextReset(row_context);
+        } else if (column->native) {
+            if (!backend_coercion(source, target, column)) {
+                column->native = false;
+                fallback = true;
+            }
+        } else if (source != TEXTOID) {
+            backend_wrong_shape("duckdb returned the wrong text carrier");
         }
-        SPI_freetuptable(SPI_tuptable);
     }
-    MemoryContextDelete(row_context);
+    return fallback;
 }
 
-/** The DuckDB row path uses only text carriers. Division takes place in PostgreSQL, outside duckdb.query. */
-static void backend_projection(StringInfo sql, Jsonb *request, const FormData_pg_attribute *column, int index)
+static Datum backend_row_value(const Datum *source_values, const bool *source_nulls, BackendColumn *column,
+                               const FormData_pg_attribute *target, AttInMetadata *input, int position, bool *isnull)
+{
+    const Datum value = source_values[column->attribute - 1];
+
+    *isnull = source_nulls[column->attribute - 1];
+
+    if (*isnull) {
+        return (Datum)0;
+    }
+    if (column->average) {
+        const bool count_null = source_nulls[column->attribute];
+        const Datum count = source_values[column->attribute];
+
+        if (count_null || DatumGetInt64(count) <= 0) {
+            backend_wrong_shape("invalid average count");
+        }
+        return DirectFunctionCall2(numeric_div, value, DirectFunctionCall1(int8_numeric, count));
+    }
+    if (column->native) {
+        Datum converted = value;
+
+        if (OidIsValid(column->coercion.fn_oid)) {
+            converted = FunctionCall1(&column->coercion, converted);
+        }
+        if (column->scale != NULL && target->atttypmod >= 0) {
+            converted = DirectFunctionCall2(column->scale, converted, Int32GetDatum(target->atttypmod));
+        }
+        return converted;
+    }
+    return InputFunctionCall(&input->attinfuncs[position], TextDatumGetCString(value), input->attioparams[position],
+                             input->atttypmods[position]);
+}
+
+typedef struct DuckdbReceiver {
+    DestReceiver receiver;
+    const PgDataProxyBackendScan *call;
+    Tuplestorestate *rows;
+} DuckdbReceiver;
+
+typedef struct DuckdbScan {
+    const char *portal;
+    BackendColumn *columns;
+    AttInMetadata *input;
+    Datum *values;
+    bool *nulls;
+    DuckdbReceiver receiver;
+    MemoryContext row_context;
+} DuckdbScan;
+
+static void receiver_start(DestReceiver *self, int operation, TupleDesc descriptor)
+{
+    (void)self;
+    (void)operation;
+    (void)descriptor;
+}
+static void receiver_end(DestReceiver *self)
+{
+    (void)self;
+}
+static bool receiver_row(TupleTableSlot *slot, DestReceiver *destination)
+{
+    DuckdbReceiver *receiver = (DuckdbReceiver *)destination;
+    DuckdbScan *state = receiver->call->state;
+    MemoryContext previous;
+    slot_getallattrs(slot);
+    previous = MemoryContextSwitchTo(state->row_context);
+    CHECK_FOR_INTERRUPTS();
+    for (int i = 0; i < receiver->call->descriptor->natts; i++) {
+        state->values[i] =
+            backend_row_value(slot->tts_values, slot->tts_isnull, &state->columns[i],
+                              TupleDescAttr(receiver->call->descriptor, i), state->input, i, &state->nulls[i]);
+    }
+    tuplestore_putvalues(receiver->rows, receiver->call->descriptor, state->values, state->nulls);
+    MemoryContextSwitchTo(previous);
+    MemoryContextReset(state->row_context);
+    return true;
+}
+static bool backend_rows(const PgDataProxyBackendScan *call, Tuplestorestate *rows, int max_rows)
+{
+    DuckdbScan *state = call->state;
+    Portal cursor = SPI_cursor_find(state->portal);
+    uint64 count;
+
+    if (cursor == NULL) {
+        backend_unavailable("DuckDB stream cursor");
+    }
+    state->receiver.rows = rows;
+    count = PortalRunFetch(cursor, FETCH_FORWARD, (long)max_rows, &state->receiver.receiver);
+    return count == (uint64)max_rows;
+}
+
+static void backend_projection(StringInfo sql, Jsonb *request, const FormData_pg_attribute *column, int index,
+                               BackendColumn *transport)
 {
     const char *name = NameStr(column->attname);
 
-    if (backend_average(request, name)) {
-        const char *sum = quote_literal_cstr(psprintf("%s_sum", name));
-        const char *count = quote_literal_cstr(psprintf("%s_count", name));
-
-        appendStringInfo(sql, "%s(r[%s]::text || '/' || r[%s]::text) AS %s", index == 0 ? "" : ", ", sum, count,
-                         pg_data_proxy_duckdb_identifier(name));
+    if (transport->average) {
+        appendStringInfo(sql, "%sr[%s] AS %s, r[%s]::bigint AS %s", index == 0 ? "" : ", ",
+                         quote_literal_cstr(psprintf("%s_sum", name)), quote_identifier(name),
+                         quote_literal_cstr(psprintf("%s_count", name)), quote_identifier(psprintf("%s_count", name)));
     } else {
-        appendStringInfo(sql, "%sr[%s]%s::text AS %s", index == 0 ? "" : ", ", quote_literal_cstr(name),
-                         backend_column_cast(backend_column_type(request, index), column->atttypid),
-                         pg_data_proxy_duckdb_identifier(name));
+        const char *source = backend_column_type(request, index);
+        appendStringInfo(sql, "%sr[%s]%s%s AS %s", index == 0 ? "" : ", ", quote_literal_cstr(name),
+                         transport->native ? "" : backend_column_cast(source, column->atttypid),
+                         transport->native && column->atttypid != TEXTOID ? "" : "::text", quote_identifier(name));
     }
 }
 
-/** DuckDB returns text. PostgreSQL, not DuckDB's SQL translator, owns casts such as jsonb and typmods. */
-static void backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request)
+static void backend_query(StringInfo sql, const PgDataProxyBackendScan *call, Jsonb *request, const char *composed,
+                          BackendColumn *columns)
 {
-    const char *composed = pg_data_proxy_compose_request(request);
-    StringInfoData sql;
-    Portal cursor;
+    int attribute = 1;
 
-    initStringInfo(&sql);
-    appendStringInfoString(&sql, "SELECT ");
+    resetStringInfo(sql);
+    appendStringInfoString(sql, "SELECT ");
     for (int index = 0; index < call->descriptor->natts; index++) {
         const FormData_pg_attribute *column = TupleDescAttr(call->descriptor, index);
 
         if (column->attisdropped) {
             backend_wrong_shape("backend result descriptor contains a dropped column");
         }
-        backend_projection(&sql, request, column, index);
+        columns[index].attribute = attribute;
+        backend_projection(sql, request, column, index, &columns[index]);
+        attribute += columns[index].average ? 2 : 1;
     }
     /* pg_duckdb infers its row type from a literal query at plan time, not a bound parameter. */
-    appendStringInfo(&sql, " FROM duckdb.query(%s) r", quote_literal_cstr(composed));
-    if (SPI_execute("SELECT duckdb.raw_query('SET allocator_background_threads=true; "
-                    "SET allocator_flush_threshold=''16MiB''')",
-                    true, 0) != SPI_OK_SELECT) {
-        backend_unavailable("DuckDB allocator settings");
+    appendStringInfo(sql, " FROM duckdb.query(%s) r", quote_literal_cstr(composed));
+}
+
+static void backend_setup_cached(void)
+{
+    bool isnull;
+    bool ready;
+    Portal probe = SPI_cursor_open_with_args(NULL,
+                                             "SELECT r['ready']::boolean FROM duckdb.query('SELECT "
+                                             "coalesce(getvariable(''pg_data_proxy_setup''),false) ready') r",
+                                             0, NULL, NULL, NULL, true, 0);
+    if (probe == NULL) {
+        backend_spi_failed();
     }
+    SPI_cursor_fetch(probe, true, 1);
+    if (SPI_processed != 1) {
+        backend_spi_failed();
+    }
+    ready = DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
+    SPI_freetuptable(SPI_tuptable);
+    SPI_cursor_close(probe);
+    if (isnull || !ready) {
+        if (SPI_execute("SELECT duckdb.raw_query('SET allocator_background_threads=true; SET "
+                        "allocator_flush_threshold=''16MiB''; LOAD httpfs; LOAD postgres_scanner; LOAD ducklake; SET "
+                        "VARIABLE pg_data_proxy_setup=true')",
+                        true, 0) != SPI_OK_SELECT) {
+            backend_spi_failed();
+        }
+    }
+}
+
+/** Native-safe values bypass text. PostgreSQL owns fallback input, type modifiers and AVG division. */
+static Portal backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request, BackendColumn *columns)
+{
+    MemoryContext caller = CurrentMemoryContext;
+    const char *composed = pg_data_proxy_compose_request(request);
+    StringInfoData sql;
+    Portal cursor;
+
+    initStringInfo(&sql);
+    for (int index = 0; index < call->descriptor->natts; index++) {
+        const FormData_pg_attribute *column = TupleDescAttr(call->descriptor, index);
+
+        columns[index].native = backend_native_column(column);
+        columns[index].average = backend_average(request, NameStr(column->attname));
+        columns[index].scale = backend_scale(column->atttypid);
+    }
+    backend_query(&sql, call, request, composed, columns);
+    backend_setup_cached();
     backend_attach(request);
     if (SPI_execute_with_args(
             "SELECT duckdb.raw_query('LOAD datasketches FROM query.farm') "
@@ -441,26 +620,87 @@ static void backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request)
     if (cursor == NULL || cursor->tupDesc == NULL) {
         backend_unavailable("duckdb");
     }
-    backend_text_rows(call, cursor, request);
-    SPI_cursor_close(cursor);
+    MemoryContextSwitchTo(caller);
+    if (backend_row_shape(call, columns, cursor->tupDesc)) {
+        SPI_cursor_close(cursor);
+        backend_query(&sql, call, request, composed, columns);
+        cursor = SPI_cursor_open_with_args(NULL, sql.data, 0, NULL, NULL, NULL, true, 0);
+        MemoryContextSwitchTo(caller);
+        if (cursor == NULL || cursor->tupDesc == NULL || backend_row_shape(call, columns, cursor->tupDesc)) {
+            backend_wrong_shape("source types changed while preparing text carriers");
+        }
+    }
+    return cursor;
 }
 
-/** Own the SPI lifetime. The core owns privileges, authorization, descriptor and output storage. */
-static void duckdb_scan(const PgDataProxyBackendScan *scan)
+/** Named SPI portals outlive SPI_finish. Their transaction resource owner handles error cleanup. */
+static void duckdb_open(PgDataProxyBackendScan *scan)
 {
+    MemoryContext caller = CurrentMemoryContext;
+    DuckdbScan *state;
+    Portal cursor;
+
     reject_forced_execution();
     if (SPI_connect() != SPI_OK_CONNECT) {
         backend_spi_failed();
     }
-    backend_duckdb(scan, scan->request);
+    MemoryContextSwitchTo(caller);
+    state = palloc0(sizeof(*state));
+    scan->state = state;
+    state->columns = palloc0_array(BackendColumn, (Size)scan->descriptor->natts);
+    state->input = TupleDescGetAttInMetadata(scan->descriptor);
+    state->values = palloc_array(Datum, (Size)scan->descriptor->natts);
+    state->nulls = palloc_array(bool, (Size)scan->descriptor->natts);
+    state->row_context = AllocSetContextCreate(caller, "pg_data_proxy conversion", ALLOCSET_SMALL_SIZES);
+    cursor = backend_duckdb(scan, scan->request, state->columns);
+    MemoryContextSwitchTo(caller);
+    state->portal = pstrdup(cursor->name);
+    state->receiver = (DuckdbReceiver){.receiver = {.receiveSlot = receiver_row,
+                                                    .rStartup = receiver_start,
+                                                    .rShutdown = receiver_end,
+                                                    .rDestroy = receiver_end,
+                                                    .mydest = DestTuplestore},
+                                       .call = scan};
     SPI_finish();
+}
+
+static bool duckdb_fetch(const PgDataProxyBackendScan *scan, Tuplestorestate *rows, int max_rows)
+{
+    bool more;
+
+    if (SPI_connect() != SPI_OK_CONNECT) {
+        backend_spi_failed();
+    }
+    more = backend_rows(scan, rows, max_rows);
+    SPI_finish();
+    return more;
+}
+
+static void duckdb_close(PgDataProxyBackendScan *scan)
+{
+    DuckdbScan *state = scan->state;
+    Portal cursor;
+
+    if (state == NULL) {
+        return;
+    }
+    if (SPI_connect() != SPI_OK_CONNECT) {
+        backend_spi_failed();
+    }
+    cursor = state->portal == NULL ? NULL : SPI_cursor_find(state->portal);
+    if (cursor != NULL) {
+        SPI_cursor_close(cursor);
+    }
+    SPI_finish();
+    MemoryContextDelete(state->row_context);
+    scan->state = NULL;
 }
 
 /** Every backend, including DuckDB, consumes the same public ABI. */
 const PgDataProxyBackendApi *pg_data_proxy_backend(void)
 {
     static const PgDataProxyBackendApi api = {PG_DATA_PROXY_BACKEND_ABI_VERSION, (uint32)sizeof(PgDataProxyBackendApi),
-                                              duckdb_scan};
+                                              duckdb_open, duckdb_fetch, duckdb_close};
 
     reject_forced_execution();
     return &api;

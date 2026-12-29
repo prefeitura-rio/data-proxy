@@ -2,6 +2,7 @@
 #include "pg_data_proxy.h"
 #include "pg_data_proxy_backend.h"
 #include "access/htup_details.h"
+#include "access/xact.h"
 #include "access/table.h"
 #include "access/tableam.h"
 #include "catalog/namespace.h"
@@ -241,7 +242,8 @@ static const PgDataProxyBackendApi *backend_api(const char *library)
     api = entry.backend();
 
     if (api == NULL || api->abi_version != PG_DATA_PROXY_BACKEND_ABI_VERSION ||
-        api->struct_size != sizeof(PgDataProxyBackendApi) || api->scan == NULL) {
+        api->struct_size != sizeof(PgDataProxyBackendApi) || api->open == NULL || api->fetch == NULL ||
+        api->close == NULL) {
         backend_invalid_request("incompatible backend library API");
     }
 
@@ -288,15 +290,6 @@ Jsonb *pg_data_proxy_backend_capabilities(const char *name)
     table_endscan(scan);
     table_close(registry, AccessShareLock);
     return result;
-}
-
-/** Libraries append directly to the checked result contract. No second row store or copy exists. */
-static void backend_library(const ProxyBackendCall *call, Jsonb *request, const char *library)
-{
-    const PgDataProxyBackendApi *api = backend_api(library);
-    const PgDataProxyBackendScan scan = {.request = request, .descriptor = call->descriptor, .rows = call->rows};
-
-    api->scan(&scan);
 }
 
 /** Execute a SQL handler with one bound JSONB request. PostgreSQL checks the record against the column declaration. */
@@ -445,54 +438,10 @@ static BackendHandler backend_resolve(const ProxyBackendCall *call)
     return handler;
 }
 
-/** Recheck the registry at dispatch, including after a previous handler returns. */
-static void backend_execute(const ProxyBackendCall *call)
-{
-    const BackendHandler handler = backend_resolve(call);
-
-    if (handler.library != NULL) {
-        backend_library(call, handler.request, handler.library);
-    } else {
-        backend_sql(call, handler.request, handler.name);
-    }
-}
-
-/** Own the SPI lifetime separately from the privilege switch. PostgreSQL unwinds SPI on a propagated error. */
-static void backend_connected(const ProxyBackendCall *call)
-{
-    if (SPI_connect() != SPI_OK_CONNECT) {
-        backend_spi_failed();
-    }
-    backend_execute(call);
-    SPI_finish();
-}
-
-/** Claims and policy belong to the request. Only execution privileges switch to the extension owner. */
-void pg_data_proxy_backend_scan(const ProxyBackendCall *call)
-{
-    ProxyOwnerContext context;
-
-    if (!backend_request(call->request)) {
-        return;
-    }
-    context = pg_data_proxy_save_context();
-    PG_TRY();
-    {
-        pg_data_proxy_enter_owner(&context);
-        backend_connected(call);
-    }
-    PG_CATCH();
-    {
-        pg_data_proxy_restore_context(&context);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    pg_data_proxy_restore_context(&context);
-}
-
 /** Group authorized sources before invoking a backend. Copy requests before nested SPI replaces its result table. */
 static List *table_requests(Oid table)
 {
+    MemoryContext caller = CurrentMemoryContext;
     Oid type = REGCLASSOID;
     Datum argument = ObjectIdGetDatum(table);
     List *requests = NIL;
@@ -518,6 +467,7 @@ static List *table_requests(Oid table)
     if (SPI_execute_with_args(query, 1, &type, &argument, NULL, true, 0) != SPI_OK_SELECT) {
         backend_spi_failed();
     }
+    MemoryContextSwitchTo(caller);
     for (uint64 index = 0; index < SPI_processed; index++) {
         bool isnull;
         const Datum value = SPI_getbinval(SPI_tuptable->vals[index], SPI_tuptable->tupdesc, 2, &isnull);
@@ -536,72 +486,348 @@ static List *table_requests(Oid table)
     return requests;
 }
 
-/** Own the SPI lifetime for access resolution and all selected backends. */
-static List *table_connected(Oid table, TupleDesc descriptor, Tuplestorestate *rows, const Jsonb *work)
-{
-    MemoryContext caller = CurrentMemoryContext;
+struct ProxyBackendStream {
+    MemoryContext context;
+    MemoryContextCallback cleanup;
+    TupleDesc descriptor;
+    Tuplestorestate *rows;
+    TupleTableSlot *copy;
     List *requests;
-    List *reports = NIL;
+    int position;
+    const PgDataProxyBackendApi *api;
+    PgDataProxyBackendScan scan;
+    ProxyBackendReport *report;
+    List *reports;
+    bool opened;
+    bool done;
+    bool busy;
+};
+
+static ProxyBackendStream *active_stream;
+static bool stream_callbacks;
+
+// cppcheck-suppress constParameterCallback
+static void stream_reset(void *argument)
+{
+    if (active_stream == argument) {
+        active_stream = NULL;
+    }
+}
+
+static void stream_transaction(XactEvent event, void *argument)
+{
+    (void)argument;
+    if (event == XACT_EVENT_COMMIT || event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_COMMIT ||
+        event == XACT_EVENT_PARALLEL_ABORT) {
+        active_stream = NULL;
+    }
+}
+
+static ProxyBackendStream *stream_create(TupleDesc descriptor)
+{
+    MemoryContext parent = CurrentMemoryContext;
+    MemoryContext context = AllocSetContextCreate(parent, "pg_data_proxy backend stream", ALLOCSET_DEFAULT_SIZES);
+    MemoryContext previous = MemoryContextSwitchTo(context);
+    ProxyBackendStream *stream = palloc0(sizeof(*stream));
+
+    stream->context = context;
+    stream->descriptor = descriptor;
+    stream->rows = tuplestore_begin_heap(true, false, work_mem);
+    stream->copy = MakeSingleTupleTableSlot(descriptor, &TTSOpsMinimalTuple);
+    stream->cleanup.func = stream_reset;
+    stream->cleanup.arg = stream;
+    MemoryContextRegisterResetCallback(context, &stream->cleanup);
+    if (!stream_callbacks) {
+        RegisterXactCallback(stream_transaction, NULL);
+        stream_callbacks = true;
+    }
+    MemoryContextSwitchTo(previous);
+    return stream;
+}
+
+static void stream_owned(ProxyBackendStream *stream, void (*action)(ProxyBackendStream *stream))
+{
+    const ProxyOwnerContext owner = pg_data_proxy_save_context();
+    MemoryContext previous = MemoryContextSwitchTo(stream->context);
+
+    stream->busy = true;
+    PG_TRY();
+    {
+        pg_data_proxy_enter_owner(&owner);
+        action(stream);
+    }
+    PG_CATCH();
+    {
+        stream->busy = false;
+        if (active_stream == stream) {
+            active_stream = NULL;
+        }
+        MemoryContextSwitchTo(previous);
+        pg_data_proxy_restore_context(&owner);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    stream->busy = false;
+    MemoryContextSwitchTo(previous);
+    pg_data_proxy_restore_context(&owner);
+}
+
+// cppcheck-suppress constParameterCallback
+static void stream_prepare(ProxyBackendStream *stream)
+{
+    MemoryContext context = CurrentMemoryContext;
 
     if (SPI_connect() != SPI_OK_CONNECT) {
         backend_spi_failed();
     }
-    requests = table_requests(table);
-    foreach_ptr(ProxyBackendCall, call, requests)
+    foreach_ptr(const ProxyBackendCall, call, stream->requests)
     {
-        if (work != NULL) {
-            call->request =
-                DatumGetJsonbP(DirectFunctionCall2(jsonb_concat, JsonbPGetDatum(call->request), JsonbPGetDatum(work)));
-        }
         (void)backend_resolve(call);
     }
-    foreach_ptr(ProxyBackendCall, call, requests)
-    {
-        const int64 before = tuplestore_tuple_count(rows);
-        ProxyBackendReport *report;
-        MemoryContext previous;
-
-        CHECK_FOR_INTERRUPTS();
-        call->descriptor = descriptor;
-        call->rows = rows;
-        backend_execute(call);
-        previous = MemoryContextSwitchTo(caller);
-        report = palloc(sizeof(*report));
-        report->name = pstrdup(call->name);
-        report->rows = tuplestore_tuple_count(rows) - before;
-        report->request = DatumGetJsonbPCopy(JsonbPGetDatum(call->request));
-        reports = lappend(reports, report);
-        MemoryContextSwitchTo(previous);
-    }
     SPI_finish();
-    return reports;
+    MemoryContextSwitchTo(context);
 }
 
-/** Keep one owner switch around access resolution and all selected backends. */
-static List *table_scan(Oid table, TupleDesc descriptor, Tuplestorestate *rows, const Jsonb *work)
+static BackendHandler stream_resolve(const ProxyBackendCall *call)
 {
-    const ProxyOwnerContext context = pg_data_proxy_save_context();
-    List *reports = NIL;
+    MemoryContext context = CurrentMemoryContext;
+    BackendHandler handler;
+
+    if (SPI_connect() != SPI_OK_CONNECT) {
+        backend_spi_failed();
+    }
+    MemoryContextSwitchTo(context);
+    handler = backend_resolve(call);
+    MemoryContextSwitchTo(context);
+    handler.name = pstrdup(handler.name);
+    handler.library = handler.library == NULL ? NULL : pstrdup(handler.library);
+    handler.request = DatumGetJsonbPCopy(JsonbPGetDatum(handler.request));
+    SPI_finish();
+    return handler;
+}
+
+static void stream_report(ProxyBackendStream *stream, const ProxyBackendCall *call, const Jsonb *request)
+{
+    ProxyBackendReport *report = palloc0(sizeof(*report));
+
+    report->name = pstrdup(call->name);
+    report->request = DatumGetJsonbPCopy(JsonbPGetDatum(request));
+    stream->reports = lappend(stream->reports, report);
+    stream->report = report;
+}
+
+static void stream_close(ProxyBackendStream *stream)
+{
+    if (stream->opened) {
+        stream->opened = false;
+        stream->api->close(&stream->scan);
+    }
+    if (active_stream == stream) {
+        active_stream = NULL;
+    }
+    stream->api = NULL;
+}
+
+static void stream_fill(ProxyBackendStream *stream)
+{
+    const int64 before = tuplestore_tuple_count(stream->rows);
+    bool more = false;
+
+    if (stream->position >= list_length(stream->requests)) {
+        stream->done = true;
+        return;
+    }
+    if (!stream->opened) {
+        ProxyBackendCall *call = list_nth(stream->requests, stream->position);
+        const BackendHandler handler = stream_resolve(call);
+
+        stream_report(stream, call, handler.request);
+        if (handler.library == NULL) {
+            if (SPI_connect() != SPI_OK_CONNECT) {
+                backend_spi_failed();
+            }
+            call->descriptor = stream->descriptor;
+            call->rows = stream->rows;
+            backend_sql(call, handler.request, handler.name);
+            SPI_finish();
+        } else {
+            stream->api = backend_api(handler.library);
+            stream->scan =
+                (PgDataProxyBackendScan){.request = handler.request, .descriptor = stream->descriptor, .state = NULL};
+            stream->opened = true;
+            active_stream = stream;
+            stream->api->open(&stream->scan);
+        }
+    }
+    if (stream->opened) {
+        const int64 start = tuplestore_tuple_count(stream->rows);
+        int64 fetched;
+
+        CHECK_FOR_INTERRUPTS();
+        more = stream->api->fetch(&stream->scan, stream->rows, PG_DATA_PROXY_FETCH_ROWS);
+        fetched = tuplestore_tuple_count(stream->rows) - start;
+        if (fetched > PG_DATA_PROXY_FETCH_ROWS || fetched < 0 || (more && fetched == 0)) {
+            backend_invalid_request("backend fetch violates the batch contract");
+        }
+        if (!more) {
+            stream_close(stream);
+        }
+    }
+    stream->report->rows += tuplestore_tuple_count(stream->rows) - before;
+    if (!more) {
+        stream->position++;
+        stream->done = stream->position >= list_length(stream->requests);
+    }
+}
+
+/** Contention materializes only the unread remainder, leaving the consumer's current tuple untouched. */
+void pg_data_proxy_stream_drain(void)
+{
+    ProxyBackendStream *stream = active_stream;
+    MemoryContext previous;
+    Tuplestorestate *buffered;
+
+    if (stream == NULL) {
+        return;
+    }
+    if (stream->busy) {
+        backend_invalid_request("backend callbacks cannot recursively start a proxy scan");
+    }
+    previous = MemoryContextSwitchTo(stream->context);
+    buffered = tuplestore_begin_heap(true, false, work_mem);
+    while (tuplestore_gettupleslot(stream->rows, true, true, stream->copy)) {
+        tuplestore_puttupleslot(buffered, stream->copy);
+        ExecClearTuple(stream->copy);
+    }
+    tuplestore_end(stream->rows);
+    stream->rows = buffered;
+    while (!stream->done) {
+        stream_owned(stream, stream_fill);
+    }
+    tuplestore_rescan(stream->rows);
+    MemoryContextSwitchTo(previous);
+}
+
+static void stream_access(ProxyBackendStream *stream, Oid table, const Jsonb *work)
+{
+    const ProxyOwnerContext owner = pg_data_proxy_save_context();
+    MemoryContext previous = CurrentMemoryContext;
 
     PG_TRY();
     {
-        pg_data_proxy_enter_owner(&context);
-        reports = table_connected(table, descriptor, rows, work);
+        pg_data_proxy_enter_owner(&owner);
+        if (SPI_connect() != SPI_OK_CONNECT) {
+            backend_spi_failed();
+        }
+        MemoryContextSwitchTo(stream->context);
+        stream->requests = table_requests(table);
+        foreach_ptr(ProxyBackendCall, call, stream->requests)
+        {
+            if (work != NULL) {
+                call->request = DatumGetJsonbP(
+                    DirectFunctionCall2(jsonb_concat, JsonbPGetDatum(call->request), JsonbPGetDatum(work)));
+            }
+        }
+        SPI_finish();
+        stream_prepare(stream);
     }
     PG_CATCH();
     {
-        pg_data_proxy_restore_context(&context);
+        MemoryContextSwitchTo(previous);
+        pg_data_proxy_restore_context(&owner);
         PG_RE_THROW();
     }
     PG_END_TRY();
-    pg_data_proxy_restore_context(&context);
-    return reports;
+    MemoryContextSwitchTo(previous);
+    pg_data_proxy_restore_context(&owner);
 }
 
-/** Ordinary FDW scans may execute any trusted registered backend. */
+ProxyBackendStream *pg_data_proxy_stream_begin(Oid table, TupleDesc descriptor, const Jsonb *work)
+{
+    ProxyBackendStream *stream;
+
+    pg_data_proxy_stream_drain();
+    stream = stream_create(descriptor);
+    stream_access(stream, table, work);
+    return stream;
+}
+
+bool pg_data_proxy_stream_next(ProxyBackendStream *stream, TupleTableSlot *slot)
+{
+    for (;;) {
+        if (tuplestore_gettupleslot(stream->rows, true, false, slot)) {
+            return true;
+        }
+        if (stream->done) {
+            return false;
+        }
+        if (active_stream != stream) {
+            pg_data_proxy_stream_drain();
+        }
+        tuplestore_clear(stream->rows);
+        stream_owned(stream, stream_fill);
+        tuplestore_rescan(stream->rows);
+    }
+}
+
+void pg_data_proxy_stream_end(ProxyBackendStream *stream)
+{
+    if (stream == NULL || stream->rows == NULL) {
+        return;
+    }
+    stream_owned(stream, stream_close);
+    tuplestore_end(stream->rows);
+    stream->rows = NULL;
+    ExecDropSingleTupleTableSlot(stream->copy);
+    stream->copy = NULL;
+}
+
+List *pg_data_proxy_stream_reports(const ProxyBackendStream *stream)
+{
+    return stream == NULL ? NIL : stream->reports;
+}
+
+static void stream_materialize(ProxyBackendStream *stream, Tuplestorestate *rows)
+{
+    TupleTableSlot *slot = MakeSingleTupleTableSlot(stream->descriptor, &TTSOpsMinimalTuple);
+
+    while (pg_data_proxy_stream_next(stream, slot)) {
+        tuplestore_puttupleslot(rows, slot);
+        ExecClearTuple(slot);
+    }
+    ExecDropSingleTupleTableSlot(slot);
+    pg_data_proxy_stream_end(stream);
+}
+
+/** Extension RPCs retain their materialized output contract and share the FDW stream implementation. */
 List *pg_data_proxy_table_scan(Oid table, TupleDesc descriptor, Tuplestorestate *rows, const Jsonb *work)
 {
-    return table_scan(table, descriptor, rows, work);
+    ProxyBackendStream *stream = pg_data_proxy_stream_begin(table, descriptor, work);
+
+    stream_materialize(stream, rows);
+    return stream->reports;
+}
+
+static void backend_scan(const ProxyBackendCall *call)
+{
+    ProxyBackendStream *stream;
+    ProxyBackendCall *copy;
+    MemoryContext previous;
+
+    if (!backend_request(call->request)) {
+        return;
+    }
+    pg_data_proxy_stream_drain();
+    stream = stream_create(call->descriptor);
+    previous = MemoryContextSwitchTo(stream->context);
+    copy = palloc(sizeof(*copy));
+    *copy = *call;
+    copy->name = pstrdup(call->name);
+    copy->request = DatumGetJsonbPCopy(JsonbPGetDatum(call->request));
+    stream->requests = list_make1(copy);
+    MemoryContextSwitchTo(previous);
+    stream_owned(stream, stream_prepare);
+    stream_materialize(stream, call->rows);
 }
 
 /** pg_regress installs this binding explicitly. The extension exposes no direct backend-scan SQL endpoint. */
@@ -618,6 +844,6 @@ Datum pg_data_proxy_backend_scan_rows(PG_FUNCTION_ARGS)
                               .request = PG_GETARG_JSONB_P(1),
                               .descriptor = result->setDesc,
                               .rows = result->setResult};
-    pg_data_proxy_backend_scan(&call);
+    backend_scan(&call);
     PG_RETURN_NULL();
 }

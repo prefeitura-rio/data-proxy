@@ -1,0 +1,5 @@
+\set ECHO none
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  42804
+pg_data_proxy native transport passed
