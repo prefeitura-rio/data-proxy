@@ -51,6 +51,40 @@ DROP FUNCTION attacker.jsonb_build_object(text, jsonb), attacker.jsonb_build_obj
 DROP SCHEMA attacker;
 DROP FOREIGN TABLE default__plugin.owner_composed;
 DELETE FROM data_proxy.meta WHERE table_name = 'owner_composed';
+DO $$
+DECLARE saved_capabilities jsonb; item record; packet jsonb; count_ bigint;
+  base jsonb := '{"version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"rows","settings":{"data_path":"s3://test-bucket/plugin/"}},"columns":[{"name":"id","type":"BIGINT"},{"name":"name","type":"VARCHAR"}],"sources":[{"name":"ducklake","reference":"rows","include":[{"type":"all"}],"exclude":[]}]}';
+BEGIN
+  SELECT b.capabilities INTO saved_capabilities FROM data_proxy.backends b WHERE name='duckdb';
+  FOR item IN SELECT * FROM (VALUES
+    ('predicate','predicates','{"predicates":{"exact":[{"column":"id","type":"bigint","op":"eq","value":"1"}]}}'::jsonb),
+    ('nested predicate','predicates','{"predicates":{"exact":[{"op":"not","args":[{"op":"or","args":[{"column":"id","type":"bigint","op":"eq","value":"2"}]}]}]}}'::jsonb),
+    ('ordering','order','{"order":[{"column":"id","type":"bigint","descending":false,"nulls_first":false}]}'::jsonb),
+    ('aggregate','aggregates','{"columns":[{"name":"n","type":"BIGINT"}],"aggregate":{"group_by":[],"measures":[{"function":"count","column":"","output":"n"}]}}'::jsonb),
+    ('limit','limit','{"limit":"1"}'::jsonb)
+  ) cases(label,category,work) LOOP
+    UPDATE data_proxy.backends SET capabilities=CASE item.category
+      WHEN 'predicates' THEN jsonb_set(saved_capabilities,'{predicates,bigint}','["neq"]')
+      WHEN 'order' THEN jsonb_set(saved_capabilities,'{order,bigint}','[]')
+      WHEN 'aggregates' THEN jsonb_set(saved_capabilities,'{aggregates}','["sum"]')
+      ELSE saved_capabilities - item.category END WHERE name='duckdb';
+    packet := base || item.work;
+    BEGIN
+      IF item.category='aggregates' THEN
+        PERFORM * FROM plugin_test.owner_scan('duckdb',packet) t(n bigint);
+      ELSE
+        PERFORM * FROM plugin_test.owner_scan('duckdb',packet) t(id bigint,name text);
+      END IF;
+      RAISE EXCEPTION 'undeclared % succeeded',item.label;
+    EXCEPTION WHEN feature_not_supported THEN NULL;
+    END;
+  END LOOP;
+  UPDATE data_proxy.backends SET capabilities=saved_capabilities WHERE name='duckdb';
+  SELECT count(*) INTO count_ FROM plugin_test.owner_scan('duckdb',base ||
+    '{"predicates":{"exact":[{"column":"id","type":"bigint","op":"eq","value":"1"}]}}'::jsonb) t(id bigint,name text);
+  IF count_ <> 1 THEN RAISE EXCEPTION 'declared predicate returned % rows',count_; END IF;
+END $$;
+
 DROP FUNCTION plugin_test.owner_scan(text, jsonb);
 \o
 SELECT 'pg_data_proxy owner context passed';

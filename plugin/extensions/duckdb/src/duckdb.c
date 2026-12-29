@@ -117,10 +117,10 @@ static void backend_attach_bigquery(const char *name, const char *reference, con
     if (isnull) {
         backend_spi_failed();
     }
-    argument =
-        CStringGetTextDatum(psprintf("ATTACH IF NOT EXISTS %s AS %s (TYPE bigquery, %sREAD_ONLY)",
-                                     quote_literal_cstr(psprintf("project=%s", project)), quote_identifier(catalog),
-                                     present ? psprintf("SECRET %s, ", quote_identifier(identity)) : ""));
+    argument = CStringGetTextDatum(
+        psprintf("ATTACH IF NOT EXISTS %s AS %s (TYPE bigquery, %sREAD_ONLY)",
+                 quote_literal_cstr(psprintf("project=%s", project)), pg_data_proxy_duckdb_identifier(catalog),
+                 present ? psprintf("SECRET %s, ", pg_data_proxy_duckdb_identifier(identity)) : ""));
     if (SPI_execute_with_args("SELECT duckdb.raw_query($1)", 1, &type, &argument, NULL, true, 0) != SPI_OK_SELECT) {
         backend_unavailable("BigQuery attachment");
     }
@@ -398,11 +398,11 @@ static void backend_projection(StringInfo sql, Jsonb *request, const FormData_pg
         const char *count = quote_literal_cstr(psprintf("%s_count", name));
 
         appendStringInfo(sql, "%s(r[%s]::text || '/' || r[%s]::text) AS %s", index == 0 ? "" : ", ", sum, count,
-                         quote_identifier(name));
+                         pg_data_proxy_duckdb_identifier(name));
     } else {
         appendStringInfo(sql, "%sr[%s]%s::text AS %s", index == 0 ? "" : ", ", quote_literal_cstr(name),
                          backend_column_cast(backend_column_type(request, index), column->atttypid),
-                         quote_identifier(name));
+                         pg_data_proxy_duckdb_identifier(name));
     }
 }
 

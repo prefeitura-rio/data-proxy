@@ -257,7 +257,7 @@ static IntervalOperand number_operand(const IntervalGrant *grant, const Interval
     const NumberBound low = number_bound(grant->lower);
     const NumberBound high = number_bound(grant->upper);
     const ColumnShape shape = column_shape(column->type);
-    const char *name = quote_identifier(column->name);
+    const char *name = pg_data_proxy_duckdb_identifier(column->name);
     IntervalOperand operand = {.column = name, .lower = low.text, .upper = high.text};
     int fraction = Max(shape.scale, low.fraction);
     int widest = Max(shape.digits, low.integer);
@@ -330,7 +330,7 @@ static const char *temporal_literal(const TemporalKind *kind, const char *bound)
 static IntervalOperand temporal_operand(const IntervalGrant *grant, const IntervalColumn *column)
 {
     const TemporalKind *kind = temporal_kind(grant, column);
-    IntervalOperand operand = {.column = quote_identifier(column->name), .lower = NULL, .upper = NULL};
+    IntervalOperand operand = {.column = pg_data_proxy_duckdb_identifier(column->name), .lower = NULL, .upper = NULL};
 
     if (grant->lower != NULL) {
         operand.lower = temporal_literal(kind, grant->lower);

@@ -315,10 +315,110 @@ static void backend_sql(const ProxyBackendCall *call, const Jsonb *request, cons
     }
 }
 
+static JsonbContainer *backend_container(JsonbContainer *object, const char *name)
+{
+    JsonbValue value;
+
+    if (object == NULL) {
+        return NULL;
+    }
+    if (!JsonContainerIsObject(object)) {
+        backend_invalid_request("backend work must be an object");
+    }
+    if (getKeyJsonValueFromContainer(object, name, (int)strlen(name), &value) == NULL) {
+        return NULL;
+    }
+    if (value.type != jbvBinary) {
+        backend_invalid_request("backend work member must be a container");
+    }
+    return value.val.binary.data;
+}
+
+static const char *backend_string(JsonbContainer *object, const char *name)
+{
+    JsonbValue value;
+
+    if (!JsonContainerIsObject(object) ||
+        getKeyJsonValueFromContainer(object, name, (int)strlen(name), &value) == NULL || value.type != jbvString) {
+        backend_invalid_request("backend work member must be a string");
+    }
+    return pnstrdup(value.val.string.val, (size_t)value.val.string.len);
+}
+
+static bool backend_predicates_capable(const List *capabilities, JsonbContainer *predicates)
+{
+    check_stack_depth();
+    if (predicates == NULL) {
+        return true;
+    }
+    if (!JsonContainerIsArray(predicates)) {
+        backend_invalid_request("backend predicates must be an array");
+    }
+    for (uint32 index = 0; index < JsonContainerSize(predicates); index++) {
+        const JsonbValue *entry = getIthJsonbValueFromContainer(predicates, index);
+        JsonbContainer *predicate;
+        const char *operation;
+
+        if (entry->type != jbvBinary) {
+            backend_invalid_request("backend predicate must be an object");
+        }
+        predicate = entry->val.binary.data;
+        operation = backend_string(predicate, "op");
+        if (strcmp(operation, "and") == 0 || strcmp(operation, "or") == 0 || strcmp(operation, "not") == 0) {
+            JsonbContainer *args = backend_container(predicate, "args");
+
+            if (args == NULL || !backend_predicates_capable(capabilities, args)) {
+                return false;
+            }
+        } else if (!pg_data_proxy_capable(capabilities, "predicates", backend_string(predicate, "type"), operation)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool backend_work_capable(const List *capabilities, Jsonb *request)
+{
+    JsonbContainer *exact = backend_container(backend_container(&request->root, "predicates"), "exact");
+    JsonbContainer *arrays[] = {backend_container(&request->root, "order"),
+                                backend_container(backend_container(&request->root, "aggregate"), "measures")};
+    JsonbValue limit;
+
+    if (!backend_predicates_capable(capabilities, exact)) {
+        return false;
+    }
+    for (size_t category = 0; category < lengthof(arrays); category++) {
+        JsonbContainer *array = arrays[category];
+
+        if (array == NULL) {
+            continue;
+        }
+        if (!JsonContainerIsArray(array)) {
+            backend_invalid_request("backend work list must be an array");
+        }
+        for (uint32 index = 0; index < JsonContainerSize(array); index++) {
+            const JsonbValue *entry = getIthJsonbValueFromContainer(array, index);
+            JsonbContainer *item;
+
+            if (entry->type != jbvBinary) {
+                backend_invalid_request("backend work item must be an object");
+            }
+            item = entry->val.binary.data;
+            if (!pg_data_proxy_capable(capabilities, category == 0 ? "order" : "aggregates",
+                                       category == 0 ? backend_string(item, "type") : NULL,
+                                       category == 0 ? "C" : backend_string(item, "function"))) {
+                return false;
+            }
+        }
+    }
+    return getKeyJsonValueFromContainer(&request->root, "limit", (int)strlen("limit"), &limit) == NULL ||
+           pg_data_proxy_capable(capabilities, "limit", NULL, NULL);
+}
+
 /** Resolve a live registry row before any selected backend starts execution. */
 static BackendHandler backend_resolve(const ProxyBackendCall *call)
 {
-    enum { REGISTRY_HANDLER = 1, REGISTRY_PROTOCOL, REGISTRY_ENABLED, REGISTRY_REQUEST, REGISTRY_CAPABLE };
+    enum { REGISTRY_HANDLER = 1, REGISTRY_PROTOCOL, REGISTRY_ENABLED, REGISTRY_REQUEST, REGISTRY_CAPABILITIES };
     Oid arguments[] = {TEXTOID, JSONBOID};
     Datum values[] = {CStringGetTextDatum(call->name), JsonbPGetDatum(call->request)};
     Jsonb *request;
@@ -326,14 +426,7 @@ static BackendHandler backend_resolve(const ProxyBackendCall *call)
     int status;
 
     status = SPI_execute_with_args(
-        "SELECT handler::oid, protocol, enabled, $2 || jsonb_build_object('options', options), "
-        "NOT EXISTS (SELECT FROM jsonb_path_query($2, '$.predicates.exact.** ? (exists(@.column))') p "
-        "WHERE NOT coalesce((capabilities #> ARRAY['predicates',p ->> 'type']) ? (p ->> 'op'),false)) "
-        "AND NOT EXISTS (SELECT FROM jsonb_array_elements(coalesce($2 -> 'order','[]')) k "
-        "WHERE NOT coalesce((capabilities #> ARRAY['order',k ->> 'type']) ? 'C',false)) "
-        "AND NOT EXISTS (SELECT FROM jsonb_array_elements(coalesce($2 #> '{aggregate,measures}','[]')) a "
-        "WHERE NOT coalesce((capabilities -> 'aggregates') ? (a ->> 'function'),false)) "
-        "AND (NOT ($2 ? 'limit') OR coalesce((capabilities ->> 'limit')::boolean,false)) "
+        "SELECT handler::oid, protocol, enabled, $2 || jsonb_build_object('options', options), capabilities "
         "FROM data_proxy.backends WHERE name = $1",
         2, arguments, values, NULL, true, 1);
     if (status != SPI_OK_SELECT || SPI_processed != 1) {
@@ -342,7 +435,7 @@ static BackendHandler backend_resolve(const ProxyBackendCall *call)
     if (DatumGetInt32(backend_field(REGISTRY_PROTOCOL)) != 1 || !DatumGetBool(backend_field(REGISTRY_ENABLED))) {
         backend_unavailable(call->name);
     }
-    if (!DatumGetBool(backend_field(REGISTRY_CAPABLE))) {
+    if (!backend_work_capable(list_make1(DatumGetJsonbP(backend_field(REGISTRY_CAPABILITIES))), call->request)) {
         ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
                         errmsg("backend %s does not declare the requested work", call->name)));
     }

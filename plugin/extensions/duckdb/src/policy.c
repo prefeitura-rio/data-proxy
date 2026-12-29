@@ -170,9 +170,9 @@ static void policy_values(StringInfo sql, JsonbContainer *rule, const PolicyColu
     const Oid oid = policy_type(column->type);
 
     if (list) {
-        appendStringInfo(sql, "list_has_any(%s, [", quote_identifier(column->name));
+        appendStringInfo(sql, "list_has_any(%s, [", pg_data_proxy_duckdb_identifier(column->name));
     } else {
-        appendStringInfo(sql, "%s IN (", quote_identifier(column->name));
+        appendStringInfo(sql, "%s IN (", pg_data_proxy_duckdb_identifier(column->name));
     }
     for (uint32 index = 0; index < JsonContainerSize(values); index++) {
         appendStringInfo(sql, "%s%s", index == 0 ? "" : ", ",

@@ -75,6 +75,27 @@ BEGIN
 END $$;
 \echo ok - unknown keys and malformed policies fail closed
 
+DO $$
+DECLARE item record; condition text; actual text;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('scalar', '{"column":"qualify","type":"VARCHAR","values":["u1"]}'::jsonb,
+      '(VALUES (1,''u1''),(2,''u2'')) t(id,"qualify")'),
+    ('list', '{"column":"qualify","type":"VARCHAR[]","values":["u1"]}'::jsonb,
+      '(VALUES (1,[''u1'']),(2,[''u2''])) t(id,"qualify")'),
+    ('number interval', '{"column":"qualify","type":"BIGINT","intervals":[{"type":"number","lower":"10","upper":"20","bounds":"[)"}]}'::jsonb,
+      '(VALUES (1,10),(2,20)) t(id,"qualify")'),
+    ('date interval', '{"column":"qualify","type":"DATE","intervals":[{"type":"date","lower":"2026-01-01","upper":"2026-01-02","bounds":"[)"}]}'::jsonb,
+      '(VALUES (1,DATE ''2026-01-01''),(2,DATE ''2026-01-02'')) t(id,"qualify")')
+  ) cases(label,rule,source) LOOP
+    condition := plugin_test.policy_filter(jsonb_build_object('any_of',jsonb_build_array(
+      jsonb_build_object('all_of',jsonb_build_array(item.rule)))));
+    EXECUTE format('SELECT string_agg(r[''id'']::text,'','') FROM duckdb.query(%L) r',
+      'SELECT id FROM ' || item.source || ' WHERE ' || condition) INTO actual;
+    IF actual IS DISTINCT FROM '1' THEN RAISE EXCEPTION 'reserved identifier %: %',item.label,actual; END IF;
+  END LOOP;
+END $$;
+
 DROP FUNCTION plugin_test.policy_case(text, jsonb, text);
 DROP FUNCTION plugin_test.policy_filter(jsonb);
 \o

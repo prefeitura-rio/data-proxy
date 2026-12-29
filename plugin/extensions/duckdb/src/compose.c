@@ -27,7 +27,7 @@ static const char *selection_text(JsonbContainer *selection, const char *name)
 }
 
 /** Quote every identifier: DuckDB and PostgreSQL reserve different words. */
-static const char *duckdb_identifier(const char *name)
+const char *pg_data_proxy_duckdb_identifier(const char *name)
 {
     StringInfoData sql;
 
@@ -64,7 +64,7 @@ static void compose_selection(StringInfo sql, JsonbContainer *selection)
     if (JsonContainerSize(selection) != SELECTION_FIELDS) {
         invalid_source();
     }
-    column = duckdb_identifier(selection_text(selection, "column"));
+    column = pg_data_proxy_duckdb_identifier(selection_text(selection, "column"));
     if (strcmp(kind, "range") == 0) {
         appendStringInfo(sql, "(%s >= %s AND %s < %s)", column, quote_literal_cstr(selection_text(selection, "lower")),
                          column, quote_literal_cstr(selection_text(selection, "upper")));
@@ -128,7 +128,7 @@ static const char *compose_backend_columns(Jsonb *columns)
             invalid_source();
         }
         appendStringInfo(&sql, "%s%s", index == 0 ? "" : ", ",
-                         duckdb_identifier(selection_text(column->val.binary.data, "name")));
+                         pg_data_proxy_duckdb_identifier(selection_text(column->val.binary.data, "name")));
     }
     return sql.data;
 }
@@ -165,7 +165,7 @@ static const char *compose_source_reference(JsonbContainer *source, const char *
                 }
             }
         }
-        return psprintf("%s.main.%s", schema, duckdb_identifier(reference));
+        return psprintf("%s.main.%s", schema, pg_data_proxy_duckdb_identifier(reference));
     }
     function = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2);
     if (function == NULL) {
@@ -177,7 +177,7 @@ static const char *compose_source_reference(JsonbContainer *source, const char *
         if (loader == NULL) {
             invalid_source();
         }
-        return psprintf("%s(%s, %s)", duckdb_identifier(function),
+        return psprintf("%s(%s, %s)", pg_data_proxy_duckdb_identifier(function),
                         quote_literal_cstr(pg_data_proxy_bigquery_catalog(name, reference, loader)),
                         quote_literal_cstr(reference));
     }
@@ -250,7 +250,7 @@ static const char *predicate_operator(const char *operation)
 /** C-collation ILIKE folds ASCII only. DuckDB's Unicode ILIKE would widen its result. */
 static void predicate_leaf(StringInfo sql, JsonbContainer *leaf)
 {
-    const char *column = duckdb_identifier(selection_text(leaf, "column"));
+    const char *column = pg_data_proxy_duckdb_identifier(selection_text(leaf, "column"));
     const char *type = predicate_type(selection_text(leaf, "type"));
     const char *operation = selection_text(leaf, "op");
     JsonbValue value;
@@ -373,7 +373,7 @@ static void compose_topn(StringInfo sql, Jsonb *request)
                 invalid_source();
             }
             appendStringInfo(sql, "%s%s %s NULLS %s", index == 0 ? " ORDER BY " : ", ",
-                             duckdb_identifier(selection_text(key->val.binary.data, "column")),
+                             pg_data_proxy_duckdb_identifier(selection_text(key->val.binary.data, "column")),
                              descending.val.boolean ? "DESC" : "ASC", nulls.val.boolean ? "FIRST" : "LAST");
         }
     }
@@ -397,7 +397,7 @@ static void compose_measure(StringInfo sql, JsonbContainer *measure)
     const char *function = selection_text(measure, "function");
     const char *name = selection_text(measure, "column");
     const char *output = selection_text(measure, "output");
-    const char *column = name[0] == '\0' ? "*" : duckdb_identifier(name);
+    const char *column = name[0] == '\0' ? "*" : pg_data_proxy_duckdb_identifier(name);
 
     if (strcmp(function, "approx_count_distinct") == 0) {
         enum { MIN_PRECISION = 4, MAX_PRECISION = 21 };
@@ -409,13 +409,14 @@ static void compose_measure(StringInfo sql, JsonbContainer *measure)
         appendStringInfo(sql,
                          "CAST(round(coalesce(datasketch_hll_estimate(datasketch_hll(%d, CAST(%s AS VARCHAR)) FILTER "
                          "(WHERE %s IS NOT NULL)),0)) AS BIGINT) AS %s",
-                         precision, column, column, duckdb_identifier(output));
+                         precision, column, column, pg_data_proxy_duckdb_identifier(output));
     } else if (strcmp(function, "avg") == 0) {
-        appendStringInfo(sql, "SUM(%s) AS %s, COUNT(%s) AS %s", column, duckdb_identifier(psprintf("%s_sum", output)),
-                         column, duckdb_identifier(psprintf("%s_count", output)));
+        appendStringInfo(sql, "SUM(%s) AS %s, COUNT(%s) AS %s", column,
+                         pg_data_proxy_duckdb_identifier(psprintf("%s_sum", output)), column,
+                         pg_data_proxy_duckdb_identifier(psprintf("%s_count", output)));
     } else if (strcmp(function, "count") == 0 || strcmp(function, "sum") == 0 || strcmp(function, "min") == 0 ||
                strcmp(function, "max") == 0) {
-        appendStringInfo(sql, "%s(%s) AS %s", function, column, duckdb_identifier(output));
+        appendStringInfo(sql, "%s(%s) AS %s", function, column, pg_data_proxy_duckdb_identifier(output));
     } else {
         invalid_source();
     }
@@ -440,8 +441,8 @@ static const char *compose_aggregate_projection(Jsonb *aggregate)
             invalid_source();
         }
         appendStringInfo(&sql, "%s%s AS %s", first ? "" : ", ",
-                         duckdb_identifier(selection_text(group->val.binary.data, "column")),
-                         duckdb_identifier(selection_text(group->val.binary.data, "output")));
+                         pg_data_proxy_duckdb_identifier(selection_text(group->val.binary.data, "column")),
+                         pg_data_proxy_duckdb_identifier(selection_text(group->val.binary.data, "output")));
         first = false;
     }
     for (uint32 index = 0; index < JB_ROOT_COUNT(measures); index++) {
@@ -468,7 +469,7 @@ static void compose_group_by(StringInfo sql, Jsonb *aggregate)
         const JsonbValue *group = getIthJsonbValueFromContainer(&groups->root, index);
 
         appendStringInfo(sql, "%s%s", index == 0 ? " GROUP BY " : ", ",
-                         duckdb_identifier(selection_text(group->val.binary.data, "column")));
+                         pg_data_proxy_duckdb_identifier(selection_text(group->val.binary.data, "column")));
     }
 }
 
@@ -483,7 +484,7 @@ const char *pg_data_proxy_compose_request(Jsonb *request)
     Jsonb *aggregate = NULL;
     const char *columns;
     const char *projection = "*";
-    const char *schema = duckdb_identifier(psprintf("dl_%s", selection_text(&table->root, "schema")));
+    const char *schema = pg_data_proxy_duckdb_identifier(psprintf("dl_%s", selection_text(&table->root, "schema")));
     StringInfoData sql;
 
     if (policy == NULL || !JB_ROOT_IS_ARRAY(sources) || JB_ROOT_COUNT(sources) == 0) {
