@@ -103,6 +103,8 @@ The notebook origin sends a Content Security Policy that allows only its own fil
 
 ## Notebook runtime
 
+The console sends signed file links to the isolated notebook. DuckDB-WASM uses those links to read Parquet files directly from object storage.
+
 ```mermaid
 {{#include ../diagrams/notebook-flow.mmd}}
 ```
@@ -155,7 +157,7 @@ The app has these routes besides the tab pages. Every route sits under the path 
 | `/auth/login`          | GET    | No      | Makes a PKCE pair and a `state`, stores them in a cookie for ten minutes, and redirects to the identity provider. The query `next` names the page to open after the sign-in. The default is `/sync`.                                                                                                                                                                                                             |
 | `/auth/callback`       | GET    | No      | Checks the `state`, exchanges the code, writes the session cookie, and redirects to `next`. The cookies use the path `/console`, so the browser does not send them to the API. It accepts only a path on the console. It answers 400 when the answer does not match the request.                                                                                                                                 |
 | `/auth/logout`         | POST   | No      | Deletes the session cookie. It redirects to the end-session address of the identity provider, or to `/auth/login` when the provider has none.                                                                                                                                                                                                                                                                    |
-| `/config/export`       | GET    | Yes     | Downloads `sync.json`, which `config.current()` builds from the rows that the user may read.                                                                                                                                                                                                                                                                                                                     |
+| `/config/export`       | GET    | Yes     | Downloads `data-proxy-config.json`, which `config.current()` builds from the rows that the user may read.                                                                                                                                                                                                                                                                                                                     |
 | `/query/grant`         | POST   | Yes     | Takes `{schema, tables}` and returns the signed links for the files of those tables. It needs `read_files` and the schema, which `api.files()` checks. It answers 503 when the query tab lacks configuration.                                                                                                                                                                                                    |
 | `/sync/runs/<id>/logs` | GET    | Yes     | Streams the status and the new log lines of the run as server-sent events. It reads each second until the sync run finishes or the page leaves. The query `after`, or the header `Last-Event-ID` of a reconnect, limits the lines to a later time. The query `settle` keeps the stream open for 30 seconds after the status finishes, because a resume or a retry may follow. It answers 404 for an unknown run. |
 | `/healthz`             | GET    | No      | Answers `ok`. The probes of the Deployment use it.                                                                                                                                                                                                                                                                                                                                                               |
@@ -224,7 +226,7 @@ The console talks to PostgREST only. The k6[^k6] user journeys test this contrac
 | 400      | The value is wrong: a rule that the configuration tables enforce, a bad queue limit, or an unknown time zone. The body has the reason.                                                  |
 | 401      | No token, or an anonymous one.                                                                                                                                                          |
 | 409      | The row clashes with another row: a duplicate key, a table in two schemas, or a schema that does not exist. The start action also answers 409 for a schema that is not provisioned yet. |
-| 403      | The token lacks the permission, or a row policy refuses the row.                                                                                                                        |
+| 403      | The token lacks the permission, or a row-level security policy refuses the row.                                                                                                                        |
 
 ## Configuration tables
 
@@ -270,11 +272,13 @@ Queries can restrict projects and schemas without widening the caller's scope. T
 
 There is no `claim` without a claim or `rls` without rules. The default DuckLake-only backend list needs no explicit export field. The export sorts tables by name and preserves rule order.
 
-A new setup has no configured schemas or tables. Add them through the API, Terraform or console, or import an existing configuration document. A token with `import_config`, `edit_config` and `delete_config` calls `POST /rpc/current` with `{"document": <sync.json>}`. The function inserts or updates the schemas and tables of the document, and it replaces the rules of each table in the document. It never deletes a schema or a table, and it never moves a table to another schema. The call is one transaction, so a row the constraints refuse leaves nothing behind.
+A new setup has no configured schemas or tables. Add them through the API, Terraform or console, or import an existing configuration document.
+
+A token needs `import_config` and permissions for the changes it applies. Send the JSON from `data-proxy-config.json` in the `document` field of `POST /rpc/current`.
+
+The function inserts or updates the schemas and tables of the document, and it replaces the rules of each table in the document. It never deletes a schema or a table, and it never moves a table to another schema. The call is one transaction, so a row the constraints refuse leaves nothing behind.
 
 Console exports and sync runs use the same project-grouped representation. Sync workers read it from the database, and exports include empty projects.
-
-One limit: the export drops a `null` value inside the `settings` of a source, because the export removes every `null` of the document.
 
 The proxy requests `GET /rpc/current` with `query={"view":"proxy"}`. This restricted document contains table cache settings, policy revision and cache-sharing scopes. Only this explicit proxy query permits anonymous reads, and the proxy refuses the `config`, `console` and `access` profiles from outside, so only the cluster can call it.
 

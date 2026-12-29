@@ -17,13 +17,17 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Fallback           | An additional read backend in source priority order. Its coverage excludes data that an earlier backend supplies.                                    |
 | Job                | A Kubernetes Job. The chart runs jobs such as `provision`, and the sync worker creates one from a suspended CronJob on demand.                       |
 | Permission         | One allowed action, such as `read_sync`. A role has permissions.                                                                                     |
+| Physical name | The PostgreSQL schema name, `<project>__<short name>`, including in project `default`. The API path uses `/<project>/<schema>`. |
+| Project | A named group of configured schemas. The `project` claim binds a token to one project. Its `schemas` claim lists short names within that project. |
 | Provision          | The Kubernetes Job that creates or removes configured PostgreSQL schemas and catalog readers, then updates the served schema list.                   |
 | Publisher          | A worker that commits extracted data to the served copy.                                                                                             |
 | Queue              | Waiting work that a worker can execute when capacity becomes available.                                                                              |
-| Reader replica     | A PostgreSQL copy that serves reads and receives updates from the primary database.                                                                  |
+| Standby | A PostgreSQL replica that receives updates from the primary database and serves read-only transactions. |
 | Resume             | Put a cancelled sync run back in its queue. Use POST `/rpc/run` with `action: "resume"`.                                                             |
 | Role               | A named set of permissions: `dp_api`, `dp_policy`, `dp_console`, `dp_admin` or `dp_platform`.                                                        |
-| Row policy         | A PostgreSQL row-level security (RLS) policy. It limits which rows of a table a role may read or write. It is not a row of the access policy.        |
+| Row rule | A `config.rls` entry that maps table columns to grant attributes. Alternative rules combine with OR. Conditions within one rule combine with AND. |
+| Row policy | The read-time filter that the backend applies from row rules, grants and token scope. |
+| Row-level security policy | A PostgreSQL policy that controls which management rows a role may read or write. |
 | Sync run           | One attempt to synchronize configured source tables. A run contains tasks.                                                                           |
 | Scope              | The projects, schemas or tables that a token, grant or run covers.                                                                                   |
 | Schema writer      | The worker slot that serializes publication and maintenance for one schema.                                                                          |
@@ -55,9 +59,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 The word schema has three meanings. A page uses the full phrase if the meaning is not clear.
 
 - **PostgreSQL schema:** a namespace in the database. PostgREST serves each source schema as a profile. The proxy chooses the profile from the first two segments of the path.
-- **Project:** a group of schemas, with its own name. A short schema name is unique in its project, and the physical name is unique in the database. The `project` claim binds a token to one project. Its `schemas` array lists short names inside that project.
-- **Physical name:** the name of a schema in the database and the roles. It is `<project>__<short name>`, also in the project `default`. The path of the API names the project and the schema as `/<project>/<schema>`.
-- **Configured schema:** a row in `config.schemas`. It has one source, one PostgreSQL schema and one catalog.
+- **Configured schema:** a row in `config.schemas`. It has one connection, one PostgreSQL schema and one catalog.
 - **JSON schema:** a document that checks the shape of data, such as the `config` schema of the proxy.
 
 ## Acronyms
@@ -68,8 +70,10 @@ The word schema has three meanings. A page uses the full phrase if the meaning i
 | CORS    | cross-origin resource sharing.                                                                   |
 | DBOS    | The library that runs the durable workflows. Its state lives in the `dbos` schema of PostgreSQL. |
 | DSN     | data source name, the connection string of a database.                                           |
+| JWKS | JSON Web Key Set, the public keys that verify tokens from an identity provider. |
 | JWT     | JSON Web Token, the signed token that a client sends.                                            |
 | KEDA    | Kubernetes Event-driven Autoscaling.                                                             |
+| OIDC | OpenID Connect, the sign-in protocol that the console uses. |
 | OTLP    | OpenTelemetry Protocol.                                                                          |
 | PVC     | PersistentVolumeClaim, a Kubernetes request for storage.                                         |
 | RBAC    | role-based access control.                                                                       |

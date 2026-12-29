@@ -306,7 +306,7 @@ The sync workers write the catalog as `ops` through the primary, and every Postg
 
 ## Schema initialization
 
-The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose[^goose] creates `access.policies`, `access.audit`, their row policies and their triggers. The job does not create application data tables in PostgreSQL. The sync workflow publishes foreign tables through `data_proxy.publish`.
+The provision job creates the role that reads the metadata of each configured schema, and then the schema. Goose[^goose] creates `access.policies`, `access.audit`, their row-level security policies and their triggers. The job does not create application data tables in PostgreSQL. The sync workflow publishes foreign tables through `data_proxy.publish`.
 
 Application table names are PostgreSQL foreign tables with native API column types.
 

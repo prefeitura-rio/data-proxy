@@ -181,7 +181,6 @@ sync:
   schedule: "0 2 * * *"
   dumpStepMaxAttempts: 3
   dumpQueueWorkerConcurrency: 2
-  # DBOS workers use the shared data-proxy-duckdb PVC.
   autoscaling:
     minReplicaCount: 3
     maxReplicaCount: 15

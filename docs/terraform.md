@@ -1,6 +1,6 @@
 # Terraform provider
 
-The Data Proxy Terraform provider manages projects, schemas, tables, row policies and access grants through PostgREST.
+The Data Proxy Terraform provider manages projects, schemas, tables, row rules and access grants through PostgREST.
 It authenticates with the OAuth 2.0 client credentials grant.
 
 To contribute to the provider, see [provider development](internals/terraform.md).
@@ -140,7 +140,7 @@ resource "data_proxy_table" "orders" {
 - Configure read `backends` through the configuration document. The provider does not manage backend registration or lists.
 - `cache_ttl`: the seconds that the proxy caches an answer.
 - `partitioning`: a JSON array of partition transforms. `sort`: a list of columns.
-- `rls`: a row policy. The schema needs a `claim`, or the database refuses it. Policies are alternatives. Write one condition as `column_name` and `attribute`. Write two or more conditions that all must match as `condition` blocks. The two forms do not mix, and the provider rejects a single `condition` block. The order of the blocks stays the same.
+- `rls`: row rules. The schema needs a `claim`, or the database refuses it. Rules are alternatives. Write one condition as `column_name` and `attribute`. Write two or more conditions that all must match as `condition` blocks. The two forms do not mix, and the provider rejects a single `condition` block. The order of the blocks stays the same.
 
 A change of `rls` replaces the policies of the table in one call, so a failure leaves the old policies. A change of the strategy, the partitioning, the sort or the policies makes the next sync rebuild the table. Import with the name.
 

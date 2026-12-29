@@ -1,8 +1,12 @@
 # Internals
 
+**Read this when** you need the code map, an implementation reference or a starting point for a change.
+
 This section is a guide to the codebase. It tells you where each part lives, how the parts connect and which behaviors surprise new developers. It does not replace the code. Read a page, then open the files that it names. Read the [Architecture](../architecture.md) page first for the system overview.
 
 ## Where the code is
+
+The code map groups the runtime components, local tooling and deployment files by directory.
 
 ```mermaid
 {{#include ../diagrams/code-map.mmd}}
@@ -36,7 +40,7 @@ This section is a guide to the codebase. It tells you where each part lives, how
 | Extension owner | The role that owns `pg_data_proxy`. Scans run as this role to read policy tables. |
 | Backend | A handler that returns rows for a foreign table, for example `duckdb`. |
 | Source selection | The part of a table that one backend must read for this request. |
-| Policy | The row rule that a backend applies before it reads data. |
+| Row policy | The read-time filter that a backend applies from row rules, grants and token scope. |
 | Generation | A counter that sync raises after a run. It invalidates cached answers. |
 
 ## All pages
@@ -44,7 +48,7 @@ This section is a guide to the codebase. It tells you where each part lives, how
 | Topic | Pages |
 | --- | --- |
 | Local setup and checks | [Development](development.md), [Documentation authoring](docs-authoring.md), [Tests](tests.md) |
-| Query execution | [Serving](serving.md), [Pushdown](pushdown.md), [Proxy](proxy.md), [Plugins](plugin.md), [Plugin build and release](plugin-build.md) |
+| Query execution | [Serving](serving.md), [Pushdown](pushdown.md), [Proxy](proxy.md), [Plugins](plugin.md) |
 | Sync and publication | [Sync](sync.md), [Backend registry](backends.md) |
 | Stored objects | [Database](database.md), [SQL templates](sql.md), [Migrations](migrations.md) |
 | Browser runtime | [Console and notebooks](console.md) |

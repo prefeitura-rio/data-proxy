@@ -18,6 +18,8 @@ This page shows what the chart deploys, how the pods connect and how each worklo
 | PostgREST  | One Deployment that connects to PgDog. `postgrest.autoscaling` scales it.                                                        |
 | Proxy      | Sends every request to PostgREST.                                                                                                |
 
+Requests reach the proxy through the gateway, then pass through PostgREST and PgDog to PostgreSQL. Sync workers write catalogs and Parquet files.
+
 ```mermaid
 {{#include ../diagrams/deployment-topology.mmd}}
 ```
@@ -82,7 +84,7 @@ Redis has no autoscaler. The proxy needs `redis.host`, and the chart fails to re
 
 ## KEDA Scaling
 
-Kubernetes Event-driven Autoscaling (KEDA) scales the DBOS sync Deployment from the DBOS system database. The sync workers share the `data-proxy-duckdb` PersistentVolumeClaim (PVC). The `publish` queue partitions work by schema. Each schema runs one publication task at a time.
+Kubernetes Event-driven Autoscaling (KEDA) scales the DBOS sync Deployment from the DBOS system database. The `publish` queue partitions work by schema. Each schema runs one publication task at a time.
 
 ```mermaid
 {{#include ../diagrams/scaling-triggers.mmd}}
@@ -159,7 +161,6 @@ sync:
   schedule: "0 2 * * *"
   dumpStepMaxAttempts: 3
   dumpQueueWorkerConcurrency: 2
-  # DBOS workers use the shared data-proxy-duckdb PVC.
   autoscaling:
     minReplicaCount: 3
     maxReplicaCount: 15

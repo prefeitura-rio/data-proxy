@@ -23,7 +23,7 @@ CI keeps one component profile per job. Use a component command below for a focu
 
 | Component | Checks without a service                                           | Service-backed tests                                                                                                                                                        |
 | --------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plugin`  | Per-component C checks through the two image outputs               | Native `pg_regress`[^pg-regress], `pg_isolation_regress`[^pg-isolation-regress] and Hurl[^hurl] against PostgreSQL/PostgREST. See [plugin tests](plugin-build.md#build-and-test). |
+| `plugin`  | Per-component C checks through the two image outputs               | Native `pg_regress`[^pg-regress], `pg_isolation_regress`[^pg-isolation-regress] and Hurl[^hurl] against PostgreSQL/PostgREST. See [plugin tests](plugin.md#build-and-test). |
 | `db`      | Checksums and squawk[^squawk] on the new migrations                | tbls[^tbls], the comment query and a comment-only schema comparison, with PostgreSQL                                                                                        |
 | `sync`    | `pytest tests/unit`                                                | `pytest tests/database` and `pytest tests/integration`, with PostgreSQL, SeaweedFS and the BigQuery emulator                                                                |
 | `proxy`   | The Lua specs inside OpenResty, with no service and no test double | None. The cluster tests cover the deployed proxy.                                                                                                                           |
@@ -113,7 +113,7 @@ The DuckDB component keeps its production request hook.
 The private fixture controller owns asynchronous DDL and timeout changes. It does not share the exhausted serving connection.
 
 Hurl owns the response assertions and bounds state-observation polls. Nushell only creates fixtures, starts processes and invokes tools.
-See the [HTTP configuration table](plugin-build.md#http-configurations-and-lifecycle-checks) for focused commands.
+See the [HTTP configuration table](plugin.md#http-configurations-and-lifecycle-checks) for focused commands.
 
 ## Sync tests
 
@@ -176,9 +176,10 @@ The sync worker, PostgreSQL backend and k6 client use normal Google hostnames, a
 | `failure`       | A failed source refresh preserves published data while another table advances, followed by recovery.                                                                                                   |
 | `operations`    | Scoped run controls, schedules, history, logs, status views and read-only resources.                                                                                                                   |
 | `lifecycle`     | Provisioning, publication, cached reads and removal of data, catalog metadata and storage identities.                                                                                                  |
+| `cleanup`       | Table deletion removes DuckLake data, publication state and outdated storage identities without deleting the schema. |
 | `proxy`         | Concurrent read sharing, gzip, large request bodies and overload responses with `Retry-After`. Read retries, single-send writes, cached responses and retention of settings during a PostgREST outage. |
 
-The suite retains cache-store, standby, failover, backup, maintenance, topology and metrics checks.
+The suite also runs the `cachestore`, `standby`, `failover`, `jobs`, `metrics` and `topology` journeys. These cover cache storage, replication, recovery, backups, maintenance and deployment health.
 Use `cluster k6 e2e --scenarios serving,access` to select journeys. Setup still prepares the fixture.
 
 Checks observe results through HTTP reads, audit history and subsequent runs. Infrastructure checks also inspect Kubernetes and storage.

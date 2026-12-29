@@ -17,7 +17,7 @@ Staging deploys every release in its version range. Production runs one chart ve
 
 ## How a plugin change arrives
 
-A plugin change reaches production in one CI run on `main`. The run tests the plugin, pushes the plugin images, builds the PostgreSQL image from the tested core image, and releases the chart. [Plugin development](plugin-build.md#ci-and-release) describes each step and the rollback.
+A plugin change reaches production in one CI run on `main`. The run tests the plugin, pushes the plugin images, builds the PostgreSQL image from the tested core image, and releases the chart. [Plugin development](plugin.md#ci-and-release) describes each step and the rollback.
 
 ## Build the chart package
 

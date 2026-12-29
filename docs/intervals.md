@@ -47,7 +47,7 @@ Exact grants and intervals of one attribute are alternatives. A condition matche
 
 A missing or incompatible grant never removes a required condition. The existing wildcard grant, attribute `*` and value `*`, retains its meaning. An interval cannot use attribute `*`.
 
-The same row predicate protects table reads, backend requests, aggregates, HLL estimates and change-feed preimages. Privileged raw-file access through `read_files` does not apply row filters. Do not grant raw-file access to users who must remain interval-restricted.
+The same row predicate protects table reads, backend requests, aggregates, approximate distinct counts and change-feed preimages. Privileged raw-file access through `read_files` does not apply row filters. Do not grant raw-file access to users who must remain interval-restricted.
 
 ## Management, history and caches
 

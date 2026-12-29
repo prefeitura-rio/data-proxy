@@ -85,7 +85,7 @@ A separate schedule also requests maintenance every 30 minutes, including for id
 
 ### 7. Finish
 
-When definitions change, the service waits for [reader replicas](glossary.md#terms) before requesting an API reload. It removes temporary files and refreshes the cache for the schemas of the run.
+When definitions change, the service waits for [standbys](glossary.md#terms) before requesting an API reload. It removes temporary files and refreshes the cache for the schemas of the run.
 
 ```mermaid
 {{#include diagrams/sync-step-finish.mmd}}

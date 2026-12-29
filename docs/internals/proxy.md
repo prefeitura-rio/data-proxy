@@ -164,7 +164,7 @@ The shell and native OpenResty processes use the same runtime Lua libraries as t
 
 Build the proxy image with `devenv --profile proxy build outputs.images.proxy`[^devenv]. CI publishes it through the same image matrix as the plugins and jobs.
 
-The environment supplies Nix-backed types through `LPEG_TYPES`, `PENLIGHT_TYPES`, `OPENRESTY_TYPES`, `BUSTED_TYPES` and `LUASSERT_TYPES`. Necessary local dependency contracts and module interfaces have adjacent `.d.lua` files. The schema registry loads definitions from `proxy/src/proxy/schemas/definitions/`. Keep matching registry declarations with those definitions.
+The environment supplies Nix-backed types through `PENLIGHT_TYPES`, `OPENRESTY_TYPES`, `BUSTED_TYPES` and `LUASSERT_TYPES`. Necessary local dependency contracts and module interfaces have adjacent `.d.lua` files. The schema registry loads definitions from `proxy/src/proxy/schemas/definitions/`. Keep matching registry declarations with those definitions.
 
 Run each proxy check from `proxy/` inside the proxy or default devenv shell:
 
@@ -174,9 +174,7 @@ stylua --check src tests
 lua-language-server --check=.
 ```
 
-The root `.luarc.json` configures `.nvim.lua` and excludes component directories. A root LuaLS[^luals] check does not replace the proxy check.
-
-Use `stylua src tests`[^stylua] to format files. Selene[^selene] owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS owns type checks. Its strict settings follow the environment-backed configuration in `.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
+Use `stylua src tests`[^stylua] to format files. Selene[^selene] owns linting, and `proxy/openresty.yaml` describes LuaJIT, OpenResty and Busted globals. LuaLS[^luals] owns type checks. Its strict settings follow the environment-backed configuration in `proxy/.luarc.json`. `LLS_CHECK_LEVEL=Hint` includes every diagnostic level. `LLS_LOG_PATH` and `LLS_META_PATH` keep generated files under devenv state.
 
 The Lua specs run inside OpenResty through `proxy/tests/run.lua`, and they start no service. Run `devenv --profile proxy test`, or run `resty tests/run.lua`[^resty] from `proxy/` inside the proxy shell, with the `--shdict` options of `proxy/devenv.nix`. Nix supplies the interpreters and the dependency paths. No dependency install task runs when the shell starts.
 
@@ -228,7 +226,7 @@ Queries accept only `view`, `project` and `schema`, with string values. The prox
 
 Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports require project-grouped documents and reject the top-level `schemas` form. Imports never delete omitted schemas or tables.
 
-`/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/current` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
+`/console/config/export` calls this GET endpoint with the user's token and downloads its response as `data-proxy-config.json`. Set `preview: true` on POST `/rpc/current` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
 
 See the [RPC reference](../rpc.md) for resource names, commands and arguments.
 

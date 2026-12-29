@@ -153,7 +153,7 @@ Each item in `changes` has these fields:
 | `key`         | Identifier of the affected item. In this example, `sales` identifies the project.                             |
 | `action`      | `insert` creates an item, `update` changes it, `delete` removes it and `unchanged` reports no content change. |
 
-The console's `GET /console/config/export` downloads the current configuration as `sync.json` using the signed-in user's access.
+The console's `GET /console/config/export` downloads the current configuration as `data-proxy-config.json` using the signed-in user's access.
 
 ## Execution and schedule commands
 

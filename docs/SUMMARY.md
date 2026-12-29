@@ -32,7 +32,6 @@
   - [Migrations](internals/migrations.md)
   - [Console and notebooks](internals/console.md)
   - [PostgreSQL plugins](internals/plugin.md)
-  - [Plugin build and release](internals/plugin-build.md)
   - [Images and build tooling](internals/images.md)
   - [Terraform provider](internals/terraform.md)
   - [Chart reference](internals/chart.md)

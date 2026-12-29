@@ -79,9 +79,9 @@ See [Named connections](../k8s.md#named-connections) for configuration and ident
 
 ## Proxy
 
-Configure the OpenResty caching proxy under `proxy`. Values include `cacheTtl`, `cacheRedisDb`, `maxCacheBodyBytes`, `maxInflight`, `configUrl` and `configRefreshSeconds`.
+Configure the OpenResty caching proxy under `proxy`. Values include `cacheTtl`, `cacheRedisDb`, `maxCacheBodyBytes`, `maxInflight` and `configRefreshSeconds`.
 
-The chart passes these values to the proxy Deployment as `PROXY_*` environment variables. The proxy connects to Redis directly. See [Proxy](proxy.md) for request flow and cache behavior.
+The chart passes these values to the proxy Deployment as `PROXY_*` environment variables. `chart/templates/_proxy.tpl` derives `PROXY_CONFIG_URL` from the PostgREST service address. The proxy connects to Redis directly. See [Proxy](proxy.md) for request flow and cache behavior.
 
 ## Serving values
 

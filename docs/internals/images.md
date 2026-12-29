@@ -12,14 +12,8 @@
 > **Watch out**
 > - A dependency change needs a new hash. Run `devenv --profile ci tasks run ci:update`.
 
-
-## Code map
-
-```mermaid
-{{#include ../diagrams/code-map.mmd}}
-```
-
 ## Image outputs
+
 Nix builds all seven images: PostgreSQL, the DuckDB backend, proxy, jobs, console, sync and k6[^k6]. `crane`[^crane] pushes the OCI layouts.
 `nix/images.nix` assembles every image from application packages and exposes them through `outputs.images` in all profiles.
 Build an image with `devenv build outputs.images.<name>`[^devenv].

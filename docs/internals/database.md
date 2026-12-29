@@ -1,8 +1,8 @@
 # Database Schema
 
-This page describes the PostgreSQL schemas, the roles, the application tables and the DuckLake storage. [Data model](database.md#data-model) has diagrams of the tables.
-
 **Read this when** you add a table, a schema or a function, or you need to know what PostgREST serves.
+
+This page describes the PostgreSQL schemas, the roles, the application tables and the DuckLake storage. [Data model](#data-model) has diagrams of the tables.
 
 | Job | Code |
 | --- | --- |
@@ -15,7 +15,7 @@ This page describes the PostgreSQL schemas, the roles, the application tables an
 > - PostgREST serves only the schemas under "Served by PostgREST" below. Private schemas have no route.
 > - Migrations 00001 to 00037 never change. Edit only unreleased ones and refresh `SHA256SUMS`.
 
-CloudNativePG (CNPG) creates and maintains the core roles. Init-db installs extensions, creates the internal `data_proxy` schema, creates configured application schemas and creates access policy metadata.
+CloudNativePG (CNPG) creates and maintains the core roles. The `migrate-db` Job installs extensions, creates the internal `data_proxy` schema and creates access policy metadata. The `provision` Job creates configured application schemas.
 
 ## Schemas
 
@@ -46,8 +46,8 @@ PostgREST serves none of these schemas, so none of their functions is a route.
 | --- | --- |
 | `rbac` | The functions `load()`, `can()` and `reaches()`, and the table `roles`. Every other schema calls it. |
 | `rls` | The row-rule helpers `list()`, `replace()`, `write()`, `groups()` and `reaches()`. The rules are in `config.rls`. |
-| `schemas` | The whole-document tooling: `export()`, `import()`, `parse()` and `rename()`. `config.current` calls it. |
-| `postgrest` | The hooks `pre_request()` and `reload()`. |
+| `schemas` | Document helpers `export()`, `import()`, `parse()` and `rename()`. Provisioning functions `add()`, `remove()`, `plan()`, `proxy()`, `scopes()` and `catalog_path()`, plus the `cleanup()` procedure. |
+| `postgrest` | Request hook `pre_request()`, schema reload `reload()`, served-schema configuration `serve()` and replication wait `wait_for_standbys()`. |
 | `data_proxy` | The tables `state`, `meta` and `backends`, and the functions that the extension calls by name. |
 | `dbos` | The workflow tables. DBOS owns them. |
 
@@ -151,9 +151,9 @@ See [Data model](database.md#data-model) for the tables.
 
 ## Configuration document functions
 
-`config.current()` builds it from the tables with `schemas.export()`, and `POST /rpc/current` imports with `schemas.import()`. The schema `schemas` contains the whole-document import and export. PostgREST does not serve it, so none of its four functions (`export`, `import`, `parse`, `rename`) is a route.
+`config.current()` builds it from the tables with `schemas.export()`, and `POST /rpc/current` imports with `schemas.import()`. The `schemas` schema contains configuration document helpers and internal provisioning functions. PostgREST does not expose that schema directly.
 
-The request role runs the first three through `config.current`, and only the owner runs `rename`. Queries can restrict its projects and schemas without widening the caller's scope. It omits optional null values.
+The configuration RPCs call its import and export helpers under request-role permissions. Only the owner runs `schemas.rename()`. Queries can restrict its projects and schemas without widening the caller's scope. It omits optional null values.
 
 ## Initialization internals
 
@@ -209,7 +209,7 @@ The application database `data-proxy` has four groups of tables. Each group has 
 {{#include ../diagrams/config-tables.mmd}}
 ```
 
-`projects`, `schemas`, `tables` and `rls` store the sync configuration. A table belongs to one schema, and a row policy rule (`rls`) belongs to one table. The name of a schema is `<project>__<schema>`. `audit` records every change of these four tables, and nobody can change or delete a row of it.
+`projects`, `schemas`, `tables` and `rls` store the sync configuration. A table belongs to one schema, and a row rule (`rls`) belongs to one table. The name of a schema is `<project>__<schema>`. `audit` records every change of these four tables, and nobody can change or delete a row of it.
 
 The deployment registry `config.connections` stores connection names and adapter types. Each configured schema references one connection. See [Configuration](console.md#configuration-tables) and [Changes](../console.md#history-and-imports).
 
@@ -305,12 +305,12 @@ CloudNativePG (CNPG) manages the roles `ops` (the owner and a superuser), `duckd
 | Role                     | Purpose                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------ |
 | `anon`                   | Role of a request to PostgREST without a token, with no application table access. From outside the cluster, a request without a token gets `403 RBAC: access denied` from Istio and never reaches this role. The [configuration call](proxy.md#table-settings) of the proxy uses it. |
-| `dp_api`, `dp_policy`, `dp_console`, `dp_admin`, `dp_platform` | One role for each role of `rbac.json`. A token switches to the role of its `role` claim, and the rules decide what that role may do. The schema and row policies limit the rows. |
+| `dp_api`, `dp_policy`, `dp_console`, `dp_admin`, `dp_platform` | One role for each role of `rbac.json`. A token switches to the role of its `role` claim, and the rules decide what that role may do. Schema reach and row-level security policies limit management rows. |
 | `serving`                | The login of the serving layer: PostgREST, the PgDog pool and the recovery Deployment (`auth.servingRole`). It is `NOINHERIT` and can switch to `anon` and to every `dp_*` role. |
 
 [Roles](#roles) describes each role and why `ops` is a superuser.
 
-Init-db creates the `data_proxy` schema, the schema of the `pg_data_proxy` extension. `data_proxy` is not in `PGRST_DB_SCHEMAS`, so these objects are not exposed as RPC endpoints. `postgrest.pre_request()` copies JWT claims into transaction-local PostgreSQL settings. `USAGE` on `data_proxy` does not grant application table access.
+The `migrate-db` Job installs `pg_data_proxy`, which creates the `data_proxy` schema. `data_proxy` is not in `PGRST_DB_SCHEMAS`, so these objects are not exposed as RPC endpoints. `postgrest.pre_request()` copies JWT claims into transaction-local PostgreSQL settings. `USAGE` on `data_proxy` does not grant application table access.
 
 ### Permission registry
 
@@ -328,7 +328,7 @@ It fails in three cases. A role is missing. A request role permits login or has 
 
 The serving login belongs to a role that the file does not list. A role that left the file cannot keep its rights without a failed upgrade.
 
-A permission that the SQL asks for and the file lacks ends as an HTTP 500 at run time. The `roles` scenario of the end-to-end suite checks this.
+A permission that the SQL asks for and the file lacks ends as an HTTP 500 at run time.
 
 Use `ops` for everything internal: scripts, migrations and maintenance. The roles of `rbac.json` are for users and tokens only. `ops` is a member of `rbac`, so `rbac.load()` gives it every permission and schema without a token. The `ops` login is not reachable from outside the cluster. No token role is a member of `rbac`.
 
@@ -336,7 +336,7 @@ Use `ops` for everything internal: scripts, migrations and maintenance. The role
 
 - The Python tests in `sync/tests/database/postgres/test_roles.py` call `rbac.apply()` on the real test server with the real `rbac.json`.
 - They compare `rbac.can()` for every role and permission with a reference that the test computes itself. Hypothesis tests do the same for random rules files and random names.
-- The end-to-end suite in `k6/scenarios/` tests the console with real tokens (`console.js` and `roles.js`) on the k3d[^k3d] cluster. It does not run in CI, because it needs the cluster. Run it before you merge a change to a permission, a role, an access policy, a view or the console schema (`devenv shell -- nu scripts/cluster.nu k6 e2e`[^nushell][^k6]).
+- The end-to-end suite in `k6/scenarios/` tests the console APIs with real tokens in the `onboarding`, `access` and `operations` journeys on the k3d[^k3d] cluster. It does not run in CI, because it needs the cluster. Run it before you merge a change to a permission, a role, an access policy, a view or the console schema (`devenv shell -- nu scripts/cluster.nu k6 e2e`[^nushell][^k6]).
 
 ## Related pages
 

@@ -105,16 +105,20 @@ This also starts the notebook server, which a test run skips.
 
 Add `-d` to run in the background, wait with `devenv processes wait` and stop with `devenv down`. Open `http://console.localhost:13001/console`, or run `devenv --profile console tasks run console:open:browser`.
 
-Sign in as `admin` (role `dp_admin`, schema `test`) with the password `admin`. The tests also use six users with the password `web-test`:
+Sign in as `admin` (role `dp_admin`, schema `test`) with the password `admin`. The browser tests use these ten users with the password `web-test`. The last two columns show their token claims.
 
-| User | Role | Schema |
-| --- | --- | --- |
-| `web_admin` | `dp_admin` | Every schema |
-| `web_console` | `dp_console` | |
-| `web_api` | `dp_api` | |
-| `web_policy` | `dp_policy` | |
-| `web_other` | `dp_console` | `other` |
-| `web_root` | `dp_admin` | Every schema |
+| User | Role | Project | Schemas |
+| --- | --- | --- | --- |
+| `web_admin` | `dp_admin` | `default` | `test` |
+| `web_console` | `dp_console` | `default` | `test` |
+| `web_api` | `dp_api` | `default` | `test` |
+| `web_policy` | `dp_policy` | `default` | `test` |
+| `web_other` | `dp_console` | `default` | `other` |
+| `web_root` | `dp_admin` | `default` | `*` |
+| `web_norole` | None | `default` | `test` |
+| `web_project` | `dp_admin` | `e2eproj` | `*` |
+| `web_history` | `dp_admin` | `history` | `*` |
+| `web_operator` | `dp_platform` | `*` | `*` |
 
 > **Watch out**
 > - No sync worker runs, so a sync run that you start stays `ENQUEUED`.

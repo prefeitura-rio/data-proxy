@@ -178,7 +178,7 @@ SQL and library backends return native result values, including exact averages.
 The DuckDB adapter alone uses private sum/count carriers before PostgreSQL numeric finalization.
 
 `api.approx_count_distinct` requires every selected backend to declare the `approx_count_distinct` aggregate.
-The DuckDB extension raises `PT409` when that capability is absent.
+The core raises `0A000` (`feature_not_supported`) when that capability is absent.
 The DuckDB extension owns this RPC, its filter parser and request construction. It uses `datasketches` with the requested precision.
 An empty policy produces no backend call. Ungrouped empty aggregates retain PostgreSQL zero/NULL semantics.
 

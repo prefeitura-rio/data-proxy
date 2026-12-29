@@ -156,13 +156,13 @@ See [Proxy](proxy.md) for the routing and cache rules. The proxy never serves th
 
 ## Permission enforcement
 
-The database checks a permission with a row policy or with a check at the start of the function. A role without a permission gets:
+The database checks a permission through a row-level security policy or a check at the start of a function. A role without a permission gets:
 
 - an empty list from a view or a table
-- a 403 from a write that a row policy refuses
+- a 403 from a write that a row-level security policy refuses
 - a 403 from a function
 
-A delete that the row policy hides removes nothing and answers 200 with an empty list.
+A delete that the row-level security policy hides removes nothing and answers 200 with an empty list.
 
 Every role stays inside the token project. The [Roles](../roles.md) page lists what each role reaches. Row policies still apply to `dp_admin`, and scope wildcards never escape the bound project.
 

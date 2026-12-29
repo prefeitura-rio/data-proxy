@@ -85,7 +85,7 @@ SQLFluff configuration supplies parsing context for template families. Keep thos
 
 ## Publication
 
-`data_proxy.publish()` is defined in `migrations/console/00063_sql_functions.sql`. The template `sync/src/sync/templates/postgres/publish.sql` calls it. The function creates the foreign table and writes its serving metadata.
+`migrations/console/00057_backend_read_path.sql` defines `data_proxy.publish()`. The template `sync/src/sync/templates/postgres/publish.sql` calls it. The function creates the foreign table and writes its serving metadata.
 
 Read the [executor contract](plugin.md#executor-contract) before you add request fields or remote operations. Unsupported operations must fail, not become arbitrary SQL or silently incomplete results.
 

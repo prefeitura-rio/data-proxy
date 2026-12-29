@@ -37,7 +37,9 @@ Update `docs/SUMMARY.md` and every link to the page. Remove the old file. Do not
 
 Each diagram has one `.mmd` source file in `docs/diagrams/`. Its owner page includes the file inside a `mermaid` fence through native mdBook inclusion. Keep the diagram name in a `%%` comment on the first line of its source.
 
-The diagrams of [Data model](database.md#data-model) describe the local databases. Start the console stack with `devenv --profile console up`. In another terminal, run `devenv --profile console tasks run docs:diagrams`. The task writes two `.mmd` files without starting or stopping services. The application diagram covers our tables, and the catalog diagram contains only `signer.keys`. Both diagrams omit DBOS and DuckLake internal tables.
+The diagrams of [Data model](database.md#data-model) describe the local databases. Start the console stack with `devenv --profile console up`. In another terminal, run `devenv --profile console tasks run docs:diagrams`. The task writes one `.mmd` file for each viewpoint in `docs/.tbls.yaml` without starting or stopping services.
+
+Application viewpoints separate configuration, sync, engine and access tables. The catalog viewpoint contains only `signer.keys`. The diagrams omit DBOS and DuckLake internal tables.
 
 `docs/.tbls.yaml` contains two named sections, `application` and `catalog`. Each section is a tbls[^tbls] configuration for its database connection. The generator passes each section to tbls through standard input. It creates no temporary configuration files. Commit the generated files after a schema change.
 

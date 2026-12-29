@@ -63,8 +63,9 @@ See [Named connections](../k8s.md#named-connections) for Secret mounts and plugi
 ## Local BigQuery emulator
 
 Local cluster tooling uses `BIGQUERY_EMULATOR_HOST` for readiness and `BIGQUERY_EMULATOR_PORT` for its TLS endpoint.
-The Nix service supplies both values, `BIGQUERY_EMULATOR_CREDENTIALS` for its dummy credential file, and its CA bundle.
-It also supplies its own plugin configuration directory.
+The Nix service supplies both values, `BIGQUERY_EMULATOR_CREDENTIALS` for its generated service-account key, and its CA bundle.
+The credential file has `type: service_account`.
+The Nix service also supplies its own plugin configuration directory.
 
 The emulator connection there sets the internal `credentialsDirectory` field to the emulator state path. This local override replaces the `/sources/<name>` convention. The chart never renders it.
 These variables do not redirect application API endpoints. The local CoreDNS configuration performs that routing.
@@ -195,7 +196,7 @@ The console server reads these variables. The chart sets them from its values. S
 A TCP relay outside Kubernetes connects the Podman network to the native host process. The relay does not terminate TLS.
 CoreDNS routes the normal BigQuery, Storage Read and OAuth hostnames to that endpoint.
 
-Local Secrets contain dummy ADC and the emulator CA bundle. Production credential configuration remains unchanged.
+Local Secrets contain a generated service-account key and the emulator CA bundle. Production deployments use source credentials from their named connections.
 
 ## Related pages
 
