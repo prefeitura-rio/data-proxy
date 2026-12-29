@@ -52,5 +52,14 @@ in
       inherit pg_data_proxy pg_duckdb;
     };
   });
+  testPostgres = postgresql_18.withPackages (
+    ps:
+    [
+      ps.postgis
+      pg_duckdb
+      pg_data_proxy.sanitized
+    ]
+    ++ lib.mapAttrsToList (_: extension: extension.sanitized) pg_data_proxy_extensions
+  );
   inherit pg_data_proxy_extensions;
 }

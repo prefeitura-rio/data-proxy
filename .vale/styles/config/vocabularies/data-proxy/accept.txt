@@ -200,6 +200,7 @@ esbuild
 PgDog
 OpenResty
 Hurl
+UBSan
 goose
 cocogitto
 Tailscale

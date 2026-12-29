@@ -6,6 +6,7 @@
   clang-tools,
   cppcheck,
   gcc,
+  llvmPackages,
 }:
 {
   name,
@@ -138,5 +139,22 @@ in
 build.overrideAttrs (old: {
   passthru = (old.passthru or { }) // {
     inherit checks;
+    sanitized = build.overrideAttrs (old: {
+      pname = "${name}-ubsan";
+      allowedReferences = null;
+      env = builtins.removeAttrs (old.env or { }) [ "NIX_DONT_SET_RPATH" ];
+      postPatch = (old.postPatch or "") + ''
+        substituteInPlace Makefile --replace-fail 'include $(PGXS)' '
+        PG_CFLAGS += -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+        PG_LDFLAGS += -fsanitize=undefined -shared-libsan -Wl,-rpath,${llvmPackages.compiler-rt}/lib/linux
+        include $(PGXS)'
+      '';
+      doInstallCheck = true;
+      installCheckPhase = ''
+        runHook preInstallCheck
+        nm -D "$out/lib/${name}.so" | grep '__ubsan_handle_' > /dev/null
+        runHook postInstallCheck
+      '';
+    });
   };
 })

@@ -11,7 +11,7 @@ let
   quote = lib.escapeShellArg;
 
   inherit (plugin.postgres) pg_duckdb;
-  server = plugin.postgres.withPackages (_: lib.attrValues plugin.pg_data_proxy_extensions);
+  server = plugin.testPostgres;
 
   port = toString (data.port "pg" "main");
   dataDir = utils.stateFile "pg";
