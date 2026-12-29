@@ -266,6 +266,11 @@ When(
 		await hydrated(page);
 		const form = page.getByRole('form', { name });
 		const control = form.getByLabel(label);
+		const field = await control.getAttribute('name');
+
+		if (!field) {
+			throw new Error('The filter control has no name.');
+		}
 
 		if ((await control.evaluate((element) => element.tagName)) === 'SELECT') {
 			await control.selectOption(value);
@@ -274,7 +279,7 @@ When(
 		}
 
 		await Promise.all([
-			page.waitForURL((url) => url.search !== ''),
+			page.waitForURL((url) => (url.searchParams.get(field) ?? '') === value),
 			form.getByRole('button', { name: /Filter|Search/ }).click()
 		]);
 	}
@@ -285,13 +290,9 @@ const controls = (page: Page) => page.getByRole('form', { name: 'Control the run
 const runIdOf = (address: string) => /\/sync\/runs\/([^/?#]+)/.exec(address)?.[1] ?? '';
 
 When('I open the first run of the list', async ({ page, world }) => {
-	const href = (await listOf(page, 'Started by').rows.first().getByRole('link').getAttribute('href')) ?? '';
-
-	world.runId = runIdOf(href);
-	const linkOfThatRun = page.locator(`a[href="${href}"]`);
-
-	await linkOfThatRun.click();
-	await page.waitForURL(new RegExp(`${BASE}/sync/runs/${world.runId}(\\?project=[a-z0-9]+)?$`));
+	await listOf(page, 'Started by').rows.first().getByRole('link').click();
+	await page.waitForURL((url) => runIdOf(url.pathname) !== '');
+	world.runId = runIdOf(page.url());
 });
 
 When('I cancel the run', async ({ page }) => {
