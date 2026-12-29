@@ -78,18 +78,109 @@ SELECT :'SQLSTATE' = 'XX000' AS timestamp_rejected \gset
 \endif
 \set VERBOSITY default
 SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows WHERE id=42');
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; ALTER TABLE transport_writer.transport_rows ALTER COLUMN amount TYPE DECIMAL(38,1)');
+ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount TYPE smallint;
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (1.9),(-1.9),(32767.9),(-32768.9),(NULL)');
+DO $$ DECLARE actual text; BEGIN
+  SELECT string_agg(coalesce(amount::text,'NULL'),',' ORDER BY amount NULLS LAST) INTO actual FROM default__plugin.transport;
+  IF actual IS DISTINCT FROM '-32768,-1,1,32767,NULL' THEN
+    RAISE EXCEPTION 'smallint truncation differs: %',actual;
+  END IF;
+END $$;
+ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount TYPE integer;
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (1.9),(-1.9),(2147483647.9),(-2147483648.9),(NULL)');
+DO $$ DECLARE actual text; BEGIN
+  SELECT string_agg(coalesce(amount::text,'NULL'),',' ORDER BY amount NULLS LAST) INTO actual FROM default__plugin.transport;
+  IF actual IS DISTINCT FROM '-2147483648,-1,1,2147483647,NULL' THEN
+    RAISE EXCEPTION 'integer truncation differs: %',actual;
+  END IF;
+END $$;
 ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount TYPE bigint;
-ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount OPTIONS (SET source_type 'BIGINT');
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (1.9),(-1.9),(9223372036854775807.9),(-9223372036854775808.9),(NULL)');
+DO $$ DECLARE actual text; BEGIN
+  SELECT string_agg(coalesce(amount::text,'NULL'),',' ORDER BY amount NULLS LAST) INTO actual FROM default__plugin.transport;
+  IF actual IS DISTINCT FROM '-9223372036854775808,-1,1,9223372036854775807,NULL' THEN
+    RAISE EXCEPTION 'bigint truncation differs: %',actual;
+  END IF;
+END $$;
+ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount TYPE smallint;
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (32768.9)');
 \set VERBOSITY sqlstate
 \set ON_ERROR_STOP off
 SELECT amount FROM default__plugin.transport;
 \set ON_ERROR_STOP on
-SELECT :'SQLSTATE' = '42804' AS drift_rejected \gset
-\if :drift_rejected
+SELECT :'SQLSTATE' = '22003' AS overflow_rejected \gset
+\if :overflow_rejected
 \else
-  DO $$ BEGIN RAISE EXCEPTION 'native source type drift returned rounded integers'; END $$;
+  DO $$ BEGIN RAISE EXCEPTION 'smallint overflow did not raise 22003'; END $$;
 \endif
 \set VERBOSITY default
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (-32769.9)');
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT amount FROM default__plugin.transport;
+\set ON_ERROR_STOP on
+SELECT :'SQLSTATE' = '22003' AS overflow_rejected \gset
+\if :overflow_rejected
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'smallint overflow did not raise 22003'; END $$;
+\endif
+\set VERBOSITY default
+ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount TYPE integer;
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (2147483648.9)');
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT amount FROM default__plugin.transport;
+\set ON_ERROR_STOP on
+SELECT :'SQLSTATE' = '22003' AS overflow_rejected \gset
+\if :overflow_rejected
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'integer overflow did not raise 22003'; END $$;
+\endif
+\set VERBOSITY default
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (-2147483649.9)');
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT amount FROM default__plugin.transport;
+\set ON_ERROR_STOP on
+SELECT :'SQLSTATE' = '22003' AS overflow_rejected \gset
+\if :overflow_rejected
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'integer overflow did not raise 22003'; END $$;
+\endif
+\set VERBOSITY default
+ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount TYPE bigint;
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (9223372036854775808.9)');
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT amount FROM default__plugin.transport;
+\set ON_ERROR_STOP on
+SELECT :'SQLSTATE' = '22003' AS overflow_rejected \gset
+\if :overflow_rejected
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'bigint overflow did not raise 22003'; END $$;
+\endif
+\set VERBOSITY default
+SELECT duckdb.raw_query('DELETE FROM transport_writer.transport_rows; INSERT INTO transport_writer.transport_rows(amount) VALUES (-9223372036854775809.9)');
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+SELECT amount FROM default__plugin.transport;
+\set ON_ERROR_STOP on
+SELECT :'SQLSTATE' = '22003' AS overflow_rejected \gset
+\if :overflow_rejected
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'bigint overflow did not raise 22003'; END $$;
+\endif
+\set VERBOSITY default
+DO $$ DECLARE value numeric; BEGIN
+  FOREACH value IN ARRAY ARRAY['NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric] LOOP
+    BEGIN
+      PERFORM trunc(value)::bigint;
+      RAISE EXCEPTION 'non-finite numeric converted to bigint';
+    EXCEPTION WHEN feature_not_supported THEN NULL;
+    END;
+  END LOOP;
+END $$;
 DROP FOREIGN TABLE default__plugin.transport;
 DROP TABLE plugin_test.transport_reference;
 DELETE FROM data_proxy.meta WHERE table_name='transport';

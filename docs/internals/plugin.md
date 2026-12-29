@@ -31,9 +31,11 @@ The publisher rejects native tables and foreign tables of another FDW. A failed 
 3. Access checks token permissions and schema access, then returns policy and disjoint source selections.
 4. The core groups sources by backend and creates one protocol 1 request for each backend.
 5. The core checks each selected registry entry before any backend starts.
-6. Each backend fills the scan tuplestore. The scan returns rows only after every selected backend succeeds.
+6. Library backends stream batches in source order. A later backend error aborts the query, but cursor clients can receive earlier rows.
 
 Backend entries with `coverage: "synced"` use published synced coverage. Other entries receive the remaining selection.
+`data_proxy.access` merges adjacent and overlapping synced ranges on supported column types before the backend call.
+Reversed bounds raise an error. See [Synced ranges](pushdown.md#synced-ranges).
 Table reads use current rows.
 
 Historical table reads have no request interface.
@@ -48,14 +50,19 @@ Source types prove exact representations, including decimals with at most 18 dig
 Unknown representations, collations and expressions remain local.
 
 PostgreSQL always sorts and applies the final limit. The plugin never claims pathkeys.
-A top-N request requires a complete supported order, a declared `unique_key` and exact input qualifications.
+An ordered top-N request requires a complete supported order, a declared `unique_key` and exact input qualifications.
 Sync takes the declaration from `config.tables.unique_key` and publishes it as a foreign-table option.
 The declared column must be unique and never NULL. The owner asserts this property.
+
+An unordered LIMIT includes OFFSET and needs no unique key when every qualification is exact on one plain relation.
+Local filters, DISTINCT, grouping, windows and set operations forbid this cut.
 
 The backend fetch count includes the offset. A local qualification, join, window or distinct operation forbids an unsafe cut.
 Sources on different backends append their disjoint top-N candidates before the PostgreSQL sort.
 
 No k-way merge or backend-order validation is necessary because PostgreSQL owns the sort.
+Equality joins can use parameterized foreign paths for exact columns. PostgreSQL replaces outer-row references with execution-time parameters and retains local rechecks.
+The binder evaluates these parameters as the caller, before owner execution.
 
 Aggregates push only to one backend, with complete exact input qualifications and supported bare grouping keys.
 Different backends, aggregate modifiers and unsupported expressions retain PostgreSQL aggregation.
@@ -79,22 +86,36 @@ The core replaces request options with the current registry options.
 The DuckDB library backend composes SQL in C and attaches the owner-published DuckLake catalog.
 It quotes identifiers and values separately. Include, exclude and policy conditions apply inside every source scan, before the union.
 
-DuckDB returns text through an SPI cursor. PostgreSQL input functions enforce foreign-column types and type modifiers.
+The DuckDB adapter automatically selects native transport from each cursor column's actual type.
+PostgreSQL performs checked native coercions and applies scalar type modifiers, including differing numeric and timestamp precision.
+Numeric sources truncate toward zero with `numeric_trunc` before PostgreSQL applies the checked integer cast.
+Columns without a supported native conversion retain PostgreSQL text input.
+The [conversion table](../using.md#column-conversion) lists supported types and limitations, including nanosecond truncation.
+
+A direct PostgreSQL destination receiver consumes tuple slots without an intermediate SPI row table.
+The receiver reads all attributes once and copies converted values into the batch store.
 A separate conversion memory context bounds temporary allocations per row.
 
-The tuplestore can spill under `work_mem`.
+Library scans fetch at most 1024 rows per batch. pg_duckdb permits only one open DuckDB result per session.
+Before another proxy scan starts, the core drains the open stream into its own unread-row store and closes its backend cursor.
+The suspended scan then reads that store, which can spill under `work_mem`.
+SQL handlers and the core service for extension RPCs still materialize their results.
+User calls to `duckdb.query()` do not trigger draining and can fail while a proxy stream remains open.
 
-DuckDB returns AVG as exact sum/count text carriers. The C adapter divides them with PostgreSQL numeric functions.
+Rescans close the old stream and resolve access again. Transaction and memory-context cleanup remove session references to failed streams.
+PostgreSQL resource owners release backend portals after errors. Plain scans avoid a complete row store, but sorts, joins and JSON aggregation can still buffer results.
+
+AVG carries the sum as `numeric` and the count as `bigint`. The C adapter divides them with PostgreSQL numeric functions.
 An SQL division beside `duckdb.query` is unsafe because pg_duckdb can translate its numeric casts to fixed decimals.
 A denied ungrouped aggregate produces count zero and NULL for the other measures without a backend call.
 
 A SQL handler takes `jsonb` and returns `SETOF record`. The core declares its expected columns from the foreign table.
-A library handler receives the expected descriptor and core-owned tuplestore through the public C API.
+A library handler receives the request and expected descriptor through the public C API. Its fetch callback receives the core-owned batch store.
 
-It appends rows directly. The core counts the tuplestore delta without another store or copy.
+It appends rows directly. The core counts each batch and accumulates backend row counts for EXPLAIN ANALYZE.
 Both handler types must enforce policy and selections.
 
-They must fail instead of returning a partial result after an error.
+They must raise errors instead of treating failures as successful completion. A streaming cursor can expose rows before a later error.
 
 See the [backend guide](backends.md) for registration, capabilities and the public library API.
 
@@ -198,6 +219,24 @@ Regression and HTTP commands remove their fixture databases even after failures.
 Diffs use `$DEVENV_STATE/plugin/fixtures/results/`, with separate `runtime` and `application` directories.
 Run service-backed suites sequentially. Never direct these commands at an application or production database.
 
+### Session setup
+
+The DuckDB backend initializes allocator settings and base extensions once per DuckDB instance.
+An instance-local marker detects `CALL duckdb.recycle_ddb()`, so the next scan initializes a recycled instance again.
+Source loaders still execute on every scan. Attachment validation and the conditional `datasketches` check also remain per scan.
+
+DuckLake attachment aliases include the schema and a digest of the data path.
+A changed path therefore cannot silently reuse an attachment with old parameters. The supplied path must match the DuckLake catalog configuration.
+
+Native test databases use C collation and UTF8 encoding, matching the production defaults.
+The public default row estimate remains 1000. Sync does not publish private row counts.
+
+### Runtime checks
+
+Native test servers use UBSan[^ubsan] builds of the core and every backend.
+A sanitizer diagnostic terminates the backend process and fails the suite. Release images use builds without sanitizer instrumentation.
+Each sanitizer build checks its library for instrumentation.
+
 ### Editor setup
 
 The C code uses Kernighan and Ritchie style with four-space indentation and a limit of 120 columns. Only function braces occupy separate lines. For explicit formatting, run `clang-format -i`[^clang-format] with the source filenames you want to change. The formatter reads `plugin/.clang-format`. `.clang-tidy` defines the analysis policy.
@@ -237,6 +276,7 @@ One real PostgreSQL server runs every suite. It loads the core, the DuckDB plugi
 plugin/tests/
   regress/       SDK, publication, real DuckDB reads, DuckLake, policy and RPCs
   isolation/     real engine cancellation and timeout forwarding
+  streaming/     native cancellation after the first batch on the application fixture
   shared/
     fixtures/    SDK metadata and fixture authentication
   postgrest/     one flat folder: setup, cases and configuration variants
@@ -403,3 +443,4 @@ CI builds amd64 only. The plugin has no arm64 evidence yet. Add an arm64 job wit
 [^pg-isolation-regress]: <https://github.com/postgres/postgres/tree/master/src/test/isolation>
 [^pg-regress]: <https://www.postgresql.org/docs/current/regress.html>
 [^pgxs]: <https://www.postgresql.org/docs/current/extend-pgxs.html>
+[^ubsan]: <https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html>

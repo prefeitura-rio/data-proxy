@@ -1,5 +1,10 @@
 \set ECHO none
 ERROR:  XX000
 ERROR:  XX000
-ERROR:  42804
+ERROR:  22003
+ERROR:  22003
+ERROR:  22003
+ERROR:  22003
+ERROR:  22003
+ERROR:  22003
 pg_data_proxy native transport passed

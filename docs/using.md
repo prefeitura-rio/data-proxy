@@ -50,6 +50,48 @@ Combine filters with `&`. PostgREST applies them with AND, and row policies limi
 
 Aggregates use the rows that the caller can read. See [Aggregates and totals](#aggregates-and-totals).
 
+## Column conversion
+
+Conversion is automatic for each column. Supported source and PostgreSQL types use native values. Other combinations use PostgreSQL text input.
+Invalid values still fail the request.
+
+| PostgreSQL type | Transport | Limitations |
+| --- | --- | --- |
+| `smallint`, `integer`, `bigint` | Native | Integer widening and narrowing use checked PostgreSQL casts. Overflow raises SQLSTATE `22003`. |
+| `numeric` | Native | Integer sources also convert natively. PostgreSQL applies numeric precision and scale. |
+| `real`, `double precision` | Native | Matching floating-point types and `real` to `double precision` avoid text. Other combinations use text. |
+| `boolean`, `uuid`, `date` | Native | Native date bounds failures raise SQLSTATE `XX000` through pg_duckdb. |
+| `timestamp`, `timestamptz` | Native | PostgreSQL rounds the declared precision. Native bounds failures raise SQLSTATE `XX000`. |
+| `time`, `timetz`, `interval` | Native | PostgreSQL applies the declared precision. Source storage limits still apply. |
+| `bytea` | Native | Binary sources retain their bytes without text interpretation. |
+| `text` | Native | DuckDB produces text, and PostgreSQL receives that value directly. |
+| Arrays of these scalar types | Native | Element types must match. Array type modifiers require text conversion. Arrays must remain rectangular and cannot contain NULL nested arrays. |
+| `json`, `jsonb` | Text | PostgreSQL parses JSON. Nested source values first become JSON text. |
+| Other types or source combinations | Text | The source text must satisfy the PostgreSQL type and its constraints. |
+
+`TIMESTAMP_NS` sources truncate toward the Unix epoch when the declared PostgreSQL type is `timestamp`.
+PostgreSQL then applies any precision modifier. This order can differ from text input, which first rounds to microseconds.
+Values that differ only in discarded digits can become equal.
+Keep the column as `text` when a client needs all nine fractional digits.
+The automatic schema mapping already keeps `TIMESTAMP_NS` as `text`.
+
+Numeric sources truncate toward zero before conversion into integer columns: `1.9` becomes `1`, and `-1.9` becomes `-1`.
+PostgreSQL checks the truncated value against the integer bounds. Overflow raises SQLSTATE `22003`. PostgreSQL also rejects non-finite values.
+
+JSON conversion still rejects non-finite numbers instead of silently changing them.
+Native transport does not widen predicate pushdown. Backend capabilities and source representations still determine which operations execute remotely.
+
+Sync stores scalar `INTERVAL` values as text before writing Parquet. This preserves negative components and microseconds through DuckLake.
+The automatic schema mapping exposes these columns as `text`.
+Nested interval values use JSON, which preserves negative components and nested NULL values. Their automatic schema mapping is `jsonb`.
+
+DuckLake cannot directly change an existing `INTERVAL` column to `VARCHAR`.
+Sync names the table and column in an error and requires table recreation before any schema alteration.
+
+Synced selections on `date`, `timestamp`, `timestamptz`, integer and numeric columns merge before the backend call.
+PostgreSQL combines adjacent and overlapping ranges, removes empty ranges and rejects reversed bounds.
+Other column types keep their original ranges. Remainder selections stay unchanged.
+
 ## Aggregates and totals
 
 Use native aggregate selects on the table endpoint:

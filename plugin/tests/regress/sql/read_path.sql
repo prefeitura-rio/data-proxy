@@ -217,6 +217,127 @@ DROP TABLE request_boundary_meta;
 DROP FUNCTION plugin_test.request_scan(text,jsonb);
 \echo ok - a self-contained DuckLake request needs no core metadata row
 DROP FOREIGN TABLE default__plugin.read_duckdb;
+CREATE FOREIGN TABLE default__plugin.range_merge (
+  id bigint, n numeric, day date, stamp timestamp, instant timestamptz, label text
+) SERVER read_path_api OPTIONS (backends 'duckdb:ducklake');
+SELECT duckdb.raw_query($q$CREATE TABLE writer_read_path.range_rows AS
+  SELECT i AS id, i::DECIMAL(10,2) AS n, DATE '2026-01-01' + i::INTEGER AS day,
+    TIMESTAMP '2026-01-01' + i * INTERVAL '1 day' AS stamp,
+    TIMESTAMPTZ '2026-01-01 00:00:00+00' + i * INTERVAL '1 day' AS instant,
+    lpad(i::VARCHAR, 4, '0') AS label FROM range(370) t(i)$q$);
+INSERT INTO data_proxy.meta
+(schema_name, table_name, source_table, scope_path, claim_setting, settings, column_names, rls_mappings, backends)
+VALUES ('default__plugin', 'range_merge', 'p.default__plugin.range_rows', 'default.plugin.rows', 'app.claim_sub',
+  '{"data_path":"s3://test-bucket/plugin/"}', ARRAY['id','n','day','stamp','instant','label'], '[]',
+  '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]');
+INSERT INTO data_proxy.state VALUES ('p.default__plugin.range_rows', '{"strategy":"full"}');
+CREATE FUNCTION plugin_test.range_query(jsonb) RETURNS text
+AS '$libdir/pg_data_proxy_duckdb', 'pg_data_proxy_compose_backend_query' LANGUAGE C STABLE STRICT;
+SET timezone = 'America/Sao_Paulo';
+SELECT duckdb.raw_query('SET TimeZone=''Asia/Tokyo''');
+SELECT plugin_test.authenticate('all');
+DO $$
+DECLARE item record; selections jsonb; merged jsonb; raw_request jsonb; query text; actual text; expected text;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('adjacent', 'id', '1', '2', '2', '3', 1),
+    ('overlapping', 'id', '1', '3', '2', '4', 1),
+    ('gap', 'id', '1', '2', '3', '4', 2),
+    ('unsorted', 'id', '2', '3', '1', '2', 1),
+    ('empty', 'id', '1', '1', '2', '3', 1),
+    ('date', 'day', '2026-01-02', '2026-01-03', '2026-01-03', '2026-01-04', 1),
+    ('timestamp', 'stamp', '2026-01-02 00:00:00', '2026-01-03 00:00:00', '2026-01-03 00:00:00', '2026-01-04 00:00:00', 1),
+    ('timestamptz', 'instant', '2026-01-02 00:00:00+00', '2026-01-03 00:00:00+00', '2026-01-03 03:00:00+03', '2026-01-04 00:00:00+00', 1),
+    ('numeric', 'n', '1.25', '1.75', '1.75', '2.25', 1),
+    ('text stays unmerged', 'label', '0001', '0002', '0002', '0003', 2),
+    ('mixed columns', 'id', '1', '2', '2', '3', 2),
+    ('remainder stays unchanged', 'id', '1', '2', '2', '3', 2)
+  ) cases(label, column_name, lo1, hi1, lo2, hi2, expected_ranges) LOOP
+    selections := jsonb_build_array(
+      jsonb_build_object('type','range','column',item.column_name,'lower',item.lo1,'upper',item.hi1),
+      jsonb_build_object('type','range','column',item.column_name,'lower',item.lo2,'upper',item.hi2));
+    IF item.label = 'mixed columns' THEN
+      selections := selections || '[{"type":"range","column":"day","lower":"2026-01-04","upper":"2026-01-05"}]';
+    ELSIF item.label = 'remainder stays unchanged' THEN
+      selections := selections || '[{"type":"remainder","column":"id","start":"1","end":"369"}]';
+    END IF;
+    UPDATE data_proxy.state SET state = jsonb_build_object('partitions',
+      (SELECT jsonb_object_agg(i::text,jsonb_build_object('selection',s)) FROM jsonb_array_elements(selections) WITH ORDINALITY t(s,i)))
+      WHERE table_name='p.default__plugin.range_rows';
+    SELECT a.include INTO STRICT merged FROM data_proxy.access('default__plugin.range_merge') a;
+    IF jsonb_array_length(merged) <> item.expected_ranges THEN
+      RAISE EXCEPTION '%: expected % selections, got %', item.label, item.expected_ranges, merged;
+    END IF;
+    IF item.label = 'remainder stays unchanged'
+      AND NOT merged @> '[{"type":"remainder","column":"id","start":"1","end":"369"}]' THEN
+      RAISE EXCEPTION 'range normalization changed the remainder';
+    END IF;
+    SELECT string_agg(id::text, ',' ORDER BY id) INTO actual FROM default__plugin.range_merge;
+    raw_request := jsonb_build_object('version',1,'operation','scan',
+      'table','{"schema":"default__plugin","name":"range_merge","settings":{"data_path":"s3://test-bucket/plugin/"}}'::jsonb,
+      'policy','{"all":true}'::jsonb,'columns','[{"name":"id","type":"BIGINT"}]'::jsonb,
+      'sources',jsonb_build_array(jsonb_build_object('name','ducklake','reference','range_rows','include',selections,'exclude','[]'::jsonb)));
+    query := plugin_test.range_query(raw_request);
+    EXECUTE format($q$SELECT string_agg(r['id']::text,',' ORDER BY r['id']::bigint) FROM duckdb.query(%L) r$q$, query) INTO expected;
+    IF actual IS DISTINCT FROM expected THEN
+      RAISE EXCEPTION '%: merged rows % differ from unmerged rows %', item.label, actual, expected;
+    END IF;
+  END LOOP;
+END $$;
+UPDATE data_proxy.state SET state = '{"partitions":{"bad":{"selection":{"type":"range","column":"id","lower":"3","upper":"1"}}}}'
+WHERE table_name='p.default__plugin.range_rows';
+DO $$ BEGIN
+  BEGIN
+    PERFORM * FROM data_proxy.access('default__plugin.range_merge');
+    RAISE EXCEPTION 'reversed synced range succeeded';
+  EXCEPTION WHEN data_exception THEN NULL;
+  END;
+END $$;
+UPDATE data_proxy.state SET state = '{"partitions":{}}'
+WHERE table_name='p.default__plugin.range_rows';
+DO $$ BEGIN
+  IF EXISTS (SELECT FROM data_proxy.access('default__plugin.range_merge'))
+    OR (SELECT count(*) FROM default__plugin.range_merge) <> 0 THEN
+    RAISE EXCEPTION 'empty published partitions returned rows';
+  END IF;
+END $$;
+UPDATE data_proxy.state SET state = '{"partitions":{"bad":{"selection":{"type":"unknown"}}}}'
+WHERE table_name='p.default__plugin.range_rows';
+DO $$ BEGIN
+  BEGIN
+    PERFORM * FROM data_proxy.access('default__plugin.range_merge');
+    RAISE EXCEPTION 'unknown partition selection succeeded';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+END $$;
+UPDATE data_proxy.state SET state = jsonb_build_object('partitions',
+  (SELECT jsonb_object_agg(i::text,jsonb_build_object('selection',jsonb_build_object('type','time_range','column','day',
+    'lower',(DATE '2026-01-01'+i)::text,'upper',(DATE '2026-01-02'+i)::text))) FROM generate_series(0,364) i))
+WHERE table_name='p.default__plugin.range_rows';
+DO $$ DECLARE selections jsonb; query text; BEGIN
+  SELECT a.include INTO STRICT selections FROM data_proxy.access('default__plugin.range_merge') a;
+  IF jsonb_array_length(selections) <> 1 OR selections->0->>'lower' <> '2026-01-01' OR selections->0->>'upper' <> '2027-01-01' THEN
+    RAISE EXCEPTION '365 daily partitions did not merge: %', selections;
+  END IF;
+  query := plugin_test.range_query(jsonb_build_object('version',1,'operation','scan',
+    'table','{"schema":"default__plugin","name":"range_merge","settings":{"data_path":"s3://test-bucket/plugin/"}}'::jsonb,
+    'policy','{"all":true}'::jsonb,'columns','[{"name":"id","type":"BIGINT"}]'::jsonb,
+    'sources',jsonb_build_array(jsonb_build_object('name','ducklake','reference','range_rows','include',selections,'exclude','[]'::jsonb))));
+  IF regexp_count(query, '"day" >=') <> 1 OR regexp_count(query, '"day" <') <> 1 THEN
+    RAISE EXCEPTION '365 daily partitions produced multiple composed ranges: %', query;
+  END IF;
+  IF (SELECT count(*) FROM default__plugin.range_merge) <> 365 THEN
+    RAISE EXCEPTION 'daily range normalization lost rows';
+  END IF;
+END $$;
+RESET timezone;
+SELECT duckdb.raw_query('SET TimeZone=''UTC''');
+DROP FUNCTION plugin_test.range_query(jsonb);
+DROP FOREIGN TABLE default__plugin.range_merge;
+DELETE FROM data_proxy.meta WHERE table_name='range_merge';
+DELETE FROM data_proxy.state WHERE table_name='p.default__plugin.range_rows';
+SELECT duckdb.raw_query('DROP TABLE writer_read_path.range_rows');
+
 DROP SERVER read_path_api;
 DELETE FROM data_proxy.meta WHERE table_name IN ('read_duckdb');
 DELETE FROM data_proxy.state WHERE table_name = 'p.default__plugin.read_rows';

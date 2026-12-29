@@ -266,6 +266,11 @@ async def evolve_table_schema(
 
         if same_column_type(existing_type, source_type):
             continue
+        if existing_type.upper() == "INTERVAL" and source_type.upper() == "VARCHAR":
+            raise ValueError(
+                f"Column {column!r} of table {table_name!r} has type INTERVAL in DuckLake, "
+                "but the dump writes VARCHAR. Recreate the table to change its type."
+            )
 
         alterations.append(
             {

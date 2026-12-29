@@ -330,6 +330,7 @@ typedef struct BackendColumn {
     int attribute;
     bool native;
     bool average;
+    bool truncate;
     FmgrInfo coercion;
     PGFunction scale;
 } BackendColumn;
@@ -385,15 +386,15 @@ static bool backend_coercion(Oid source, const FormData_pg_attribute *target, Ba
 {
     Oid function;
     const bool integer = backend_integer(source);
-    const bool permitted = (integer && (backend_integer(target->atttypid) || target->atttypid == NUMERICOID)) ||
+    const bool truncate = source == NUMERICOID && backend_integer(target->atttypid);
+    const bool permitted = truncate ||
+                           (integer && (backend_integer(target->atttypid) || target->atttypid == NUMERICOID)) ||
                            (source == FLOAT4OID && target->atttypid == FLOAT8OID);
 
     column->coercion.fn_oid = InvalidOid;
+    column->truncate = truncate;
     if (source == target->atttypid) {
         return true;
-    }
-    if (source == NUMERICOID && backend_integer(target->atttypid)) {
-        backend_wrong_shape("numeric source cannot implicitly become an integer");
     }
     if (!permitted ||
         find_coercion_pathway(target->atttypid, source, COERCION_EXPLICIT, &function) != COERCION_PATH_FUNC ||
@@ -461,6 +462,9 @@ static Datum backend_row_value(const Datum *source_values, const bool *source_nu
     if (column->native) {
         Datum converted = value;
 
+        if (column->truncate) {
+            converted = DirectFunctionCall2(numeric_trunc, converted, Int32GetDatum(0));
+        }
         if (OidIsValid(column->coercion.fn_oid)) {
             converted = FunctionCall1(&column->coercion, converted);
         }

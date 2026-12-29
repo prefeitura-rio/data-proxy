@@ -23,6 +23,17 @@ PostgreSQL retains predicate rechecks. Unsupported expressions execute locally a
 The DuckDB adapter returns nested values as JSON text. PostgreSQL converts that text to the foreign table's `jsonb` type.
 JSON paths therefore retain native PostgREST behavior. Non-finite VARIANT numbers fail JSONB conversion instead of silently changing value.
 
+## Conversion transport
+
+The [column conversion table](../using.md#column-conversion) lists native types, text conversion and precision limits.
+The DuckDB adapter selects transport from the actual cursor descriptor, not the spelling of `source_type`.
+It prepares text projections only for columns without a supported native conversion, before fetching any rows.
+PostgreSQL performs checked integer casts and applies scalar type modifiers.
+
+Numeric sources truncate toward zero before an integer cast. Overflow raises SQLSTATE `22003`. PostgreSQL also rejects non-finite values.
+Arrays require matching element types and no type modifier.
+Native nanosecond timestamps truncate toward the Unix epoch before PostgreSQL applies timestamp precision.
+
 ## What pushes down
 
 PostgreSQL pushes work only when the backend can do it exactly. Everything else stays in PostgreSQL.
@@ -32,6 +43,23 @@ PostgreSQL pushes work only when the backend can do it exactly. Everything else 
 ```
 
 **Where to look in the code:** `plugin/src/plan.c` (predicates and top-N), `plugin/src/upper.c` (aggregates) and `plugin/extensions/duckdb/src/compose.c` (the SQL that DuckDB runs).
+
+## Parameterized joins
+
+A local equality join can supply an outer-row value to an exact foreign column through a parameterized scan.
+The planner uses public row estimates and PostgreSQL parameterized-path selectivity. It does not query source counts.
+The executor binds the current outer-row value as the caller on every rescan. PostgreSQL retains the join qualification as a recheck.
+Unsupported types, collations and unsafe outer-join movements remain local.
+
+## Synced ranges
+
+`data_proxy.access` aggregates published selections once, then groups synced ranges by column and merges them with PostgreSQL range types and `range_agg`.
+Static typed queries handle each range type without dynamic SQL.
+`date`, `timestamp` and `timestamptz` columns use their corresponding range types. Integer and numeric columns use `numrange`.
+
+The multirange combines adjacent and overlapping selections and removes empty ranges. Reversed bounds raise an error.
+The function emits canonical text bounds before backend composition. Timestamp bounds with time zones retain explicit offsets, independently of the DuckDB session time zone.
+Other column types and remainder selections stay unchanged.
 
 ## Predicates and ordering
 
@@ -45,12 +73,18 @@ Text ordering requires byte semantics. Source metadata proves exact numeric prec
 Exact values travel as canonical strings, without floating-point conversion.
 
 PostgreSQL always performs the final sort. Foreign paths never claim pathkeys.
-A backend top-N request requires a complete exact order with the declared `unique_key` and no remaining local qualification.
+An ordered backend top-N request requires a complete exact order with the declared `unique_key` and no remaining local qualification.
 
 Set `config.tables.unique_key` only for a column that is unique and never NULL. The declaration asserts this property without checking source rows.
 
 The backend fetches limit plus offset candidates. Joins, distinct operations and windows prevent unsafe cuts.
 A PostgreSQL sort merges candidates from different backends, so the core needs no k-way merge.
+
+## Unordered limits
+
+A plain single-relation query can push LIMIT plus OFFSET without ORDER BY or a unique key.
+Every qualification must be exact. A local qualification, DISTINCT, aggregate, window or set operation prevents the cut.
+PostgreSQL still applies the final OFFSET and LIMIT. Ordered cuts retain the complete-order and unique-key requirements.
 
 ## Aggregates
 

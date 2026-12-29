@@ -243,3 +243,4 @@ subtransaction
 subtransactions
 savepoint
 savepoints
+multirange

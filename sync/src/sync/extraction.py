@@ -90,12 +90,18 @@ async def run_extraction(duckdb_conn: DuckDB, task: DumpTask, report: Report) ->
         FIRST_REQUEST.release()
 
     await report("Source described", columns=len(columns))
+    interval_columns = [
+        Identifier(column[0]).as_string(None)
+        for column in columns
+        if column[1].upper() == "INTERVAL"
+    ]
 
     total = len(task.selections)
     for index, (selection, path) in enumerate(
         zip(task.selections, task.output_paths, strict=True), start=1
     ):
         template, mapping = build_extraction_query(task, selection, path)
+        mapping["interval_columns"] = interval_columns
         started = monotonic()
         written = await executor.query(
             template,

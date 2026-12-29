@@ -229,7 +229,9 @@ DECLARE
     table_state jsonb;
     is_unpublished boolean;
     synced_selections jsonb := '[]';
-    partition_selection jsonb;
+    range_column text;
+    bound_type text;
+    merged_selections jsonb;
     configured_backends text[];
     backend_entry jsonb;
     source_name text;
@@ -312,23 +314,78 @@ END IF;
     ELSIF jsonb_typeof(table_state -> 'partitions') IS DISTINCT FROM 'object' THEN
         synced_selections := all_rows;
     ELSE
-        FOR partition_selection IN
-        SELECT
-            p.value -> 'selection'
-        FROM
-            jsonb_each(table_state -> 'partitions') p
-ORDER BY
-    p.key LOOP
-        IF partition_selection ->> 'type' = 'remainder' THEN
-            synced_selections := synced_selections || jsonb_build_array(jsonb_build_object('type', 'remainder', 'column', partition_selection ->> 'column', 'start', partition_selection ->> 'start', 'end', partition_selection ->> 'end'));
-        ELSIF partition_selection ->> 'type' IN ('range', 'time_range') THEN
-            synced_selections := synced_selections || jsonb_build_array(jsonb_build_object('type', 'range', 'column', partition_selection ->> 'column', 'lower', partition_selection ->> 'lower', 'upper', partition_selection ->> 'upper'));
-        ELSE
+        IF EXISTS (SELECT FROM jsonb_each(table_state -> 'partitions') p
+            WHERE p.value -> 'selection' ->> 'type' IS NULL
+                OR p.value -> 'selection' ->> 'type' NOT IN ('range', 'time_range', 'remainder')) THEN
             RAISE EXCEPTION 'Unknown partition selection'
                 USING ERRCODE = 'invalid_parameter_value';
         END IF;
-    END LOOP;
+        SELECT coalesce(jsonb_agg(CASE WHEN p.value -> 'selection' ->> 'type' = 'remainder' THEN
+            jsonb_build_object('type', 'remainder', 'column', p.value -> 'selection' ->> 'column',
+                'start', p.value -> 'selection' ->> 'start', 'end', p.value -> 'selection' ->> 'end')
+        ELSE
+            jsonb_build_object('type', 'range', 'column', p.value -> 'selection' ->> 'column',
+                'lower', p.value -> 'selection' ->> 'lower', 'upper', p.value -> 'selection' ->> 'upper')
+        END ORDER BY p.key), '[]'::jsonb)
+        INTO synced_selections
+        FROM jsonb_each(table_state -> 'partitions') p;
     END IF;
+    FOR range_column, bound_type IN
+        SELECT a.attname, CASE a.atttypid
+            WHEN 'date'::regtype THEN 'date'
+            WHEN 'timestamp'::regtype THEN 'timestamp'
+            WHEN 'timestamptz'::regtype THEN 'timestamptz'
+            ELSE 'numeric'
+        END
+        FROM pg_attribute a
+        WHERE a.attrelid = p_table AND a.attnum > 0 AND NOT a.attisdropped
+            AND a.atttypid IN ('date'::regtype, 'timestamp'::regtype, 'timestamptz'::regtype,
+                'int2'::regtype, 'int4'::regtype, 'int8'::regtype, 'numeric'::regtype)
+            AND EXISTS (SELECT FROM jsonb_array_elements(synced_selections) s
+                WHERE s ->> 'type' = 'range' AND s ->> 'column' = a.attname)
+        ORDER BY a.attnum
+    LOOP
+        IF EXISTS (SELECT FROM jsonb_array_elements(synced_selections) s
+            WHERE s ->> 'type' = 'range' AND s ->> 'column' = range_column
+                AND (s ->> 'lower' IS NULL OR s ->> 'upper' IS NULL)) THEN
+            RAISE EXCEPTION 'Synced range bounds must not be NULL'
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        CASE bound_type
+        WHEN 'date' THEN
+            SELECT coalesce(jsonb_agg(jsonb_build_object('type', 'range', 'column', range_column,
+                'lower', to_jsonb(lower(r)) #>> '{}', 'upper', to_jsonb(upper(r)) #>> '{}')), '[]'::jsonb)
+            INTO merged_selections
+            FROM unnest((SELECT range_agg(daterange((s ->> 'lower')::date, (s ->> 'upper')::date, '[)'))
+                FROM jsonb_array_elements(synced_selections) s
+                WHERE s ->> 'type' = 'range' AND s ->> 'column' = range_column)) r;
+        WHEN 'timestamp' THEN
+            SELECT coalesce(jsonb_agg(jsonb_build_object('type', 'range', 'column', range_column,
+                'lower', to_jsonb(lower(r)) #>> '{}', 'upper', to_jsonb(upper(r)) #>> '{}')), '[]'::jsonb)
+            INTO merged_selections
+            FROM unnest((SELECT range_agg(tsrange((s ->> 'lower')::timestamp, (s ->> 'upper')::timestamp, '[)'))
+                FROM jsonb_array_elements(synced_selections) s
+                WHERE s ->> 'type' = 'range' AND s ->> 'column' = range_column)) r;
+        WHEN 'timestamptz' THEN
+            SELECT coalesce(jsonb_agg(jsonb_build_object('type', 'range', 'column', range_column,
+                'lower', to_jsonb(lower(r)) #>> '{}', 'upper', to_jsonb(upper(r)) #>> '{}')), '[]'::jsonb)
+            INTO merged_selections
+            FROM unnest((SELECT range_agg(tstzrange((s ->> 'lower')::timestamptz, (s ->> 'upper')::timestamptz, '[)'))
+                FROM jsonb_array_elements(synced_selections) s
+                WHERE s ->> 'type' = 'range' AND s ->> 'column' = range_column)) r;
+        WHEN 'numeric' THEN
+            SELECT coalesce(jsonb_agg(jsonb_build_object('type', 'range', 'column', range_column,
+                'lower', to_jsonb(lower(r)) #>> '{}', 'upper', to_jsonb(upper(r)) #>> '{}')), '[]'::jsonb)
+            INTO merged_selections
+            FROM unnest((SELECT range_agg(numrange((s ->> 'lower')::numeric, (s ->> 'upper')::numeric, '[)'))
+                FROM jsonb_array_elements(synced_selections) s
+                WHERE s ->> 'type' = 'range' AND s ->> 'column' = range_column)) r;
+        END CASE;
+        SELECT coalesce(jsonb_agg(s ORDER BY i), '[]'::jsonb) || merged_selections
+        INTO synced_selections
+        FROM jsonb_array_elements(synced_selections) WITH ORDINALITY t(s, i)
+        WHERE NOT (s ->> 'type' = 'range' AND s ->> 'column' = range_column);
+    END LOOP;
     -- Yield disjoint selections in configured priority order.
     FOR backend_entry IN
     SELECT

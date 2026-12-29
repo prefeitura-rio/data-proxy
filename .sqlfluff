@@ -33,7 +33,8 @@ sort_columns = id
 partition_column = id
 alterations = [{operation="add", column="active", type="BOOLEAN"}]
 column_name = id
-json_columns = id
+json_columns = ["id"]
+interval_columns = ["period"]
 method =
 parquet_path = "'s3://bucket/partition.parquet'"
 scratch_path = "'s3://bucket/scratch.parquet'"

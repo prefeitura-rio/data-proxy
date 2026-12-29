@@ -39,6 +39,22 @@ DO $$ DECLARE item record; actual text; BEGIN
   END IF;
 END $$;
 \echo ok - composed exact predicates preserve scalar, pattern, array and NULL semantics
+DO $$ DECLARE item record; actual text; BEGIN
+ FOR item IN SELECT * FROM (VALUES
+  ('adjacent','[{"type":"range","column":"id","lower":"1","upper":"2"},{"type":"range","column":"id","lower":"2","upper":"3"}]'::jsonb,'1,2'),
+  ('non-adjacent','[{"type":"range","column":"id","lower":"1","upper":"2"},{"type":"range","column":"id","lower":"3","upper":"4"}]'::jsonb,'1,3'),
+  ('overlapping','[{"type":"range","column":"id","lower":"1","upper":"3"},{"type":"range","column":"id","lower":"2","upper":"4"}]'::jsonb,'1,2,3'),
+  ('unsorted','[{"type":"range","column":"id","lower":"2","upper":"3"},{"type":"range","column":"id","lower":"1","upper":"2"}]'::jsonb,'1,2'),
+  ('empty','[{"type":"range","column":"id","lower":"1","upper":"1"},{"type":"range","column":"id","lower":"2","upper":"3"}]'::jsonb,'2'),
+  ('reversed','[{"type":"range","column":"id","lower":"3","upper":"1"},{"type":"range","column":"id","lower":"1","upper":"4"}]'::jsonb,'1,2,3'),
+  ('mixed columns','[{"type":"range","column":"id","lower":"1","upper":"2"},{"type":"range","column":"name","lower":"2","upper":"z"}]'::jsonb,'1,2'),
+  ('remainder','[{"type":"remainder","column":"id","start":"2","end":"3"}]'::jsonb,'1,3')
+ ) cases(label,selections,expected) LOOP
+  actual:=plugin_test.backend_ids(jsonb_build_object('sources',jsonb_build_array(jsonb_build_object(
+   'name','fixture','reference','project.dataset.rows','include',item.selections,'exclude',jsonb_build_array()))));
+  IF actual IS DISTINCT FROM item.expected THEN RAISE EXCEPTION 'range % differs: % / %',item.label,actual,item.expected; END IF;
+ END LOOP;
+END$$;
 DO $$ BEGIN
   IF plugin_test.backend_ids('{"order":[{"column":"id","descending":true,"nulls_first":false}],"limit":"2"}') IS DISTINCT FROM '2,3' THEN
     RAISE EXCEPTION 'composed top-N differs';

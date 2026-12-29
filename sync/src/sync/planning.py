@@ -30,6 +30,7 @@ from .sources.source import PartitionedSource, Source
 from .state import emit_error, read_table_signature, read_table_state
 from .types import DatabaseRow, DescribeRow, DuckDBParams
 from .utils import json_digest
+from .views.mappings import is_nested_or_json
 
 if TYPE_CHECKING:
     from .duckdb import DuckDB
@@ -55,7 +56,7 @@ async def close_sources(active: dict[str, Source]) -> None:
 async def discover_json_columns(
     duckdb_conn: DuckDB, source: Source, table: str
 ) -> list[str]:
-    """Return column names whose DuckDB type contains STRUCT."""
+    """Return struct columns and nested interval columns for JSON extraction."""
     await duckdb_conn.execute(source.prepare(table).as_string(None))
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/describe_source",
@@ -63,7 +64,12 @@ async def discover_json_columns(
         expect=DescribeRow,
     )
 
-    return [row[0] for row in rows if "STRUCT" in row[1].upper()]
+    return [
+        row[0]
+        for row in rows
+        if "STRUCT" in row[1].upper()
+        or ("INTERVAL" in row[1].upper() and is_nested_or_json(row[1]))
+    ]
 
 
 async def expand_config(
