@@ -12,6 +12,8 @@ test: policy
 test: compose
 test: owner_context
 test: read_path
+test: transactions
+test: attachments
 test: transport
 test: transport_auto
 test: transport_wide

@@ -83,3 +83,12 @@ PostgREST aggregates rows before sending the HTTP response. HTTP callers do not 
 Another proxy scan drains the open backend stream before it starts. Direct calls to `duckdb.query()` do not trigger that draining and can fail.
 Close the proxy cursor before issuing unrelated DuckDB queries in the same session.
 See the [executor contract](internals/plugin.md#executor-contract).
+
+## 14. DuckDB proxy scans cannot start in a subtransaction
+
+A SAVEPOINT or a PL/pgSQL EXCEPTION block creates a subtransaction. Starting a DuckDB proxy scan there raises SQLSTATE `0A000`.
+This restriction applies to both cold and warm sessions. Start the scan outside the subtransaction.
+
+If a first FETCH fails inside a savepoint, PostgreSQL marks that cursor as failed.
+ROLLBACK TO does not make the failed cursor usable again. Close it and declare a new cursor.
+A missing backend portal raises SQLSTATE `34000` and also requires a new cursor.

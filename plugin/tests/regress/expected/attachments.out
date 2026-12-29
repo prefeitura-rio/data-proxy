@@ -1,0 +1,3 @@
+\set ECHO none
+ERROR:  XX000
+pg_data_proxy attachment parameters passed

@@ -3,6 +3,7 @@
 #include "catalog/pg_type_d.h"
 #include "executor/spi.h"
 #include "fmgr.h"
+#include "utils/fmgrprotos.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "utils/builtins.h"
@@ -24,6 +25,26 @@ static const char *selection_text(JsonbContainer *selection, const char *name)
         invalid_source();
     }
     return pnstrdup(value.val.string.val, (size_t)value.val.string.len);
+}
+
+const char *pg_data_proxy_ducklake_catalog(Jsonb *table)
+{
+    const char *schema = selection_text(&table->root, "schema");
+    const char *path = "";
+    JsonbValue settings;
+    JsonbValue value;
+    const char *identity;
+    const char *revision;
+
+    if (getKeyJsonValueFromContainer(&table->root, "settings", (int)strlen("settings"), &settings) != NULL &&
+        settings.type == jbvBinary && JsonContainerIsObject(settings.val.binary.data) &&
+        getKeyJsonValueFromContainer(settings.val.binary.data, "data_path", (int)strlen("data_path"), &value) != NULL &&
+        value.type == jbvString) {
+        path = pnstrdup(value.val.string.val, (size_t)value.val.string.len);
+    }
+    identity = psprintf("%zu:%s%s", strlen(schema), schema, path);
+    revision = TextDatumGetCString(DirectFunctionCall1(md5_text, CStringGetTextDatum(identity)));
+    return psprintf("dl_%s_%s", schema, revision);
 }
 
 /** Quote every identifier: DuckDB and PostgreSQL reserve different words. */
@@ -484,7 +505,7 @@ const char *pg_data_proxy_compose_request(Jsonb *request)
     Jsonb *aggregate = NULL;
     const char *columns;
     const char *projection = "*";
-    const char *schema = pg_data_proxy_duckdb_identifier(psprintf("dl_%s", selection_text(&table->root, "schema")));
+    const char *schema = pg_data_proxy_duckdb_identifier(pg_data_proxy_ducklake_catalog(table));
     StringInfoData sql;
 
     if (policy == NULL || !JB_ROOT_IS_ARRAY(sources) || JB_ROOT_COUNT(sources) == 0) {

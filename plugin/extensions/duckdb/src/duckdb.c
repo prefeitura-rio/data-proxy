@@ -1,6 +1,7 @@
 #include "postgres.h"
 #include "pg_data_proxy_duckdb.h"
 #include "catalog/pg_collation_d.h"
+#include "access/xact.h"
 #include "catalog/pg_type_d.h"
 #include "executor/spi.h"
 #include "tcop/dest.h"
@@ -210,8 +211,9 @@ static bool backend_load_sources(const Jsonb *request)
 /** The core supplies the published path. The scan never resolves core metadata or accepts caller SQL. */
 static void backend_attach(const Jsonb *request)
 {
-    Oid type = JSONBOID;
-    Datum argument = JsonbPGetDatum(request);
+    Oid types[] = {JSONBOID, TEXTOID};
+    Datum arguments[2];
+    Jsonb *table;
     const char *attach;
     Oid text_type = TEXTOID;
     Datum statement;
@@ -220,13 +222,17 @@ static void backend_attach(const Jsonb *request)
         return;
     }
 
+    table =
+        DatumGetJsonbP(DirectFunctionCall2(jsonb_object_field, JsonbPGetDatum(request), CStringGetTextDatum("table")));
+    arguments[0] = JsonbPGetDatum(request);
+    arguments[1] = CStringGetTextDatum(pg_data_proxy_ducklake_catalog(table));
     if (SPI_execute_with_args(
             "SELECT format('ATTACH IF NOT EXISTS %L AS %I (DATA_PATH %L, METADATA_SCHEMA %L, READ_ONLY)', "
-            "'ducklake:ducklake_catalog', 'dl_' || ($1 -> 'table' ->> 'schema'), "
+            "'ducklake:ducklake_catalog', $2, "
             "$1 -> 'table' -> 'settings' ->> 'data_path', $1 -> 'table' ->> 'schema') "
             "WHERE jsonb_typeof($1 -> 'table' -> 'settings' -> 'data_path') = 'string' "
             "AND $1 -> 'table' -> 'settings' ->> 'data_path' <> ''",
-            1, &type, &argument, NULL, true, 1) != SPI_OK_SELECT ||
+            2, types, arguments, NULL, true, 1) != SPI_OK_SELECT ||
         SPI_processed != 1) {
         backend_unavailable("duckdb metadata");
     }
@@ -518,7 +524,9 @@ static bool backend_rows(const PgDataProxyBackendScan *call, Tuplestorestate *ro
     uint64 count;
 
     if (cursor == NULL) {
-        backend_unavailable("DuckDB stream cursor");
+        ereport(ERROR, (errcode(ERRCODE_INVALID_CURSOR_NAME),
+                        errmsg("the proxy stream's backend cursor is no longer available"),
+                        errhint("Close and reopen the proxy cursor.")));
     }
     state->receiver.rows = rows;
     count = PortalRunFetch(cursor, FETCH_FORWARD, (long)max_rows, &state->receiver.receiver);
@@ -641,6 +649,11 @@ static void duckdb_open(PgDataProxyBackendScan *scan)
     Portal cursor;
 
     reject_forced_execution();
+    if (IsSubTransaction()) {
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED), errmsg("DuckDB proxy scans cannot start in a subtransaction"),
+                 errhint("Start the scan outside SAVEPOINT and PL/pgSQL EXCEPTION blocks.")));
+    }
     if (SPI_connect() != SPI_OK_CONNECT) {
         backend_spi_failed();
     }

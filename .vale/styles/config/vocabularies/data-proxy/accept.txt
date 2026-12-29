@@ -237,3 +237,8 @@ templater
 ungrouped
 Ungrouped
 ungranted
+
+subtransaction
+subtransactions
+savepoint
+savepoints

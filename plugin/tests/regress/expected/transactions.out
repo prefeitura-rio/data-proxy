@@ -1,0 +1,4 @@
+\set ECHO none
+ERROR:  0A000
+ERROR:  55000
+pg_data_proxy transaction limits passed

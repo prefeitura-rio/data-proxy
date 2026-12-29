@@ -30,15 +30,16 @@ DO $$ BEGIN
 END $$;
 SET plan_cache_mode=force_generic_plan;
 PREPARE composed_policy AS SELECT string_agg(id::text,',' ORDER BY id) FROM default__plugin.compose_input;
-DO $$ DECLARE restricted text; denied text; unrestricted text; expected text; BEGIN
+DO $$ DECLARE restricted text; denied text; unrestricted text; expected text; catalog text; BEGIN
   PERFORM plugin_test.authenticate('restricted');
   EXECUTE 'EXECUTE composed_policy' INTO restricted;
   PERFORM plugin_test.authenticate('denied');
   EXECUTE 'EXECUTE composed_policy' INTO denied;
   PERFORM plugin_test.authenticate('all');
   EXECUTE 'EXECUTE composed_policy' INTO unrestricted;
-  SELECT string_agg(r['id']::text,',' ORDER BY r['id']::bigint) INTO expected
-  FROM duckdb.query('SELECT id FROM dl_default__plugin.main.rows') r;
+  SELECT r['name']::text INTO catalog FROM duckdb.query('SELECT database_name name FROM duckdb_databases() WHERE starts_with(database_name,''dl_default__plugin_'')') r;
+  EXECUTE format('SELECT string_agg(r[''id'']::text,'','' ORDER BY r[''id'']::bigint) FROM duckdb.query(%L) r',
+    format('SELECT id FROM %I.main.rows',catalog)) INTO expected;
   IF restricted IS DISTINCT FROM '1' OR denied IS NOT NULL OR unrestricted IS DISTINCT FROM expected THEN
     RAISE EXCEPTION 'prepared scan differs: restricted %, denied %, unrestricted %, source %',
       restricted,denied,unrestricted,expected;

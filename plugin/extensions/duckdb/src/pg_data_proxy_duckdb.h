@@ -6,6 +6,7 @@
 #include "utils/jsonb.h"
 
 const PgDataProxyCoreApi *duckdb_core(void);
+const char *pg_data_proxy_ducklake_catalog(Jsonb *table);
 const char *pg_data_proxy_bigquery_catalog(const char *name, const char *reference, const char *loader);
 pg_noreturn void pg_data_proxy_unknown_connection(const char *name);
 

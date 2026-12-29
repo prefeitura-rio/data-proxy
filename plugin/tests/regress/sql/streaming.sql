@@ -119,6 +119,24 @@ DO $$ BEGIN
  IF (SELECT count(*) FROM default__plugin.streaming) <> 5000 THEN RAISE EXCEPTION 'stream failed after rollback'; END IF;
 END $$;
 SELECT duckdb.raw_query('LOAD ducklake; ATTACH IF NOT EXISTS ''ducklake:ducklake_catalog'' AS stream_cleanup (DATA_PATH ''s3://test-bucket/plugin/'',METADATA_SCHEMA ''default__plugin''); DROP TABLE stream_cleanup.stream_numbers; DROP TABLE stream_cleanup.stream_bad');
+BEGIN;
+DECLARE missing_backend NO SCROLL CURSOR FOR SELECT * FROM default__plugin.streaming;
+DO $$ DECLARE c refcursor := 'missing_backend'; item record; BEGIN FETCH NEXT FROM c INTO item; END $$;
+SELECT name AS backend_portal FROM pg_cursors
+WHERE name LIKE '<unnamed portal%' AND statement LIKE 'SELECT %FROM duckdb.query(%' LIMIT 1 \gset
+CLOSE :"backend_portal";
+\set VERBOSITY sqlstate
+\set ON_ERROR_STOP off
+FETCH 1100 FROM missing_backend;
+\set observed :SQLSTATE
+\set ON_ERROR_STOP on
+ROLLBACK;
+SELECT :'observed'='34000' AS missing_closed \gset
+\if :missing_closed
+\else
+ DO $$ BEGIN RAISE EXCEPTION 'missing backend portal did not report 34000'; END $$;
+\endif
+\set VERBOSITY default
 DROP FOREIGN TABLE default__plugin.streaming;
 DELETE FROM data_proxy.meta WHERE table_name='streaming';
 DELETE FROM data_proxy.state WHERE table_name='p.default__plugin.stream_rows';
