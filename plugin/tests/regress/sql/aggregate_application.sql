@@ -10,8 +10,8 @@
 --   * 36 aggregate queries equal plugin_test.reference, and PostgreSQL aggregates remotely
 --     only where the reader can: count, sum, avg, min, max, GROUP BY on id or flag, a
 --     whole-row count, min and max of timestamps, sum, avg, min and max of numeric(18,2), text, numeric and timestamp group keys and WHERE on id go remote. DISTINCT,
---     FILTER, HAVING, min and max of text under the default collation, a key
---     with a COLLATE clause and WHERE on name stay local.
+--     FILTER, HAVING, a key
+--     with a COLLATE clause and non-exact WHERE expressions stay local.
 --   * A denied subject gets the native empty-input row (count 0, NULL sums) and no group.
 --   * A generic plan rebinds its value, and the unit grant, the project, the schema scope
 --     and the read permission apply to aggregates.
@@ -79,15 +79,15 @@ SELECT plugin_test.aggregate_rows('flag,sum(amount),avg(amount)','GROUP BY flag'
 SELECT plugin_test.aggregate_rows('sum(amount),min(amount)','WHERE id=-1');
 SELECT plugin_test.aggregate_rows('sum(amount),avg(amount),min(amount),max(amount)','WHERE id=2');
 SELECT plugin_test.aggregate_rows('min(stamp),max(stamp)');
-SELECT plugin_test.aggregate_rows('count(stamp),count(name)','',false);
+SELECT plugin_test.aggregate_rows('count(stamp),count(name)','',true);
 SELECT plugin_test.aggregate_rows('min(stamp),max(stamp),count(*)','WHERE id>1');
 SELECT plugin_test.aggregate_rows('flag,min(stamp),max(stamp)','GROUP BY flag ORDER BY flag NULLS LAST');
 SELECT plugin_test.aggregate_rows('min(stamp)','WHERE id=-1');
 SELECT plugin_test.aggregate_rows('name,count(*)','GROUP BY name ORDER BY name COLLATE "C"',false);
-SELECT plugin_test.aggregate_rows('name,count(*),min(id)','GROUP BY name',false);
+SELECT plugin_test.aggregate_rows('name,count(*),min(id)','GROUP BY name',true);
 SELECT plugin_test.aggregate_rows('stamp,count(*)','GROUP BY stamp');
-SELECT plugin_test.aggregate_rows('name,flag,count(*)','GROUP BY name,flag',false);
-SELECT plugin_test.aggregate_rows('min(name),max(name)','',false);
+SELECT plugin_test.aggregate_rows('name,flag,count(*)','GROUP BY name,flag',true);
+SELECT plugin_test.aggregate_rows('min(name),max(name)','',true);
 \echo ok - 36 aggregate queries equal native PostgreSQL over authorized DuckLake rows
 
 

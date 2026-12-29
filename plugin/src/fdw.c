@@ -6,6 +6,7 @@
 #include "optimizer/cost.h"
 #include "optimizer/optimizer.h"
 #include "optimizer/pathnode.h"
+#include "optimizer/paths.h"
 #include "optimizer/planmain.h"
 #include "optimizer/restrictinfo.h"
 #include "utils/builtins.h"
@@ -52,15 +53,48 @@ static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
     (void)pg_data_proxy_unique_key(oid);
 }
 
+// cppcheck-suppress-begin constParameterCallback
+static bool parameter_member(PlannerInfo *root, RelOptInfo *relation, EquivalenceClass *equivalence,
+                             EquivalenceMember *member, void *argument)
+{
+    (void)root;
+    (void)relation;
+    (void)equivalence;
+    return equal(member->em_expr, argument);
+}
+// cppcheck-suppress-end constParameterCallback
+
 /** Offer one plain scan. PostgreSQL owns ordering, limits, joins and aggregates. */
 static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 {
     const Cost startup = PG_DATA_PROXY_STARTUP_COST;
     const Cost total = startup + (relation->rows * cpu_tuple_cost);
-    (void)oid;
+    List *clauses = list_copy(relation->joininfo);
 
+    foreach_ptr(Expr, expression, relation->reltarget->exprs)
+    {
+        if (IsA(expression, Var)) {
+            clauses =
+                list_concat(clauses, generate_implied_equalities_for_column(root, relation, parameter_member,
+                                                                            expression, relation->lateral_referencers));
+        }
+    }
     add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, relation->rows, 0, startup, total, NIL,
                                                        NULL, NULL, NIL, NIL));
+    foreach_node(RestrictInfo, clause, clauses)
+    {
+        if (pg_data_proxy_parameter_clause(relation, oid, clause)) {
+            Relids outer = bms_union(clause->clause_relids, relation->lateral_relids);
+            const ParamPathInfo *parameters;
+            Cost parameter_cost;
+
+            outer = bms_del_member(outer, (int)relation->relid);
+            parameters = get_baserel_parampathinfo(root, relation, outer);
+            parameter_cost = startup + (parameters->ppi_rows * cpu_tuple_cost);
+            add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, parameters->ppi_rows, 0, startup,
+                                                               parameter_cost, NIL, outer, NULL, NIL, NIL));
+        }
+    }
 }
 
 /** Retain every qualification locally. PostgreSQL fixes this callback's parameter qualifiers. */
@@ -74,8 +108,8 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
     if (relation->reloptkind == RELOPT_UPPER_REL) {
         return pg_data_proxy_upper_plan(relation, target_list, outer_plan);
     }
-    metadata = pg_data_proxy_plan(root, relation, oid, &values);
-    (void)path;
+    metadata = pg_data_proxy_plan(root, relation, oid, clauses,
+                                  path->path.param_info == NULL ? NULL : path->path.param_info->ppi_req_outer, &values);
 
     return make_foreignscan(target_list, extract_actual_clauses(clauses, false), relation->relid, values, metadata, NIL,
                             NIL, outer_plan);

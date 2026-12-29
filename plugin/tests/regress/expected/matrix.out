@@ -42,9 +42,7 @@ ok - tstz text depends on the zone: 3 cases agree
 ok - text equality, IN and NULL tests: 15 cases agree
 ok - text range under the C collation: 20 cases agree
 ok - text ordering and aggregates under the C collation: 6 cases agree
-ok - differs (value): order asc: PostgreSQL VARCHAR NULL|| |_|😀|10|9| a|a|a |A|a%b|B|back\slash|é|é|it's|z|Z, DuckDB VARCHAR NULL|| | a|10|9|A|B|Z|_|a|a |a%b|back\slash|é|it's|z|é|😀
-ok - differs (value): max: PostgreSQL VARCHAR Z, DuckDB VARCHAR 😀
-ok - text ordering under the default locale collation: 1 cases agree
+ok - text ordering under the default C collation: 3 cases agree
 ok - varchar(4): 1 cases agree
 ok - differs (type,value): char(4) ignores trailing spaces in a comparison: PostgreSQL CHARACTER VARYING true, DuckDB VARCHAR false
 ok - differs (type,value): char(4) against varchar: PostgreSQL CHARACTER VARYING true, DuckDB VARCHAR false

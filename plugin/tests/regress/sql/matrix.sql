@@ -205,15 +205,13 @@ FROM (VALUES
   ('count', 'count(x)'), ('count distinct', 'count(DISTINCT x)'),
   ('min', $a$min(x COLLATE "C")$a$), ('max', $a$max(x COLLATE "C")$a$)) AS t(test, agg);
 
--- The default collation of the test database is en_US.utf8. PostgreSQL orders by the locale and DuckDB by bytes, so an
--- ordering differs in value. That is why a text key under a locale collation stays local. min and max pick the
--- empty string here in both engines, because it sorts first in both, so they agree for this data and say nothing more.
+-- The native server uses C collation, so default text ordering also agrees with DuckDB.
 INSERT INTO public.matrix_cases(grp, label, expect, query)
 VALUES
-  ('text ordering under the default locale collation', 'order asc', 'value',
+  ('text ordering under the default C collation', 'order asc', 'same',
     $a$SELECT string_agg(COALESCE(CAST(x AS VARCHAR), 'NULL'), '|' ORDER BY x ASC NULLS FIRST) AS v FROM @text$a$),
-  ('text ordering under the default locale collation', 'max', 'value', $a$SELECT max(x) AS v FROM @text$a$),
-  ('text ordering under the default locale collation', 'min (the empty string sorts first in both)', 'same', $a$SELECT min(x) AS v FROM @text$a$);
+  ('text ordering under the default C collation', 'max', 'same', $a$SELECT max(x) AS v FROM @text$a$),
+  ('text ordering under the default C collation', 'min (the empty string sorts first in both)', 'same', $a$SELECT min(x) AS v FROM @text$a$);
 
 -- char(n) pads with spaces and PostgreSQL ignores them in a comparison. DuckDB has no padded type, so a comparison
 -- of char values differs. That is why a bpchar column stays local.

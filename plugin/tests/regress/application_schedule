@@ -23,4 +23,5 @@ test: shared_rpc
 test: extension_boundary
 test: extensions
 test: pushdown
+test: planner_paths
 test: failures

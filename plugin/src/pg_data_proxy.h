@@ -41,7 +41,9 @@ const char *pg_data_proxy_column_type(const Var *column);
 void pg_data_proxy_upper_path(RelOptInfo *input, PlannerInfo *root, RelOptInfo *output);
 ForeignScan *pg_data_proxy_upper_plan(const RelOptInfo *relation, List *target_list, Plan *outer_plan);
 List *pg_data_proxy_constant_limit(const Query *query);
-List *pg_data_proxy_plan(const PlannerInfo *root, RelOptInfo *relation, Oid table, List **values);
+List *pg_data_proxy_plan(const PlannerInfo *root, RelOptInfo *relation, Oid table, List *clauses,
+                         const Bitmapset *outer, List **values);
+bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInfo *restriction);
 const char *pg_data_proxy_bound_text(Oid type, Datum value);
 Jsonb *pg_data_proxy_bind(ForeignScanState *node);
 List *pg_data_proxy_capabilities(Oid table);

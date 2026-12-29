@@ -73,7 +73,7 @@ in
           mkdir -p ${quote homeDir}
           cp -r --no-preserve=mode ${pg_duckdb}/share/pg_duckdb/home/. ${quote homeDir}/
 
-          ${server}/bin/initdb -D ${quote dataDir} -U ${postgres.user} --auth=trust --locale=en_US.UTF-8 --encoding=UTF8
+          ${server}/bin/initdb -D ${quote dataDir} -U ${postgres.user} --auth=trust --locale=C --encoding=UTF8
 
           ${pgCtl} -o ${quote (lib.escapeShellArgs options)} -w start
           trap ${quote "${pgCtl} -m fast -w stop"} EXIT

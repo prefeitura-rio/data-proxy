@@ -3418,8 +3418,12 @@ class TestSqlSimplificationRegressions:
 class TestParseFirst:
     @pytest.mark.parametrize(
         "table,path",
-        [("ação", "default.sample.ação"), ("x" * 1001, None)],
-        ids=["native-unicode-label", "native-label-limit"],
+        [("orders", "default.sample.orders"), ("ação", None), ("x" * 1001, None)],
+        ids=[
+            "native-ascii-label",
+            "C-ctype-rejects-unicode-label",
+            "native-label-limit",
+        ],
     )
     async def test_catalog_uses_native_ltree_parsing(
         self, console_api: Postgres, table: str, path: str | None

@@ -359,6 +359,7 @@ typedef struct PredicatePlan {
     Oid table;
     List *capabilities;
     List *values;
+    const Bitmapset *outer;
 } PredicatePlan;
 
 /** Preserve the column's representation. Integer widening in PostgreSQL comparisons remains exact. */
@@ -373,7 +374,11 @@ static List *leaf_plan(PredicatePlan *plan, const Var *column, const char *opera
     const char *type;
     List *leaf;
 
-    if (column == NULL || operation == NULL || !bound_value((Node *)value)) {
+    const Var *outer = IsA(value, Var) ? castNode(Var, value) : NULL;
+    const bool parameter = outer != NULL && outer->varlevelsup == 0 && outer->varattno > 0 &&
+                           bms_is_empty(outer->varnullingrels) && bms_is_member(outer->varno, plan->outer);
+
+    if (column == NULL || operation == NULL || (!bound_value((Node *)value) && !parameter)) {
         return NIL;
     }
     type = pg_data_proxy_column_type(column);
@@ -386,24 +391,37 @@ static List *leaf_plan(PredicatePlan *plan, const Var *column, const char *opera
     return leaf;
 }
 
+static const Var *binary_column(const List *args, const PredicatePlan *plan, bool array, Oid *operator, Expr **value)
+{
+    const Var *column = scan_column(linitial(args), plan->relation, plan->table);
+
+    *value = lsecond(args);
+    if (column == NULL && !array && plan->outer != NULL) {
+        column = scan_column(lsecond(args), plan->relation, plan->table);
+        *value = linitial(args);
+        *operator = get_commutator(*operator);
+    }
+    return column;
+}
+
 /** Recognize catalog comparison operators, including PostgreSQL ANY/ALL and DISTINCT encodings. */
 static List *plan_binary(Node *clause, PredicatePlan *plan)
 {
     const bool array = IsA(clause, ScalarArrayOpExpr);
     const List *args = array ? castNode(ScalarArrayOpExpr, clause)->args : castNode(OpExpr, clause)->args;
-    const Oid operator = array ? castNode(ScalarArrayOpExpr, clause)->opno : castNode(OpExpr, clause)->opno;
+    Oid operator = array ? castNode(ScalarArrayOpExpr, clause)->opno : castNode(OpExpr, clause)->opno;
     const Var *column;
     Expr *value;
     Oid value_type;
     const char *operation;
 
-    if (list_length(args) != 2) {
+    if (list_length(args) != 2 || !byte_collation(array ? castNode(ScalarArrayOpExpr, clause)->inputcollid
+                                                        : castNode(OpExpr, clause)->inputcollid)) {
         return NIL;
     }
-    column = scan_column(linitial(args), plan->relation, plan->table);
-    value = lsecond(args);
+    column = binary_column(args, plan, array, &operator, &value);
     value_type = array ? get_element_type(exprType((Node *)value)) : exprType((Node *)value);
-    if (column == NULL || !compatible_value(column->vartype, value_type)) {
+    if (column == NULL || !OidIsValid(operator) || !compatible_value(column->vartype, value_type)) {
         return NIL;
     }
     operation = comparison(operator, column);
@@ -433,6 +451,39 @@ static List *plan_binary(Node *clause, PredicatePlan *plan)
         operation = "distinct";
     }
     return leaf_plan(plan, column, operation, value);
+}
+
+bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInfo *restriction)
+{
+    const OpExpr *clause;
+    const Var *column;
+    const Var *outer;
+    Oid operator;
+    const char *operation;
+
+    if (!IsA(restriction->clause, OpExpr) || !join_clause_is_movable_to(restriction, relation)) {
+        return false;
+    }
+    clause = castNode(OpExpr, restriction->clause);
+    if (list_length(clause->args) != 2 || !IsA(linitial(clause->args), Var) || !IsA(lsecond(clause->args), Var) ||
+        !byte_collation(clause->inputcollid)) {
+        return false;
+    }
+    column = scan_column(linitial(clause->args), relation, table);
+    outer = lsecond(clause->args);
+    operator = clause->opno;
+    if (column == NULL) {
+        column = scan_column(lsecond(clause->args), relation, table);
+        outer = linitial(clause->args);
+        operator = get_commutator(operator);
+    }
+    if (column == NULL || !OidIsValid(operator) || outer->varno == (int)relation->relid || outer->varlevelsup != 0 ||
+        outer->varattno <= 0 || !bms_is_empty(outer->varnullingrels) ||
+        !compatible_value(column->vartype, outer->vartype)) {
+        return false;
+    }
+    operation = comparison(operator, column);
+    return operation != NULL && strcmp(operation, "eq") == 0;
 }
 
 /** PostgreSQL boolean tests do not share SQL three-valued comparison semantics. */
@@ -545,9 +596,9 @@ static List *fetch_limit(const PlannerInfo *root, const List *order, bool exact)
 {
     const Query *query = root->parse;
 
-    if (!exact || order == NIL || bms_membership(root->all_baserels) != BMS_SINGLETON || query->hasAggs ||
-        query->hasWindowFuncs || query->hasTargetSRFs || query->distinctClause != NIL || query->groupClause != NIL ||
-        query->setOperations != NULL || query->rowMarks != NIL) {
+    if (!exact || (query->sortClause != NIL && order == NIL) || bms_membership(root->all_baserels) != BMS_SINGLETON ||
+        query->hasAggs || query->hasWindowFuncs || query->hasTargetSRFs || query->distinctClause != NIL ||
+        query->groupClause != NIL || query->setOperations != NULL || query->rowMarks != NIL) {
         return NIL;
     }
     return pg_data_proxy_constant_limit(query);
@@ -585,15 +636,17 @@ static List *plan_order(const PlannerInfo *root, const PredicatePlan *plan)
 }
 
 /** Keep all qualifications in PostgreSQL even when their exact form also reaches each backend. */
-List *pg_data_proxy_plan(const PlannerInfo *root, RelOptInfo *relation, Oid table, List **values)
+List *pg_data_proxy_plan(const PlannerInfo *root, RelOptInfo *relation, Oid table, List *clauses,
+                         const Bitmapset *outer, List **values)
 {
-    PredicatePlan plan = {.relation = relation, .table = table, .capabilities = pg_data_proxy_capabilities(table)};
+    PredicatePlan plan = {
+        .relation = relation, .table = table, .capabilities = pg_data_proxy_capabilities(table), .outer = outer};
     List *predicates = NIL;
     List *order;
     List *limit;
     bool exact = true;
 
-    foreach_node(RestrictInfo, restriction, relation->baserestrictinfo)
+    foreach_node(RestrictInfo, restriction, clauses)
     {
         List *leaf = NIL;
 
@@ -782,7 +835,10 @@ Jsonb *pg_data_proxy_bind(ForeignScanState *node)
         append_order(&json, order);
     }
     if (list_nth(metadata, PROXY_LIMIT) != NIL) {
-        appendStringInfoString(&json, ",\"limit\":");
+        if (predicates != NIL || order != NIL) {
+            appendStringInfoChar(&json, ',');
+        }
+        appendStringInfoString(&json, "\"limit\":");
         escape_json(&json, strVal(linitial((List *)list_nth(metadata, PROXY_LIMIT))));
     }
     appendStringInfoChar(&json, '}');

@@ -79,8 +79,8 @@ $$;
 -- ==== Check: the plan names the pushed work ===================================
 -- `:rows` stands for the foreign table, and for the native copy in the comparison.
 -- A predicate on bigint, boolean NULL tests, numeric and timestamp columns, IN lists and an OR of exact comparisons
--- reach DuckDB. A function, a cast, a text comparison, a bare boolean and a jsonb column stay in PostgreSQL.
--- DuckDB computes count, sum, avg, min and max, with or without a group. DISTINCT, FILTER, HAVING, text arguments
+-- reach DuckDB. A function, a cast, a bare boolean and a jsonb column stay in PostgreSQL. Text predicates use C collation.
+-- DuckDB computes count, sum, avg, min and max, with or without a group. DISTINCT, FILTER, HAVING
 -- and joins stay in PostgreSQL. DuckLake declares no row order, so PostgreSQL always sorts.
 DO $$
 DECLARE
@@ -111,9 +111,9 @@ BEGIN
     ('SELECT id FROM :rows WHERE NOT flag', local, 0, local),
     ('SELECT id FROM :rows WHERE length(name) > 3', local, 0, local),
     ('SELECT id FROM :rows WHERE id::numeric > 1', local, 0, local),
-    ('SELECT id FROM :rows WHERE name LIKE ''a%''', local, 0, local),
-    ('SELECT id FROM :rows WHERE name = ''alpha''', local, 0, local),
-    ('SELECT id FROM :rows WHERE name > ''b''', local, 0, local),
+    ('SELECT id FROM :rows WHERE name LIKE ''a%''', local, 1, pushed),
+    ('SELECT id FROM :rows WHERE name = ''alpha''', local, 1, pushed),
+    ('SELECT id FROM :rows WHERE name > ''b''', local, 1, pushed),
     ('SELECT id FROM :rows WHERE payload IS NULL', local, 0, local),
     ('SELECT id FROM :rows ORDER BY id', local, 0, local),
     ('SELECT id FROM :rows ORDER BY id DESC NULLS FIRST', local, 0, local),
@@ -128,8 +128,8 @@ BEGIN
     ('SELECT count(DISTINCT id) FROM :rows', local, 0, local),
     ('SELECT count(*) FILTER (WHERE flag) FROM :rows', local, 0, local),
     ('SELECT flag, count(*) FROM :rows GROUP BY flag HAVING count(*) > 1', local, 0, local),
-    ('SELECT min(name) FROM :rows', local, 0, local),
-    ('SELECT count(name) FROM :rows', local, 0, local),
+    ('SELECT min(name) FROM :rows', exact, 0, local),
+    ('SELECT count(name) FROM :rows', exact, 0, local),
     ('SELECT count(*) FROM :rows WHERE length(name) > 1', local, 0, local),
     ('SELECT a.id FROM :rows a JOIN :rows b ON a.id = b.id', local, 0, local)
   ) AS v(query, aggregation, candidates, predicates)

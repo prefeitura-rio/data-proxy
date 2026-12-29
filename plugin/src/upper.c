@@ -286,7 +286,7 @@ void pg_data_proxy_upper_path(RelOptInfo *input, PlannerInfo *root, RelOptInfo *
     }
     plan.input = input;
     plan.capabilities = pg_data_proxy_capabilities(plan.table);
-    metadata = pg_data_proxy_plan(root, input, plan.table, &values);
+    metadata = pg_data_proxy_plan(root, input, plan.table, input->baserestrictinfo, NULL, &values);
     if (list_length(list_nth(metadata, PROXY_PREDICATES)) != list_length(input->baserestrictinfo)) {
         return;
     }
