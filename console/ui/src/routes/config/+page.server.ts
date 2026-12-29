@@ -277,7 +277,7 @@ export const actions: Actions = {
 		const text = await documentText(await request.formData());
 
 		if (text === null) {
-			return fail(400, { message: 'Choose a sync.json file.' });
+			return fail(400, { message: 'Choose a configuration file.' });
 		}
 
 		const document = parseJson(text);
@@ -301,7 +301,7 @@ export const actions: Actions = {
 		const text = await documentText(await request.formData());
 
 		if (text === null) {
-			return fail(400, { message: 'Choose a sync.json file.' });
+			return fail(400, { message: 'Choose a configuration file.' });
 		}
 
 		const document = parseJson(text);

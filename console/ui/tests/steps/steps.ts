@@ -759,7 +759,9 @@ When('I delete the schema {name} by typing its name', async ({ page }, schema: s
 When('I export the configuration', async ({ page, world }) => {
 	const download = page.waitForEvent('download');
 	await page.getByRole('link', { name: 'Export' }).click();
-	world.exported = await (await download).path();
+	const file = await download;
+	expect(file.suggestedFilename()).toBe('data-proxy-config.json');
+	world.exported = await file.path();
 });
 
 Then('the exported file lists the schema {string}', async ({ world }, schema: string) => {
