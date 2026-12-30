@@ -1,5 +1,4 @@
 \set ECHO none
 ERROR:  22P02
 ERROR:  XX000
-ERROR:  34000
 pg_data_proxy streaming passed

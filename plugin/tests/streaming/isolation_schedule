@@ -1,1 +1,2 @@
 test: cancel_stream
+test: registry_snapshot

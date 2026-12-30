@@ -138,7 +138,7 @@ static bool upper_measure(UpperPlan *plan, Expr *expression)
     appendStringInfoString(&plan->measures, ",\"output\":");
     escape_json(&plan->measures, output);
     appendStringInfoChar(&plan->measures, '}');
-    plan->empty = lappend_int(plan->empty, strcmp(function, "count") == 0);
+    plan->empty = lappend(plan->empty, makeBoolean(strcmp(function, "count") == 0));
     return true;
 }
 

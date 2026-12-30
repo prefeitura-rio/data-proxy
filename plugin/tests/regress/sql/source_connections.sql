@@ -141,13 +141,17 @@ UPDATE backends.duckdb__sources SET scan_function='connection_catalog',
   load=format('LOAD bigquery; CREATE OR REPLACE SECRET %I (TYPE bigquery, ACCESS_TOKEN %L, SCOPE %L)',
     'data_proxy_source_'||name,'fixture-token-'||name,'bq://connection/'||name)
   WHERE name IN ('first','second');
-DO $$ DECLARE request jsonb; catalogs text[]; again text[]; BEGIN
+UPDATE backends.duckdb__sources SET load=load||' -- trailing loader comment' WHERE name='first';
+DO $$ DECLARE request jsonb; catalogs text[]; again text[]; secrets bigint; BEGIN
   request := '{"version":1,"table":{"schema":"default__plugin","name":"rows"},
     "columns":[{"name":"id","type":"VARCHAR"}],"policy":{"all":true},
     "sources":[{"name":"first","reference":"project.dataset.rows","include":[{"type":"all"}],"exclude":[]},
       {"name":"second","reference":"project.dataset.rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb;
   SELECT array_agg(id ORDER BY id) INTO catalogs FROM pg_temp.connection_scan('duckdb',request) rows(id text);
   SELECT array_agg(id ORDER BY id) INTO again FROM pg_temp.connection_scan('duckdb',request) rows(id text);
+  SELECT r['n']::bigint INTO secrets FROM duckdb.query(
+    'SELECT count(*) AS n FROM duckdb_secrets() WHERE name IN (''data_proxy_source_first'',''data_proxy_source_second'')') r;
+  IF secrets<>2 THEN RAISE EXCEPTION 'a trailing comment skipped the second loader'; END IF;
   IF cardinality(catalogs) IS DISTINCT FROM 2 OR catalogs[1]=catalogs[2] OR catalogs IS DISTINCT FROM again THEN
     RAISE EXCEPTION 'native same-project attachments share an identity or fail repeated scans';
   END IF;

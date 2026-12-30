@@ -28,6 +28,17 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM PUBLIC;
 
+DO $fixture$
+DECLARE definition text;
+BEGIN
+  definition := substring(pg_read_file(current_setting('test.plugin_root') ||
+    '/migrations/console/00057_backend_read_path.sql')
+    FROM '(?s)CREATE FUNCTION data_proxy[.]backend_requests.*?\$requests\$;');
+  EXECUTE replace(definition, 'CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION');
+END
+$fixture$;
+REVOKE ALL ON FUNCTION data_proxy.backend_requests(regclass) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION data_proxy.sdk_bind(target regclass, implementation regprocedure) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE entry text;

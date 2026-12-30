@@ -1,5 +1,6 @@
 #include "postgres.h"
 #include "pg_data_proxy.h"
+#include "nodes/value.h"
 #include "executor/executor.h"
 #include "commands/explain_format.h"
 #include "commands/explain_state.h"
@@ -19,12 +20,9 @@ typedef struct ProxyScan {
     MemoryContext context;
 } ProxyScan;
 
-/** Allocate execution state without resolving claims or invoking a backend during EXPLAIN. */
-void pg_data_proxy_begin_scan(ForeignScanState *node, int flags)
+/** Validate catalog backend contracts without resolving claims or opening a source. */
+static void check_backends(const ForeignScanState *node)
 {
-    ProxyScan *state;
-    (void)flags;
-
     if (node->ss.ss_currentRelation != NULL) {
         (void)pg_data_proxy_capabilities(RelationGetRelid(node->ss.ss_currentRelation));
     } else {
@@ -33,6 +31,15 @@ void pg_data_proxy_begin_scan(ForeignScanState *node, int flags)
 
         (void)pg_data_proxy_capabilities(table);
     }
+}
+
+/** Allocate execution state without resolving claims or invoking a backend during EXPLAIN. */
+void pg_data_proxy_begin_scan(ForeignScanState *node, int flags)
+{
+    ProxyScan *state;
+    (void)flags;
+
+    check_backends(node);
     state = MemoryContextAllocZero(node->ss.ps.state->es_query_cxt, sizeof(*state));
     state->context =
         AllocSetContextCreate(node->ss.ps.state->es_query_cxt, "pg_data_proxy scan", ALLOCSET_DEFAULT_SIZES);
@@ -113,10 +120,10 @@ static bool empty_aggregate(const ForeignScanState *node)
     if (empty == NIL) {
         return false;
     }
-    foreach_int(count, empty)
+    foreach_node(Boolean, count, empty)
     {
         slot->tts_values[index] = Int64GetDatum(0);
-        slot->tts_isnull[index++] = count == 0;
+        slot->tts_isnull[index++] = !boolVal(count);
     }
     ExecStoreVirtualTuple(slot);
     state->empty_returned = true;
@@ -133,8 +140,9 @@ TupleTableSlot *pg_data_proxy_iterate_scan(ForeignScanState *node)
         load_scan(node);
     }
     ExecClearTuple(slot);
-    previous = MemoryContextSwitchTo(node->ss.ps.state->es_query_cxt);
+    previous = MemoryContextSwitchTo(node->ss.ps.ps_ExprContext->ecxt_per_tuple_memory);
     if (pg_data_proxy_stream_next(state->stream, state->buffer)) {
+        MemoryContextSwitchTo(slot->tts_mcxt);
         if (state->live == NULL) {
             ExecCopySlot(slot, state->buffer);
         } else {

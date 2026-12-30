@@ -426,6 +426,66 @@ $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM public;
 
+-- +goose StatementBegin
+CREATE FUNCTION data_proxy.backend_requests(regclass)
+RETURNS TABLE (backend text, request jsonb)
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $requests$
+WITH m AS MATERIALIZED (
+    SELECT m.*
+    FROM data_proxy.meta AS m
+    INNER JOIN pg_namespace AS n ON m.schema_name = n.nspname
+    INNER JOIN pg_class AS c
+        ON n.oid = c.relnamespace AND m.table_name = c.relname
+    WHERE c.oid = $1
+)
+
+SELECT
+    a.backend,
+    jsonb_build_object(
+        'version', 1,
+        'operation', 'scan',
+        'table', (
+            SELECT jsonb_build_object(
+                'schema', m.schema_name, 'name', m.table_name,
+                'source', m.source_table, 'settings', m.settings
+            ) FROM m
+        ),
+        'columns', (
+            SELECT jsonb_agg(
+                jsonb_build_object(
+                    'name', p.attname,
+                    'type', coalesce(
+                        (
+                            SELECT o.option_value
+                            FROM pg_options_to_table(p.attfdwoptions) AS o
+                            WHERE o.option_name = 'source_type'
+                        ),
+                        format_type(p.atttypid, p.atttypmod)
+                    )
+                ) ORDER BY p.attnum
+            )
+            FROM pg_attribute AS p
+            WHERE p.attrelid = $1 AND p.attnum > 0 AND NOT p.attisdropped
+        ),
+        'policy', a.policy,
+        'sources', jsonb_agg(
+            jsonb_build_object(
+                'name', a.source, 'reference', a.reference,
+                'include', a.include, 'exclude', a.exclude
+            ) ORDER BY a.ordinality
+        )
+    ) AS request
+FROM data_proxy.access($1) WITH ORDINALITY AS a
+GROUP BY a.backend, a.policy
+ORDER BY min(a.ordinality);
+$requests$;
+-- +goose StatementEnd
+COMMENT ON FUNCTION data_proxy.backend_requests(regclass) IS 'Build authorized backend requests with current published metadata';
+REVOKE ALL ON FUNCTION data_proxy.backend_requests(regclass) FROM public;
+
+
 COMMENT ON FUNCTION data_proxy.access(regclass) IS
 'Authorize the token and select disjoint source coverage
 Check the token and return the execution-time policy, backend, source, disjoint selections. Only the extension owner calls this function.';

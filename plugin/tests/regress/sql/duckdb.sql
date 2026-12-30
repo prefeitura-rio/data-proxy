@@ -28,6 +28,8 @@ SET client_min_messages = warning;
 -- ==== Fixture =================================================================
 CREATE EXTENSION pg_data_proxy;
 \getenv shared_fixtures PLUGIN_SHARED_FIXTURES
+\getenv plugin_root DEVENV_ROOT
+SELECT set_config('test.plugin_root', :'plugin_root', false) AS plugin_root_setting \gset
 \ir :shared_fixtures/sdk.sql
 CREATE SERVER proxy_runtime FOREIGN DATA WRAPPER pg_data_proxy;
 CREATE ROLE proxy_runtime_reader;

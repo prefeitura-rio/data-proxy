@@ -23,8 +23,6 @@
 PG_MODULE_MAGIC_EXT(.name = "pg_data_proxy_duckdb", .version = "1.0.0");
 PG_FUNCTION_INFO_V1(pg_data_proxy_duckdb_handler);
 
-enum { DUCKDB_FETCH_ROWS = 1024 };
-
 /** Load only the documented core services API, never a private orchestration symbol. */
 const PgDataProxyCoreApi *duckdb_core(void)
 {
@@ -38,7 +36,7 @@ const PgDataProxyCoreApi *duckdb_core(void)
     api = entry.core();
     if (api == NULL || api->abi_version != PG_DATA_PROXY_CORE_ABI_VERSION ||
         api->struct_size != sizeof(PgDataProxyCoreApi) || api->scan == NULL || api->column_type == NULL ||
-        api->bound_text == NULL) {
+        api->bound_text == NULL || api->rpc_relation == NULL || api->rpc_predicates == NULL) {
         ereport(ERROR, (errcode(ERRCODE_FEATURE_NOT_SUPPORTED), errmsg("incompatible core services API")));
     }
     return api;
@@ -58,9 +56,9 @@ static void reject_forced_execution(void)
 }
 
 /** Preserve internal SPI failures as errors, never an empty backend result. */
-static pg_noreturn void backend_spi_failed(void)
+static pg_noreturn void backend_spi_failed(const char *phase)
 {
-    elog(ERROR, "DuckDB backend SPI operation failed");
+    elog(ERROR, "DuckDB backend SPI operation failed during %s", phase);
 }
 
 /** Refuse malformed protocol data before rendering SQL. */
@@ -118,11 +116,11 @@ static void backend_attach_bigquery(const char *name, const char *reference, con
     if (SPI_execute(psprintf("SELECT r['present']::boolean FROM duckdb.query(%s) r", quote_literal_cstr(query)), true,
                     1) != SPI_OK_SELECT ||
         SPI_processed != 1) {
-        backend_spi_failed();
+        backend_spi_failed(__func__);
     }
     present = DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
     if (isnull) {
-        backend_spi_failed();
+        backend_spi_failed(__func__);
     }
     argument = CStringGetTextDatum(
         psprintf("ATTACH IF NOT EXISTS %s AS %s (TYPE bigquery, %sREAD_ONLY)",
@@ -149,14 +147,14 @@ static bool backend_load_sources(const Jsonb *request)
 
     if (SPI_execute_with_args("SELECT min(e.value ->> 'name') FILTER (WHERE s.name IS NULL), "
                               "coalesce(bool_or(s.type = 'ducklake'),false)::text, "
-                              "string_agg(s.load, ';' ORDER BY e.ordinality), "
+                              "string_agg(s.load, E'\\n;\\n' ORDER BY e.ordinality), "
                               "jsonb_agg(e.value || jsonb_build_object('load', s.load)) "
                               "FILTER (WHERE s.type = 'bigquery')::text "
                               "FROM jsonb_array_elements($1 -> 'sources') WITH ORDINALITY e(value, ordinality) "
                               "LEFT JOIN backends.duckdb__sources s ON s.name = e.value ->> 'name'",
                               1, &type, &argument, NULL, true, 1) != SPI_OK_SELECT ||
         SPI_processed != 1) {
-        backend_spi_failed();
+        backend_spi_failed(__func__);
     }
     missing = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
     ducklake = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2);
@@ -209,45 +207,41 @@ static bool backend_load_sources(const Jsonb *request)
 }
 
 /** The core supplies the published path. The scan never resolves core metadata or accepts caller SQL. */
-static void backend_attach(const Jsonb *request)
+static void backend_attach(Jsonb *request, const char **phase)
 {
-    Oid types[] = {JSONBOID, TEXTOID};
-    Datum arguments[2];
-    Jsonb *table;
-    const char *attach;
-    Oid text_type = TEXTOID;
+    JsonbValue table;
+    JsonbValue settings;
+    JsonbValue path;
+    JsonbValue schema;
+    Oid type = TEXTOID;
     Datum statement;
+    const char *catalog;
 
     if (!backend_load_sources(request)) {
         return;
     }
-
-    table =
-        DatumGetJsonbP(DirectFunctionCall2(jsonb_object_field, JsonbPGetDatum(request), CStringGetTextDatum("table")));
-    arguments[0] = JsonbPGetDatum(request);
-    arguments[1] = CStringGetTextDatum(pg_data_proxy_ducklake_catalog(table));
-    if (SPI_execute_with_args(
-            "SELECT format('ATTACH IF NOT EXISTS %L AS %I (DATA_PATH %L, METADATA_SCHEMA %L, READ_ONLY)', "
-            "'ducklake:ducklake_catalog', $2, "
-            "$1 -> 'table' -> 'settings' ->> 'data_path', $1 -> 'table' ->> 'schema') "
-            "WHERE jsonb_typeof($1 -> 'table' -> 'settings' -> 'data_path') = 'string' "
-            "AND $1 -> 'table' -> 'settings' ->> 'data_path' <> ''",
-            2, types, arguments, NULL, true, 1) != SPI_OK_SELECT ||
-        SPI_processed != 1) {
-        backend_unavailable("duckdb metadata");
+    *phase = "attach";
+    if (getKeyJsonValueFromContainer(&request->root, "table", (int)strlen("table"), &table) == NULL ||
+        table.type != jbvBinary || !JsonContainerIsObject(table.val.binary.data) ||
+        getKeyJsonValueFromContainer(table.val.binary.data, "settings", (int)strlen("settings"), &settings) == NULL ||
+        settings.type != jbvBinary || !JsonContainerIsObject(settings.val.binary.data) ||
+        getKeyJsonValueFromContainer(settings.val.binary.data, "data_path", (int)strlen("data_path"), &path) == NULL ||
+        path.type != jbvString || path.val.string.len == 0) {
+        ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                        errmsg("DuckLake table has no published data_path")));
     }
-
-    attach = SPI_getvalue(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1);
-
-    if (attach == NULL) {
-        backend_unavailable("duckdb metadata");
+    if (getKeyJsonValueFromContainer(table.val.binary.data, "schema", (int)strlen("schema"), &schema) == NULL ||
+        schema.type != jbvString || schema.val.string.len == 0) {
+        backend_invalid_request("DuckLake table requires a schema");
     }
-
-    statement = CStringGetTextDatum(attach);
-
-    if (SPI_execute_with_args("SELECT duckdb.raw_query($1)", 1, &text_type, &statement, NULL, true, 0) !=
-        SPI_OK_SELECT) {
-        backend_unavailable("duckdb attachment");
+    catalog = pg_data_proxy_duckdb_identifier(pg_data_proxy_ducklake_catalog(JsonbValueToJsonb(&table)));
+    statement = CStringGetTextDatum(
+        psprintf("ATTACH IF NOT EXISTS %s AS %s (DATA_PATH %s, METADATA_SCHEMA %s, READ_ONLY)",
+                 quote_literal_cstr("ducklake:ducklake_catalog"), catalog,
+                 quote_literal_cstr(pnstrdup(path.val.string.val, (size_t)path.val.string.len)),
+                 quote_literal_cstr(pnstrdup(schema.val.string.val, (size_t)schema.val.string.len))));
+    if (SPI_execute_with_args("SELECT duckdb.raw_query($1)", 1, &type, &statement, NULL, true, 0) != SPI_OK_SELECT) {
+        backend_unavailable("DuckLake attachment");
     }
 }
 
@@ -575,36 +569,18 @@ static void backend_query(StringInfo sql, const PgDataProxyBackendScan *call, Js
     appendStringInfo(sql, " FROM duckdb.query(%s) r", quote_literal_cstr(composed));
 }
 
-static void backend_setup_cached(void)
+static void backend_setup(void)
 {
-    bool isnull;
-    bool ready;
-    Portal probe = SPI_cursor_open_with_args(NULL,
-                                             "SELECT r['ready']::boolean FROM duckdb.query('SELECT "
-                                             "coalesce(getvariable(''pg_data_proxy_setup''),false) ready') r",
-                                             0, NULL, NULL, NULL, true, 0);
-    if (probe == NULL) {
-        backend_spi_failed();
-    }
-    SPI_cursor_fetch(probe, true, 1);
-    if (SPI_processed != 1) {
-        backend_spi_failed();
-    }
-    ready = DatumGetBool(SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull));
-    SPI_freetuptable(SPI_tuptable);
-    SPI_cursor_close(probe);
-    if (isnull || !ready) {
-        if (SPI_execute("SELECT duckdb.raw_query('SET allocator_background_threads=true; SET "
-                        "allocator_flush_threshold=''16MiB''; LOAD httpfs; LOAD postgres_scanner; LOAD ducklake; SET "
-                        "VARIABLE pg_data_proxy_setup=true')",
-                        true, 0) != SPI_OK_SELECT) {
-            backend_spi_failed();
-        }
+    if (SPI_execute("SELECT duckdb.raw_query('SET allocator_background_threads=true; SET "
+                    "allocator_flush_threshold=''16MiB''; LOAD httpfs; LOAD postgres_scanner; LOAD ducklake')",
+                    true, 0) != SPI_OK_SELECT) {
+        backend_spi_failed("setup");
     }
 }
 
 /** Native-safe values bypass text. PostgreSQL owns fallback input, type modifiers and AVG division. */
-static Portal backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request, BackendColumn *columns)
+static Portal backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request, BackendColumn *columns,
+                             const char **phase)
 {
     MemoryContext caller = CurrentMemoryContext;
     const char *composed = pg_data_proxy_compose_request(request);
@@ -620,18 +596,23 @@ static Portal backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request,
         columns[index].scale = backend_scale(column->atttypid);
     }
     backend_query(&sql, call, request, composed, columns);
-    backend_setup_cached();
-    backend_attach(request);
+    *phase = "setup";
+    backend_setup();
+    *phase = "load source";
+    backend_attach(request, phase);
+    *phase = "load extension";
     if (SPI_execute_with_args(
             "SELECT duckdb.raw_query('LOAD datasketches FROM query.farm') "
             "WHERE jsonb_path_exists($1, '$.aggregate.measures[*] ? (@.function == \"approx_count_distinct\")')",
             1, &(Oid){JSONBOID}, &(Datum){JsonbPGetDatum(request)}, NULL, true, 0) != SPI_OK_SELECT) {
         backend_unavailable("DuckDB datasketches");
     }
+    *phase = "open cursor";
     cursor = SPI_cursor_open_with_args(NULL, sql.data, 0, NULL, NULL, NULL, true, 0);
     if (cursor == NULL || cursor->tupDesc == NULL) {
         backend_unavailable("duckdb");
     }
+    cursor->visible = false;
     MemoryContextSwitchTo(caller);
     if (backend_row_shape(call, columns, cursor->tupDesc)) {
         SPI_cursor_close(cursor);
@@ -641,17 +622,33 @@ static Portal backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request,
         if (cursor == NULL || cursor->tupDesc == NULL || backend_row_shape(call, columns, cursor->tupDesc)) {
             backend_wrong_shape("source types changed while preparing text carriers");
         }
+        cursor->visible = false;
     }
     return cursor;
 }
 
 /** Named SPI portals outlive SPI_finish. Their transaction resource owner handles error cleanup. */
+// cppcheck-suppress constParameterCallback
+static void duckdb_error_context(void *argument)
+{
+    const char *const *phase = (const char *const *)argument;
+
+    errcontext("backend duckdb, phase %s", *phase);
+}
+
 static void duckdb_open(PgDataProxyBackendScan *scan)
 {
     MemoryContext caller = CurrentMemoryContext;
     DuckdbScan *state;
     Portal cursor;
 
+    const char *phase = "open cursor";
+    ErrorContextCallback error;
+
+    error.callback = duckdb_error_context;
+    error.arg = (void *)&phase;
+    error.previous = error_context_stack;
+    error_context_stack = &error;
     reject_forced_execution();
     if (IsSubTransaction()) {
         ereport(ERROR,
@@ -659,7 +656,7 @@ static void duckdb_open(PgDataProxyBackendScan *scan)
                  errhint("Start the scan outside SAVEPOINT and PL/pgSQL EXCEPTION blocks.")));
     }
     if (SPI_connect() != SPI_OK_CONNECT) {
-        backend_spi_failed();
+        backend_spi_failed(__func__);
     }
     MemoryContextSwitchTo(caller);
     state = palloc0(sizeof(*state));
@@ -669,7 +666,7 @@ static void duckdb_open(PgDataProxyBackendScan *scan)
     state->values = palloc_array(Datum, (Size)scan->descriptor->natts);
     state->nulls = palloc_array(bool, (Size)scan->descriptor->natts);
     state->row_context = AllocSetContextCreate(caller, "pg_data_proxy conversion", ALLOCSET_SMALL_SIZES);
-    cursor = backend_duckdb(scan, scan->request, state->columns);
+    cursor = backend_duckdb(scan, scan->request, state->columns, &phase);
     MemoryContextSwitchTo(caller);
     state->portal = pstrdup(cursor->name);
     state->receiver = (DuckdbReceiver){.receiver = {.receiveSlot = receiver_row,
@@ -679,6 +676,7 @@ static void duckdb_open(PgDataProxyBackendScan *scan)
                                                     .mydest = DestTuplestore},
                                        .call = scan};
     SPI_finish();
+    error_context_stack = error.previous;
 }
 
 static bool duckdb_fetch(const PgDataProxyBackendScan *scan, Tuplestorestate *rows, int max_rows)
@@ -686,7 +684,7 @@ static bool duckdb_fetch(const PgDataProxyBackendScan *scan, Tuplestorestate *ro
     bool more;
 
     if (SPI_connect() != SPI_OK_CONNECT) {
-        backend_spi_failed();
+        backend_spi_failed(__func__);
     }
     more = backend_rows(scan, rows, max_rows);
     SPI_finish();
@@ -702,7 +700,7 @@ static void duckdb_close(PgDataProxyBackendScan *scan)
         return;
     }
     if (SPI_connect() != SPI_OK_CONNECT) {
-        backend_spi_failed();
+        backend_spi_failed(__func__);
     }
     cursor = state->portal == NULL ? NULL : SPI_cursor_find(state->portal);
     if (cursor != NULL) {

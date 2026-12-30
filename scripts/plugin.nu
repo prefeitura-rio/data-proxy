@@ -236,7 +236,7 @@ def isolation-tests [connection: record, output: path]: nothing -> nothing {
     let sdk = test-path shared fixtures sdk.sql
     let engine = test-path isolation setup.sql
     with-env {
-        PGOPTIONS: $'-c test.sdk_fixture=($sdk) -c test.engine_fixture=($engine)'
+        PGOPTIONS: $'-c test.sdk_fixture=($sdk) -c test.engine_fixture=($engine) -c test.plugin_root=($env.DEVENV_ROOT)'
         PG_TEST_TIMEOUT_DEFAULT: '10'
         PGPASSWORD: test
     } {

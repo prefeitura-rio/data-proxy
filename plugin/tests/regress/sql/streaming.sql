@@ -8,10 +8,33 @@ SELECT duckdb.raw_query($q$LOAD httpfs; LOAD postgres_scanner; LOAD ducklake;
 ATTACH 'ducklake:ducklake_catalog' AS stream_writer (DATA_PATH 's3://test-bucket/plugin/', METADATA_SCHEMA 'default__plugin');
 CREATE TABLE stream_writer.stream_rows AS SELECT i::BIGINT id, 'row-' || i::VARCHAR label FROM range(5000) t(i)$q$);
 SELECT data_proxy.publish('default__plugin','streaming','{
- "source":"p.default__plugin.stream_rows","scope":"default.plugin.rows","claim":"app.claim_sub",
- "settings":{"data_path":"s3://test-bucket/plugin/"},"rls":[],
- "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"label","type":"text","source_type":"VARCHAR"}],
- "backends":[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]}');
+  "source": "p.default__plugin.stream_rows",
+  "scope": "default.plugin.rows",
+  "claim": "app.claim_sub",
+  "settings": {
+    "data_path": "s3://test-bucket/plugin/"
+  },
+  "rls": [],
+  "columns": [
+    {
+      "name": "id",
+      "type": "bigint",
+      "source_type": "BIGINT"
+    },
+    {
+      "name": "label",
+      "type": "text",
+      "source_type": "VARCHAR"
+    }
+  ],
+  "backends": [
+    {
+      "backend": "duckdb",
+      "source": "ducklake",
+      "coverage": "synced"
+    }
+  ]
+}');
 INSERT INTO data_proxy.state VALUES ('p.default__plugin.stream_rows','{"strategy":"full","signature":"stream"}');
 SELECT plugin_test.authenticate('all');
 DO $$ DECLARE plan jsonb; fetched bigint; BEGIN
@@ -73,11 +96,40 @@ CREATE TABLE stream_writer.stream_bad AS SELECT 5000::BIGINT id,'bad'::VARCHAR v
 INSERT INTO data_proxy.backends(name,handler,protocol,enabled,capabilities,options)
 SELECT 'stream_late',handler,protocol,enabled,capabilities,options FROM data_proxy.backends WHERE name='duckdb';
 SELECT data_proxy.publish('default__plugin','streaming_late','{
- "source":"p.default__plugin.stream_numbers","scope":"default.plugin.rows","claim":"app.claim_sub",
- "settings":{"data_path":"s3://test-bucket/plugin/"},"rls":[],
- "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"value","type":"bigint","source_type":"VARCHAR"}],
- "backends":[{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"stream_late","source":"ducklake","reference":"stream_bad"}]}');
-INSERT INTO data_proxy.state VALUES ('p.default__plugin.stream_numbers','{"strategy":"partitioned","signature":"stream-late","partitions":{"p":{"selection":{"type":"range","column":"id","lower":0,"upper":5000}}}}');
+  "source": "p.default__plugin.stream_numbers",
+  "scope": "default.plugin.rows",
+  "claim": "app.claim_sub",
+  "settings": {
+    "data_path": "s3://test-bucket/plugin/"
+  },
+  "rls": [],
+  "columns": [
+    {
+      "name": "id",
+      "type": "bigint",
+      "source_type": "BIGINT"
+    },
+    {
+      "name": "value",
+      "type": "bigint",
+      "source_type": "VARCHAR"
+    }
+  ],
+  "backends": [
+    {
+      "backend": "duckdb",
+      "source": "ducklake",
+      "coverage": "synced"
+    },
+    {
+      "backend": "stream_late",
+      "source": "ducklake",
+      "reference": "stream_bad"
+    }
+  ]
+}');
+INSERT INTO data_proxy.state VALUES ('p.default__plugin.stream_numbers',
+  '{"strategy":"partitioned","signature":"stream-late","partitions":{"p":{"selection":{"type":"range","column":"id","lower":0,"upper":5000}}}}');
 BEGIN;
 DECLARE late_read NO SCROLL CURSOR FOR SELECT * FROM default__plugin.streaming_late;
 DO $$ DECLARE c refcursor := 'late_read'; item record; BEGIN
@@ -118,25 +170,59 @@ SELECT :'observed' = 'XX000' AS user_query_failed \gset
 DO $$ BEGIN
  IF (SELECT count(*) FROM default__plugin.streaming) <> 5000 THEN RAISE EXCEPTION 'stream failed after rollback'; END IF;
 END $$;
-SELECT duckdb.raw_query('LOAD ducklake; ATTACH IF NOT EXISTS ''ducklake:ducklake_catalog'' AS stream_cleanup (DATA_PATH ''s3://test-bucket/plugin/'',METADATA_SCHEMA ''default__plugin''); DROP TABLE stream_cleanup.stream_numbers; DROP TABLE stream_cleanup.stream_bad');
+SELECT duckdb.raw_query('LOAD ducklake; ATTACH IF NOT EXISTS ''ducklake:ducklake_catalog'' AS stream_cleanup (DATA_PATH ''s3://test-bucket/plugin/'',METADATA_SCHEMA ''default__plugin''); DROP TABLE
+  stream_cleanup.stream_numbers; DROP TABLE stream_cleanup.stream_bad');
 BEGIN;
-DECLARE missing_backend NO SCROLL CURSOR FOR SELECT * FROM default__plugin.streaming;
-DO $$ DECLARE c refcursor := 'missing_backend'; item record; BEGIN FETCH NEXT FROM c INTO item; END $$;
-SELECT name AS backend_portal FROM pg_cursors
-WHERE name LIKE '<unnamed portal%' AND statement LIKE 'SELECT %FROM duckdb.query(%' LIMIT 1 \gset
-CLOSE :"backend_portal";
-\set VERBOSITY sqlstate
-\set ON_ERROR_STOP off
-FETCH 1100 FROM missing_backend;
-\set observed :SQLSTATE
-\set ON_ERROR_STOP on
-ROLLBACK;
-SELECT :'observed'='34000' AS missing_closed \gset
-\if :missing_closed
-\else
- DO $$ BEGIN RAISE EXCEPTION 'missing backend portal did not report 34000'; END $$;
-\endif
-\set VERBOSITY default
+DECLARE private_stream NO SCROLL CURSOR FOR SELECT * FROM default__plugin.streaming;
+DO $$ DECLARE c refcursor := 'private_stream'; row record; n integer:=0; BEGIN
+ FETCH NEXT FROM c INTO row;
+ IF EXISTS(SELECT FROM pg_cursors WHERE statement LIKE 'SELECT %FROM duckdb.query(%') THEN
+  RAISE EXCEPTION 'an internal DuckDB portal exposes its SQL';
+ END IF;
+ LOOP
+  FETCH NEXT FROM c INTO row; EXIT WHEN NOT FOUND; n:=n+1;
+ END LOOP;
+ IF n<>4999 THEN RAISE EXCEPTION 'private cursor lost rows: %',n; END IF;
+END $$;
+COMMIT;
+CREATE FUNCTION backends.stream_sql(request jsonb) RETURNS SETOF record LANGUAGE SQL STABLE AS $q$
+ SELECT i::bigint AS id, 'row-'||i::text AS label FROM generate_series(0,4999) i
+ WHERE request->'policy'='{"all":true}'::jsonb
+$q$;
+SELECT backends.register('stream_sql','backends.stream_sql(jsonb)',1,'{}','{}');
+SELECT data_proxy.publish('default__plugin','stream_sql','{
+  "source": "p.default__plugin.stream_sql_rows",
+  "scope": "default.plugin.rows",
+  "claim": "app.claim_sub",
+  "rls": [],
+  "columns": [
+    {
+      "name": "id",
+      "type": "bigint", "source_type": "BIGINT"
+    },
+    {
+      "name": "label",
+      "type": "text", "source_type": "VARCHAR"
+    }
+  ],
+  "backends": [
+    {
+      "backend": "stream_sql"
+    }
+  ]
+}');
+DO $$ DECLARE plan jsonb; actual bigint[]; BEGIN
+ EXECUTE 'EXPLAIN (ANALYZE, COSTS OFF, FORMAT JSON) SELECT * FROM default__plugin.stream_sql WHERE length(label)>0 LIMIT 10' INTO plan;
+ IF (plan #>> '{0,Plan,Plans,0,pg_data_proxy backend stream_sql rows}')::bigint IS DISTINCT FROM 1024 THEN
+  RAISE EXCEPTION 'SQL handler materialized beyond one batch: %',plan;
+ END IF;
+ SELECT array_agg(id) INTO actual FROM default__plugin.stream_sql;
+ IF actual IS DISTINCT FROM ARRAY(SELECT generate_series(0::bigint,4999)) THEN RAISE EXCEPTION 'SQL stream changed rows'; END IF;
+END $$;
+DROP FOREIGN TABLE default__plugin.stream_sql;
+DELETE FROM data_proxy.meta WHERE table_name='stream_sql';
+DELETE FROM data_proxy.backends WHERE name='stream_sql';
+DROP FUNCTION backends.stream_sql(jsonb);
 DROP FOREIGN TABLE default__plugin.streaming;
 DELETE FROM data_proxy.meta WHERE table_name='streaming';
 DELETE FROM data_proxy.state WHERE table_name='p.default__plugin.stream_rows';
