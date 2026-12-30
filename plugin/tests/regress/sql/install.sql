@@ -59,7 +59,8 @@ BEGIN
     OR EXISTS(SELECT FROM pg_proc WHERE oid IN ('data_proxy.pg_data_proxy_handler()'::regprocedure,'data_proxy.pg_data_proxy_validator(text[],oid)'::regprocedure) AND proowner<>owner_oid) THEN
     RAISE EXCEPTION 'incorrect entry-point types or ownership';
   END IF;
-  IF EXISTS(SELECT FROM pg_proc WHERE oid IN ('backends.duckdb(jsonb)'::regprocedure,'data_proxy.publish(text,text,jsonb)'::regprocedure,'api.files(text,text)'::regprocedure,'backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text)'::regprocedure) AND proowner<>owner_oid) THEN
+  IF EXISTS(SELECT FROM pg_proc WHERE oid IN ('backends.duckdb(jsonb)'::regprocedure,'data_proxy.publish(text,text,jsonb)'::regprocedure,'api.files(text,text)'::regprocedure,
+  'backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text)'::regprocedure) AND proowner<>owner_oid) THEN
     RAISE EXCEPTION 'backend, publisher and extension have different owners';
   END IF;
   IF EXISTS(SELECT FROM plugin_install.before_schema b JOIN pg_namespace n ON n.oid=b.oid
@@ -131,7 +132,8 @@ SELECT plugin_install.error('CREATE FOREIGN TABLE plugin_install_untrusted.forbi
 \echo ok - the request role dp_api cannot create a server or a foreign table (42501)
 RESET ROLE;
 SELECT plugin_install.error('DROP EXTENSION pg_data_proxy','2BP01');
-DO $$ BEGIN IF to_regclass('default__plugin.install_rows') IS NULL OR NOT EXISTS(SELECT FROM pg_extension WHERE extname='pg_data_proxy') THEN RAISE EXCEPTION 'rollback removed a dependent object'; END IF; END $$;
+DO $$ BEGIN IF to_regclass('default__plugin.install_rows') IS NULL OR NOT EXISTS(SELECT FROM pg_extension WHERE extname='pg_data_proxy') THEN RAISE EXCEPTION
+  'rollback removed a dependent object'; END IF; END $$;
 \echo ok - DROP EXTENSION fails with 2BP01 while a foreign table depends on it, and removes nothing
 -- A different migration owner must not silently adopt an existing installation.
 CREATE ROLE plugin_install_other_owner SUPERUSER NOLOGIN;

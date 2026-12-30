@@ -41,14 +41,19 @@ DECLARE
     '@big', '(VALUES (CAST(NULL AS BIGINT)),(CAST(-9223372036854775807 - 1 AS BIGINT)),(-1),(0),(1),(CAST(9223372036854775807 AS BIGINT))) AS t(x)'),
     '@small', '(VALUES (CAST(NULL AS BIGINT)),(-1),(0),(1),(5)) AS t(x)'),
     '@bool', '(VALUES (CAST(NULL AS BOOLEAN)),(true),(false)) AS t(x)'),
-    '@uuid', '(VALUES (CAST(NULL AS UUID)),(CAST(''00000000-0000-0000-0000-000000000000'' AS UUID)),(CAST(''00000000-0000-0000-0000-000000000001'' AS UUID)),(CAST(''A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'' AS UUID)),(CAST(''ffffffff-ffff-ffff-ffff-ffffffffffff'' AS UUID))) AS t(x)'),
+    '@uuid', '(VALUES (CAST(NULL AS UUID)),(CAST(''00000000-0000-0000-0000-000000000000'' AS UUID)),(CAST(''00000000-0000-0000-0000-000000000001'' AS UUID)),
+  (CAST(''A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'' AS UUID)),(CAST(''ffffffff-ffff-ffff-ffff-ffffffffffff'' AS UUID))) AS t(x)'),
     '@date', '(VALUES (CAST(NULL AS DATE)),(CAST(''1970-01-01'' AS DATE)),(CAST(''2024-02-29'' AS DATE)),(CAST(''2026-03-08'' AS DATE)),(CAST(''9999-12-31'' AS DATE))) AS t(x)'),
-    '@tsval', '(VALUES (CAST(NULL AS TIMESTAMP)),(CAST(''1970-01-01 00:00:00'' AS TIMESTAMP)),(CAST(''2026-01-01 00:00:00.123456'' AS TIMESTAMP)),(CAST(''2026-03-08 02:30:00'' AS TIMESTAMP)),(CAST(''2026-11-01 01:30:00'' AS TIMESTAMP)),(CAST(''9999-12-31 23:59:59.999999'' AS TIMESTAMP))) AS t(x)'),
-    '@tstzval', '(VALUES (CAST(NULL AS TIMESTAMPTZ)),(CAST(''1970-01-01 00:00:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 06:59:59.999999+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 07:00:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-11-01 05:30:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-11-01 06:30:00+00'' AS TIMESTAMPTZ))) AS t(x)'),
+    '@tsval', '(VALUES (CAST(NULL AS TIMESTAMP)),(CAST(''1970-01-01 00:00:00'' AS TIMESTAMP)),(CAST(''2026-01-01 00:00:00.123456'' AS TIMESTAMP)),(CAST(''2026-03-08 02:30:00'' AS TIMESTAMP)),
+  (CAST(''2026-11-01 01:30:00'' AS TIMESTAMP)),(CAST(''9999-12-31 23:59:59.999999'' AS TIMESTAMP))) AS t(x)'),
+    '@tstzval', '(VALUES (CAST(NULL AS TIMESTAMPTZ)),(CAST(''1970-01-01 00:00:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 06:59:59.999999+00'' AS TIMESTAMPTZ)),(CAST(''2026-03-08 07:00:00+00'' AS
+  TIMESTAMPTZ)),(CAST(''2026-11-01 05:30:00+00'' AS TIMESTAMPTZ)),(CAST(''2026-11-01 06:30:00+00'' AS TIMESTAMPTZ))) AS t(x)'),
     '@time', '(VALUES (CAST(NULL AS TIME)),(CAST(''00:00:00'' AS TIME)),(CAST(''12:34:56.123456'' AS TIME)),(CAST(''23:59:59.999999'' AS TIME))) AS t(x)'),
-    '@text', '(VALUES (CAST(NULL AS VARCHAR)),(''''),('' ''),(''a''),(''a ''),('' a''),(''A''),(''B''),(''_''),(''Z''),(''z''),(''é''),(''é''),(''😀''),(''back\slash''),(''it''''s''),(''a%b''),(''10''),(''9'')) AS t(x)'),
+    '@text', '(VALUES (CAST(NULL AS VARCHAR)),(''''),('' ''),(''a''),(''a ''),('' a''),(''A''),(''B''),(''_''),(''Z''),(''z''),
+      (''é''),(''é''),(''😀''),(''back\slash''),(''it''''s''),(''a%b''),(''10''),(''9'')) AS t(x)'),
     '@vc4', '(VALUES (CAST(NULL AS VARCHAR(4))),(CAST(''ab'' AS VARCHAR(4))),(CAST(''abcd'' AS VARCHAR(4))),(CAST(''abcd'' AS VARCHAR(4)))) AS t(x)'),
-    '@num', '(VALUES (CAST(NULL AS DECIMAL(18,4))),(CAST(''0.0000'' AS DECIMAL(18,4))),(CAST(''-0.0000'' AS DECIMAL(18,4))),(CAST(''1.5000'' AS DECIMAL(18,4))),(CAST(''-12.0001'' AS DECIMAL(18,4))),(CAST(''99999999999999.9999'' AS DECIMAL(18,4))),(CAST(''-99999999999999.9999'' AS DECIMAL(18,4)))) AS t(x)');
+    '@num', '(VALUES (CAST(NULL AS DECIMAL(18,4))),(CAST(''0.0000'' AS DECIMAL(18,4))),(CAST(''-0.0000'' AS DECIMAL(18,4))),(CAST(''1.5000'' AS DECIMAL(18,4))),(CAST(''-12.0001'' AS DECIMAL(18,4))),
+  (CAST(''99999999999999.9999'' AS DECIMAL(18,4))),(CAST(''-99999999999999.9999'' AS DECIMAL(18,4)))) AS t(x)');
   pt text; pv text; dt text; dv text;
   found text[] := '{}';
 BEGIN
@@ -59,7 +64,8 @@ BEGIN
   EXECUTE format($q$SELECT r['t']::text, r['v']::text FROM duckdb.query(%L) AS r$q$,
     format('SELECT typeof(v) AS t, CAST(v AS VARCHAR) AS v FROM (%s) q(v)', sql)) INTO dt, dv;
 
-  pt := CASE pt WHEN 'double precision' THEN 'DOUBLE' WHEN 'text' THEN 'VARCHAR' WHEN 'timestamp without time zone' THEN 'TIMESTAMP' WHEN 'timestamp with time zone' THEN 'TIMESTAMP WITH TIME ZONE' WHEN 'time without time zone' THEN 'TIME' ELSE upper(pt) END;
+  pt := CASE pt WHEN 'double precision' THEN 'DOUBLE' WHEN 'text' THEN 'VARCHAR' WHEN 'timestamp without time zone' THEN 'TIMESTAMP' WHEN 'timestamp with time zone' THEN
+  'TIMESTAMP WITH TIME ZONE' WHEN 'time without time zone' THEN 'TIME' ELSE upper(pt) END;
   IF pt IS DISTINCT FROM dt THEN found := found || 'type'::text; END IF;
   IF pv IS DISTINCT FROM dv THEN found := found || 'value'::text; END IF;
 
@@ -279,11 +285,13 @@ VALUES
 -- A group key keeps its NULL group, its trailing space, and one group for 1.5, 1.50 and 1.5000.
 INSERT INTO public.matrix_cases(grp, label, expect, query)
 SELECT 'group keys', format('count by %s', tok), 'same',
-  format($q$SELECT string_agg(COALESCE(CAST(g AS VARCHAR), 'NULL') || ':' || n, '|' ORDER BY CAST(g AS VARCHAR) COLLATE "C" NULLS FIRST) AS v FROM (SELECT x AS g, count(*) AS n FROM %s GROUP BY x) q$q$, tok)
+  format($q$SELECT string_agg(COALESCE(CAST(g AS VARCHAR), 'NULL') || ':' || n, '|' ORDER BY CAST(g AS VARCHAR) COLLATE "C" NULLS FIRST) AS v FROM (SELECT x AS g, count(*) AS n
+  FROM %s GROUP BY x) q$q$, tok)
 FROM unnest(ARRAY['@text','@num','@date','@tsval','@tstzval','@big','@uuid','@bool']) AS tok;
 INSERT INTO public.matrix_cases(grp, label, expect, query)
 VALUES ('group keys', 'one group for 1.5, 1.50 and 1.5000', 'same',
-  $q$SELECT string_agg(CAST(g AS VARCHAR) || ':' || n, '|' ORDER BY g) AS v FROM (SELECT x AS g, count(*) AS n FROM (VALUES (CAST('1.5' AS DECIMAL(18,4))),(CAST('1.50' AS DECIMAL(18,4))),(CAST('1.5000' AS DECIMAL(18,4)))) t(x) GROUP BY x) q$q$);
+  $q$SELECT string_agg(CAST(g AS VARCHAR) || ':' || n, '|' ORDER BY g) AS v FROM (SELECT x AS g, count(*) AS n FROM (VALUES (CAST('1.5' AS DECIMAL(18,4))),(CAST('1.50' AS
+  DECIMAL(18,4))),(CAST('1.5000' AS DECIMAL(18,4)))) t(x) GROUP BY x) q$q$);
 
 -- A case where the engines differ on purpose, kept as a documented difference.
 INSERT INTO public.matrix_cases(grp, label, expect, query)

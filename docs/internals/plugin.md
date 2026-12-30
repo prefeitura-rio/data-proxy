@@ -31,7 +31,7 @@ The publisher rejects native tables and foreign tables of another FDW. A failed 
 3. Access checks token permissions and schema access, then returns policy and disjoint source selections.
 4. The core groups sources by backend and creates one protocol 1 request for each backend.
 5. The core checks each selected registry entry before any backend starts.
-6. Library backends stream batches in source order. A later backend error aborts the query, but cursor clients can receive earlier rows.
+6. SQL and library handlers return batches in source order. A later backend error aborts the query, but cursor clients can receive earlier rows.
 
 Backend entries with `coverage: "synced"` use published synced coverage. Other entries receive the remaining selection.
 `data_proxy.access` merges adjacent and overlapping synced ranges on supported column types before the backend call.
@@ -39,7 +39,8 @@ Reversed bounds raise an error. See [Synced ranges](pushdown.md#synced-ranges).
 Table reads use current rows.
 
 Historical table reads have no request interface.
-A disabled or unavailable selected backend fails the whole scan. The core restores caller privileges after success or an error.
+A disabled or unavailable selected backend fails the whole scan at initialization. Registry state follows the scan snapshot.
+New scans and rescans validate current registry state. Function-contract checks remain live at dispatch. The core restores caller privileges after success or an error.
 
 A NULL policy causes no backend call. Prepared statements and rescans resolve access again with the current claims.
 Owner execution restricts `search_path` to `pg_catalog, pg_temp`.
@@ -72,6 +73,28 @@ It resolves source loaders and scan functions through `backends.duckdb__sources`
 The extension seeds only `ducklake`. Provisioning supplies named connections, including those with the BigQuery adapter.
 A missing source definition fails instead of returning partial data. See [Named source connections](backends.md#named-source-connections).
 
+## Public startup costs
+
+The `startup_cost` option sets a public per-scan startup estimate in PostgreSQL cost units, not milliseconds.
+A foreign-table option overrides its server option. Both require finite, nonnegative numbers without surrounding whitespace.
+The planner applies the same startup cost to plain, parameterized and aggregate paths. Private row counts never enter calibration or planning.
+
+```sql
+ALTER SERVER data_proxy OPTIONS (ADD startup_cost '1500');
+ALTER FOREIGN TABLE project.orders OPTIONS (ADD startup_cost '2500');
+```
+
+Calibrate from a warm release-build scan and a native sequential scan on the same server.
+Divide the proxy scan latency by the native scan's execution time per planner cost unit.
+Use repeated warm runs. The default is 4300 cost units, not 4300 milliseconds.
+
+Local release measurements gave 10.3–10.5 ms per scan and a calibrated startup estimate of 4250–4285 cost units.
+The default rounds this estimate upward. Use public options for a different deployment.
+
+Each returned row also adds 0.14 public cost units beyond PostgreSQL CPU costs.
+A warm one-million-row release scan took 358 ms. After startup and native CPU costs, its transfer estimate rounds upward to 0.14.
+This models result transfer and conversion without reading private counts during planning.
+
 ## Executor contract
 
 Protocol 1 requests carry `version`, `request_id`, `operation`, `table`, `columns`, `sources`, `policy` and `options`.
@@ -99,8 +122,13 @@ A separate conversion memory context bounds temporary allocations per row.
 Library scans fetch at most 1024 rows per batch. pg_duckdb permits only one open DuckDB result per session.
 Before another proxy scan starts, the core drains the open stream into its own unread-row store and closes its backend cursor.
 The suspended scan then reads that store, which can spill under `work_mem`.
-SQL handlers and the core service for extension RPCs still materialize their results.
+
+SQL handlers also use batched cursors. PostgreSQL and handler internals can still materialize intermediate results.
+The core service for extension RPCs retains its materialized output contract.
 User calls to `duckdb.query()` do not trigger draining and can fail while a proxy stream remains open.
+
+Internal cursors stay invisible in `pg_cursors`, so that view does not list their composed SQL. Visibility is not a session access-control boundary.
+When proxy scans overlap, joins and embeds can drain one side into a store. They do not guarantee single-scan streaming.
 
 Rescans close the old stream and resolve access again. Transaction and memory-context cleanup remove session references to failed streams.
 PostgreSQL resource owners release backend portals after errors. Plain scans avoid a complete row store, but sorts, joins and JSON aggregation can still buffer results.
@@ -121,7 +149,8 @@ See the [backend guide](backends.md) for registration, capabilities and the publ
 
 ## Shared RPCs and diagnostics
 
-`api.approx_count_distinct` applies the same execution-time access path as foreign scans.
+`api.approx_count_distinct` uses core services for schema context, RBAC, column validation and typed RPC filters.
+It applies the same execution-time access path as foreign scans.
 Every selected backend must declare the approximate-count capability. Missing support raises `0A000` (`feature_not_supported`).
 `PT409` reports an RPC column without an exact backend representation.
 
@@ -154,6 +183,7 @@ Backend authors must propagate cancellation and set timeouts on external calls.
 | `plugin/src/options.c` | Foreign-table and column options. |
 | `plugin/src/scan.c` | Query-owned tuples, iteration and rescan state. |
 | `plugin/src/backend.c` | Owner execution, request grouping, registry checks and generic dispatch. |
+| `plugin/src/rpc.c` | Routed RPC authorization, exact columns and typed filter parsing. |
 | `plugin/extensions/duckdb/src/duckdb.c` | Public ABI callback, loaders, attachment, SPI and typed rows. |
 | `plugin/extensions/duckdb/src/compose.c` | Source scans, predicates, unions, aggregates and top-N SQL. |
 | `plugin/extensions/duckdb/src/policy.c` | The closed policy grammar and typed rendering. |
@@ -221,8 +251,9 @@ Run service-backed suites sequentially. Never direct these commands at an applic
 
 ### Session setup
 
-The DuckDB backend initializes allocator settings and base extensions once per DuckDB instance.
-An instance-local marker detects `CALL duckdb.recycle_ddb()`, so the next scan initializes a recycled instance again.
+The DuckDB backend applies allocator settings and base extension loads before each scan.
+This also initializes a fresh instance after `CALL duckdb.recycle_ddb()`.
+A saved-plan prototype and an instance-marker cache failed their release-build performance gates, so the backend uses neither.
 Source loaders still execute on every scan. Attachment validation and the conditional `datasketches` check also remain per scan.
 
 DuckLake attachment aliases include the schema and a digest of the data path.

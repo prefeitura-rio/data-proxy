@@ -34,7 +34,99 @@ INSERT INTO plugin_test.transport_reference VALUES
  (0,0,0,NULL,NULL,'-infinity','-infinity','-infinity',NULL,NULL,NULL,NULL,NULL,'-Infinity',NULL),
  (1,1,1,true,'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11','2026-01-01','2026-01-01 00:00:00.123456',NULL,0,0,0,'minus zero',NULL,'-0',NULL),
  (NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
-SELECT data_proxy.publish('default__plugin','transport', '{"source": "p.default__plugin.transport_rows", "scope": "default.plugin.rows", "claim": "app.claim_sub", "settings": {"data_path": "s3://test-bucket/plugin/"}, "rls": [], "columns": [{"name": "id", "type": "bigint", "source_type": "BIGINT"}, {"name": "small", "type": "smallint", "source_type": "SMALLINT"}, {"name": "middle", "type": "integer", "source_type": "INTEGER"}, {"name": "flag", "type": "boolean", "source_type": "BOOLEAN"}, {"name": "identity", "type": "uuid", "source_type": "UUID"}, {"name": "day", "type": "date", "source_type": "DATE"}, {"name": "stamp", "type": "timestamp", "source_type": "TIMESTAMP"}, {"name": "instant", "type": "timestamptz", "source_type": "TIMESTAMPTZ"}, {"name": "amount", "type": "numeric(10,5)", "source_type": "DECIMAL(10,5)"}, {"name": "wide", "type": "numeric(38,9)", "source_type": "DECIMAL(38,9)"}, {"name": "rounded", "type": "numeric(9,2)", "source_type": "DECIMAL(10,5)"}, {"name": "label", "type": "text", "source_type": "VARCHAR"}, {"name": "payload", "type": "jsonb", "source_type": "VARIANT"}, {"name": "fraction", "type": "double precision", "source_type": "DOUBLE"}, {"name": "nanos", "type": "timestamp", "source_type": "TIMESTAMP_NS"}], "backends": [{"backend": "duckdb", "source": "ducklake", "coverage": "synced"}]}');
+SELECT data_proxy.publish('default__plugin','transport', '{
+  "source": "p.default__plugin.transport_rows",
+  "scope": "default.plugin.rows",
+  "claim": "app.claim_sub",
+  "settings": {
+    "data_path": "s3://test-bucket/plugin/"
+  },
+  "rls": [],
+  "columns": [
+    {
+      "name": "id",
+      "type": "bigint",
+      "source_type": "BIGINT"
+    },
+    {
+      "name": "small",
+      "type": "smallint",
+      "source_type": "SMALLINT"
+    },
+    {
+      "name": "middle",
+      "type": "integer",
+      "source_type": "INTEGER"
+    },
+    {
+      "name": "flag",
+      "type": "boolean",
+      "source_type": "BOOLEAN"
+    },
+    {
+      "name": "identity",
+      "type": "uuid",
+      "source_type": "UUID"
+    },
+    {
+      "name": "day",
+      "type": "date",
+      "source_type": "DATE"
+    },
+    {
+      "name": "stamp",
+      "type": "timestamp",
+      "source_type": "TIMESTAMP"
+    },
+    {
+      "name": "instant",
+      "type": "timestamptz",
+      "source_type": "TIMESTAMPTZ"
+    },
+    {
+      "name": "amount",
+      "type": "numeric(10,5)",
+      "source_type": "DECIMAL(10,5)"
+    },
+    {
+      "name": "wide",
+      "type": "numeric(38,9)",
+      "source_type": "DECIMAL(38,9)"
+    },
+    {
+      "name": "rounded",
+      "type": "numeric(9,2)",
+      "source_type": "DECIMAL(10,5)"
+    },
+    {
+      "name": "label",
+      "type": "text",
+      "source_type": "VARCHAR"
+    },
+    {
+      "name": "payload",
+      "type": "jsonb",
+      "source_type": "VARIANT"
+    },
+    {
+      "name": "fraction",
+      "type": "double precision",
+      "source_type": "DOUBLE"
+    },
+    {
+      "name": "nanos",
+      "type": "timestamp",
+      "source_type": "TIMESTAMP_NS"
+    }
+  ],
+  "backends": [
+    {
+      "backend": "duckdb",
+      "source": "ducklake",
+      "coverage": "synced"
+    }
+  ]
+}');
 ALTER FOREIGN TABLE default__plugin.transport ALTER COLUMN amount TYPE numeric(10,5), ALTER COLUMN wide TYPE numeric(38,9), ALTER COLUMN rounded TYPE numeric(9,2);
 INSERT INTO data_proxy.state VALUES ('p.default__plugin.transport_rows','{"strategy":"full","signature":"transport"}');
 SELECT plugin_test.authenticate('all');

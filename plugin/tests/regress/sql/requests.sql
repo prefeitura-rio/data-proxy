@@ -90,7 +90,8 @@ CREATE FUNCTION plugin_test.uuid_truth(packet jsonb, expected_condition text) RE
 LANGUAGE plpgsql AS $$
 DECLARE
   condition text := plugin_reference.scan_predicates(packet,'{"id":"uuid"}');
-  source text := '(VALUES (NULL::UUID),(''00000000-0000-0000-0000-000000000000''::UUID),(''00000000-0000-0000-0000-000000000001''::UUID),(''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''::UUID),(''ffffffff-ffff-ffff-ffff-ffffffffffff''::UUID)) AS rows(id)';
+  source text := '(VALUES (NULL::UUID),(''00000000-0000-0000-0000-000000000000''::UUID),(''00000000-0000-0000-0000-000000000001''::UUID),(''a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11''::UUID),
+  (''ffffffff-ffff-ffff-ffff-ffffffffffff''::UUID)) AS rows(id)';
   actual text[]; expected text[];
 BEGIN
   EXECUTE format('SELECT array_agg(r[''id'']::text ORDER BY r[''id'']::text NULLS LAST) FROM duckdb.query(%L) r',
@@ -148,8 +149,10 @@ DECLARE
   condition text := plugin_reference.scan_predicates(packet, jsonb_build_object('v', kind));
   source text := CASE kind
     WHEN 'date' THEN $s$(VALUES (NULL::DATE),('1970-01-01'::DATE),('2024-02-29'::DATE),('2026-03-08'::DATE),('9999-12-31'::DATE)) AS rows(v)$s$
-    WHEN 'timestamp' THEN $s$(VALUES (NULL::TIMESTAMP),('1970-01-01 00:00:00'::TIMESTAMP),('2026-01-01 00:00:00.123456'::TIMESTAMP),('2026-03-08 02:30:00'::TIMESTAMP),('9999-12-31 23:59:59.999999'::TIMESTAMP)) AS rows(v)$s$
-    ELSE $s$(VALUES (NULL::TIMESTAMPTZ),('1970-01-01 00:00:00+00'::TIMESTAMPTZ),('2026-03-08 06:59:59.999999+00'::TIMESTAMPTZ),('2026-03-08 07:00:00+00'::TIMESTAMPTZ),('2026-11-01 06:30:00+00'::TIMESTAMPTZ)) AS rows(v)$s$
+    WHEN 'timestamp' THEN $s$(VALUES (NULL::TIMESTAMP),('1970-01-01 00:00:00'::TIMESTAMP),('2026-01-01 00:00:00.123456'::TIMESTAMP),('2026-03-08 02:30:00'::TIMESTAMP),
+  ('9999-12-31 23:59:59.999999'::TIMESTAMP)) AS rows(v)$s$
+    ELSE $s$(VALUES (NULL::TIMESTAMPTZ),('1970-01-01 00:00:00+00'::TIMESTAMPTZ),('2026-03-08 06:59:59.999999+00'::TIMESTAMPTZ),('2026-03-08 07:00:00+00'::TIMESTAMPTZ),
+  ('2026-11-01 06:30:00+00'::TIMESTAMPTZ)) AS rows(v)$s$
   END;
   engine_format text := CASE kind WHEN 'date' THEN '%Y-%m-%d' ELSE '%Y-%m-%dT%H:%M:%S.%f' END;
   native_format text := CASE kind WHEN 'date' THEN 'YYYY-MM-DD' ELSE 'YYYY-MM-DD"T"HH24:MI:SS.US' END;
@@ -336,7 +339,8 @@ SELECT plugin_test.text_truth('text', '{"operation":"scan","version":3,"predicat
 SELECT plugin_test.text_truth('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"eq","value":"1.5"}]}', 'v = 1.5');
 SELECT plugin_test.text_truth('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"lt","value":"-12.0001"}]}', 'v < -12.0001');
 SELECT plugin_test.text_truth('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"gte","value":"99999999999999.9999"}]}', 'v >= 99999999999999.9999');
-SELECT plugin_test.text_truth('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"eq_any","value":["0.0000","-12.0001",null]}]}', 'v IN (0, -12.0001, NULL)');
+SELECT plugin_test.text_truth('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"eq_any","value":["0.0000","-12.0001",null]}]}',
+  'v IN (0, -12.0001, NULL)');
 SELECT plugin_test.text_truth('numeric', '{"operation":"scan","version":3,"predicates":[{"column":"v","type":"numeric","operator":"neq","value":"1.5"}]}', 'v <> 1.5');
 DROP FUNCTION plugin_test.text_truth(text, jsonb, text);
 \echo ok - 13 text and numeric predicates have the same result in DuckDB and PostgreSQL
@@ -368,19 +372,122 @@ DECLARE example record; leaf jsonb;
 BEGIN
   FOR example IN SELECT * FROM (VALUES
     ('OR of two comparisons', '{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"column":"flag","operator":"is_null","type":"boolean"}]}', '(id=1) OR (flag IS NULL)'),
-    ('AND of two comparisons', '{"op":"and","args":[{"column":"id","operator":"gt","type":"bigint","value":"1"},{"column":"flag","operator":"eq","type":"boolean","value":false}]}', '(id>1) AND (flag=false)'),
+    ('AND of two comparisons', '{"op":"and","args":[{"column":"id","operator":"gt","type":"bigint","value":"1"},{"column":"flag","operator":"eq","type":"boolean","value":false}]}',
+  '(id>1) AND (flag=false)'),
     ('NOT over a comparison', '{"op":"not","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"}]}', 'NOT (id=1)'),
     ('NOT over a NULL test', '{"op":"not","args":[{"column":"flag","operator":"is_null","type":"boolean"}]}', 'NOT (flag IS NULL)'),
-    ('NOT over an OR with a NULL branch', '{"op":"not","args":[{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"2"},{"column":"flag","operator":"eq","type":"boolean","value":true}]}]}', 'NOT ((id=2) OR (flag=true))'),
-    ('OR with a NULL branch', '{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"3"},{"column":"flag","operator":"eq","type":"boolean","value":true}]}', '(id=3) OR (flag=true)'),
-    ('AND with a NULL branch', '{"op":"and","args":[{"column":"id","operator":"gte","type":"bigint","value":"1"},{"column":"flag","operator":"eq","type":"boolean","value":true}]}', '(id>=1) AND (flag=true)'),
-    ('AND inside OR inside NOT', '{"op":"not","args":[{"op":"or","args":[{"column":"id","operator":"lt","type":"bigint","value":"2"},{"op":"and","args":[{"column":"flag","operator":"is_null","type":"boolean"},{"column":"id","operator":"eq","type":"bigint","value":"3"}]}]}]}', 'NOT ((id<2) OR ((flag IS NULL) AND (id=3)))'),
-    ('three-way OR', '{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"column":"id","operator":"eq","type":"bigint","value":"2"},{"column":"flag","operator":"is_null","type":"boolean"}]}', '(id=1) OR (id=2) OR (flag IS NULL)'),
+    ('NOT over an OR with a NULL branch',
+  '{
+  "op": "not",
+  "args": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "column": "id",
+          "operator": "eq",
+          "type": "bigint",
+          "value": "2"
+        },
+        {
+          "column": "flag",
+          "operator": "eq",
+          "type": "boolean",
+          "value": true
+        }
+      ]
+    }
+  ]
+}',
+  'NOT ((id=2) OR (flag=true))'),
+    ('OR with a NULL branch', '{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"3"},{"column":"flag","operator":"eq","type":"boolean","value":true}]}',
+  '(id=3) OR (flag=true)'),
+    ('AND with a NULL branch', '{"op":"and","args":[{"column":"id","operator":"gte","type":"bigint","value":"1"},{"column":"flag","operator":"eq","type":"boolean","value":true}]}',
+  '(id>=1) AND (flag=true)'),
+    ('AND inside OR inside NOT',
+  '{
+  "op": "not",
+  "args": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "column": "id",
+          "operator": "lt",
+          "type": "bigint",
+          "value": "2"
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "column": "flag",
+              "operator": "is_null",
+              "type": "boolean"
+            },
+            {
+              "column": "id",
+              "operator": "eq",
+              "type": "bigint",
+              "value": "3"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}', 'NOT ((id<2) OR ((flag IS NULL) AND (id=3)))'),
+    ('three-way OR', '{
+  "op": "or",
+  "args": [
+    {
+      "column": "id",
+      "operator": "eq",
+      "type": "bigint",
+      "value": "1"
+    },
+    {
+      "column": "id",
+      "operator": "eq",
+      "type": "bigint",
+      "value": "2"
+    },
+    {
+      "column": "flag",
+      "operator": "is_null",
+      "type": "boolean"
+    }
+  ]
+}', '(id=1) OR (id=2) OR (flag IS NULL)'),
     ('IS DISTINCT FROM a value', '{"column":"id","operator":"distinct","type":"bigint","value":"1"}', 'id IS DISTINCT FROM 1'),
     ('IS DISTINCT FROM NULL', '{"column":"id","operator":"distinct","type":"bigint","value":null}', 'id IS DISTINCT FROM NULL'),
     ('NOT of IS DISTINCT FROM NULL', '{"op":"not","args":[{"column":"flag","operator":"distinct","type":"boolean","value":null}]}', 'NOT (flag IS DISTINCT FROM NULL)'),
     ('IS DISTINCT FROM a Boolean', '{"column":"flag","operator":"distinct","type":"boolean","value":true}', 'flag IS DISTINCT FROM true'),
-    ('OR of an IN list with a NULL and a NOT IN', '{"op":"or","args":[{"column":"id","operator":"eq_any","type":"bigint","value":["1",null]},{"column":"id","operator":"neq_all","type":"bigint","value":["2","3"]}]}', '(id IN (1, NULL)) OR (id NOT IN (2, 3))'),
+    ('OR of an IN list with a NULL and a NOT IN',
+  '{
+  "op": "or",
+  "args": [
+    {
+      "column": "id",
+      "operator": "eq_any",
+      "type": "bigint",
+      "value": [
+        "1",
+        null
+      ]
+    },
+    {
+      "column": "id",
+      "operator": "neq_all",
+      "type": "bigint",
+      "value": [
+        "2",
+        "3"
+      ]
+    }
+  ]
+}',
+  '(id IN (1, NULL)) OR (id NOT IN (2, 3))'),
     ('NOT over an empty IN list', '{"op":"not","args":[{"column":"id","operator":"eq_any","type":"bigint","value":[]}]}', 'NOT (id IN (SELECT 1 WHERE false))')
   ) AS t(label, packet, expected_condition) LOOP
     PERFORM plugin_test.truth(jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(example.packet::jsonb)),
@@ -393,9 +500,34 @@ $$;
 -- A tree with one comparison of another source type drops the whole top-level node, never one branch.
 DO $$
 DECLARE
-  packet jsonb := '{"operation":"scan","version":3,"predicates":[
-    {"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"column":"flag","operator":"is_null","type":"boolean"}]},
-    {"column":"id","operator":"gt","type":"bigint","value":"1"}]}';
+  packet jsonb := '{
+  "operation": "scan",
+  "version": 3,
+  "predicates": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "column": "id",
+          "operator": "eq",
+          "type": "bigint",
+          "value": "1"
+        },
+        {
+          "column": "flag",
+          "operator": "is_null",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "column": "id",
+      "operator": "gt",
+      "type": "bigint",
+      "value": "1"
+    }
+  ]
+}';
   exact text := plugin_reference.scan_predicates(packet, '{"id":"bigint","flag":"boolean"}');
   dropped text := plugin_reference.scan_predicates(packet, '{"id":"bigint","flag":"text"}');
 BEGIN
@@ -460,7 +592,8 @@ LANGUAGE plpgsql AS $$
 DECLARE
   condition text := plugin_reference.scan_predicates(jsonb_build_object('operation', 'scan', 'version', 3, 'predicates', jsonb_build_array(packet)),
     '{"id":"bigint","flag":"boolean","label":"text"}');
-  source text := '(VALUES (1::BIGINT,true,''a''),(2,false,''b''),(3,NULL,''c''),(NULL,true,''a''),(NULL,NULL,NULL),(1,NULL,''b''),(2,true,NULL),(3,false,''a''),(0,false,''''),(-1,NULL,''it''''s'')) AS rows(id,flag,label)';
+  source text := '(VALUES (1::BIGINT,true,''a''),(2,false,''b''),(3,NULL,''c''),
+    (NULL,true,''a''),(NULL,NULL,NULL),(1,NULL,''b''),(2,true,NULL),(3,false,''a''),(0,false,''''),(-1,NULL,''it''''s'')) AS rows(id,flag,label)';
   actual text; expected text;
 BEGIN
   IF condition IS NULL THEN RAISE EXCEPTION 'an exact tree was dropped: %', packet; END IF;
@@ -496,7 +629,8 @@ DROP FUNCTION plugin_test.gen_leaf(int, int, text);
 DO $$
 DECLARE
   tail text := ',"group_by":[],"aggregates":[{"function":"count"}]}';
-  exact jsonb := ('{"operation":"aggregate","version":3,"predicates":[{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"op":"not","args":[{"column":"flag","operator":"is_null","type":"boolean"}]}]}]' || tail)::jsonb;
+  exact jsonb := ('{"operation":"aggregate","version":3,"predicates":[
+    {"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"op":"not","args":[{"column":"flag","operator":"is_null","type":"boolean"}]}]}]' || tail)::jsonb;
 BEGIN
   PERFORM * FROM plugin_reference.scan_aggregate(exact, '{"id":"bigint","flag":"boolean"}');
   PERFORM plugin_test.error(format('SELECT * FROM plugin_reference.scan_aggregate(%L::jsonb, ''{"id":"bigint","flag":"text"}'')', exact), '22023');
@@ -550,14 +684,64 @@ DROP FUNCTION plugin_test.page_truth(jsonb, bigint, text);
 -- The limit is dropped when a predicate drops, because PostgreSQL then filters after the cut.
 DO $$
 DECLARE
-  packet jsonb := '{"operation":"scan","version":3,"predicates":[{"column":"id","operator":"gt","type":"bigint","value":"2"}],"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}],"limit":5}';
+  packet jsonb := '{
+  "operation": "scan",
+  "version": 3,
+  "predicates": [
+    {
+      "column": "id",
+      "operator": "gt",
+      "type": "bigint",
+      "value": "2"
+    }
+  ],
+  "order_by": [
+    {
+      "column": "id",
+      "type": "bigint",
+      "direction": "asc",
+      "nulls": "last"
+    }
+  ],
+  "limit": 5
+}';
 BEGIN
   IF plugin_reference.scan_limit(packet, '{"id":"bigint"}') IS DISTINCT FROM 'LIMIT 5' THEN RAISE EXCEPTION 'an exact request lost its limit'; END IF;
   IF plugin_reference.scan_limit(packet, '{"id":"text"}') IS NOT NULL THEN RAISE EXCEPTION 'a dropped predicate kept the limit'; END IF;
   IF plugin_reference.scan_limit('{"operation":"scan","version":3,"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}]}', '{"id":"bigint"}') IS NOT NULL THEN
     RAISE EXCEPTION 'a request with no limit rendered one';
   END IF;
-  IF plugin_reference.scan_limit('{"operation":"scan","version":3,"predicates":[{"op":"or","args":[{"column":"id","operator":"eq","type":"bigint","value":"1"},{"column":"flag","operator":"is_null","type":"boolean"}]}],"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}],"limit":2}',
+  IF plugin_reference.scan_limit('{
+  "operation": "scan",
+  "version": 3,
+  "predicates": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "column": "id",
+          "operator": "eq",
+          "type": "bigint",
+          "value": "1"
+        },
+        {
+          "column": "flag",
+          "operator": "is_null",
+          "type": "boolean"
+        }
+      ]
+    }
+  ],
+  "order_by": [
+    {
+      "column": "id",
+      "type": "bigint",
+      "direction": "asc",
+      "nulls": "last"
+    }
+  ],
+  "limit": 2
+}',
       '{"id":"bigint","flag":"text"}') IS NOT NULL THEN
     RAISE EXCEPTION 'a dropped OR tree kept the limit';
   END IF;
@@ -575,7 +759,25 @@ BEGIN
     ('{' || base || ',"limit":null}')::jsonb, ('{' || base || ',"limit":true}')::jsonb, ('{' || base || ',"limit":9223372036854775808}')::jsonb,
     ('{' || base || ',"limit":[5]}')::jsonb,
     '{"operation":"scan","version":3,"limit":5}'::jsonb,
-    '{"operation":"aggregate","version":3,"group_by":[],"aggregates":[{"function":"count"}],"order_by":[{"column":"id","type":"bigint","direction":"asc","nulls":"last"}],"limit":5}'::jsonb
+    '{
+  "operation": "aggregate",
+  "version": 3,
+  "group_by": [],
+  "aggregates": [
+    {
+      "function": "count"
+    }
+  ],
+  "order_by": [
+    {
+      "column": "id",
+      "type": "bigint",
+      "direction": "asc",
+      "nulls": "last"
+    }
+  ],
+  "limit": 5
+}'::jsonb
   ]) LOOP
     PERFORM plugin_test.error(format('SELECT plugin_reference.scan_limit(%L::jsonb, ''{"id":"bigint"}'')', packet), '22023');
     count_ := count_ + 1;
@@ -679,7 +881,24 @@ DO $$
 DECLARE tail text; item record; ids bigint[] := ARRAY[]::bigint[];
 BEGIN
   tail := plugin_reference.scan_order(
-    '{"operation":"scan","version":3,"order_by":[{"column":"flag","type":"boolean","direction":"desc","nulls":"last"},{"column":"odd''name","type":"bigint","direction":"asc","nulls":"first"}]}',
+    '{
+  "operation": "scan",
+  "version": 3,
+  "order_by": [
+    {
+      "column": "flag",
+      "type": "boolean",
+      "direction": "desc",
+      "nulls": "last"
+    },
+    {
+      "column": "odd''name",
+      "type": "bigint",
+      "direction": "asc",
+      "nulls": "first"
+    }
+  ]
+}',
     '{"flag":"boolean","odd''name":"bigint"}');
   FOR item IN EXECUTE format('SELECT r[''id'']::bigint AS id FROM duckdb.query(%L) r',
     'SELECT "odd''name" AS id FROM (VALUES (3,true),(1,true),(2,false),(NULL,true)) AS rows("odd''name",flag) ' || tail) LOOP

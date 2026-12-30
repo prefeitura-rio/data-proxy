@@ -76,8 +76,9 @@ See [Request routing](using.md#request-routing).
 
 ## 13. A cursor can receive rows before a later failure
 
-Library backends stream batches. A cursor client can receive rows before a later backend or conversion fails.
+SQL and library handlers return batches. Handler internals can still materialize intermediate results. A cursor client can receive rows before a later backend or conversion fails.
 The error aborts the query. It does not make the earlier rows a complete result.
+
 PostgREST aggregates rows before sending the HTTP response. HTTP callers do not receive these cursor batches.
 
 Another proxy scan drains the open backend stream before it starts. Direct calls to `duckdb.query()` do not trigger that draining and can fail.
@@ -92,3 +93,9 @@ This restriction applies to both cold and warm sessions. Start the scan outside 
 If a first FETCH fails inside a savepoint, PostgreSQL marks that cursor as failed.
 ROLLBACK TO does not make the failed cursor usable again. Close it and declare a new cursor.
 A missing backend portal raises SQLSTATE `34000` and also requires a new cursor.
+
+## 15. Registry changes affect new scans
+
+A scan validates all selected backends before opening any handler. It retains the registry state from its snapshot while a cursor remains open.
+Disabling a backend does not revoke a running cursor. New scans and rescans observe the changed registry state.
+The core still validates handler function contracts at dispatch.

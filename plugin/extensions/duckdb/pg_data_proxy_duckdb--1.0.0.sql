@@ -1,13 +1,13 @@
 -- DuckDB is an ordinary library backend. PostgreSQL tracks every object in this script.
 CREATE TABLE backends.duckdb__sources (
     name text PRIMARY KEY CHECK (name <> ''),
-    type text NOT NULL CHECK (type IN ('ducklake','bigquery'))
+    type text NOT NULL CHECK (type IN ('ducklake', 'bigquery'))
         CHECK ((name = 'ducklake') = (type = 'ducklake')),
     load text NOT NULL,
     scan_function text
 );
 COMMENT ON TABLE backends.duckdb__sources IS
-'Named source connections with owner-controlled adapter types, loaders and scan functions.';
+'Owner-controlled source connections, loaders and scan functions.';
 COMMENT ON COLUMN backends.duckdb__sources.type IS
 'Adapter type, independent of the connection name.';
 COMMENT ON COLUMN backends.duckdb__sources.scan_function IS
@@ -17,10 +17,16 @@ INSERT INTO backends.duckdb__sources VALUES
 
 ALTER TABLE backends.duckdb__sources ADD CONSTRAINT sources_scan_identifier
 CHECK ((type = 'ducklake' AND scan_function IS NULL)
-  OR (type <> 'ducklake' AND scan_function ~ '^[a-z_][a-z0-9_]*$' AND scan_function IS NOT NULL));
+  OR (
+      type <> 'ducklake'
+      AND scan_function ~ '^[a-z_][a-z0-9_]*$'
+      AND scan_function IS NOT NULL
+  )
+  );
 REVOKE ALL ON backends.duckdb__sources FROM public;
 CREATE TRIGGER invalidate_sources AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
-ON backends.duckdb__sources FOR EACH STATEMENT EXECUTE FUNCTION data_proxy.invalidate_backends();
+ON backends.duckdb__sources FOR EACH STATEMENT
+EXECUTE FUNCTION data_proxy.invalidate_backends();
 COMMENT ON TRIGGER invalidate_sources ON backends.duckdb__sources IS
 'Invalidate foreign table plans after a DuckDB source definition changes.';
 
@@ -65,12 +71,14 @@ BEGIN
   END LOOP;
 END $$;
 COMMENT ON FUNCTION backends.duckdb__provision_connections(jsonb) IS
-'Owner-only replacement of named BigQuery connections. Keep credential contents in mounted files and secrets in each DuckDB instance.';
+'Replace named connections with mounted credentials and per-instance secrets.';
 REVOKE ALL ON FUNCTION backends.duckdb__provision_connections(jsonb) FROM public;
 
 CREATE FUNCTION backends.duckdb(jsonb) RETURNS SETOF record
 AS 'MODULE_PATHNAME', 'pg_data_proxy_duckdb_handler' LANGUAGE c STABLE;
-COMMENT ON FUNCTION backends.duckdb(jsonb) IS 'Library handler. Dispatch uses the public pg_data_proxy_backend ABI.';
+COMMENT ON FUNCTION backends.duckdb(
+    jsonb
+) IS 'Library handler. Dispatch uses the public pg_data_proxy_backend ABI.';
 REVOKE ALL ON FUNCTION backends.duckdb(jsonb) FROM public;
 CREATE FUNCTION backends.duckdb__interval_filter(jsonb, text, text) RETURNS text
 AS 'MODULE_PATHNAME', 'pg_data_proxy_interval_filter' LANGUAGE c STRICT STABLE;
@@ -79,10 +87,13 @@ COMMENT ON FUNCTION backends.duckdb__interval_filter(jsonb, text, text) IS
 REVOKE ALL ON FUNCTION backends.duckdb__interval_filter(jsonb, text, text) FROM public;
 CREATE FUNCTION backends.duckdb__policy_filter(jsonb) RETURNS text
 AS 'MODULE_PATHNAME', 'pg_data_proxy_policy_filter' LANGUAGE c STABLE;
-COMMENT ON FUNCTION backends.duckdb__policy_filter(jsonb) IS 'Owner-only DuckDB policy renderer.';
+COMMENT ON FUNCTION backends.duckdb__policy_filter(
+    jsonb
+) IS 'Owner-only DuckDB policy renderer.';
 REVOKE ALL ON FUNCTION backends.duckdb__policy_filter(jsonb) FROM public;
 
--- Shared SQL RPCs depend on platform metadata. ABI scan callbacks receive this metadata in the request instead.
+-- Shared SQL RPCs depend on platform metadata.
+-- ABI scans receive this metadata in their requests.
 CREATE FUNCTION backends.duckdb__attach_schema(p_schema text) RETURNS boolean
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE path text; paths bigint; loader text;
@@ -102,10 +113,10 @@ BEGIN
   RETURN true;
 END $$;
 COMMENT ON FUNCTION backends.duckdb__attach_schema(text) IS
-'Attach the owner-published DuckLake catalog. Refuse conflicting paths and disabled DuckDB.';
+'Attach a published DuckLake catalog with consistent paths and an enabled backend.';
 
 CREATE FUNCTION api.files(schema text, "table" text)
-RETURNS TABLE(path text, size_bytes bigint, delete_file text)
+RETURNS TABLE (path text, size_bytes bigint, delete_file text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   selected text := schema;
@@ -136,12 +147,17 @@ BEGIN
     'SELECT r[''data_file'']::text,r[''data_file_size_bytes'']::bigint,r[''delete_file'']::text FROM duckdb.query(%L) r',
     format('SELECT data_file,data_file_size_bytes,delete_file FROM ducklake_list_files(%L,%L)', 'dl_'||selected, reference));
 END $$;
-COMMENT ON FUNCTION api.files(text,text) IS
-'List published DuckLake files after permission, project, schema, configuration and encryption checks';
-REVOKE ALL ON FUNCTION api.files(text,text) FROM public;
+COMMENT ON FUNCTION api.files(text, text) IS
+'List DuckLake files after access, configuration and encryption checks';
+REVOKE ALL ON FUNCTION api.files(text, text) FROM public;
 
 CREATE FUNCTION backends.duckdb__configure_ducklake(
- p_key text,p_secret text,p_endpoint text,p_use_ssl boolean,p_port integer,p_password text
+ p_key text,
+ p_secret text,
+ p_endpoint text,
+ p_use_ssl boolean,
+ p_port integer,
+ p_password text
 ) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   PERFORM duckdb.raw_query('LOAD httpfs; LOAD postgres_scanner; LOAD ducklake');
@@ -154,9 +170,13 @@ BEGIN
   PERFORM duckdb.raw_query(
     'CREATE OR REPLACE PERSISTENT SECRET ducklake_catalog (TYPE ducklake, METADATA_PATH '''', METADATA_PARAMETERS MAP {''TYPE'': ''postgres'', ''SECRET'': ''ducklake_catalog_pg''})');
 END $$;
-COMMENT ON FUNCTION backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text) IS
+COMMENT ON FUNCTION backends.duckdb__configure_ducklake(
+    text, text, text, boolean, integer, text
+) IS
 'Configure persistent DuckLake catalog and storage secrets for new backend sessions';
-REVOKE ALL ON FUNCTION backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text) FROM public;
+REVOKE ALL ON FUNCTION backends.duckdb__configure_ducklake(
+    text, text, text, boolean, integer, text
+) FROM public;
 
 CREATE FUNCTION api.current_snapshot() RETURNS bigint
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -168,7 +188,7 @@ BEGIN
   RETURN snapshot_id;
 END $$;
 COMMENT ON FUNCTION api.current_snapshot() IS
-'Current DuckLake snapshot for the checked routed schema. No table-specific function or DuckDB view exists.';
+'Return the DuckLake snapshot for the routed schema.';
 
 CREATE FUNCTION api.changes("table" text, "start" bigint, "end" bigint DEFAULT NULL)
 RETURNS TABLE (
@@ -217,16 +237,26 @@ BEGIN
   END LOOP;
 END $$;
 COMMENT ON FUNCTION api.changes(text, bigint, bigint) IS
-'DuckLake changes within inclusive snapshot bounds and the current policy. No caller state or DuckDB view persists.';
+'Read DuckLake changes within snapshot bounds under the current policy.';
 
-REVOKE ALL ON FUNCTION backends.duckdb__attach_schema(text), api.current_snapshot(), api.changes(text, bigint, bigint) FROM public;
+REVOKE ALL ON FUNCTION backends.duckdb__attach_schema(text),
+api.current_snapshot(),
+api.changes(text, bigint, bigint) FROM public;
 CREATE FUNCTION api.approx_count_distinct(
- "table" text,"column" text,group_by text[] DEFAULT '{}',"precision" integer DEFAULT 14,filter text DEFAULT NULL
-) RETURNS SETOF jsonb AS 'MODULE_PATHNAME','pg_data_proxy_approx_count_distinct' LANGUAGE c STABLE;
-COMMENT ON FUNCTION api.approx_count_distinct(text,text,text[],integer,text) IS
-'DuckDB approximate distinct counts through the generic core services ABI, with typed filter terms and precision 4..21.';
-REVOKE ALL ON FUNCTION api.approx_count_distinct(text,text,text[],integer,text) FROM public;
--- Inherit the platform request-role ACL, without baking deployment role names into an extension artifact.
+ "table" text,
+ "column" text,
+ group_by text[] DEFAULT '{}',
+ "precision" integer DEFAULT 14,
+ filter text DEFAULT NULL
+) RETURNS SETOF jsonb AS 'MODULE_PATHNAME',
+'pg_data_proxy_approx_count_distinct' LANGUAGE c STABLE;
+COMMENT ON FUNCTION api.approx_count_distinct(text, text, text[], integer, text) IS
+'Approximate distinct counts with typed filters through the core services ABI.';
+REVOKE ALL ON FUNCTION api.approx_count_distinct(
+    text, text, text[], integer, text
+) FROM public;
+-- Inherit the platform request-role ACL.
+-- Deployment role names remain outside the extension artifact.
 DO $$ DECLARE item record; BEGIN
   FOR item IN SELECT DISTINCT a.grantee::regrole::text AS role_name FROM pg_proc p
     CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f',p.proowner))) a
@@ -236,7 +266,7 @@ DO $$ DECLARE item record; BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION api.files(text,text), api.current_snapshot(), api.changes(text,bigint,bigint) TO %s',item.role_name);
   END LOOP;
 END $$;
-SELECT backends.register('duckdb','backends.duckdb(jsonb)'::regprocedure,1,
+SELECT backends.register('duckdb', 'backends.duckdb(jsonb)'::regprocedure, 1,
 '{
   "limit": true,
   "predicates": {

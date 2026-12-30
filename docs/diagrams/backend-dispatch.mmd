@@ -3,7 +3,7 @@ flowchart LR
   ext["Extension owner<br/>backends.register(...)"] --> reg[("data_proxy.backends<br/>name, handler, protocol,<br/>capabilities, enabled")]
   table["Foreign table option<br/>backends 'duckdb:ducklake,crm'"] --> core
   reg --> core["Core dispatch<br/>(plugin/src/backend.c)"]
-  core -->|"jsonb request,<br/>protocol 1"| h1["backends.duckdb(jsonb)"]
-  core -->|"jsonb request,<br/>protocol 1"| h2["backends.crm(jsonb)"]
-  h1 --> rows["SETOF record<br/>checked against the plan"]
+  core -->|"protocol 1 request,<br/>library ABI v1"| h1["pg_data_proxy_duckdb<br/>open, fetch, close"]
+  core -->|"protocol 1 request,<br/>SQL cursor"| h2["backends.crm(jsonb)<br/>SETOF record"]
+  h1 --> rows["Batches of native rows<br/>checked against the plan"]
   h2 --> rows

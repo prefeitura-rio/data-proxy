@@ -120,7 +120,22 @@ RESET plan_cache_mode;
 RESET ROLE;
 
 ALTER FOREIGN TABLE default__plugin.read_duckdb OPTIONS (SET backends 'duckdb:ducklake,duckdb:ducklake,duckdb:ducklake');
-UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"duckdb","source":"ducklake","coverage":"synced"},{"backend":"duckdb","source":"ducklake"}]'
+UPDATE data_proxy.meta SET backends = '[
+  {
+    "backend": "duckdb",
+    "source": "ducklake",
+    "coverage": "synced"
+  },
+  {
+    "backend": "duckdb",
+    "source": "ducklake",
+    "coverage": "synced"
+  },
+  {
+    "backend": "duckdb",
+    "source": "ducklake"
+  }
+]'
 WHERE table_name = 'read_duckdb';
 UPDATE data_proxy.state SET state = '{"strategy":"partitioned","signature":"s","partitions":{"p":{"selection":{"type":"range","column":"id","lower":1,"upper":3}}}}'
 WHERE table_name = 'p.default__plugin.read_rows';
@@ -190,14 +205,73 @@ AS '$libdir/pg_data_proxy','pg_data_proxy_backend_scan_rows' LANGUAGE c STABLE;
 \set VERBOSITY sqlstate
 \set ON_ERROR_STOP off
 SELECT count(*) FROM plugin_test.request_scan('duckdb','{
-  "version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"read_duckdb"},
-  "columns":[{"name":"id","type":"BIGINT"},{"name":"label","type":"VARCHAR"}],
-  "sources":[{"name":"ducklake","reference":"read_rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb
+  "version": 1,
+  "policy": {
+    "all": true
+  },
+  "table": {
+    "schema": "default__plugin",
+    "name": "read_duckdb"
+  },
+  "columns": [
+    {
+      "name": "id",
+      "type": "BIGINT"
+    },
+    {
+      "name": "label",
+      "type": "VARCHAR"
+    }
+  ],
+  "sources": [
+    {
+      "name": "ducklake",
+      "reference": "read_rows",
+      "include": [
+        {
+          "type": "all"
+        }
+      ],
+      "exclude": []
+    }
+  ]
+}'::jsonb
 ) t(id bigint,label text);
 SELECT count(*) FROM plugin_test.request_scan('duckdb','{
-  "version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"read_duckdb","settings":{"data_path":""}},
-  "columns":[{"name":"id","type":"BIGINT"},{"name":"label","type":"VARCHAR"}],
-  "sources":[{"name":"ducklake","reference":"read_rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb
+  "version": 1,
+  "policy": {
+    "all": true
+  },
+  "table": {
+    "schema": "default__plugin",
+    "name": "read_duckdb",
+    "settings": {
+      "data_path": ""
+    }
+  },
+  "columns": [
+    {
+      "name": "id",
+      "type": "BIGINT"
+    },
+    {
+      "name": "label",
+      "type": "VARCHAR"
+    }
+  ],
+  "sources": [
+    {
+      "name": "ducklake",
+      "reference": "read_rows",
+      "include": [
+        {
+          "type": "all"
+        }
+      ],
+      "exclude": []
+    }
+  ]
+}'::jsonb
 ) t(id bigint,label text);
 \set ON_ERROR_STOP on
 \set VERBOSITY default
@@ -206,9 +280,40 @@ CREATE TEMP TABLE request_boundary_meta AS SELECT * FROM data_proxy.meta WHERE t
 DELETE FROM data_proxy.meta WHERE table_name='read_duckdb';
 DO $$ DECLARE n bigint; BEGIN
   SELECT count(*) INTO n FROM plugin_test.request_scan('duckdb','{
-    "version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"read_duckdb","settings":{"data_path":"s3://test-bucket/plugin/"}},
-    "columns":[{"name":"id","type":"BIGINT"},{"name":"label","type":"VARCHAR"}],
-    "sources":[{"name":"ducklake","reference":"read_rows","include":[{"type":"all"}],"exclude":[]}]}'::jsonb
+  "version": 1,
+  "policy": {
+    "all": true
+  },
+  "table": {
+    "schema": "default__plugin",
+    "name": "read_duckdb",
+    "settings": {
+      "data_path": "s3://test-bucket/plugin/"
+    }
+  },
+  "columns": [
+    {
+      "name": "id",
+      "type": "BIGINT"
+    },
+    {
+      "name": "label",
+      "type": "VARCHAR"
+    }
+  ],
+  "sources": [
+    {
+      "name": "ducklake",
+      "reference": "read_rows",
+      "include": [
+        {
+          "type": "all"
+        }
+      ],
+      "exclude": []
+    }
+  ]
+}'::jsonb
   ) t(id bigint,label text);
   IF n=0 THEN RAISE EXCEPTION 'a self-contained request lost its rows'; END IF;
 END $$;

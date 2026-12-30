@@ -16,10 +16,27 @@ CREATE FUNCTION attacker.jsonb_build_object(text, text, text, text, text, text[]
 BEGIN RAISE EXCEPTION 'attacker composer function executed as %', current_user; END $$;
 ALTER FUNCTION attacker.jsonb_build_object(text, text, text, text, text, text[]) OWNER TO "user";
 SELECT data_proxy.publish('default__plugin', 'owner_composed', '{
-  "source":"p.default__plugin.rows", "scope":"default.plugin.rows", "claim":"app.claim_sub",
-  "settings":{"data_path":"s3://test-bucket/plugin/"}, "rls":[],
-  "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"}],
-  "backends":[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]
+  "source": "p.default__plugin.rows",
+  "scope": "default.plugin.rows",
+  "claim": "app.claim_sub",
+  "settings": {
+    "data_path": "s3://test-bucket/plugin/"
+  },
+  "rls": [],
+  "columns": [
+    {
+      "name": "id",
+      "type": "bigint",
+      "source_type": "BIGINT"
+    }
+  ],
+  "backends": [
+    {
+      "backend": "duckdb",
+      "source": "ducklake",
+      "coverage": "synced"
+    }
+  ]
 }');
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
@@ -53,7 +70,41 @@ DROP FOREIGN TABLE default__plugin.owner_composed;
 DELETE FROM data_proxy.meta WHERE table_name = 'owner_composed';
 DO $$
 DECLARE saved_capabilities jsonb; item record; packet jsonb; count_ bigint;
-  base jsonb := '{"version":1,"policy":{"all":true},"table":{"schema":"default__plugin","name":"rows","settings":{"data_path":"s3://test-bucket/plugin/"}},"columns":[{"name":"id","type":"BIGINT"},{"name":"name","type":"VARCHAR"}],"sources":[{"name":"ducklake","reference":"rows","include":[{"type":"all"}],"exclude":[]}]}';
+  base jsonb := '{
+  "version": 1,
+  "policy": {
+    "all": true
+  },
+  "table": {
+    "schema": "default__plugin",
+    "name": "rows",
+    "settings": {
+      "data_path": "s3://test-bucket/plugin/"
+    }
+  },
+  "columns": [
+    {
+      "name": "id",
+      "type": "BIGINT"
+    },
+    {
+      "name": "name",
+      "type": "VARCHAR"
+    }
+  ],
+  "sources": [
+    {
+      "name": "ducklake",
+      "reference": "rows",
+      "include": [
+        {
+          "type": "all"
+        }
+      ],
+      "exclude": []
+    }
+  ]
+}';
 BEGIN
   SELECT b.capabilities INTO saved_capabilities FROM data_proxy.backends b WHERE name='duckdb';
   FOR item IN SELECT * FROM (VALUES

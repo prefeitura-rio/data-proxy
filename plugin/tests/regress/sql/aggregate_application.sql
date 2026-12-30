@@ -40,7 +40,8 @@ BEGIN
   query:='SELECT ' || projection || ' FROM default__plugin.aggregate_rows ' || suffix;
   -- Rows with no ORDER BY arrive in any order, so compare them as a sorted set.
   EXECUTE 'SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM (' || query || ') r' INTO actual;
-  EXECUTE 'SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM (' || replace(replace(query,'default__plugin.aggregate_rows','plugin_test.reference'),'aggregate_rows.*','reference.*') || ') r' INTO expected;
+  EXECUTE 'SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM (' || replace(replace(query,'default__plugin.aggregate_rows','plugin_test.reference'),'aggregate_rows.*',
+  'reference.*') || ') r' INTO expected;
   IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION 'DuckLake aggregate differs for %: % versus %',query,actual,expected; END IF;
   EXECUTE 'EXPLAIN (FORMAT JSON) ' || query INTO plan;
   IF jsonb_path_exists(plan,'$.** ? (@."pg_data_proxy aggregation" == "backend exact")') IS DISTINCT FROM remote THEN

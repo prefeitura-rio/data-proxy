@@ -21,7 +21,18 @@
 
         checks = utils.mkChecks {
           profile = "plugin";
-          files = "^(plugin/(src/.*|extensions/.*|pg_duckdb/.*|include/.*|Makefile|package\\.nix|\\.clang-(format|tidy))|nix/(extensions/.*|images\\.nix|lib/(image|plugin)\\.nix))$";
+          files = "^(plugin/(src/.*|extensions/.*|pg_duckdb/.*|include/.*|Makefile|package\\.nix|[^/]+\\.sql|\\.clang-(format|tidy))|nix/(extensions/.*|images\\.nix|lib/(image|plugin)\\.nix))$";
+          checks.sql = {
+            description = "Lint the core and backend extension SQL scripts.";
+            exec = "nu scripts/plugin.nu lint-sql";
+            execIfModified = [
+              "plugin/*.sql"
+              "plugin/extensions/*/*.sql"
+              "migrations/console/00057_backend_read_path.sql"
+              "scripts/plugin.nu"
+              ".sqlfluff"
+            ];
+          };
           checks.c = {
             description = "Build the images of the server and of every extension with independent C checks.";
             exec = "devenv build ${lib.concatMapStringsSep " " (name: "outputs.images.${name}") imageNames}";

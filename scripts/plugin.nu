@@ -531,3 +531,16 @@ def "main postgrest" [
 def main []: nothing -> nothing {
     help main
 }
+
+# Lint the extension definitions and the authorized request query from its canonical migration.
+def "main lint-sql" []: nothing -> nothing {
+    uv run --frozen --project sync sqlfluff lint --dialect postgres --templater raw ...(
+        glob 'plugin/*.sql' | append (glob 'plugin/extensions/*/*.sql')
+    ) | complete | check-result 'Extension SQL lint' | ignore
+    read-text ($env.DEVENV_ROOT | path join migrations console 00057_backend_read_path.sql)
+    | split row '$requests$'
+    | get 1
+    | str trim --left
+    | uv run --frozen --project sync sqlfluff lint --dialect postgres --templater raw -
+    | complete | check-result 'Backend request SQL lint' | ignore
+}

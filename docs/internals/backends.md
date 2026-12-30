@@ -64,7 +64,10 @@ See [Named connections](../k8s.md#named-connections) for deployment configuratio
 The core calls a registered SQL handler with one bound `jsonb` request and a column declaration from the trusted query plan.
 PostgreSQL checks returned record types against that declaration. An incompatible row fails the request.
 
-Each invocation checks the request protocol and the current registry entry. Disabled backends and changed handler contracts fail before execution.
+Each scan validates the request protocol and all selected registry entries before opening a handler. Disabled backends fail before execution.
+Registry state and capabilities follow the scan snapshot. A registry change affects new scans, not a cursor already in progress.
+The core still checks the handler function contract at dispatch.
+
 The core copies registry options into `request.options`, replacing any options in the request.
 A NULL policy produces no handler call.
 
@@ -74,6 +77,9 @@ The core preserves claim settings and restores caller privileges and GUC state a
 A handler must enforce policy, include and exclude selections, exact predicates, ordering, limits and aggregates that its capabilities accept.
 A handler must raise an error instead of returning a partial result after failure.
 The core preserves the handler's SQLSTATE.
+
+The core fetches SQL handlers through invisible SPI cursors in batches of at most 1024 rows. It avoids a complete SPI result table.
+PostgreSQL or the SQL handler implementation can still materialize intermediate results. Core RPC services retain their materialized output contract.
 
 ## Library handlers
 
@@ -115,7 +121,7 @@ A full final batch can return true and let the next fetch detect EOF.
 Use PostgreSQL resource owners for error cleanup. The core invokes every callback as the extension owner.
 Callbacks must not recursively start another proxy scan.
 
-The core permits one open backend stream per session. Before another proxy scan needs a backend, it drains the open stream and closes its cursor.
+The core permits one open library backend stream per session. SQL handler cursors do not occupy that slot. Before another proxy scan needs a backend, it drains the open stream and closes its cursor.
 The suspended consumer retains its unread rows. Concurrent consumers therefore use buffering instead of overlapping backend results.
 
 C backends must honor the descriptor and batch limit. Do not free or retain the request, descriptor or supplied row store.
@@ -145,6 +151,10 @@ Validate `abi_version`, `struct_size` and callbacks before use. Do not import co
 `scan` resolves access as the owner and dispatches authorized work into the supplied descriptor and tuplestore.
 Its return value counts backend calls, not rows. Zero means no authorized backend ran.
 The core rejects overrides of `table`, `sources`, `policy`, `options`, `version` and `request_id`.
+
+`rpc_relation(name, groups, column)` resolves the routed schema, checks token permissions and SELECT privileges, and validates exact column representations.
+It retains the relation lock until transaction end. `rpc_predicates(table, filter)` returns typed exact predicates for the supported RPC filter subset.
+The core owns header interpretation, RBAC checks and filter parsing. Backends own aggregate request construction and result rendering.
 
 Extension RPCs never create a second authorization path.
 
@@ -178,7 +188,7 @@ Shared SQL RPCs read core metadata through their declared platform dependency.
 
 Policy always applies below predicates, aggregation and pagination.
 
-The core rechecks current capabilities before each dispatch. Unsupported exact work fails before a handler runs.
+The core checks every selected backend's capabilities when the scan starts. Unsupported exact work fails before a handler runs.
 PostgreSQL retains base-row predicate rechecks and always sorts the final result.
 A backend limit must return its exact top-N candidates. The core never treats backend row order as PostgreSQL pathkeys.
 
@@ -190,7 +200,9 @@ The DuckDB adapter alone uses private sum/count carriers before PostgreSQL numer
 
 `api.approx_count_distinct` requires every selected backend to declare the `approx_count_distinct` aggregate.
 The core raises `0A000` (`feature_not_supported`) when that capability is absent.
-The DuckDB extension owns this RPC, its filter parser and request construction. It uses `datasketches` with the requested precision.
+The DuckDB extension owns this RPC's aggregate request construction and result handling. Core services provide authorization and typed filter parsing.
+The extension uses `datasketches` with the requested precision.
+
 An empty policy produces no backend call. Ungrouped empty aggregates retain PostgreSQL zero/NULL semantics.
 
 The core retains `statement_timeout` and PostgreSQL cancellation rather than a separate timeout setting.

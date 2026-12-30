@@ -126,6 +126,13 @@ The extension checks this setting during ABI inspection and at scan start. The c
 The scoped `snapshot` and `changes` routes call shared functions in `api`.
 The internal data-schema `files` helper does not become a public endpoint.
 
+## Startup costs
+
+`startup_cost` configures a foreign table or its server. The table option takes precedence.
+The planner charges this public startup estimate for every scan or parameterized rescan, including aggregate paths.
+Each returned row also adds 0.14 public transfer-cost units beyond PostgreSQL CPU costs.
+See [Public startup costs](plugin.md#public-startup-costs) for calibration and options.
+
 ## Planning and operations
 
 The FDW sends typed predicate and aggregate requests, not PostgREST grammar or client SQL.

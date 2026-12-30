@@ -88,11 +88,43 @@ DECLARE
 BEGIN
   PERFORM plugin_test.aggregate_truth('numeric', '{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"sum","column":"v","type":"numeric"}]}',
     numeric_duck, numeric_pg, 'sum(v)::text', ARRAY['c0']);
-  PERFORM plugin_test.aggregate_truth('numeric', '{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"min","column":"v","type":"numeric"},{"function":"max","column":"v","type":"numeric"}]}',
+  PERFORM plugin_test.aggregate_truth('numeric', '{
+  "operation": "aggregate",
+  "version": 4,
+  "group_by": [],
+  "aggregates": [
+    {
+      "function": "min",
+      "column": "v",
+      "type": "numeric"
+    },
+    {
+      "function": "max",
+      "column": "v",
+      "type": "numeric"
+    }
+  ]
+}',
     numeric_duck, numeric_pg, 'min(v)::text, max(v)::text', ARRAY['c0', 'c1']);
   PERFORM plugin_test.aggregate_truth('numeric', '{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"avg","column":"v","type":"numeric"}]}',
     numeric_duck, numeric_pg, 'sum(v)::text, count(v)::text', ARRAY['c0', 'n0']);
-  PERFORM plugin_test.aggregate_truth('text', '{"operation":"aggregate","version":4,"group_by":[],"aggregates":[{"function":"min","column":"v","type":"text"},{"function":"max","column":"v","type":"text"}]}',
+  PERFORM plugin_test.aggregate_truth('text', '{
+  "operation": "aggregate",
+  "version": 4,
+  "group_by": [],
+  "aggregates": [
+    {
+      "function": "min",
+      "column": "v",
+      "type": "text"
+    },
+    {
+      "function": "max",
+      "column": "v",
+      "type": "text"
+    }
+  ]
+}',
     '(VALUES (''b''),(''a ''),(''a''),(NULL),(''Z'')) AS rows(v)', '(VALUES (''b''),(''a ''),(''a''),(NULL),(''Z'')) AS rows(v)',
     'min(v COLLATE "C")::text, max(v COLLATE "C")::text', ARRAY['c0', 'c1']);
 END
