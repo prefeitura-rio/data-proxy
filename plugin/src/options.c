@@ -3,6 +3,7 @@
 #include "access/reloptions.h"
 #include "catalog/pg_attribute.h"
 #include "catalog/pg_foreign_table.h"
+#include "catalog/pg_foreign_server.h"
 #include "commands/defrem.h"
 #include "foreign/foreign.h"
 #include "utils/builtins.h"
@@ -14,10 +15,10 @@
 
 /**
  * Parse a finite, nonnegative estimate; preserve output on failure. parse_real skips white space on both sides, and the
- * public estimate allows none.
+ * public options allow none.
  * @pre output is non-NULL.
  */
-bool pg_data_proxy_parse_rows(const char *input, double *output)
+bool pg_data_proxy_parse_estimate(const char *input, double *output)
 {
     double value;
 
@@ -35,9 +36,9 @@ bool pg_data_proxy_parse_rows(const char *input, double *output)
 }
 
 /** Return the named option of a foreign table, or NULL when absent. */
-static DefElem *find_option(Oid relation, const char *name)
+static DefElem *find_option(const List *options, const char *name)
 {
-    foreach_node(DefElem, option, GetForeignTable(relation)->options)
+    foreach_node(DefElem, option, options)
     {
         if (strcmp(option->defname, name) == 0) {
             return option;
@@ -50,7 +51,7 @@ static DefElem *find_option(Oid relation, const char *name)
 /** Return the text of a foreign-table option, or NULL when absent. */
 const char *pg_data_proxy_table_option(Oid relation, const char *name)
 {
-    DefElem *option = find_option(relation, name);
+    DefElem *option = find_option(GetForeignTable(relation)->options, name);
 
     return option != NULL ? defGetString(option) : NULL;
 }
@@ -59,6 +60,25 @@ const char *pg_data_proxy_table_option(Oid relation, const char *name)
 static pg_noreturn void invalid_parameter(const char *message)
 {
     ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("%s", message)));
+}
+
+/** Resolve a public startup cost, with table options overriding server options. */
+Cost pg_data_proxy_startup_cost(Oid relation)
+{
+    const char *value = pg_data_proxy_table_option(relation, "startup_cost");
+    double cost = PG_DATA_PROXY_STARTUP_COST;
+
+    if (value == NULL) {
+        DefElem *option = find_option(GetForeignServer(GetForeignTable(relation)->serverid)->options, "startup_cost");
+
+        if (option != NULL) {
+            value = defGetString(option);
+        }
+    }
+    if (value != NULL && !pg_data_proxy_parse_estimate(value, &cost)) {
+        ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid public startup cost")));
+    }
+    return cost;
 }
 
 /** Return the declared unique key column, or NULL. The column must exist in the foreign table. */
@@ -129,8 +149,18 @@ static void validate_rows(DefElem *option, SeenOptions *seen)
     double rows;
 
     (void)seen;
-    if (!pg_data_proxy_parse_rows(defGetString(option), &rows)) {
+    if (!pg_data_proxy_parse_estimate(defGetString(option), &rows)) {
         invalid_parameter("invalid public row estimate");
+    }
+}
+
+static void validate_startup_cost(DefElem *option, SeenOptions *seen)
+{
+    double cost;
+
+    (void)seen;
+    if (!pg_data_proxy_parse_estimate(defGetString(option), &cost)) {
+        invalid_parameter("invalid public startup cost");
     }
 }
 
@@ -140,6 +170,7 @@ static const struct {
     void (*validate)(DefElem *option, SeenOptions *seen);
 } options_table[] = {
     {"rows", validate_rows},
+    {"startup_cost", validate_startup_cost},
     {"unique_key", validate_unique_key},
     {"backends", validate_backends},
 };
@@ -173,13 +204,21 @@ static const char *closest_option(const char *name)
  * hint, as postgres_fdw does. A server has no options, so the hint says that. */
 static pg_noreturn void invalid_option(const char *name, Oid context)
 {
-    const char *closest = context == ForeignTableRelationId ? closest_option(name) : NULL;
+    const char *hint = NULL;
 
-    ereport(ERROR,
-            (errcode(ERRCODE_FDW_INVALID_OPTION_NAME), errmsg("invalid pg_data_proxy option: %s", name),
-             context != ForeignTableRelationId ? errhint("Use foreign-table options or the source_type column option.")
-             : closest != NULL                 ? errhint("Perhaps you meant the option \"%s\".", closest)
-                                               : 0));
+    if (context == ForeignServerRelationId) {
+        hint = "Use the startup_cost server option.";
+    } else if (context != ForeignTableRelationId) {
+        hint = "Use foreign-table options or the source_type column option.";
+    } else {
+        const char *closest = closest_option(name);
+
+        if (closest != NULL) {
+            hint = psprintf("Perhaps you meant the option \"%s\".", closest);
+        }
+    }
+    ereport(ERROR, (errcode(ERRCODE_FDW_INVALID_OPTION_NAME), errmsg("invalid pg_data_proxy option: %s", name),
+                    hint == NULL ? 0 : errhint("%s", hint)));
 }
 
 /** Require the backend contract. */
@@ -201,8 +240,13 @@ Datum pg_data_proxy_validator(PG_FUNCTION_ARGS)
 
     foreach_node(DefElem, option, options)
     {
-        void (*check)(DefElem *, SeenOptions *) =
-            context == ForeignTableRelationId ? option_check(option->defname) : NULL;
+        void (*check)(DefElem *, SeenOptions *) = NULL;
+
+        if (context == ForeignTableRelationId) {
+            check = option_check(option->defname);
+        } else if (context == ForeignServerRelationId && strcmp(option->defname, "startup_cost") == 0) {
+            check = validate_startup_cost;
+        }
 
         if (context == AttributeRelationId && strcmp(option->defname, "source_type") == 0) {
             if (*defGetString(option) == '\0') {

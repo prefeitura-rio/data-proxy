@@ -56,6 +56,51 @@ END $$;
 UPDATE config.schemas SET encrypted=false WHERE name='default__plugin';
 DELETE FROM config.tables WHERE name='p.default__plugin.shared_rpc_input';
 \echo ok - shared file listing checks permissions and encryption without schema helpers
+SET rbac.permissions='{read_api,read_ducklake}';
+SET request.headers='{"x-data-proxy-schema":"default__plugin"}';
+SELECT duckdb.raw_query($q$LOAD ducklake;
+ATTACH 'ducklake:ducklake_catalog' AS rpc_writer (DATA_PATH 's3://test-bucket/plugin/', METADATA_SCHEMA 'default__plugin');
+CREATE TABLE rpc_writer.rpc_filter_rows(id BIGINT,name VARCHAR,flag BOOLEAN);
+INSERT INTO rpc_writer.rpc_filter_rows VALUES (1,'a.b,c',true),(2,'a"b',false),(3,NULL,NULL),(4,'plain',true)$q$);
+SELECT data_proxy.publish('default__plugin','rpc_filters','{
+ "source":"p.default__plugin.rpc_filter_rows","scope":"default.plugin.rows","claim":"app.claim_sub",
+ "settings":{"data_path":"s3://test-bucket/plugin/"},"rls":[],
+ "columns":[{"name":"id","type":"bigint","source_type":"BIGINT"},{"name":"name","type":"text","source_type":"VARCHAR"},
+ {"name":"flag","type":"boolean","source_type":"BOOLEAN"}],
+ "backends":[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]}');
+INSERT INTO data_proxy.state VALUES('p.default__plugin.rpc_filter_rows','{"strategy":"full"}');
+DO $$ DECLARE item record; actual jsonb; BEGIN
+ FOR item IN SELECT * FROM (VALUES
+  ('quoted delimiters','name.eq."a.b,c"',1),
+  ('escaped quote','name.eq."a\"b"',1),
+  ('list','id.in.(1,2)',2),('empty list','id.in.()',0),
+  ('null','name.is.null',1),('boolean','flag.is.true',2),('wildcard','name.like.*',3)
+ ) cases(label,filter,n) LOOP
+  SELECT * INTO actual FROM api.approx_count_distinct('rpc_filters','id',filter=>item.filter);
+  IF (actual->>'approx_count_distinct')::bigint IS DISTINCT FROM item.n THEN
+   RAISE EXCEPTION 'core filter % differs: %',item.label,actual;
+  END IF;
+ END LOOP;
+END $$;
+DO $$ DECLARE filter text; BEGIN
+ FOREACH filter IN ARRAY ARRAY['id.unknown.1','id.in.(1','name.eq."unterminated'] LOOP
+  BEGIN
+   PERFORM * FROM api.approx_count_distinct('rpc_filters','id',filter=>filter);
+   RAISE EXCEPTION 'invalid core filter succeeded: %',filter;
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+ END LOOP;
+ PERFORM set_config('request.headers','{}',true);
+ BEGIN
+  PERFORM * FROM api.approx_count_distinct('rpc_filters','id');
+  RAISE EXCEPTION 'missing routing header succeeded';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL;
+ END;
+END $$;
+DROP FOREIGN TABLE default__plugin.rpc_filters;
+DELETE FROM data_proxy.meta WHERE table_name='rpc_filters';
+DELETE FROM data_proxy.state WHERE table_name='p.default__plugin.rpc_filter_rows';
+SELECT duckdb.raw_query('DROP TABLE rpc_writer.rpc_filter_rows');
 RESET request.headers;
 DROP FOREIGN TABLE default__plugin.shared_rpc_input;
 DELETE FROM data_proxy.meta WHERE table_name='shared_rpc_input';

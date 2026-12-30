@@ -4,6 +4,7 @@
 #include "postgres.h"
 #include "access/tupdesc.h"
 #include "utils/jsonb.h"
+#include "utils/array.h"
 #include "utils/tuplestore.h"
 
 /** Library backends compile against the PostgreSQL major version of their host. */
@@ -44,6 +45,8 @@ typedef struct PgDataProxyCoreApi {
     uint64 (*scan)(Oid table, TupleDesc descriptor, Tuplestorestate *rows, const Jsonb *work);
     const char *(*column_type)(Oid table, AttrNumber column);
     const char *(*bound_text)(Oid type, Datum value);
+    Oid (*rpc_relation)(const char *name, ArrayType *groups, const char *column);
+    Jsonb *(*rpc_predicates)(Oid table, const char *filter);
 } PgDataProxyCoreApi;
 typedef const PgDataProxyCoreApi *(*PgDataProxyCoreEntrypoint)(void);
 extern PGDLLEXPORT const PgDataProxyCoreApi *pg_data_proxy_core(void);

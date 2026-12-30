@@ -5,8 +5,10 @@
 #include "utils/fmgrprotos.h"
 #include "utils/builtins.h"
 
+const Cost pg_data_proxy_tuple_cost = 0.14;
+
 /** Resolve source exactness through declarations, never engine type spellings. */
-static const char *core_column_type(Oid table, AttrNumber number)
+const char *pg_data_proxy_exact_column_type(Oid table, AttrNumber number)
 {
     Var column = {.xpr = {.type = T_Var}, .varattno = number};
     Oid collation;
@@ -45,7 +47,9 @@ static uint64 core_scan(Oid table, TupleDesc descriptor, Tuplestorestate *rows, 
 /** Backends load this versioned public entry point. No private core symbol belongs to the contract. */
 const PgDataProxyCoreApi *pg_data_proxy_core(void)
 {
-    static const PgDataProxyCoreApi api = {PG_DATA_PROXY_CORE_ABI_VERSION, (uint32)sizeof(PgDataProxyCoreApi),
-                                           core_scan, core_column_type, pg_data_proxy_bound_text};
+    static const PgDataProxyCoreApi api = {
+        PG_DATA_PROXY_CORE_ABI_VERSION,  (uint32)sizeof(PgDataProxyCoreApi), core_scan,
+        pg_data_proxy_exact_column_type, pg_data_proxy_bound_text,           pg_data_proxy_rpc_relation,
+        pg_data_proxy_rpc_predicates};
     return &api;
 }

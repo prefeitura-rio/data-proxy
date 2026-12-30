@@ -310,9 +310,11 @@ void pg_data_proxy_upper_path(RelOptInfo *input, PlannerInfo *root, RelOptInfo *
     metadata = lappend(metadata, plan.group_count == 0 ? plan.empty : NIL);
     output->fdw_private = list_make3(metadata, values, plan.tlist);
     rows = plan.group_count == 0 ? 1 : clamp_row_est(input->rows / (double)GROUP_REDUCTION);
-    add_path(output, (Path *)create_foreign_upper_path(
-                         root, output, output->reltarget, rows, 0, PG_DATA_PROXY_STARTUP_COST,
-                         (double)PG_DATA_PROXY_STARTUP_COST + (rows * cpu_tuple_cost), NIL, NULL, NIL, NIL));
+    add_path(output, (Path *)create_foreign_upper_path(root, output, output->reltarget, rows, 0,
+                                                       pg_data_proxy_startup_cost(plan.table),
+                                                       (double)pg_data_proxy_startup_cost(plan.table) +
+                                                           (rows * (cpu_tuple_cost + pg_data_proxy_tuple_cost)),
+                                                       NIL, NULL, NIL, NIL));
 }
 
 /** Upper rows describe aggregates, so PostgreSQL cannot apply base-row rechecks after aggregation. */

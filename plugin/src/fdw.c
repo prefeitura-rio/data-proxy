@@ -43,7 +43,7 @@ static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
         invalid_option_value("backends is required");
     }
 
-    if (configured != NULL && !pg_data_proxy_parse_rows(configured, &rows)) {
+    if (configured != NULL && !pg_data_proxy_parse_estimate(configured, &rows)) {
         invalid_option_value("invalid public row estimate");
     }
 
@@ -64,11 +64,11 @@ static bool parameter_member(PlannerInfo *root, RelOptInfo *relation, Equivalenc
 }
 // cppcheck-suppress-end constParameterCallback
 
-/** Offer one plain scan. PostgreSQL owns ordering, limits, joins and aggregates. */
+/** Cost plain and parameterized scans from public options. PostgreSQL owns final ordering and joins. */
 static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 {
-    const Cost startup = PG_DATA_PROXY_STARTUP_COST;
-    const Cost total = startup + (relation->rows * cpu_tuple_cost);
+    const Cost startup = pg_data_proxy_startup_cost(oid);
+    const Cost total = startup + (relation->rows * (cpu_tuple_cost + pg_data_proxy_tuple_cost));
     List *clauses = list_copy(relation->joininfo);
 
     foreach_ptr(Expr, expression, relation->reltarget->exprs)
@@ -90,7 +90,7 @@ static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 
             outer = bms_del_member(outer, (int)relation->relid);
             parameters = get_baserel_parampathinfo(root, relation, outer);
-            parameter_cost = startup + (parameters->ppi_rows * cpu_tuple_cost);
+            parameter_cost = startup + (parameters->ppi_rows * (cpu_tuple_cost + pg_data_proxy_tuple_cost));
             add_path(relation, (Path *)create_foreignscan_path(root, relation, NULL, parameters->ppi_rows, 0, startup,
                                                                parameter_cost, NIL, outer, NULL, NIL, NIL));
         }
