@@ -69,33 +69,52 @@ SELECT data_proxy.publish('default__plugin','rpc_filters','{
  {"name":"flag","type":"boolean","source_type":"BOOLEAN"}],
  "backends":[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]}');
 INSERT INTO data_proxy.state VALUES('p.default__plugin.rpc_filter_rows','{"strategy":"full"}');
+SET request.headers='{}';
 DO $$ DECLARE item record; actual jsonb; BEGIN
  FOR item IN SELECT * FROM (VALUES
-  ('quoted delimiters','name.eq."a.b,c"',1),
-  ('escaped quote','name.eq."a\"b"',1),
-  ('list','id.in.(1,2)',2),('empty list','id.in.()',0),
-  ('null','name.is.null',1),('boolean','flag.is.true',2),('wildcard','name.like.*',3)
+  ('delimiters','[{"column":"name","op":"eq","value":"a.b,c"}]'::jsonb,1),
+  ('quote','[{"column":"name","op":"eq","value":"a\"b"}]',1),
+  ('list','[{"column":"id","op":"in","value":[1,2]}]',2),
+  ('empty list','[{"column":"id","op":"in","value":[]}]',0),
+  ('nullable list','[{"column":"id","op":"in","value":[1,null]}]',1),
+  ('null','[{"column":"name","op":"is","value":null}]',1),
+  ('boolean','[{"column":"flag","op":"is","value":true}]',2),
+  ('number','[{"column":"id","op":"gt","value":1}]',3),
+  ('wildcard','[{"column":"name","op":"like","value":"%"}]',3),
+  ('literal star','[{"column":"name","op":"like","value":"*"}]',0),
+  ('injection','[{"column":"name","op":"eq","value":"x'' OR true --"}]',0)
  ) cases(label,filter,n) LOOP
-  SELECT * INTO actual FROM api.approx_count_distinct('rpc_filters','id',filter=>item.filter);
+  SELECT * INTO actual FROM api.approx_count_distinct('default__plugin','rpc_filters','id',filter=>item.filter);
   IF (actual->>'approx_count_distinct')::bigint IS DISTINCT FROM item.n THEN
-   RAISE EXCEPTION 'core filter % differs: %',item.label,actual;
+   RAISE EXCEPTION 'structured filter % differs: %',item.label,actual;
   END IF;
  END LOOP;
 END $$;
-DO $$ DECLARE filter text; BEGIN
- FOREACH filter IN ARRAY ARRAY['id.unknown.1','id.in.(1','name.eq."unterminated'] LOOP
+DO $$ DECLARE filter jsonb; BEGIN
+ FOREACH filter IN ARRAY ARRAY[
+  '{}'::jsonb,'null','"name.eq.plain"','[null]',
+  '[{"column":"id","op":"unknown","value":1}]',
+  '[{"op":"eq","value":1}]',
+  '[{"column":"id","op":"eq"}]',
+  '[{"column":"id","op":"eq","value":1,"unknown":true}]',
+  '[{"column":"id","op":"in","value":1}]',
+  '[{"column":"id","op":"is","value":true}]'
+ ] LOOP
   BEGIN
-   PERFORM * FROM api.approx_count_distinct('rpc_filters','id',filter=>filter);
-   RAISE EXCEPTION 'invalid core filter succeeded: %',filter;
-  EXCEPTION WHEN invalid_parameter_value THEN NULL;
-  END;
+   PERFORM * FROM api.approx_count_distinct('default__plugin','rpc_filters','id',filter=>filter);
+   RAISE EXCEPTION 'invalid structured filter succeeded: %',filter;
+  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  END LOOP;
- PERFORM set_config('request.headers','{}',true);
- BEGIN
-  PERFORM * FROM api.approx_count_distinct('rpc_filters','id');
-  RAISE EXCEPTION 'missing routing header succeeded';
- EXCEPTION WHEN invalid_parameter_value THEN NULL;
- END;
+ FOREACH filter IN ARRAY ARRAY[
+  '[{"column":"id","op":"eq","value":"not a number"}]'::jsonb,
+  '[{"column":"id","op":"eq","value":true}]',
+  '[{"column":"name","op":"eq","value":1}]'
+ ] LOOP
+  BEGIN
+   PERFORM * FROM api.approx_count_distinct('default__plugin','rpc_filters','id',filter=>filter);
+   RAISE EXCEPTION 'invalid typed value succeeded: %',filter;
+  EXCEPTION WHEN invalid_text_representation THEN NULL; END;
+ END LOOP;
 END $$;
 DROP FOREIGN TABLE default__plugin.rpc_filters;
 DELETE FROM data_proxy.meta WHERE table_name='rpc_filters';

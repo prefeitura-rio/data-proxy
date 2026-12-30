@@ -20,7 +20,7 @@ step first_batch:
 step later_fetch: FETCH FORWARD ALL FROM stream_cancel; <waiting ...>
 step cancel_fetch: 
  DO $$ DECLARE target integer; BEGIN
-  SELECT pid INTO target FROM pg_stat_activity WHERE application_name='streaming-isolation-reader'
+  SELECT pid INTO target FROM pg_stat_activity WHERE application_name='streaming-isolation-scan'
    AND state='active' AND wait_event='advisory';
   IF target IS NULL THEN RAISE EXCEPTION 'second streaming batch did not reach its barrier'; END IF;
   IF NOT pg_cancel_backend(target) THEN RAISE EXCEPTION 'could not cancel streaming fetch'; END IF;

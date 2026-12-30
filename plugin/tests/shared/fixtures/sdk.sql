@@ -4,8 +4,8 @@ SET client_min_messages = warning;
 CREATE SCHEMA IF NOT EXISTS backends;
 CREATE TABLE IF NOT EXISTS data_proxy.backends (
   name text PRIMARY KEY, handler regprocedure NOT NULL,
-  protocol integer NOT NULL DEFAULT 1, enabled boolean NOT NULL DEFAULT true,
-  capabilities jsonb NOT NULL DEFAULT '{}', options jsonb NOT NULL DEFAULT '{}'
+  enabled boolean NOT NULL DEFAULT true,
+  capabilities jsonb NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS data_proxy.meta (
   schema_name text NOT NULL, table_name text NOT NULL, source_table text NOT NULL,
@@ -33,11 +33,11 @@ DECLARE definition text;
 BEGIN
   definition := substring(pg_read_file(current_setting('test.plugin_root') ||
     '/migrations/console/00057_backend_read_path.sql')
-    FROM '(?s)CREATE FUNCTION data_proxy[.]backend_requests.*?\$requests\$;');
+    FROM '(?s)CREATE FUNCTION data_proxy[.]requests.*?\$requests\$;');
   EXECUTE replace(definition, 'CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION');
 END
 $fixture$;
-REVOKE ALL ON FUNCTION data_proxy.backend_requests(regclass) FROM PUBLIC;
+REVOKE ALL ON FUNCTION data_proxy.requests(regclass) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION data_proxy.sdk_bind(target regclass, implementation regprocedure) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -69,8 +69,7 @@ DECLARE value jsonb;
 BEGIN
   SELECT request INTO value FROM data_proxy.sdk_requests WHERE tag = label;
   IF value IS NOT NULL AND (
-    value ->> 'version' IS DISTINCT FROM '1' OR value ->> 'operation' IS DISTINCT FROM 'scan'
-    OR value -> 'policy' IS DISTINCT FROM '{"all":true}'::jsonb
+    value -> 'policy' IS DISTINCT FROM '{"all":true}'::jsonb
     OR value ?| ARRAY['predicates','order','order_by','limit','aggregate','aggregates','group_by']
   ) THEN RAISE EXCEPTION 'unexpected plain backend request: %', value; END IF;
   RETURN value;

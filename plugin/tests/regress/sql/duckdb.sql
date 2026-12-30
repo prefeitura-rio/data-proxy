@@ -7,7 +7,7 @@
 -- duckdb: the scan reads real DuckDB values through pg_duckdb.
 --
 -- Proves:
---   * A reader that queries DuckDB returns typed rows: bigint, numeric, VARIANT as jsonb,
+--   * A backend that queries DuckDB returns typed rows: bigint, numeric, VARIANT as jsonb,
 --     timestamp, NULLs and nested values.
 --   * A local predicate over jsonb filters after the scan.
 --   * Invalid JSON from DuckDB fails with 22P02 and leaves the backend usable.
@@ -15,7 +15,7 @@
 --     unrelated forced DuckDB query still works. Forced execution once ignored cancel.
 --   * EXPLAIN ANALYZE, generic prepared statements and a changing subject work. A
 --     prepared statement reads the subject again on each execution.
---   * EXPLAIN never runs the reader, with the real pg_duckdb planner hook.
+--   * EXPLAIN never executes a scan, with the real pg_duckdb planner hook.
 --
 -- Needs:  pg_duckdb. No application.
 -- Output: each `ok - ...` line in expected/duckdb.out is one passed check.
@@ -32,7 +32,7 @@ CREATE EXTENSION pg_data_proxy;
 SELECT set_config('test.plugin_root', :'plugin_root', false) AS plugin_root_setting \gset
 \ir :shared_fixtures/sdk.sql
 CREATE SERVER proxy_runtime FOREIGN DATA WRAPPER pg_data_proxy;
-CREATE ROLE proxy_runtime_reader;
+CREATE ROLE proxy_runtime_client;
 
 -- Helper: raise when a check fails, otherwise print `ok - <label>`.
 CREATE FUNCTION public.test_ok(label text, passed boolean) RETURNS text
@@ -54,7 +54,7 @@ SELECT duckdb.raw_query($duck$
 $duck$);
 \o
 
--- Reader: queries DuckDB under the current subject, never under a cached claim.
+-- Backend: queries DuckDB under the current subject, never under a cached claim.
 -- Subjects: all = every row, denied or missing = none, planning-must-not-execute = error,
 -- invalid-json = a value that is not JSON, any other = row 2 only.
 CREATE FUNCTION backends.runtime_scan(request jsonb)
@@ -87,11 +87,11 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION backends.runtime_scan(jsonb) FROM public;
-GRANT USAGE ON SCHEMA data_proxy TO proxy_runtime_reader;
+GRANT USAGE ON SCHEMA data_proxy TO proxy_runtime_client;
 CREATE FOREIGN TABLE public.fdw_runtime(id bigint, amount numeric, payload jsonb, stamp timestamp)
 SERVER proxy_runtime OPTIONS (backends 'runtime_scan');
 DO $$ BEGIN PERFORM data_proxy.sdk_bind('public.fdw_runtime', 'backends.runtime_scan(jsonb)'); END $$;
-GRANT SELECT ON public.fdw_runtime TO proxy_runtime_reader;
+GRANT SELECT ON public.fdw_runtime TO proxy_runtime_client;
 
 
 -- ==== Check: typed values =====================================================
@@ -140,7 +140,7 @@ EXECUTE runtime_filter(2);
 EXECUTE runtime_filter(NULL);
 DEALLOCATE runtime_filter;
 RESET plan_cache_mode;
-SET ROLE proxy_runtime_reader;
+SET ROLE proxy_runtime_client;
 PREPARE runtime_subject AS SELECT count(*) FROM public.fdw_runtime;
 SET request.jwt.claims = '{"sub":"restricted"}';
 \echo prepared statement as subject "restricted" counts 1 row
@@ -155,7 +155,7 @@ DEALLOCATE runtime_subject;
 RESET ROLE;
 
 
--- ==== Check: EXPLAIN does not run the reader ==================================
+-- ==== Check: EXPLAIN does not execute a scan ==================================
 -- Prove that the real pg_duckdb planner hook does not turn EXPLAIN into execution.
 DO $$
 DECLARE
@@ -169,14 +169,14 @@ BEGIN
   END IF;
 END
 $$;
-\echo ok - EXPLAIN plans a Foreign Scan of 1000 rows and does not run the reader
+\echo ok - EXPLAIN plans a Foreign Scan of 1000 rows and does not execute a scan
 
 -- ==== Cleanup =================================================================
 
 DROP FOREIGN TABLE public.fdw_runtime;
 DROP FUNCTION backends.runtime_scan(jsonb);
-REVOKE USAGE ON SCHEMA data_proxy FROM proxy_runtime_reader;
-DROP ROLE proxy_runtime_reader;
+REVOKE USAGE ON SCHEMA data_proxy FROM proxy_runtime_client;
+DROP ROLE proxy_runtime_client;
 DROP SERVER proxy_runtime;
 DROP EXTENSION pg_data_proxy;
 DROP FUNCTION public.test_ok(text, boolean);

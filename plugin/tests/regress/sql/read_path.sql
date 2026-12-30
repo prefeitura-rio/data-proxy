@@ -176,14 +176,6 @@ DO $$ BEGIN
   END;
 END $$;
 RESET ROLE;
-DO $$ BEGIN
-  BEGIN
-    ALTER FOREIGN TABLE default__plugin.read_duckdb OPTIONS (ADD read_function 'data_proxy.removed_reader');
-    RAISE EXCEPTION 'mixed reader options accepted';
-  EXCEPTION WHEN fdw_invalid_option_name THEN NULL;
-  END;
-END $$;
-
 ALTER FOREIGN TABLE default__plugin.read_duckdb OPTIONS (SET backends 'duckdb:ducklake');
 UPDATE data_proxy.meta SET backends = '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]' WHERE table_name = 'read_duckdb';
 UPDATE data_proxy.state SET state = '{"strategy":"full","signature":"read-spill"}'
@@ -200,127 +192,20 @@ DO $$ BEGIN
 END $$;
 RESET work_mem;
 
-CREATE FUNCTION plugin_test.request_scan(text,jsonb) RETURNS SETOF record
-AS '$libdir/pg_data_proxy','pg_data_proxy_backend_scan_rows' LANGUAGE c STABLE;
+CREATE TEMP TABLE saved_path AS SELECT settings FROM data_proxy.meta WHERE table_name='read_duckdb';
+UPDATE data_proxy.meta SET settings=settings-'data_path' WHERE table_name='read_duckdb';
 \set VERBOSITY sqlstate
 \set ON_ERROR_STOP off
-SELECT count(*) FROM plugin_test.request_scan('duckdb','{
-  "version": 1,
-  "policy": {
-    "all": true
-  },
-  "table": {
-    "schema": "default__plugin",
-    "name": "read_duckdb"
-  },
-  "columns": [
-    {
-      "name": "id",
-      "type": "BIGINT"
-    },
-    {
-      "name": "label",
-      "type": "VARCHAR"
-    }
-  ],
-  "sources": [
-    {
-      "name": "ducklake",
-      "reference": "read_rows",
-      "include": [
-        {
-          "type": "all"
-        }
-      ],
-      "exclude": []
-    }
-  ]
-}'::jsonb
-) t(id bigint,label text);
-SELECT count(*) FROM plugin_test.request_scan('duckdb','{
-  "version": 1,
-  "policy": {
-    "all": true
-  },
-  "table": {
-    "schema": "default__plugin",
-    "name": "read_duckdb",
-    "settings": {
-      "data_path": ""
-    }
-  },
-  "columns": [
-    {
-      "name": "id",
-      "type": "BIGINT"
-    },
-    {
-      "name": "label",
-      "type": "VARCHAR"
-    }
-  ],
-  "sources": [
-    {
-      "name": "ducklake",
-      "reference": "read_rows",
-      "include": [
-        {
-          "type": "all"
-        }
-      ],
-      "exclude": []
-    }
-  ]
-}'::jsonb
-) t(id bigint,label text);
+SELECT count(*) FROM default__plugin.read_duckdb;
+\set ON_ERROR_STOP on
+UPDATE data_proxy.meta SET settings=jsonb_build_object('data_path','') WHERE table_name='read_duckdb';
+\set ON_ERROR_STOP off
+SELECT count(*) FROM default__plugin.read_duckdb;
 \set ON_ERROR_STOP on
 \set VERBOSITY default
+UPDATE data_proxy.meta SET settings=(SELECT settings FROM saved_path) WHERE table_name='read_duckdb';
+DROP TABLE saved_path;
 \echo ok - a DuckLake request requires its published data path
-CREATE TEMP TABLE request_boundary_meta AS SELECT * FROM data_proxy.meta WHERE table_name='read_duckdb';
-DELETE FROM data_proxy.meta WHERE table_name='read_duckdb';
-DO $$ DECLARE n bigint; BEGIN
-  SELECT count(*) INTO n FROM plugin_test.request_scan('duckdb','{
-  "version": 1,
-  "policy": {
-    "all": true
-  },
-  "table": {
-    "schema": "default__plugin",
-    "name": "read_duckdb",
-    "settings": {
-      "data_path": "s3://test-bucket/plugin/"
-    }
-  },
-  "columns": [
-    {
-      "name": "id",
-      "type": "BIGINT"
-    },
-    {
-      "name": "label",
-      "type": "VARCHAR"
-    }
-  ],
-  "sources": [
-    {
-      "name": "ducklake",
-      "reference": "read_rows",
-      "include": [
-        {
-          "type": "all"
-        }
-      ],
-      "exclude": []
-    }
-  ]
-}'::jsonb
-  ) t(id bigint,label text);
-  IF n=0 THEN RAISE EXCEPTION 'a self-contained request lost its rows'; END IF;
-END $$;
-INSERT INTO data_proxy.meta SELECT * FROM request_boundary_meta;
-DROP TABLE request_boundary_meta;
-DROP FUNCTION plugin_test.request_scan(text,jsonb);
-\echo ok - a self-contained DuckLake request needs no core metadata row
 DROP FOREIGN TABLE default__plugin.read_duckdb;
 CREATE FOREIGN TABLE default__plugin.range_merge (
   id bigint, n numeric, day date, stamp timestamp, instant timestamptz, label text
@@ -336,8 +221,6 @@ VALUES ('default__plugin', 'range_merge', 'p.default__plugin.range_rows', 'defau
   '{"data_path":"s3://test-bucket/plugin/"}', ARRAY['id','n','day','stamp','instant','label'], '[]',
   '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]');
 INSERT INTO data_proxy.state VALUES ('p.default__plugin.range_rows', '{"strategy":"full"}');
-CREATE FUNCTION plugin_test.range_query(jsonb) RETURNS text
-AS '$libdir/pg_data_proxy_duckdb', 'pg_data_proxy_compose_backend_query' LANGUAGE C STABLE STRICT;
 SET timezone = 'America/Sao_Paulo';
 SELECT duckdb.raw_query('SET TimeZone=''Asia/Tokyo''');
 SELECT plugin_test.authenticate('all');
@@ -378,12 +261,14 @@ BEGIN
       RAISE EXCEPTION 'range normalization changed the remainder';
     END IF;
     SELECT string_agg(id::text, ',' ORDER BY id) INTO actual FROM default__plugin.range_merge;
-    raw_request := jsonb_build_object('version',1,'operation','scan',
-      'table','{"schema":"default__plugin","name":"range_merge","settings":{"data_path":"s3://test-bucket/plugin/"}}'::jsonb,
-      'policy','{"all":true}'::jsonb,'columns','[{"name":"id","type":"BIGINT"}]'::jsonb,
-      'sources',jsonb_build_array(jsonb_build_object('name','ducklake','reference','range_rows','include',selections,'exclude','[]'::jsonb)));
-    query := plugin_test.range_query(raw_request);
-    EXECUTE format($q$SELECT string_agg(r['id']::text,',' ORDER BY r['id']::bigint) FROM duckdb.query(%L) r$q$, query) INTO expected;
+    SELECT string_agg(CASE value->>'type'
+      WHEN 'remainder' THEN format('(%1$I IS NULL OR %1$I < %2$L OR %1$I >= %3$L)',
+        value->>'column',value->>'start',value->>'end')
+      ELSE format('(%I >= %L AND %I < %L)',value->>'column',value->>'lower',value->>'column',value->>'upper')
+      END,' OR ') INTO query
+      FROM jsonb_array_elements(selections);
+    EXECUTE format($q$SELECT string_agg(r['id']::text,',' ORDER BY r['id']::bigint) FROM duckdb.query(%L) r$q$,
+      'SELECT id FROM writer_read_path.range_rows WHERE '||query) INTO expected;
     IF actual IS DISTINCT FROM expected THEN
       RAISE EXCEPTION '%: merged rows % differ from unmerged rows %', item.label, actual, expected;
     END IF;
@@ -419,17 +304,10 @@ UPDATE data_proxy.state SET state = jsonb_build_object('partitions',
   (SELECT jsonb_object_agg(i::text,jsonb_build_object('selection',jsonb_build_object('type','time_range','column','day',
     'lower',(DATE '2026-01-01'+i)::text,'upper',(DATE '2026-01-02'+i)::text))) FROM generate_series(0,364) i))
 WHERE table_name='p.default__plugin.range_rows';
-DO $$ DECLARE selections jsonb; query text; BEGIN
+DO $$ DECLARE selections jsonb; BEGIN
   SELECT a.include INTO STRICT selections FROM data_proxy.access('default__plugin.range_merge') a;
   IF jsonb_array_length(selections) <> 1 OR selections->0->>'lower' <> '2026-01-01' OR selections->0->>'upper' <> '2027-01-01' THEN
     RAISE EXCEPTION '365 daily partitions did not merge: %', selections;
-  END IF;
-  query := plugin_test.range_query(jsonb_build_object('version',1,'operation','scan',
-    'table','{"schema":"default__plugin","name":"range_merge","settings":{"data_path":"s3://test-bucket/plugin/"}}'::jsonb,
-    'policy','{"all":true}'::jsonb,'columns','[{"name":"id","type":"BIGINT"}]'::jsonb,
-    'sources',jsonb_build_array(jsonb_build_object('name','ducklake','reference','range_rows','include',selections,'exclude','[]'::jsonb))));
-  IF regexp_count(query, '"day" >=') <> 1 OR regexp_count(query, '"day" <') <> 1 THEN
-    RAISE EXCEPTION '365 daily partitions produced multiple composed ranges: %', query;
   END IF;
   IF (SELECT count(*) FROM default__plugin.range_merge) <> 365 THEN
     RAISE EXCEPTION 'daily range normalization lost rows';
@@ -437,7 +315,7 @@ DO $$ DECLARE selections jsonb; query text; BEGIN
 END $$;
 RESET timezone;
 SELECT duckdb.raw_query('SET TimeZone=''UTC''');
-DROP FUNCTION plugin_test.range_query(jsonb);
+
 DROP FOREIGN TABLE default__plugin.range_merge;
 DELETE FROM data_proxy.meta WHERE table_name='range_merge';
 DELETE FROM data_proxy.state WHERE table_name='p.default__plugin.range_rows';

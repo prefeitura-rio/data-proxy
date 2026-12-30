@@ -1,8 +1,8 @@
 setup
 {
  SELECT duckdb.raw_query('LOAD ducklake; ATTACH ''ducklake:ducklake_catalog'' AS registry_writer (DATA_PATH ''s3://test-bucket/plugin/'',METADATA_SCHEMA ''default__plugin''); CREATE TABLE registry_writer.registry_rows AS SELECT i::BIGINT id FROM range(5000) t(i)');
- INSERT INTO data_proxy.backends(name,handler,protocol,enabled,capabilities,options)
- SELECT n.name,b.handler,b.protocol,b.enabled,b.capabilities,b.options
+ INSERT INTO data_proxy.backends(name,handler,enabled,capabilities)
+ SELECT n.name,b.handler,b.enabled,b.capabilities
  FROM data_proxy.backends b CROSS JOIN unnest(ARRAY['snapshot_first','snapshot_second']) n(name) WHERE b.name='duckdb';
  SELECT data_proxy.publish('default__plugin','registry_snapshot',jsonb_build_object(
   'source','p.default__plugin.registry_rows','scope','default.plugin.rows','claim','app.claim_sub',
@@ -26,7 +26,7 @@ teardown
  SELECT duckdb.raw_query('DROP TABLE registry_writer.registry_rows');
 }
 
-session reader
+session scan_session
 setup { SET client_min_messages=warning; SELECT plugin_test.authenticate('all'); }
 step first_row
 {

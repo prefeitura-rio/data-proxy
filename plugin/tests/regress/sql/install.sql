@@ -59,7 +59,7 @@ BEGIN
     OR EXISTS(SELECT FROM pg_proc WHERE oid IN ('data_proxy.pg_data_proxy_handler()'::regprocedure,'data_proxy.pg_data_proxy_validator(text[],oid)'::regprocedure) AND proowner<>owner_oid) THEN
     RAISE EXCEPTION 'incorrect entry-point types or ownership';
   END IF;
-  IF EXISTS(SELECT FROM pg_proc WHERE oid IN ('backends.duckdb(jsonb)'::regprocedure,'data_proxy.publish(text,text,jsonb)'::regprocedure,'api.files(text,text)'::regprocedure,
+  IF EXISTS(SELECT FROM pg_proc WHERE oid IN ('backends.duckdb(internal)'::regprocedure,'data_proxy.publish(text,text,jsonb)'::regprocedure,'api.files(text,text)'::regprocedure,
   'backends.duckdb__configure_ducklake(text,text,text,boolean,integer,text)'::regprocedure) AND proowner<>owner_oid) THEN
     RAISE EXCEPTION 'backend, publisher and extension have different owners';
   END IF;
@@ -121,14 +121,14 @@ RESET extension_control_path;
 \echo ok - Up fails with 58P01 when the extension control files are missing
 GRANT USAGE ON SCHEMA plugin_install TO "user",anon;
 CREATE SCHEMA plugin_install_untrusted AUTHORIZATION dp_api;
-CREATE SERVER install_reader FOREIGN DATA WRAPPER pg_data_proxy;
+CREATE SERVER install_backend FOREIGN DATA WRAPPER pg_data_proxy;
 SELECT plugin_test.publish('install_rows');
 SELECT plugin_test.authenticate('all');
-DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.install_rows)<>7 THEN RAISE EXCEPTION 'owner could not use the migrated reader'; END IF; END $$;
+DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.install_rows)<>7 THEN RAISE EXCEPTION 'owner could not use the migrated backend'; END IF; END $$;
 \echo ok - the owner reads 7 rows through a published backend table
 SET ROLE dp_api;
 SELECT plugin_install.error('CREATE SERVER forbidden FOREIGN DATA WRAPPER pg_data_proxy','42501');
-SELECT plugin_install.error('CREATE FOREIGN TABLE plugin_install_untrusted.forbidden(id bigint) SERVER install_reader OPTIONS(backends ''duckdb:ducklake'')','42501');
+SELECT plugin_install.error('CREATE FOREIGN TABLE plugin_install_untrusted.forbidden(id bigint) SERVER install_backend OPTIONS(backends ''duckdb:ducklake'')','42501');
 \echo ok - the request role dp_api cannot create a server or a foreign table (42501)
 RESET ROLE;
 SELECT plugin_install.error('DROP EXTENSION pg_data_proxy','2BP01');
@@ -144,7 +144,7 @@ RESET ROLE;
 DROP ROLE plugin_install_other_owner;
 DROP FOREIGN TABLE default__plugin.install_rows;
 DELETE FROM data_proxy.meta WHERE table_name = 'install_rows';
-DROP SERVER install_reader;
+DROP SERVER install_backend;
 DROP SERVER data_proxy;
 DROP SCHEMA plugin_install_untrusted;
 

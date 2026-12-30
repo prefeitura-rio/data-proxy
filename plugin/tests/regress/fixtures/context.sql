@@ -5,30 +5,20 @@
 -- The internal DuckDB fixture builder renders this file with minijinja after setup.sql.
 -- The application tests load it with `\ir :fixtures/context.sql`.
 --
--- Input variables: literal_probe, schema, data_path.
+-- Input variables: schema, data_path.
 --
 -- Functions:
---   literal_probe()             a rendered string literal, to test quoting
 --   publish(table, backends)    owner-only publication for the fixture
 --   publish_row_5()             publish row id 5 from a second connection
 --   publish_boundary_row(id)    publish one boundary row from a second connection
 --   publish_many_groups()       publish 2100 rows with distinct ids
 --
 -- The three publish functions run in a second backend (through dblink). They test
--- that a reader keeps the snapshot of its own transaction.
+-- that a scan keeps the snapshot of its own transaction.
 -- =============================================================================
 
 
--- ==== Quoting ================================================================
-
--- Return the literal that sql_literal renders. The test compares it with the expected
--- text under both values of standard_conforming_strings.
-CREATE FUNCTION plugin_test.literal_probe() RETURNS text LANGUAGE sql AS $$
-  SELECT {{ sql_literal(literal_probe) }}
-$$;
-
-
--- Publish the fixture's canonical foreign tables without per-table readers.
+-- Publish the fixture's canonical foreign tables through the shared backend.
 CREATE FUNCTION plugin_test.publish(p_table text, p_backends jsonb DEFAULT '[{"backend":"duckdb","source":"ducklake","coverage":"synced"}]') RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN

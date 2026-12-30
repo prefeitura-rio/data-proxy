@@ -19,5 +19,5 @@ prepared statement as subject "denied" counts 0 rows
 0
 prepared statement as subject "all" counts 3 rows
 3
-ok - EXPLAIN plans a Foreign Scan of 1000 rows and does not run the reader
+ok - EXPLAIN plans a Foreign Scan of 1000 rows and does not execute a scan
 pg_data_proxy DuckDB bridge passed

@@ -18,5 +18,4 @@ CONTEXT:  SQL statement "SELECT duckdb.raw_query($1)"
 backend duckdb, phase load source
 backend duckdb, phase open cursor
 ERROR:  backend failure_disabled is unavailable
-CONTEXT:  backend failure_disabled, phase resolve
 pg_data_proxy failures passed

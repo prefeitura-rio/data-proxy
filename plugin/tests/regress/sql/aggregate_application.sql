@@ -8,7 +8,7 @@
 --
 -- Proves, for default__plugin.aggregate_rows:
 --   * 36 aggregate queries equal plugin_test.reference, and PostgreSQL aggregates remotely
---     only where the reader can: count, sum, avg, min, max, GROUP BY on id or flag, a
+--     only for supported backend operations: count, sum, avg, min, max, GROUP BY on id or flag, a
 --     whole-row count, min and max of timestamps, sum, avg, min and max of numeric(18,2), text, numeric and timestamp group keys and WHERE on id go remote. DISTINCT,
 --     FILTER, HAVING, a key
 --     with a COLLATE clause and non-exact WHERE expressions stay local.
@@ -185,7 +185,7 @@ RESET ROLE;
 \echo ok - 2100 groups arrive complete before ORDER BY and OFFSET, also at work_mem 64kB
 
 -- ==== Check: a transaction keeps its snapshot =================================
--- Aggregate readers retain one transaction snapshot across concurrent publication.
+-- Aggregate scans retain one transaction snapshot across concurrent publication.
 SELECT dblink_connect('aggregate_publisher','dbname=pg_data_proxy_regress host=127.0.0.1 port='||current_setting('port')||' user=test password=test');
 BEGIN;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.aggregate_rows)<>2109 THEN RAISE EXCEPTION 'wrong aggregate snapshot start'; END IF; END $$;

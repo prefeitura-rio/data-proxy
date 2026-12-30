@@ -5,6 +5,16 @@
 \o /dev/null
 SET client_min_messages=warning;
 BEGIN;
+CREATE FUNCTION backends.invalid_routine(jsonb) RETURNS SETOF record
+AS '$libdir/pg_data_proxy_duckdb','pg_data_proxy_duckdb_handler' LANGUAGE c STABLE;
+DO $$ BEGIN
+ BEGIN
+  PERFORM backends.register('invalid_routine','backends.invalid_routine(jsonb)','{}');
+  RAISE EXCEPTION 'a C handler with the SQL signature succeeded';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL;
+ END;
+END $$;
+DROP FUNCTION backends.invalid_routine(jsonb);
 -- Isolate extension lifecycle from application fixture tables. ROLLBACK restores them all.
 DO $$ DECLARE item record; BEGIN
   FOR item IN SELECT c.oid::regclass AS relation FROM pg_class c
@@ -27,8 +37,11 @@ DO $$ BEGIN
     OR to_regprocedure('backends.duckdb__provision_connections(jsonb)') IS NOT NULL
     OR to_regprocedure('api.current_snapshot()') IS NOT NULL
     OR to_regprocedure('api.changes(text,bigint,bigint)') IS NOT NULL
-    OR to_regprocedure('api.approx_count_distinct(text,text,text[],integer,text)') IS NOT NULL
-    OR to_regprocedure('backends.duckdb__interval_filter(jsonb,text,text)') IS NOT NULL THEN
+    OR to_regprocedure('api.approx_count_distinct(text,text,text,text[],integer,jsonb)') IS NOT NULL
+    OR to_regprocedure('api.approx_count_distinct(anyelement,integer)') IS NOT NULL
+    OR to_regprocedure('backends.duckdb__approximate_state(bigint,anyelement,integer)') IS NOT NULL
+    OR to_regprocedure('backends.duckdb__attach_ducklake(text,text)') IS NOT NULL
+    OR to_regprocedure('backends.duckdb__setup()') IS NOT NULL THEN
     RAISE EXCEPTION 'DuckDB objects survived extension removal';
   END IF;
   IF to_regnamespace('backends') IS NULL

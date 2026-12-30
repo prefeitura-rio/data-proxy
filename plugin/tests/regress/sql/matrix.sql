@@ -259,7 +259,7 @@ SELECT 'numeric(18,4) min, max, sum and avg', test, 'type,value', format($q$SELE
 FROM (VALUES ('avg', 'avg(x)')) AS t(test, agg);
 
 -- min and max of the temporal types, the group keys, and the numeric sum past the width of one value. The aggregate
--- reader returns each result as text and PostgreSQL parses it into the column type, so a result that differs only in the
+-- backend returns each result as text and PostgreSQL parses it into the column type, so a result that differs only in the
 -- type name is safe, and a result that differs in value is not.
 INSERT INTO public.matrix_cases(grp, label, expect, query)
 SELECT 'min and max of date, timestamp and timestamptz', format('%s of %s%s', fn, tok, CASE WHEN empty THEN ' over no rows' ELSE '' END), 'same',

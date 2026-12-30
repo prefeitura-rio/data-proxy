@@ -94,18 +94,19 @@ SELECT count(*) = (SELECT count(*) FROM plugin_test.failure_reference) AS health
 \o /dev/null
 RESET ROLE;
 \o
-CREATE FUNCTION pg_temp.failure_scan(text,jsonb) RETURNS SETOF record
-AS '$libdir/pg_data_proxy','pg_data_proxy_backend_scan_rows' LANGUAGE c STABLE;
 INSERT INTO backends.duckdb__sources(name,type,load,scan_function)
 VALUES ('failure_loader','bigquery','THIS IS NOT SQL','bigquery_scan');
-INSERT INTO data_proxy.backends(name,handler,protocol,enabled,capabilities,options)
-SELECT 'failure_disabled',handler,protocol,false,capabilities,options FROM data_proxy.backends WHERE name='duckdb';
+INSERT INTO data_proxy.backends(name,handler,enabled,capabilities)
+SELECT 'failure_disabled',handler,true,capabilities FROM data_proxy.backends WHERE name='duckdb';
+\o /dev/null
+SELECT plugin_test.publish('failure_path','[{"backend":"duckdb","source":"ducklake","coverage":"synced","reference":"failure_rows"}]');
+UPDATE data_proxy.meta SET settings='{}' WHERE table_name='failure_path';
+SELECT plugin_test.publish('failure_load','[{"backend":"duckdb","source":"failure_loader","reference":"project.dataset.rows"}]');
+SELECT plugin_test.publish('failure_disabled_table','[{"backend":"failure_disabled","source":"ducklake","coverage":"synced","reference":"failure_rows"}]');
+UPDATE data_proxy.backends SET enabled=false WHERE name='failure_disabled';
+\o
 \set ON_ERROR_STOP off
-SELECT * FROM pg_temp.failure_scan('duckdb','{
- "version":1,"table":{"schema":"default__plugin","name":"rows"},
- "policy":{"all":true},"columns":[{"name":"id","type":"BIGINT"}],
- "sources":[{"name":"ducklake","reference":"rows","include":[{"type":"all"}],"exclude":[]}]}'
-) t(id bigint);
+SELECT * FROM default__plugin.failure_path;
 \set observed :SQLSTATE
 \set message :LAST_ERROR_MESSAGE
 \set ON_ERROR_STOP on
@@ -115,11 +116,7 @@ SELECT :'observed'='55000' AND :'message'='DuckLake table has no published data_
  DO $$ BEGIN RAISE EXCEPTION 'missing path error changed'; END $$;
 \endif
 \set ON_ERROR_STOP off
-SELECT * FROM pg_temp.failure_scan('duckdb','{
- "version":1,"table":{"schema":"default__plugin","name":"rows"},
- "policy":{"all":true},"columns":[{"name":"id","type":"BIGINT"}],
- "sources":[{"name":"failure_loader","reference":"project.dataset.rows","include":[{"type":"all"}],"exclude":[]}]}'
-) t(id bigint);
+SELECT * FROM default__plugin.failure_load;
 \set observed :SQLSTATE
 \set ON_ERROR_STOP on
 SELECT :'observed'='XX000' AS loader_error \gset
@@ -128,7 +125,7 @@ SELECT :'observed'='XX000' AS loader_error \gset
  DO $$ BEGIN RAISE EXCEPTION 'loader error changed'; END $$;
 \endif
 \set ON_ERROR_STOP off
-SELECT * FROM pg_temp.failure_scan('failure_disabled','{"version":1,"policy":{"all":true}}') t(id bigint);
+SELECT * FROM default__plugin.failure_disabled_table;
 \set observed :SQLSTATE
 \set message :LAST_ERROR_MESSAGE
 \set ON_ERROR_STOP on
@@ -137,6 +134,8 @@ SELECT :'observed'='55000' AND :'message'='backend failure_disabled is unavailab
 \else
  DO $$ BEGIN RAISE EXCEPTION 'disabled backend error changed'; END $$;
 \endif
+DROP FOREIGN TABLE default__plugin.failure_path,default__plugin.failure_load,default__plugin.failure_disabled_table;
+DELETE FROM data_proxy.meta WHERE table_name IN ('failure_path','failure_load','failure_disabled_table');
 DELETE FROM backends.duckdb__sources WHERE name='failure_loader';
 DELETE FROM data_proxy.backends WHERE name='failure_disabled';
 SELECT 'pg_data_proxy failures passed';

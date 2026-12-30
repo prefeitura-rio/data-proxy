@@ -3,20 +3,8 @@
 \pset format unaligned
 \pset tuples_only on
 
--- =============================================================================
--- intervals: the C renderer of an interval grant keeps the rows that the old interval_predicate keeps.
---
--- Proves:
---   * For each grant, DuckDB keeps the same rows with backends.duckdb__interval_filter and with
---     plugin_reference.interval_predicate. The text of a timestamp may differ. The rows are the contract.
---   * Those rows are the expected rows: the four bound flags, a decimal that
---     must not round, integers above 2^53, a date, an open timestamp and a timestamptz with an offset.
---   * A grant that the column cannot hold fails with 22023: a text column, a date interval on a number
---     column, a bound that needs more than 38 digits, an interval type that does not exist.
---
--- Needs:  the application fixture (the old routing functions and DuckDB). No row of the application is read.
--- Output: each `ok - ...` line in expected/intervals.out is one passed group of checks.
--- =============================================================================
+-- Interval grants retain the expected rows through the installed policy renderer.
+-- Cases cover numeric precision, temporal bounds, NULLs and invalid grants.
 
 \o /dev/null
 SET client_min_messages = warning;
@@ -36,17 +24,14 @@ BEGIN
   RETURN result;
 END $$;
 
--- Check one grant: DuckDB keeps the expected ids with the C condition, and the same ids with the old one.
--- The text may differ, because PostgreSQL prints a timestamp in its own ISO form and the old code used to_char.
+-- Check an interval against its expected row IDs.
 CREATE FUNCTION plugin_test.range_case(p_label text, p_interval jsonb, p_type text, p_values text[], p_expected text)
 RETURNS void LANGUAGE plpgsql AS $$
-DECLARE kept text; old text;
+DECLARE kept text;
 BEGIN
-  kept := plugin_test.range_ids(p_type, p_values, backends.duckdb__interval_filter(p_interval, p_type, 'Mixed Case'));
-  old := plugin_test.range_ids(p_type, p_values, plugin_reference.interval_predicate(p_interval, p_type, 'Mixed Case'));
-  IF old IS DISTINCT FROM p_expected THEN
-    RAISE EXCEPTION 'interval %: the old condition keeps % and not %', p_label, old, p_expected;
-  END IF;
+  kept := plugin_test.range_ids(p_type, p_values,
+    backends.duckdb__policy_filter(jsonb_build_object('any_of',jsonb_build_array(jsonb_build_object('all_of',
+      jsonb_build_array(jsonb_build_object('column','Mixed Case','type',p_type,'intervals',jsonb_build_array(p_interval))))))));
   IF kept IS DISTINCT FROM p_expected THEN
     RAISE EXCEPTION 'interval % keeps % and not %', p_label, kept, p_expected;
   END IF;
@@ -57,7 +42,8 @@ CREATE FUNCTION plugin_test.range_refused(p_label text, p_interval jsonb, p_type
 LANGUAGE plpgsql AS $$
 BEGIN
   BEGIN
-    PERFORM backends.duckdb__interval_filter(p_interval, p_type, 'Mixed Case');
+    PERFORM backends.duckdb__policy_filter(jsonb_build_object('any_of',jsonb_build_array(jsonb_build_object('all_of',
+      jsonb_build_array(jsonb_build_object('column','Mixed Case','type',p_type,'intervals',jsonb_build_array(p_interval)))))));
   EXCEPTION WHEN invalid_parameter_value THEN
     RETURN;
   END;
@@ -68,7 +54,7 @@ END $$;
 SELECT plugin_test.range_case('number ' || b, jsonb_build_object('type', 'number', 'lower', '1', 'upper', '10', 'bounds', b),
   'BIGINT', ARRAY['0', '1', '2', '10', '11'], e)
 FROM (VALUES ('[]', '1,2,3'), ('[)', '1,2'), ('(]', '2,3'), ('()', '2')) AS c(b, e);
-\echo ok - the four bound flags of a number keep the expected rows and match the old one
+\echo ok - the four bound flags of a number keep the expected rows
 
 -- ==== Check: exact numbers ======================================================
 SELECT plugin_test.range_case('decimal does not round',
@@ -126,7 +112,7 @@ SELECT plugin_test.range_case('timestamp with microseconds',
 SELECT plugin_test.range_case('a timestamp column of seconds',
   '{"type":"timestamp","lower":"2026-01-01T00:00:00","bounds":"[]"}', 'TIMESTAMP_S',
   ARRAY['2025-12-31T23:59:59', '2026-01-01T00:00:00'], '1');
-\echo ok - a date, an open timestamp, a timestamptz, microseconds and infinite values keep the expected rows and match the old one
+\echo ok - a date, an open timestamp, a timestamptz, microseconds and infinite values keep the expected rows
 
 -- ==== Check: the session does not change the text ===============================
 SET DateStyle = 'German, DMY';
@@ -167,7 +153,7 @@ SELECT plugin_test.range_refused('an interval with no bounds flags', '{"type":"n
 -- ==== Check: the function is private ============================================
 -- The migration owner is a superuser, so has_function_privilege would say yes. Read the ACL, as the install test does.
 DO $$
-DECLARE entry regprocedure := 'backends.duckdb__interval_filter(jsonb, text, text)'::regprocedure;
+DECLARE entry regprocedure := 'backends.duckdb__policy_filter(jsonb)'::regprocedure;
 DECLARE extra text;
 BEGIN
   SELECT string_agg(a.grantee::regrole::text || ':' || a.privilege_type, ',') INTO extra

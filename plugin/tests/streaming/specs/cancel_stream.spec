@@ -18,8 +18,8 @@ teardown
  SELECT duckdb.raw_query('DROP TABLE cancel_writer.stream_cancel_rows');
 }
 
-session reader
-setup { SET client_min_messages=warning; SET application_name='streaming-isolation-reader'; SELECT plugin_test.authenticate('all'); }
+session scan_session
+setup { SET client_min_messages=warning; SET application_name='streaming-isolation-scan'; SELECT plugin_test.authenticate('all'); }
 step first_batch
 {
  BEGIN;
@@ -47,7 +47,7 @@ step hold { DO $$ BEGIN PERFORM pg_advisory_lock(76549123); END $$; }
 step cancel_fetch
 {
  DO $$ DECLARE target integer; BEGIN
-  SELECT pid INTO target FROM pg_stat_activity WHERE application_name='streaming-isolation-reader'
+  SELECT pid INTO target FROM pg_stat_activity WHERE application_name='streaming-isolation-scan'
    AND state='active' AND wait_event='advisory';
   IF target IS NULL THEN RAISE EXCEPTION 'second streaming batch did not reach its barrier'; END IF;
   IF NOT pg_cancel_backend(target) THEN RAISE EXCEPTION 'could not cancel streaming fetch'; END IF;

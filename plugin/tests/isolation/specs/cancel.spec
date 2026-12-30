@@ -30,8 +30,8 @@ teardown
   DROP EXTENSION pg_duckdb;
 }
 
-session reader
-setup { SET application_name = 'duckdb-isolation-reader'; }
+session scan_session
+setup { SET application_name = 'duckdb-isolation-scan'; }
 step scan { SELECT * FROM engine_rows; }
 step timed_scan { SET statement_timeout = '250ms'; SELECT * FROM engine_rows; }
 teardown
@@ -52,7 +52,7 @@ step cancel
       IF clock_timestamp() > deadline THEN RAISE EXCEPTION 'remote engine scan did not start'; END IF;
       PERFORM pg_sleep(0.005);
     END LOOP;
-    IF NOT (SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name = 'duckdb-isolation-reader') THEN
+    IF NOT (SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name = 'duckdb-isolation-scan') THEN
       RAISE EXCEPTION 'could not cancel outer foreign scan';
     END IF;
   END $$;

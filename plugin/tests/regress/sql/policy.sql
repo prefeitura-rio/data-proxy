@@ -5,15 +5,12 @@
 \o /dev/null
 SET client_min_messages = warning;
 
--- This binding belongs to the test, not to the installed extension SQL.
-CREATE FUNCTION plugin_test.policy_filter(jsonb) RETURNS text
-AS '$libdir/pg_data_proxy_duckdb', 'pg_data_proxy_policy_filter' LANGUAGE C STABLE;
 
 CREATE FUNCTION plugin_test.policy_case(label text, policy jsonb, expected text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE condition text; actual text;
 BEGIN
-  condition := plugin_test.policy_filter(policy);
+  condition := backends.duckdb__policy_filter(policy);
   IF condition IS NULL THEN
     actual := '';
   ELSE
@@ -42,7 +39,7 @@ SELECT plugin_test.policy_case(label, policy, expected) FROM (VALUES
 DO $$
 DECLARE condition text; actual boolean;
 BEGIN
-  condition := plugin_test.policy_filter('{"any_of":[{"all_of":[{"column":"flags","type":"VARCHAR[]","values":["u2"]},{"column":"enabled","type":"BOOLEAN","values":["true"]}]}]}');
+  condition := backends.duckdb__policy_filter('{"any_of":[{"all_of":[{"column":"flags","type":"VARCHAR[]","values":["u2"]},{"column":"enabled","type":"BOOLEAN","values":["true"]}]}]}');
   EXECUTE format($q$SELECT r['ok']::boolean FROM duckdb.query(%L) r$q$,
     'SELECT count(*) = 1 AS ok FROM (VALUES ([''u1'', ''u2''], true), ([''u2''], false), ([''u3''], true)) t(flags, enabled) WHERE ' || condition) INTO actual;
   IF actual IS NOT TRUE THEN RAISE EXCEPTION 'list and boolean policy failed'; END IF;
@@ -66,7 +63,7 @@ BEGIN
   ]'::jsonb) LOOP
     rejected := false;
     BEGIN
-      PERFORM plugin_test.policy_filter(policy);
+      PERFORM backends.duckdb__policy_filter(policy);
     EXCEPTION WHEN invalid_parameter_value OR invalid_text_representation THEN
       rejected := true;
     END;
@@ -88,7 +85,7 @@ BEGIN
     ('date interval', '{"column":"qualify","type":"DATE","intervals":[{"type":"date","lower":"2026-01-01","upper":"2026-01-02","bounds":"[)"}]}'::jsonb,
       '(VALUES (1,DATE ''2026-01-01''),(2,DATE ''2026-01-02'')) t(id,"qualify")')
   ) cases(label,rule,source) LOOP
-    condition := plugin_test.policy_filter(jsonb_build_object('any_of',jsonb_build_array(
+    condition := backends.duckdb__policy_filter(jsonb_build_object('any_of',jsonb_build_array(
       jsonb_build_object('all_of',jsonb_build_array(item.rule)))));
     EXECUTE format('SELECT string_agg(r[''id'']::text,'','') FROM duckdb.query(%L) r',
       'SELECT id FROM ' || item.source || ' WHERE ' || condition) INTO actual;
@@ -97,6 +94,6 @@ BEGIN
 END $$;
 
 DROP FUNCTION plugin_test.policy_case(text, jsonb, text);
-DROP FUNCTION plugin_test.policy_filter(jsonb);
+
 \o
 SELECT 'pg_data_proxy policy renderer passed';

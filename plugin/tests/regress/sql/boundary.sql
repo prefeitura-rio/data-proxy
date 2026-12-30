@@ -8,7 +8,7 @@
 --
 -- One caller is observed through six paths: the foreign table scan, count(*) and count(row),
 -- the grouped aggregate, the materialized scan and the subquery aggregate. Each result
--- must equal an expected value that is computed without any reader, from plugin_test.boundary_mirror.
+-- must equal an expected value that is computed without a foreign scan, from plugin_test.boundary_mirror.
 --
 -- Proves:
 --   * Subject all sees every row. Subject restricted sees only id = 1. A denied subject,
@@ -32,7 +32,7 @@ SET client_min_messages = warning;
 SELECT plugin_test.publish('boundary_rows');
 
 -- The earlier cases publish id 5 into the source. The native reference holds it once.
--- The mirror copies the reference and adds row 5, so the expected rows stay independent of every reader.
+-- The mirror copies the reference and adds row 5, so the expected rows stay independent of every foreign scan.
 CREATE TABLE plugin_test.boundary_mirror(id bigint, flag boolean, name text);
 GRANT SELECT ON plugin_test.boundary_mirror TO "user";
 CREATE FUNCTION plugin_test.boundary_sync() RETURNS void LANGUAGE plpgsql AS $$
@@ -44,7 +44,7 @@ END $$;
 SELECT plugin_test.boundary_sync();
 
 -- Helper: the expected result of a caller, computed from the mirror with a text predicate.
--- No reader runs here.
+-- No foreign scan runs here.
 CREATE FUNCTION plugin_test.boundary_expected(p_filter text) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE result jsonb;
@@ -63,13 +63,13 @@ CREATE FUNCTION plugin_test.boundary_observed() RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
   ids jsonb; whole bigint; star bigint; non_null bigint; total numeric; groups jsonb;
-  reader_ids jsonb; aggregate_rows jsonb; aggregate_count text; aggregate_total text;
+  materialized_ids jsonb; aggregate_rows jsonb; aggregate_count text; aggregate_total text;
 BEGIN
   SELECT coalesce(jsonb_agg(id ORDER BY id NULLS LAST), '[]') INTO ids FROM default__plugin.boundary_rows;
   SELECT count(t.*), count(*), count(id), sum(id) INTO whole, star, non_null, total FROM default__plugin.boundary_rows t;
   SELECT coalesce(jsonb_object_agg(coalesce(flag::text, 'null'), n), '{}') INTO groups FROM (
     SELECT flag, count(*) AS n FROM default__plugin.boundary_rows GROUP BY flag) g;
-  SELECT coalesce(jsonb_agg(id ORDER BY id NULLS LAST), '[]') INTO reader_ids
+  SELECT coalesce(jsonb_agg(id ORDER BY id NULLS LAST), '[]') INTO materialized_ids
     FROM (SELECT * FROM default__plugin.boundary_rows OFFSET 0) q;
   SELECT jsonb_build_array(count(*)::text, sum(id)::text) INTO aggregate_rows
     FROM (SELECT * FROM default__plugin.boundary_rows OFFSET 0) q;
@@ -77,16 +77,16 @@ BEGIN
     RAISE EXCEPTION 'whole-row count % differs from count(*) %', whole, star;
   END IF;
   RETURN jsonb_build_object('ids', ids, 'rows', star, 'non_null', non_null, 'total', total, 'groups', groups,
-    'reader_ids', reader_ids, 'reader_aggregate', aggregate_rows);
+    'materialized_ids', materialized_ids, 'subquery_aggregate', aggregate_rows);
 END $$;
 
--- Helper: require equal results from the foreign scan, its counts, its aggregates and both readers called directly.
+-- Require equal results from plain scans, aggregates, materialized scans and subqueries.
 CREATE FUNCTION plugin_test.boundary(p_label text, p_filter text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
   expected jsonb := plugin_test.boundary_expected(p_filter);
   observed jsonb := plugin_test.boundary_observed();
-  reader_total text := observed #>> '{reader_aggregate,1}';
+  subquery_total text := observed #>> '{subquery_aggregate,1}';
 BEGIN
   IF observed -> 'ids' IS DISTINCT FROM expected -> 'ids' THEN
     RAISE EXCEPTION '[%] scan ids differ: % versus %', p_label, observed -> 'ids', expected -> 'ids';
@@ -103,14 +103,14 @@ BEGIN
   IF observed -> 'groups' IS DISTINCT FROM expected -> 'groups' THEN
     RAISE EXCEPTION '[%] groups differ: % versus %', p_label, observed -> 'groups', expected -> 'groups';
   END IF;
-  IF observed -> 'reader_ids' IS DISTINCT FROM expected -> 'ids' THEN
-    RAISE EXCEPTION '[%] materialized scan differs: % versus %', p_label, observed -> 'reader_ids', expected -> 'ids';
+  IF observed -> 'materialized_ids' IS DISTINCT FROM expected -> 'ids' THEN
+    RAISE EXCEPTION '[%] materialized scan differs: % versus %', p_label, observed -> 'materialized_ids', expected -> 'ids';
   END IF;
-  IF (observed #>> '{reader_aggregate,0}')::bigint IS DISTINCT FROM (expected ->> 'rows')::bigint THEN
-    RAISE EXCEPTION '[%] subquery aggregate count differs: % versus %', p_label, observed -> 'reader_aggregate', expected ->> 'rows';
+  IF (observed #>> '{subquery_aggregate,0}')::bigint IS DISTINCT FROM (expected ->> 'rows')::bigint THEN
+    RAISE EXCEPTION '[%] subquery aggregate count differs: % versus %', p_label, observed -> 'subquery_aggregate', expected ->> 'rows';
   END IF;
-  IF reader_total IS DISTINCT FROM (expected ->> 'total') THEN
-    RAISE EXCEPTION '[%] subquery aggregate sum differs: % versus %', p_label, reader_total, expected ->> 'total';
+  IF subquery_total IS DISTINCT FROM (expected ->> 'total') THEN
+    RAISE EXCEPTION '[%] subquery aggregate sum differs: % versus %', p_label, subquery_total, expected ->> 'total';
   END IF;
 END $$;
 GRANT EXECUTE ON FUNCTION plugin_test.boundary_expected(text), plugin_test.boundary_observed(), plugin_test.boundary(text,text) TO "user";
@@ -168,7 +168,7 @@ CREATE FUNCTION plugin_test.boundary_page() RETURNS jsonb LANGUAGE sql AS $$
     'count', (SELECT count(*) FROM default__plugin.boundary_rows),
     'page', (SELECT coalesce(jsonb_agg(id), '[]') FROM (SELECT id FROM default__plugin.boundary_rows ORDER BY id NULLS LAST LIMIT 4 OFFSET 2) p),
     'groups', (SELECT coalesce(jsonb_object_agg(coalesce(flag::text, 'null'), n), '{}') FROM (SELECT flag, count(*) AS n FROM default__plugin.boundary_rows GROUP BY flag) g),
-    'reader', (SELECT count(t.*) FROM default__plugin.boundary_rows t))
+    'materialized', (SELECT count(t.*) FROM default__plugin.boundary_rows t))
 $$;
 GRANT EXECUTE ON FUNCTION plugin_test.boundary_page() TO "user";
 CREATE TEMP TABLE boundary_before(result jsonb);
@@ -185,7 +185,7 @@ BEGIN
   IF after IS DISTINCT FROM before THEN
     RAISE EXCEPTION 'a publication changed the count and page of one transaction: % versus %', before, after;
   END IF;
-  IF (before ->> 'count')::bigint IS DISTINCT FROM (before ->> 'reader')::bigint THEN
+  IF (before ->> 'count')::bigint IS DISTINCT FROM (before ->> 'materialized')::bigint THEN
     RAISE EXCEPTION 'count and whole-row count disagree inside one transaction: %', before;
   END IF;
 END $$;
@@ -193,7 +193,7 @@ COMMIT;
 DO $$
 DECLARE latest jsonb := plugin_test.boundary_page(); before jsonb := (SELECT result FROM boundary_before);
 BEGIN
-  IF (latest ->> 'count')::bigint <> (before ->> 'count')::bigint + 1 OR (latest ->> 'reader')::bigint <> (before ->> 'reader')::bigint + 1 THEN
+  IF (latest ->> 'count')::bigint <> (before ->> 'count')::bigint + 1 OR (latest ->> 'materialized')::bigint <> (before ->> 'materialized')::bigint + 1 THEN
     RAISE EXCEPTION 'the next transaction did not read the published snapshot: % versus %', before, latest;
   END IF;
 END $$;

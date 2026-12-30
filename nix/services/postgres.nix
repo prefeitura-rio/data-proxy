@@ -21,6 +21,10 @@ let
     listen_addresses = "127.0.0.1";
     timezone = "UTC";
     log_timezone = "UTC";
+    logging_collector = "on";
+    log_directory = "${dataDir}/log";
+    log_filename = "postgresql.log";
+    log_checkpoints = "off";
     shared_preload_libraries = "pg_duckdb";
     "duckdb.extension_directory" = "${pg_duckdb}/lib/pg_duckdb/extensions";
     "duckdb.autoinstall_known_extensions" = "off";
@@ -75,7 +79,7 @@ in
 
           ${server}/bin/initdb -D ${quote dataDir} -U ${postgres.user} --auth=trust --locale=C --encoding=UTF8
 
-          ${pgCtl} -o ${quote (lib.escapeShellArgs options)} -w start
+          ${pgCtl} -l ${quote "${dataDir}/startup.log"} -o ${quote (lib.escapeShellArgs options)} -w start
           trap ${quote "${pgCtl} -m fast -w stop"} EXIT
 
           ${server}/bin/createdb -h 127.0.0.1 -p ${port} -U ${postgres.user} test

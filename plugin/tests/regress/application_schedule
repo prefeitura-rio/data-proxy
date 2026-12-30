@@ -1,10 +1,6 @@
 test: install
 test: application
-test: cutover
-test: requests
-test: aggregate_requests
 test: aggregate_application
-test: counterexamples
 test: boundary
 test: estimates
 test: ranges
@@ -28,3 +24,4 @@ test: pushdown
 test: planner_paths
 test: options
 test: failures
+test: request_json

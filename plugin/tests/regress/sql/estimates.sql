@@ -9,14 +9,13 @@
 -- Proves, for 9 queries (scan, filter, order, count, 2 group-bys, a join, a prepared plan):
 --   * The plan (node types, row estimates, startup and total costs) is the same for every
 --     identity: all, restricted, denied, a role without read permission, another project,
---     a wildcard project, another schema scope, and an invalid snapshot header.
---   * Both readers are poisoned to fail on execution, and EXPLAIN still works, so planning
---     never runs a reader.
+--     a wildcard project and another schema scope.
+--   * Access resolution raises an error during execution, while EXPLAIN still works.
+--     Planning never resolves caller access.
 --   * The public `rows` option (25, then 5000) changes the plan for all identities equally.
 --   * Publishing a new row changes neither the estimate nor the cost.
 --
--- Needs:  the application fixture. The test replaces data_proxy.read_plugin and agg_plugin
---         with failing stubs, so it runs after the tests that need the real readers.
+-- Needs: the application fixture. The test restores data_proxy.access after the checks.
 -- Output: each `ok - ...` line in expected/estimates.out is one passed group of checks.
 -- =============================================================================
 
@@ -27,7 +26,7 @@ SET client_min_messages=warning;
 -- ==== Fixture =================================================================
 SELECT plugin_test.publish('estimates');
 
--- Establish genuinely different authorized row counts (7, 1, 0) before poisoning the readers.
+-- Establish different authorized row counts before checking planning isolation.
 SELECT plugin_test.authenticate('all');
 SET ROLE dp_api;
 DO $$ BEGIN IF (SELECT count(*) FROM default__plugin.estimates)<2 THEN RAISE EXCEPTION 'unrestricted fixture must expose multiple rows'; END IF; END $$;
@@ -137,7 +136,7 @@ SET ROLE dp_api;
 SELECT plugin_test.assert_estimates();
 RESET ROLE;
 SET request.headers='{}';
-\echo ok - the plans are identical for restricted, denied, dp_policy, another project, a wildcard project, another schema scope and an invalid snapshot header
+\echo ok - the plans are identical for restricted, denied, dp_policy, another project, a wildcard project, another schema scope
 
 -- ==== Check: the public rows option ===========================================
 -- Public option changes affect identities equally, including prepared plans.

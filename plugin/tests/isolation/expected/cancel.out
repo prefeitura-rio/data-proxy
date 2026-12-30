@@ -10,7 +10,7 @@ step cancel:
       IF clock_timestamp() > deadline THEN RAISE EXCEPTION 'remote engine scan did not start'; END IF;
       PERFORM pg_sleep(0.005);
     END LOOP;
-    IF NOT (SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name = 'duckdb-isolation-reader') THEN
+    IF NOT (SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name = 'duckdb-isolation-scan') THEN
       RAISE EXCEPTION 'could not cancel outer foreign scan';
     END IF;
   END $$;

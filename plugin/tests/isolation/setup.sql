@@ -1,5 +1,5 @@
 -- Real engine workload and fast recovery scan for isolation tests.
--- cancel_rows: a foreign table whose reader runs a DuckDB query that takes far longer than the deadline.
+-- cancel_rows: a foreign table whose backend query exceeds the cancellation deadline.
 -- cancel_ok:   a foreign table that answers at once, so a new scan shows that the server still works.
 
 CREATE SERVER proxy_cancel FOREIGN DATA WRAPPER pg_data_proxy;

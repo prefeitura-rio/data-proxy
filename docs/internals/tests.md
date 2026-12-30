@@ -84,6 +84,10 @@ Console and provider tests share the `nix/services/backend.nix` module. Its sequ
 | `proxy`   | None. The specs start no service.                                                                                                                                                            |
 | `console` | Native PostgreSQL, SeaweedFS, Keycloak, PostgREST, the console with its gateway, and a worker for the `control` queue                                                                        |
 
+Plugin SQL suites print stage banners and individual test results. Failures print the complete regression diff before cleanup.
+PostgreSQL diagnostics remain in `$DEVENV_STATE/pg/log/postgresql.log`. SeaweedFS logs remain in `$DEVENV_STATE/s3/log`.
+See [Output and diagnostics](plugin.md#output-and-diagnostics) for result paths and sample output.
+
 The focused `devenv --profile plugin shell -- nu scripts/plugin.nu postgrest` command selects free local ports and manages its PostgREST processes directly.
 It needs no container runtime. It uses the disposable engine and object-storage services.
 

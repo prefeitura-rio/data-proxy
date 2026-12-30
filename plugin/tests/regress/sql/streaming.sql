@@ -93,8 +93,8 @@ RESET enable_material;
 RESET work_mem;
 SELECT duckdb.raw_query($q$CREATE TABLE stream_writer.stream_numbers AS SELECT i::BIGINT id,i::VARCHAR value FROM range(5000) t(i);
 CREATE TABLE stream_writer.stream_bad AS SELECT 5000::BIGINT id,'bad'::VARCHAR value$q$);
-INSERT INTO data_proxy.backends(name,handler,protocol,enabled,capabilities,options)
-SELECT 'stream_late',handler,protocol,enabled,capabilities,options FROM data_proxy.backends WHERE name='duckdb';
+INSERT INTO data_proxy.backends(name,handler,enabled,capabilities)
+SELECT 'stream_late',handler,enabled,capabilities FROM data_proxy.backends WHERE name='duckdb';
 SELECT data_proxy.publish('default__plugin','streaming_late','{
   "source": "p.default__plugin.stream_numbers",
   "scope": "default.plugin.rows",
@@ -189,7 +189,7 @@ CREATE FUNCTION backends.stream_sql(request jsonb) RETURNS SETOF record LANGUAGE
  SELECT i::bigint AS id, 'row-'||i::text AS label FROM generate_series(0,4999) i
  WHERE request->'policy'='{"all":true}'::jsonb
 $q$;
-SELECT backends.register('stream_sql','backends.stream_sql(jsonb)',1,'{}','{}');
+SELECT backends.register('stream_sql','backends.stream_sql(jsonb)','{}');
 SELECT data_proxy.publish('default__plugin','stream_sql','{
   "source": "p.default__plugin.stream_sql_rows",
   "scope": "default.plugin.rows",

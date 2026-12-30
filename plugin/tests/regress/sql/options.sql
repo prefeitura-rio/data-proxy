@@ -33,6 +33,22 @@ DO $$ DECLARE value text; BEGIN
  ALTER SERVER startup_options OPTIONS (SET startup_cost '0');
  IF pg_temp.startup('SELECT * FROM default__plugin.startup_options')<>0 THEN RAISE EXCEPTION 'zero cost ignored'; END IF;
 END $$;
+DO $$ DECLARE value text; BEGIN
+ FOREACH value IN ARRAY ARRAY['',',duckdb','duckdb,','duckdb,,duckdb',':ducklake','duckdb:',
+  'duckdb:a:b','DuckDB','Duck:x','duckdb:two words','duckdb:a"b',E'duckdb:a\tb',E'duckdb:a\nb',
+  '"duckdb"','duckdb;select','duckdb/other'] LOOP
+  BEGIN
+   EXECUTE format('CREATE FOREIGN TABLE default__plugin.invalid_backend(id bigint) SERVER startup_options OPTIONS (backends %L)',value);
+   RAISE EXCEPTION 'invalid backend list succeeded: %',value;
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+ END LOOP;
+ FOREACH value IN ARRAY ARRAY['duckdb:bq-prod','duckdb:My-BQ.Connection','duckdb:a.b',
+  'duckdb','duckdb:ducklake','duckdb:a,duckdb:b',repeat('a',80)] LOOP
+  EXECUTE format('CREATE FOREIGN TABLE default__plugin.valid_backend(id bigint) SERVER startup_options OPTIONS (backends %L)',value);
+  DROP FOREIGN TABLE default__plugin.valid_backend;
+ END LOOP;
+END $$;
 DROP FOREIGN TABLE default__plugin.startup_options;
 DROP SERVER startup_options;
 \o

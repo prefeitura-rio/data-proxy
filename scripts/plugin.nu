@@ -72,7 +72,7 @@ def render [macros: path, template: path, context: record = {}]: nothing -> stri
 
 # Copy the template macros with absolute imports, because minijinja resolves an import relative to the file.
 def write-macros [macros: path]: nothing -> nothing {
-    read-text (test-path regress fixtures | path join reference macros.sql)
+    read-text (test-path regress fixtures | path join macros.sql)
     | write-text ($macros | path join postgres macros.sql) --force
 }
 
@@ -103,7 +103,6 @@ def prepare []: nothing -> string {
     let url = test-url $DATABASE $port
     let catalog = test-url $CATALOG $port
     let fixtures = test-path regress fixtures
-    let reference = $fixtures | path join reference
     let output = $env.DEVENV_STATE | path join plugin fixtures
     let macros = $output | path join templates
 
@@ -117,33 +116,12 @@ def prepare []: nothing -> string {
     migrate $url $catalog $macros $output
     'CREATE EXTENSION IF NOT EXISTS pg_data_proxy_duckdb;' | run-sql $url
 
-    "CREATE SCHEMA plugin_reference; CREATE VIEW plugin_reference.meta AS SELECT m.*, m.settings->>'data_path' AS data_path FROM data_proxy.meta m; CREATE VIEW plugin_reference.state AS SELECT * FROM data_proxy.state;" | run-sql $url
-
-    for name in [
-        quoting
-        snapshot
-        coverage
-        plan
-        response
-        scan
-        scan_aggregate
-        ranges
-        generic
-    ] {
-        (render
-            $macros
-            ($reference | path join $'($name).sql')
-            {schema: plugin_reference}
-        ) | run-sql $url
-    }
-
     let context = create-bucket | merge {
         schema: $SCHEMA
         catalog_url: $catalog
         port: $port
         catalog_database: $CATALOG
         data_path: 's3://test-bucket/plugin/'
-        literal_probe: "a'b\\c"
     }
 
     render $macros ($fixtures | path join setup.sql) $context | run-sql $url
@@ -151,7 +129,6 @@ def prepare []: nothing -> string {
 
     read-text ($output | path join context.sql) | run-sql $url
     read-text (test-path shared fixtures authenticate.sql) | run-sql $url
-    create-boundaries $output
 
     $output
 }
@@ -205,16 +182,6 @@ def free-ports [...names: string]: nothing -> record {
     $names | zip $ports | into record
 }
 
-# Write the publication statements that the application boundary test consumes.
-def create-boundaries [output: path]: nothing -> nothing {
-    [
-        "SELECT plugin_test.publish('cutover');"
-        r#'SELECT plugin_test.publish('cutover_merged', '[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"ducklake","reference":"rows"}]');'#
-    ]
-    | str join (char nl)
-    | write-text ($output | path join foreign_tables.sql) --force
-}
-
 # Run a schedule of the regress tree on the test server.
 def --wrapped pg-regress [
     database: string
@@ -224,14 +191,16 @@ def --wrapped pg-regress [
     ...options: string
 ]: nothing -> record {
     let tests = test-path regress
+    print $'== ($schedule | str replace _schedule "") =='
     (
         ^$env.PG_REGRESS --host=127.0.0.1 $'--port=($connection.port)' $'--user=($connection.user)' $'--dbname=($database)' ...$options
         $'--inputdir=($tests)' $'--outputdir=($output)' $'--schedule=($tests | path join $schedule)'
-    ) | complete
+    ) | complete | insert output $output
 }
 
 # Run concurrent-session specifications through PostgreSQL's isolation runner.
 def isolation-tests [connection: record, output: path]: nothing -> nothing {
+    print '== isolation =='
     let tests = test-path isolation
     let sdk = test-path shared fixtures sdk.sql
     let engine = test-path isolation setup.sql
@@ -243,7 +212,7 @@ def isolation-tests [connection: record, output: path]: nothing -> nothing {
         try {
             (^$env.PG_ISOLATION_REGRESS --host=127.0.0.1 $'--port=($connection.port)' $'--user=($connection.user)' --dbname=pg_data_proxy_isolation
                 $'--inputdir=($tests)' $'--outputdir=($output)' $'--schedule=($tests | path join isolation_schedule)')
-            | complete | check-regress
+            | complete | insert output $output | check-regress
         } finally {
             'DROP DATABASE IF EXISTS pg_data_proxy_isolation WITH (FORCE);'
             | run-sql $'postgresql://($connection.user)@127.0.0.1:($connection.port)/postgres'
@@ -255,20 +224,28 @@ def isolation-tests [connection: record, output: path]: nothing -> nothing {
 
 # Cancel a later native stream fetch on the application fixture.
 def streaming-isolation [output: path]: nothing -> record {
+    print '== streaming =='
     let tests = test-path streaming
 
     make-dirs $output
     ^$env.PG_ISOLATION_REGRESS --use-existing --host=127.0.0.1 $'--port=($env.TEST_POSTGRES_PORT)' --user=test $'--dbname=($DATABASE)' $'--inputdir=($tests)' $'--outputdir=($output)' $'--schedule=($tests | path join isolation_schedule)'
-    | complete
+    | complete | insert output $output
 }
 
-# Print pg_regress results before reporting failure.
+# Print test results and the complete failure diff before reporting a failed suite.
 def check-regress []: record -> nothing {
     let result = $in
-    print --no-newline $result.stdout
+    let results = $result.stdout | lines | where $it =~ '^(not )?ok\s'
+    for line in $results { print $line }
     if $result.exit_code != 0 {
         print --stderr --no-newline $result.stderr
-        fail 'PostgreSQL regressions failed. See the regression.diffs file in the reported output directory.'
+        let diff = $result.output | path join regression.diffs
+        if ($diff | path exists) {
+            print --stderr (read-text $diff)
+        } else {
+            print --stderr --no-newline $result.stdout
+        }
+        fail $'PostgreSQL regressions failed. Results: ($result.output)'
     }
 }
 
@@ -276,31 +253,21 @@ def check-regress []: record -> nothing {
 def "main regress" []: nothing -> nothing {
     cleanup
 
-    let result = try {
+    try {
         let output = prepare
 
         with-env {PLUGIN_FIXTURES: $output, PGPASSWORD: test} {
             let connection = {port: $env.TEST_POSTGRES_PORT, user: test}
-            let core = pg-regress $CORE_DATABASE runtime_schedule ($output | path join results runtime) $connection --load-extension=pg_duckdb
-
-            if $core.exit_code != 0 {
-                $core
-            } else {
-                let application = pg-regress $DATABASE application_schedule ($output | path join results application) $connection --use-existing
-
-                if $application.exit_code == 0 {
-                    streaming-isolation ($output | path join results streaming)
-                    | update stdout {|out| $core.stdout + $application.stdout + $out.stdout }
-                } else {
-                    $application | update stdout {|out| $core.stdout + $out.stdout }
-                }
-            }
+            pg-regress $CORE_DATABASE runtime_schedule ($output | path join results runtime) $connection --load-extension=pg_duckdb
+            | check-regress
+            pg-regress $DATABASE application_schedule ($output | path join results application) $connection --use-existing
+            | check-regress
+            streaming-isolation ($output | path join results streaming) | check-regress
         }
     } finally {
         cleanup
     }
 
-    $result | check-regress
     isolation-tests {port: $env.TEST_POSTGRES_PORT, user: test} ($env.DEVENV_STATE | path join plugin isolation)
 }
 
@@ -482,13 +449,14 @@ def postgrest-tests [url: string, output: path, selection: string]: nothing -> r
                 ]
             }
             if $variant.name == pool {
+                print '== PostgREST / pool =='
                 let result = postgrest-pool-test $variables ...$files
                 if $result.exit_code != 0 { return $result }
                 continue
             }
             let passes = if $full or $variant.name == lifecycle { 2 } else { 1 }
             for pass in 1..$passes {
-                print $'PostgREST / ($variant.name) / pass ($pass)'
+                print $'== PostgREST / ($variant.name) / pass ($pass) =='
                 let result = hurl --test --max-time 30 ...$variables ...$files | complete
                 print --no-newline $result.stdout
                 print --stderr --no-newline $result.stderr

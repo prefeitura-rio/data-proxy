@@ -10,11 +10,11 @@
 --   * Scan, aggregate, filter and order results equal the native table plugin_test.reference.
 --   * The exposed types are bigint, boolean, numeric, jsonb and timestamp.
 --   * Every supported scalar and array predicate form gives the three-valued result of
---     PostgreSQL. Ordering keeps NULL placement and sends no local Sort when the reader
---     can sort. A collated, cast, mixed or unordered table keeps a local Sort.
+--     PostgreSQL. Ordering keeps NULL placement. PostgreSQL always performs the final sort.
+--     Collated, cast, mixed and unordered queries also retain local sorting.
 --   * EXPLAIN ANALYZE filters in DuckLake. A generic plan rebinds each parameter and the
 --     subject on every execution.
---   * Role permission, project and schema scope, snapshot headers and forged filter headers
+--   * Role permission, project and schema scope, table privileges
 --     are checked before any source read. Packets cannot inject SQL.
 --   * A merged source with fallback keeps a local sort and each row once.
 --   * A transaction keeps its snapshot across a publication.
@@ -30,14 +30,6 @@ SET client_min_messages = warning;
 
 -- ==== Fixture =================================================================
 \getenv fixtures PLUGIN_FIXTURES
-SET standard_conforming_strings = on;
-DO $$ BEGIN IF plugin_test.literal_probe() IS DISTINCT FROM 'a'||chr(39)||'b'||chr(92)||'c' THEN RAISE EXCEPTION 'query literal changed'; END IF; END $$;
-DISCARD PLANS;
-SET standard_conforming_strings = off;
-DO $$ BEGIN IF plugin_test.literal_probe() IS DISTINCT FROM 'a'||chr(39)||'b'||chr(92)||'c' THEN RAISE EXCEPTION 'query literal depends on string settings'; END IF; END $$;
-\echo ok - a rendered literal is the same under standard_conforming_strings on and off
-SET standard_conforming_strings = on;
-
 CREATE EXTENSION dblink;
 SELECT plugin_test.publish('rows');
 SELECT plugin_test.publish('unordered');
@@ -271,21 +263,14 @@ RESET ROLE;
 \echo ok - a request role cannot call duckdb.raw_query
 
 
--- The database layer ignores the removed pin. The proxy rejects it before forwarding.
-SELECT set_config('request.headers','{"x-ducklake-filter":"{\"where\":\"FALSE\"}"}',false);
-SELECT plugin_test.authenticate('all');
-SET ROLE dp_api;
-DO $$ BEGIN
-  IF (SELECT count(*) FROM default__plugin.rows) <> 7 THEN RAISE EXCEPTION 'removed pin changed a current read'; END IF;
-END $$;
-RESET ROLE;
-SET request.headers='{}';
-\echo ok - removed snapshot and forged filter headers cannot change current rows
-
+SELECT 'backends.duckdb(internal)'::regprocedure::oid AS handler_oid \gset
 SET ROLE dp_api;
 SELECT plugin_test.error($q$SELECT * FROM data_proxy.access('default__plugin.rows')$q$,'42501');
 SELECT plugin_test.error($q$SELECT data_proxy.publish('default__plugin','forged','{}')$q$,'42501');
-SELECT plugin_test.error($q$SELECT * FROM backends.duckdb('{"version":1,"policy":{"all":true}}') AS t(id bigint)$q$,'42501');
+SELECT has_function_privilege(:handler_oid,'EXECUTE') AS handler_executable \gset
+\if :handler_executable
+ DO $$ BEGIN RAISE EXCEPTION 'request role can execute the private routine handler'; END $$;
+\endif
 SELECT plugin_test.error($q$UPDATE data_proxy.meta SET backends='[]'$q$,'42501');
 RESET ROLE;
 \echo ok - request roles cannot invoke private access, publication, handlers or metadata writes
