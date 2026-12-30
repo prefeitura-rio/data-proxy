@@ -25,7 +25,7 @@ Data-schema RPCs use `/<project>/<schema>/rpc/<name>` through the public data pr
 | `api`            | GET    | `/rpc/files`                 | `schema`, `table`                                             | Rows with `path`, `size_bytes` and `delete_file`, after access and encryption checks.     |
 | Data schema      | GET    | `/rpc/snapshot`              | None                                                          | Current DuckLake snapshot ID, or null when no catalog attaches. Checks schema scope.      |
 | Data schema      | GET    | `/rpc/changes`               | `table`, `start`, optional `end`                              | Changes between inclusive retained snapshot bounds. Requires `read_ducklake`.             |
-| Data schema      | GET    | `/rpc/approx_count_distinct` | `table`, `column`, optional `group_by`, `precision`, `filter` | JSON rows with group keys and `approx_count_distinct`.                                    |
+| Data schema      | GET    | `/rpc/approx_count_distinct` | `schema`, `table`, `column`, optional `group_by`, `precision`, JSONB `filter` | JSON rows with group keys and `approx_count_distinct`.                                    |
 
 Rules and sync table selections use the configured source table name, such as `project.dataset.orders`. Data-schema RPCs use the short served table name, such as `orders`.
 
@@ -37,21 +37,35 @@ PostgREST also permits POST calls to read functions. GET never changes state. Mu
 
 Call `snapshot`, `changes` and `approx_count_distinct` under the same project and schema path as table requests. The service checks the token scope for every call.
 
-`approx_count_distinct` accepts `table`, `column`, optional `group_by`, optional `precision` and optional `filter`. Precision defaults to 14 and ranges from 4 to 21.
+`approx_count_distinct` requires the physical `schema`, short `table` name and `column`. Optional arguments are `group_by`, `precision` and `filter`.
+Precision defaults to 14 and ranges from 4 to 21. The function authorizes the explicit schema independently of HTTP routing headers.
 
-Each JSON result contains the group keys and `approx_count_distinct`. Counts are estimates, not exact totals. A denied ungrouped request returns zero without a backend call.
+Each JSON result contains the group keys and `approx_count_distinct`. Counts are estimates, not exact totals. An empty row policy returns zero without a backend call.
+A denied schema raises SQLSTATE `42501` before catalog lookup. Authenticated callers receive HTTP 403.
 
 A backend without approximate-count support raises SQLSTATE `0A000` (`feature_not_supported`).
 
-```text
-/project/schema/rpc/approx_count_distinct?table=orders&column=customer_id&filter=status.eq.paid,age.gt.30
+```bash
+curl --silent --show-error --fail \
+  --oauth2-bearer "$TOKEN" \
+  --url-query 'schema=myproject__my_schema' \
+  --url-query 'table=orders' \
+  --url-query 'column=customer_id' \
+  --url-query 'filter=[{"column":"status","op":"eq","value":"paid"},{"column":"age","op":"gt","value":30}]' \
+  "$BASE_URL/myproject/my_schema/rpc/approx_count_distinct" | jq .
 ```
 
-The filter parser accepts AND-separated `column.operator.value` terms. Operators include `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `like`, `ilike`, `in` and `is`. IN uses parentheses.
+The filter is a JSONB array. Every term contains exactly `column`, `op` and `value`. Terms combine with AND.
+Operators are `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `like`, `ilike`, `in` and `is`.
+Use a JSON array for `in`. Use JSON null or a boolean for `is`.
 
-Quoted values protect commas and dots. LIKE accepts `*` as a wildcard alias. Filter values must match the column types.
+Strings contain literal data, including commas, dots and quotes. LIKE uses SQL `%` and `_` wildcards. An asterisk remains literal.
 
-Unknown columns, operators and malformed values fail instead of becoming SQL. Collation and source representations must permit exact backend evaluation.
+Numbers accept JSON numbers or numeric strings. Quote large integers to preserve their precision in JavaScript clients.
+Unknown fields, columns, operators and invalid typed values fail. Collation and source representations must permit exact backend evaluation.
+
+The same function works through direct SQL with explicit arguments.
+The extension also provides a PostgreSQL aggregate for queries against foreign tables. PostgREST exposes it from the configured `api` schema without a core HTTP adapter.
 
 `snapshot` checks schema reach and does not require `read_ducklake`. It returns a catalog version, not historical table rows.
 

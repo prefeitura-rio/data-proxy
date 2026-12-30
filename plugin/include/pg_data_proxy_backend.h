@@ -4,51 +4,76 @@
 #include "postgres.h"
 #include "access/tupdesc.h"
 #include "utils/jsonb.h"
-#include "utils/array.h"
+#include "utils/errcodes.h"
 #include "utils/tuplestore.h"
 
-/** Library backends compile against the PostgreSQL major version of their host. */
-enum { PG_DATA_PROXY_BACKEND_ABI_VERSION = 1 };
+/** Libraries require the same PostgreSQL major version and the same ABI definition. */
+enum { PG_DATA_PROXY_ABI_VERSION = 1 };
 
 /** The core owns the request, descriptor and callback memory context. Backends own state.
  * Keep persistent allocations in that context, not an SPI procedure context.
  * The core supplies authorized policy and invokes callbacks as the extension owner. */
 typedef struct PgDataProxyBackendScan {
-    Jsonb *request;
-    TupleDesc descriptor;
-    void *state;
+    Jsonb *request;       /** Core-owned authorized request. */
+    TupleDesc descriptor; /** Core-owned result contract. */
+    void *state;          /** Backend-owned state in the callback memory context. */
 } PgDataProxyBackendScan;
 
-/** A versioned stream interface. Enforce policy, slices and every requested exact operation.
+/** Register a C handler (internal) RETURNS internal that returns this routine.
+ * Return static storage or allocate the routine in the caller memory context.
+ * A versioned stream interface. Enforce policy, slices and every requested exact operation.
  * Raise PostgreSQL errors on failure. Honor cancellation and external-call timeouts.
  * Keep the entry point free of source reads. The core may inspect the API without executing scan. */
-typedef struct PgDataProxyBackendApi {
-    uint32 abi_version;
-    uint32 struct_size;
-    void (*open)(PgDataProxyBackendScan *scan);
+typedef struct PgDataProxyBackendRoutine {
+    uint32 abi_version;                         /** Equal to PG_DATA_PROXY_ABI_VERSION. */
+    uint32 struct_size;                         /** Equal to sizeof(PgDataProxyBackendRoutine). */
+    void (*open)(PgDataProxyBackendScan *scan); /** Initialize state for this authorized request. */
     /** Append at most max_rows rows. Return true when another fetch may produce rows. */
     bool (*fetch)(const PgDataProxyBackendScan *scan, Tuplestorestate *rows, int max_rows);
-    void (*close)(PgDataProxyBackendScan *scan);
-} PgDataProxyBackendApi;
+    void (*close)(PgDataProxyBackendScan *scan); /** Release backend state and tolerate an empty state. */
+} PgDataProxyBackendRoutine;
 
-typedef const PgDataProxyBackendApi *(*PgDataProxyBackendEntrypoint)(void);
+/** Source-only conveniences delegate errors and JSON operations to PostgreSQL. */
+static inline pg_noreturn void pg_data_proxy_invalid_parameter(const char *message)
+{
+    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("%s", message)));
+}
 
-/** Export this symbol from the library that owns the registered C handler. */
-extern PGDLLEXPORT const PgDataProxyBackendApi *pg_data_proxy_backend(void);
+static inline void pg_data_proxy_json_key(JsonbParseState **state, const char *name)
+{
+    JsonbValue key = {.type = jbvString, .val.string = {.len = (int)strlen(name), .val = pstrdup(name)}};
 
-/** Core services, independent of any source engine or RPC. Returned text lives in the caller memory context. */
-enum { PG_DATA_PROXY_CORE_ABI_VERSION = 1 };
-typedef struct PgDataProxyCoreApi {
-    uint32 abi_version;
-    uint32 struct_size;
-    /** Fill rows and return the number of backend calls. Zero means no authorized backend ran. */
-    uint64 (*scan)(Oid table, TupleDesc descriptor, Tuplestorestate *rows, const Jsonb *work);
-    const char *(*column_type)(Oid table, AttrNumber column);
-    const char *(*bound_text)(Oid type, Datum value);
-    Oid (*rpc_relation)(const char *name, ArrayType *groups, const char *column);
-    Jsonb *(*rpc_predicates)(Oid table, const char *filter);
-} PgDataProxyCoreApi;
-typedef const PgDataProxyCoreApi *(*PgDataProxyCoreEntrypoint)(void);
-extern PGDLLEXPORT const PgDataProxyCoreApi *pg_data_proxy_core(void);
+    pushJsonbValue(state, WJB_KEY, &key);
+}
+
+static inline void pg_data_proxy_json_string(JsonbParseState **state, const char *key, const char *text)
+{
+    JsonbValue value = {.type = jbvNull};
+
+    if (text != NULL) {
+        value.type = jbvString;
+        value.val.string.len = (int)strlen(text);
+        value.val.string.val = pstrdup(text);
+    }
+    if (key != NULL) {
+        pg_data_proxy_json_key(state, key);
+    }
+    pushJsonbValue(state, key == NULL ? WJB_ELEM : WJB_VALUE, &value);
+}
+
+static inline JsonbValue *pg_data_proxy_json_get(JsonbContainer *object, const char *key, JsonbValue *result)
+{
+    return getKeyJsonValueFromContainer(object, key, (int)strlen(key), result);
+}
+
+static inline const char *pg_data_proxy_json_text(JsonbContainer *object, const char *key)
+{
+    JsonbValue value;
+
+    if (pg_data_proxy_json_get(object, key, &value) == NULL || value.type != jbvString) {
+        return NULL;
+    }
+    return pnstrdup(value.val.string.val, (size_t)value.val.string.len);
+}
 
 #endif

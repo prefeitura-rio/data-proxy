@@ -303,6 +303,7 @@ Estimate how many different cities appear in the rows you can read:
 ```bash
 curl --silent --show-error --fail \
   --oauth2-bearer "$TOKEN" \
+  --url-query 'schema=myproject__my_schema' \
   --url-query 'table=participants' \
   --url-query 'column=city' \
   "$BASE_URL/myproject/my_schema/rpc/approx_count_distinct" | jq .

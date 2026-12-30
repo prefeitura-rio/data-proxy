@@ -122,7 +122,6 @@ A fresh database has no schemas or tables. Add them through the console, API or 
 A failed migration or provisioning job blocks new workers. Existing workers from an earlier release can continue until you stop them.
 See [startup details](internals/chart.md#database-initialization-and-readiness) when installation does not complete.
 
-Converting existing schema `source` and `settings` rows requires explicit connection definitions and a connection mapping for every schema.
 See [Named connection constraints](internals/migrations.md#named-connection-constraints). The migration never infers connection names.
 
 ## Rollback

@@ -5,6 +5,7 @@
 #include "lib/stringinfo.h"
 #include "utils/builtins.h"
 #include "utils/lsyscache.h"
+#include "utils/json.h"
 
 PG_FUNCTION_INFO_V1(pg_data_proxy_policy_filter);
 
@@ -54,7 +55,7 @@ static void policy_object(JsonbContainer *object, const char *const *keys, size_
 /** Read a member. The caller decides whether a missing value is valid. */
 static JsonbValue *policy_member(JsonbContainer *object, const char *name)
 {
-    return getKeyJsonValueFromContainer(object, name, (int)strlen(name), NULL);
+    return pg_data_proxy_json_get(object, name, NULL);
 }
 
 /** Decode a required string, never a JSON number or a null. */
@@ -157,7 +158,7 @@ static const char *policy_literal(const JsonbValue *value, Oid type)
     getTypeOutputInfo(type, &output, &varlena);
     parsed = OidInputFunctionCall(input, pstrdup(input_text), parameter, -1);
     if (type == DATEOID || type == TIMESTAMPOID || type == TIMESTAMPTZOID) {
-        return quote_literal_cstr(pg_data_proxy_temporal_output(output, parsed));
+        return quote_literal_cstr(JsonEncodeDateTime(NULL, parsed, type, &(int){0}));
     }
     return quote_literal_cstr(OidOutputFunctionCall(output, parsed));
 }
@@ -170,9 +171,9 @@ static void policy_values(StringInfo sql, JsonbContainer *rule, const PolicyColu
     const Oid oid = policy_type(column->type);
 
     if (list) {
-        appendStringInfo(sql, "list_has_any(%s, [", pg_data_proxy_duckdb_identifier(column->name));
+        appendStringInfo(sql, "list_has_any(%s, [", duckdb_identifier(column->name));
     } else {
-        appendStringInfo(sql, "%s IN (", pg_data_proxy_duckdb_identifier(column->name));
+        appendStringInfo(sql, "%s IN (", duckdb_identifier(column->name));
     }
     for (uint32 index = 0; index < JsonContainerSize(values); index++) {
         appendStringInfo(sql, "%s%s", index == 0 ? "" : ", ",
@@ -192,7 +193,7 @@ static void policy_intervals(StringInfo sql, JsonbContainer *rule, const char *n
 
         policy_object(policy_container(interval), keys, sizeof(keys) / sizeof(keys[0]));
         appendStringInfo(sql, "%s%s", index == 0 ? "" : " OR ",
-                         pg_data_proxy_render_interval(JsonbValueToJsonb(interval), name, type));
+                         duckdb_render_interval(JsonbValueToJsonb(interval), name, type));
     }
 }
 
@@ -246,7 +247,7 @@ static void policy_group(StringInfo sql, JsonbContainer *group)
 
 /** A NULL policy permits no query. Otherwise enclose every group in the policy boundary before the composer adds quals.
  */
-const char *pg_data_proxy_render_policy(Jsonb *policy)
+const char *duckdb_render_policy(Jsonb *policy)
 {
     static const char *const keys[] = {"all", "any_of"};
     const JsonbValue *all;
@@ -280,7 +281,7 @@ const char *pg_data_proxy_render_policy(Jsonb *policy)
 /** Owner-only SQL bridge for shared RPCs and explicit pg_regress bindings. Request roles cannot call it directly. */
 Datum pg_data_proxy_policy_filter(PG_FUNCTION_ARGS)
 {
-    const char *sql = pg_data_proxy_render_policy(PG_ARGISNULL(0) ? NULL : PG_GETARG_JSONB_P(0));
+    const char *sql = duckdb_render_policy(PG_ARGISNULL(0) ? NULL : PG_GETARG_JSONB_P(0));
 
     if (sql == NULL) {
         PG_RETURN_NULL();

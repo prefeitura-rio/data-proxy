@@ -37,7 +37,11 @@ BEGIN
                 OR item ->> 'backend' ~ '__' THEN
                 RETURN FALSE;
         END IF;
-    IF item ? 'source' AND (jsonb_typeof(item -> 'source') IS DISTINCT FROM 'string' OR item ->> 'source' = '') THEN
+    IF item ? 'source' AND (
+        jsonb_typeof(item -> 'source') IS DISTINCT FROM 'string'
+        OR item ->> 'source' = ''
+        OR item ->> 'source' ~ '[[:space:][:cntrl:]",:]'
+    ) THEN
         RETURN FALSE;
     END IF;
     IF item ? 'coverage' AND item ->> 'coverage' IS DISTINCT FROM 'synced' THEN
@@ -427,7 +431,7 @@ $$;
 REVOKE ALL ON FUNCTION data_proxy.access(regclass) FROM public;
 
 -- +goose StatementBegin
-CREATE FUNCTION data_proxy.backend_requests(regclass)
+CREATE FUNCTION data_proxy.requests(regclass)
 RETURNS TABLE (backend text, request jsonb)
 LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp
@@ -444,8 +448,6 @@ WITH m AS MATERIALIZED (
 SELECT
     a.backend,
     jsonb_build_object(
-        'version', 1,
-        'operation', 'scan',
         'table', (
             SELECT jsonb_build_object(
                 'schema', m.schema_name, 'name', m.table_name,
@@ -482,8 +484,8 @@ GROUP BY a.backend, a.policy
 ORDER BY min(a.ordinality);
 $requests$;
 -- +goose StatementEnd
-COMMENT ON FUNCTION data_proxy.backend_requests(regclass) IS 'Build authorized backend requests with current published metadata';
-REVOKE ALL ON FUNCTION data_proxy.backend_requests(regclass) FROM public;
+COMMENT ON FUNCTION data_proxy.requests(regclass) IS 'Build authorized backend requests with current published metadata';
+REVOKE ALL ON FUNCTION data_proxy.requests(regclass) FROM public;
 
 
 COMMENT ON FUNCTION data_proxy.access(regclass) IS

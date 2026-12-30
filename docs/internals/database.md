@@ -52,7 +52,9 @@ PostgREST serves none of these schemas, so none of their functions is a route.
 | `dbos` | The workflow tables. DBOS owns them. |
 
 - Goose[^goose] creates `rbac.roles` and fills it from `migrations/rbac.json`.
-- The `data_proxy` functions that the `pg_data_proxy` extension calls by name are: the foreign data wrapper handler and validator, `access`, `rpc_schema`, `invalidate_backends`, `publish`, `unpublish`, `published_tables` and `valid_backends`.
+- The `data_proxy` schema contains the foreign data wrapper handler, validator and `invalidate_backends` trigger. Request helpers include `access` and `requests`.
+  Publication helpers include `publish`, `unpublish`, `published_tables` and `valid_backends`.
+- `rpc_schema` supplies HTTP context to the DuckDB snapshot and change functions. The approximate-count wrapper uses an explicit schema argument.
 - Every other function lives in the schema of its subject: `config`, `schemas`, `syncs` or `postgrest`.
 
 ### Defaults

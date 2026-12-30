@@ -5,25 +5,10 @@
 #include "lib/stringinfo.h"
 #include "utils/builtins.h"
 #include "utils/fmgrprotos.h"
-#include "utils/guc.h"
 #include "utils/jsonb.h"
+#include "utils/json.h"
 #include "utils/lsyscache.h"
 #include "utils/numeric.h"
-
-PG_FUNCTION_INFO_V1(pg_data_proxy_interval_filter);
-
-/** Render temporal policy values in ISO form and UTC, independently of caller settings. */
-const char *pg_data_proxy_temporal_output(Oid output, Datum datum)
-{
-    const int nest = NewGUCNestLevel();
-    const char *printed;
-
-    set_config_option("DateStyle", "ISO", PGC_USERSET, PGC_S_SESSION, GUC_ACTION_SAVE, true, 0, false);
-    set_config_option("TimeZone", "UTC", PGC_USERSET, PGC_S_SESSION, GUC_ACTION_SAVE, true, 0, false);
-    printed = OidOutputFunctionCall(output, datum);
-    AtEOXact_GUC(false, nest);
-    return printed;
-}
 
 /** Limits of the exact comparison. DuckDB holds at most 38 digits in a DECIMAL, so both sides of a comparison must fit
  * them. The integer types hold the digits of their widest value. */
@@ -115,7 +100,7 @@ static const char *interval_member(Jsonb *interval, const char *key)
 {
     JsonbValue found;
 
-    if (getKeyJsonValueFromContainer(&interval->root, key, (int)strlen(key), &found) == NULL || found.type == jbvNull) {
+    if (pg_data_proxy_json_get(&interval->root, key, &found) == NULL || found.type == jbvNull) {
         return NULL;
     }
 
@@ -257,7 +242,7 @@ static IntervalOperand number_operand(const IntervalGrant *grant, const Interval
     const NumberBound low = number_bound(grant->lower);
     const NumberBound high = number_bound(grant->upper);
     const ColumnShape shape = column_shape(column->type);
-    const char *name = pg_data_proxy_duckdb_identifier(column->name);
+    const char *name = duckdb_identifier(column->name);
     IntervalOperand operand = {.column = name, .lower = low.text, .upper = high.text};
     int fraction = Max(shape.scale, low.fraction);
     int widest = Max(shape.digits, low.integer);
@@ -316,21 +301,18 @@ static const char *temporal_literal(const TemporalKind *kind, const char *bound)
 {
     Oid input;
     Oid ioparam;
-    Oid output;
-    bool varlena;
     Datum value;
 
     getTypeInputInfo(kind->type, &input, &ioparam);
-    getTypeOutputInfo(kind->type, &output, &varlena);
     value = OidInputFunctionCall(input, pstrdup(bound), ioparam, INTERVAL_NO_TYPMOD);
-    return psprintf("%s %s", kind->duckdb, quote_literal_cstr(pg_data_proxy_temporal_output(output, value)));
+    return psprintf("%s %s", kind->duckdb, quote_literal_cstr(JsonEncodeDateTime(NULL, value, kind->type, &(int){0})));
 }
 
 /** Render a date, timestamp or timestamptz interval. The column type must be the kind of the interval. */
 static IntervalOperand temporal_operand(const IntervalGrant *grant, const IntervalColumn *column)
 {
     const TemporalKind *kind = temporal_kind(grant, column);
-    IntervalOperand operand = {.column = pg_data_proxy_duckdb_identifier(column->name), .lower = NULL, .upper = NULL};
+    IntervalOperand operand = {.column = duckdb_identifier(column->name), .lower = NULL, .upper = NULL};
 
     if (grant->lower != NULL) {
         operand.lower = temporal_literal(kind, grant->lower);
@@ -367,7 +349,7 @@ static const char *interval_condition(const IntervalGrant *grant, const Interval
 }
 
 /** Render a stored interval for the policy renderer and the SQL diagnostic binding. */
-const char *pg_data_proxy_render_interval(Jsonb *interval, const char *name, const char *type)
+const char *duckdb_render_interval(Jsonb *interval, const char *name, const char *type)
 {
     const IntervalGrant grant = interval_decode(interval);
     const IntervalColumn column = {.name = name, .type = type};
@@ -378,8 +360,3 @@ const char *pg_data_proxy_render_interval(Jsonb *interval, const char *name, con
 }
 
 /** Render the condition that keeps the rows inside one interval grant, as DuckDB SQL for one column. */
-Datum pg_data_proxy_interval_filter(PG_FUNCTION_ARGS)
-{
-    PG_RETURN_TEXT_P(cstring_to_text(pg_data_proxy_render_interval(
-        PG_GETARG_JSONB_P(0), text_to_cstring(PG_GETARG_TEXT_PP(2)), text_to_cstring(PG_GETARG_TEXT_PP(1)))));
-}

@@ -17,6 +17,7 @@ Checks: >-
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
 WarningsAsErrors: "*"
 CheckOptions:
+  bugprone-easily-swappable-parameters.IgnoredParameterNames: '"";iterator;Iterator;begin;Begin;end;End;first;First;last;Last;lhs;Lhs;rhs;Rhs;key'
   readability-magic-numbers.IgnoredFloatingPointValues: '1000.0;3.0'
   readability-magic-numbers.IgnoreMacros: true
   readability-function-cognitive-complexity.Threshold: 25

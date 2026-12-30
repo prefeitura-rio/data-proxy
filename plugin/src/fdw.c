@@ -15,6 +15,8 @@
 PG_MODULE_MAGIC_EXT(.name = "pg_data_proxy", .version = "1.0.0");
 PG_FUNCTION_INFO_V1(pg_data_proxy_handler);
 
+const Cost pg_data_proxy_tuple_cost = 0.14;
+
 static bool explain_requests;
 
 /** Reject obsolete or unknown plugin settings rather than accepting custom GUC placeholders. */
@@ -26,12 +28,6 @@ void _PG_init(void)
     MarkGUCPrefixReserved("pg_data_proxy");
 }
 
-/** Reject invalid public options without consulting private execution metadata. */
-static pg_noreturn void invalid_option_value(const char *message)
-{
-    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("%s", message)));
-}
-
 /** Estimate rows from public configuration without querying claims, policy or source data. */
 static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 {
@@ -39,18 +35,12 @@ static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
     double rows = PG_DATA_PROXY_DEFAULT_ROWS;
     (void)root;
 
-    if (pg_data_proxy_table_option(oid, "backends") == NULL) {
-        invalid_option_value("backends is required");
-    }
-
     if (configured != NULL && !pg_data_proxy_parse_estimate(configured, &rows)) {
-        invalid_option_value("invalid public row estimate");
+        pg_data_proxy_invalid_parameter("invalid public row estimate");
     }
 
     relation->tuples = rows;
     relation->rows = clamp_row_est(rows);
-
-    (void)pg_data_proxy_unique_key(oid);
 }
 
 // cppcheck-suppress-begin constParameterCallback

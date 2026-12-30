@@ -7,7 +7,7 @@
 | Token and cache check   | `proxy/src/proxy/handler.lua`, `proxy/src/proxy/request.lua`    |
 | Role and scope checks   | `migrations/rbac.json`, `migrations/console/00005_rbac.sql`     |
 | Pre-request hook        | `migrations/console/00004_pre_request.sql`                      |
-| Row policy at read time | `plugin/src/backend.c`, `plugin/extensions/duckdb/src/policy.c` |
+| Row policy at read time | `plugin/src/stream.c`, `plugin/extensions/duckdb/src/policy.c` |
 
 > **Watch out**
 >

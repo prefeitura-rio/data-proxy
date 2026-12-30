@@ -149,7 +149,11 @@ function serve() {
   for (const method of ["GET", "POST"]) {
     gatewayRpc(method, "changes", { table: FULL_TABLE, start });
     const approximate = safeJson(
-      gatewayRpc(method, "approx_count_distinct", { table: FULL_TABLE, column: "unit_id" }),
+      gatewayRpc(method, "approx_count_distinct", {
+        schema: SCHEMA,
+        table: FULL_TABLE,
+        column: "unit_id",
+      }),
     );
     test.expect(
       `${method} approximate count sees every unit`,

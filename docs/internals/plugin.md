@@ -29,7 +29,7 @@ The publisher rejects native tables and foreign tables of another FDW. A failed 
 1. PostgreSQL plans the scan without reading claims, policies or source rows.
 2. The first scan iteration resolves `data_proxy.access(regclass)` as the extension owner.
 3. Access checks token permissions and schema access, then returns policy and disjoint source selections.
-4. The core groups sources by backend and creates one protocol 1 request for each backend.
+4. The core groups sources by backend and creates one request for each backend.
 5. The core checks each selected registry entry before any backend starts.
 6. SQL and library handlers return batches in source order. A later backend error aborts the query, but cursor clients can receive earlier rows.
 
@@ -97,14 +97,13 @@ This models result transfer and conversion without reading private counts during
 
 ## Executor contract
 
-Protocol 1 requests carry `version`, `request_id`, `operation`, `table`, `columns`, `sources`, `policy` and `options`.
+Requests carry `table`, `columns`, `sources` and `policy`.
 Optional `predicates`, `order`, `limit` and `aggregate` fields describe exact work. Numeric values travel as strings.
 
 The table reference and `table.settings` come from owner-published metadata.
 The DuckDB C scan reads only the request and its own source registry, never core metadata or access functions. Each source contains its name, reference, include selections and exclude selections.
 
 The policy remains structured JSON data, never caller-supplied SQL.
-The core replaces request options with the current registry options.
 
 The DuckDB library backend composes SQL in C and attaches the owner-published DuckLake catalog.
 It quotes identifiers and values separately. Include, exclude and policy conditions apply inside every source scan, before the union.
@@ -124,7 +123,7 @@ Before another proxy scan starts, the core drains the open stream into its own u
 The suspended scan then reads that store, which can spill under `work_mem`.
 
 SQL handlers also use batched cursors. PostgreSQL and handler internals can still materialize intermediate results.
-The core service for extension RPCs retains its materialized output contract.
+SQL function wrappers can still materialize their results.
 User calls to `duckdb.query()` do not trigger draining and can fail while a proxy stream remains open.
 
 Internal cursors stay invisible in `pg_cursors`, so that view does not list their composed SQL. Visibility is not a session access-control boundary.
@@ -135,7 +134,7 @@ PostgreSQL resource owners release backend portals after errors. Plain scans avo
 
 AVG carries the sum as `numeric` and the count as `bigint`. The C adapter divides them with PostgreSQL numeric functions.
 An SQL division beside `duckdb.query` is unsafe because pg_duckdb can translate its numeric casts to fixed decimals.
-A denied ungrouped aggregate produces count zero and NULL for the other measures without a backend call.
+Denied ungrouped aggregates use their PostgreSQL initial values or NULL without a backend call.
 
 A SQL handler takes `jsonb` and returns `SETOF record`. The core declares its expected columns from the foreign table.
 A library handler receives the request and expected descriptor through the public C API. Its fetch callback receives the core-owned batch store.
@@ -147,12 +146,15 @@ They must raise errors instead of treating failures as successful completion. A 
 
 See the [backend guide](backends.md) for registration, capabilities and the public library API.
 
-## Shared RPCs and diagnostics
+## Extension functions and diagnostics
 
-`api.approx_count_distinct` uses core services for schema context, RBAC, column validation and typed RPC filters.
-It applies the same execution-time access path as foreign scans.
-Every selected backend must declare the approximate-count capability. Missing support raises `0A000` (`feature_not_supported`).
-`PT409` reports an RPC column without an exact backend representation.
+`api.approx_count_distinct` belongs to the DuckDB extension. Its SQL wrapper accepts explicit schema, table, column, groups, precision and structured predicates.
+It executes a custom PostgreSQL aggregate through the normal FDW upper path and converts the result to JSONB.
+The core uses the same execution-time access path as other foreign scans.
+PostgREST exposes the SQL function automatically. The core contains no HTTP header handling or PostgREST filter parser.
+
+The aggregate requires exact pushdown. Unsupported columns, filters or backends cause local execution to raise `0A000` (`feature_not_supported`).
+Schema reach failures raise `42501` before catalog lookup.
 
 The DuckDB extension uses `datasketches` with precision 4 to 21.
 `api.current_snapshot` and `api.changes` use checked schema context and extension-owned functions.
@@ -174,17 +176,18 @@ Backend authors must propagate cancellation and set timeouts on external calls.
 | `scripts/plugin.nu` | Commands. |
 | `plugin/src/pg_data_proxy.h` | The core internal header. |
 | `plugin/extensions/duckdb/src/pg_data_proxy_duckdb.h` | The DuckDB library internal header. |
-| `plugin/include/pg_data_proxy_backend.h` | The public library-backend ABI. |
+| `plugin/include/pg_data_proxy_backend.h` | The public ABI and source-only PostgreSQL error and JSONB helpers. |
 | `plugin/src/fdw.c` | Planner callbacks, EXPLAIN and public estimates. |
 | `plugin/src/plan.c` | Capabilities, exact predicates, bound values and safe top-N requests. |
 | `plugin/src/upper.c` | Single-backend grouping and aggregate paths. |
-| `plugin/src/core.c` | Versioned public typing, binding and authorized dispatch services. |
-| `plugin/extensions/duckdb/src/api.c` | Typed RPC filter parsing and approximate distinct counts. |
 | `plugin/src/options.c` | Foreign-table and column options. |
 | `plugin/src/scan.c` | Query-owned tuples, iteration and rescan state. |
-| `plugin/src/backend.c` | Owner execution, request grouping, registry checks and generic dispatch. |
-| `plugin/src/rpc.c` | Routed RPC authorization, exact columns and typed filter parsing. |
-| `plugin/extensions/duckdb/src/duckdb.c` | Public ABI callback, loaders, attachment, SPI and typed rows. |
+| `plugin/src/registry.c` | Owner execution, registry checks and routine resolution. |
+| `plugin/src/stream.c` | Request grouping, stream lifecycle and the SQL-handler adapter. |
+| `plugin/extensions/duckdb/src/duckdb.c` | Routine handler and cursor lifecycle. |
+| `plugin/extensions/duckdb/src/source.c` | Source loaders, catalog identities, setup and attachment. |
+| `plugin/extensions/duckdb/src/transport.c` | Type conversions, row shapes and the tuple receiver. |
+| `plugin/extensions/duckdb/pg_data_proxy_duckdb--1.0.0.sql` | Extension functions and the custom aggregate. |
 | `plugin/extensions/duckdb/src/compose.c` | Source scans, predicates, unions, aggregates and top-N SQL. |
 | `plugin/extensions/duckdb/src/policy.c` | The closed policy grammar and typed rendering. |
 | `plugin/extensions/duckdb/src/interval.c` | Interval validation and DuckDB predicates. |
@@ -338,6 +341,26 @@ A second backend in a test is the real DuckDB handler registered under another n
 
 No test uses a fake backend.
 The extensions case loads every baked DuckDB extension without a download.
+Regression fixtures contain native reference rows, authentication helpers and publication helpers. They contain no separate SQL request renderer.
+
+### Output and diagnostics
+
+The runner prints a stage banner before each regression or isolation suite and one result line per test.
+PostgREST banners identify the configuration variant and pass. A failed regression prints its complete diff before database cleanup.
+
+```text
+== runtime ==
+ok 1         - duckdb                                    157 ms
+ok 2         - matrix                                   1432 ms
+== application ==
+ok 1         - install                                   253 ms
+```
+
+PostgreSQL retains full diagnostics in `$DEVENV_STATE/pg/log/postgresql.log`. Bootstrap output goes to `$DEVENV_STATE/pg/startup.log`.
+SeaweedFS[^seaweedfs] retains its logs in `$DEVENV_STATE/s3/log` and sends only errors to the terminal.
+These paths use `.devenv/test-state` during component tests. Interactive shells use the component profile's state directory.
+
+Regression results remain under `$DEVENV_STATE/plugin/fixtures/results`. Standalone isolation results remain under `$DEVENV_STATE/plugin/isolation`.
 
 ### Test tools and coverage
 
@@ -475,3 +498,4 @@ CI builds amd64 only. The plugin has no arm64 evidence yet. Add an arm64 job wit
 [^pg-regress]: <https://www.postgresql.org/docs/current/regress.html>
 [^pgxs]: <https://www.postgresql.org/docs/current/extend-pgxs.html>
 [^ubsan]: <https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html>
+[^seaweedfs]: https://seaweedfs.com

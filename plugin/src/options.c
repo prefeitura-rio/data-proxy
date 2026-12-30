@@ -48,18 +48,17 @@ static DefElem *find_option(const List *options, const char *name)
     return NULL;
 }
 
-/** Return the text of a foreign-table option, or NULL when absent. */
+/** Table options override the supported server defaults. */
 const char *pg_data_proxy_table_option(Oid relation, const char *name)
 {
-    DefElem *option = find_option(GetForeignTable(relation)->options, name);
+    const ForeignTable *table = GetForeignTable(relation);
+    DefElem *option = find_option(table->options, name);
+
+    if (option == NULL) {
+        option = find_option(GetForeignServer(table->serverid)->options, name);
+    }
 
     return option != NULL ? defGetString(option) : NULL;
-}
-
-/** Raise an invalid-parameter error with a fixed message. */
-static pg_noreturn void invalid_parameter(const char *message)
-{
-    ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("%s", message)));
 }
 
 /** Resolve a public startup cost, with table options overriding server options. */
@@ -68,13 +67,6 @@ Cost pg_data_proxy_startup_cost(Oid relation)
     const char *value = pg_data_proxy_table_option(relation, "startup_cost");
     double cost = PG_DATA_PROXY_STARTUP_COST;
 
-    if (value == NULL) {
-        DefElem *option = find_option(GetForeignServer(GetForeignTable(relation)->serverid)->options, "startup_cost");
-
-        if (option != NULL) {
-            value = defGetString(option);
-        }
-    }
     if (value != NULL && !pg_data_proxy_parse_estimate(value, &cost)) {
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid public startup cost")));
     }
@@ -87,104 +79,70 @@ const char *pg_data_proxy_unique_key(Oid relation)
     const char *key = pg_data_proxy_table_option(relation, "unique_key");
 
     if (key != NULL && get_attnum(relation, key) <= 0) {
-        invalid_parameter("unique_key must name a column of the foreign table");
+        pg_data_proxy_invalid_parameter("unique_key must name a column of the foreign table");
     }
 
     return key;
 }
 
-/** What the options of one statement say, for the checks that need the whole set. PostgreSQL rejects a repeated option
- * before the validator runs, so the validator never sees a name twice. */
-typedef struct SeenOptions {
-    bool backends;
-} SeenOptions;
-
-/** The largest edit distance at which a name is suggested, as in postgres_fdw. */
 enum { OPTION_SUGGESTION_DISTANCE = 4 };
 
-/** Accept the unique key as a non-empty column name. */
-static void validate_unique_key(DefElem *option, SeenOptions *seen)
-{
-    (void)seen;
-    if (*defGetString(option) == '\0') {
-        invalid_parameter("invalid unique_key option");
-    }
-}
-
-/** Accept an ordered backend list. Each backend validates its own source suffix. */
-static void validate_backends(DefElem *option, SeenOptions *seen)
-{
-    const char *value = defGetString(option);
-    const char *start = value;
-    bool source = false;
-
-    seen->backends = true;
-    if (*value == '\0') {
-        invalid_parameter("backends requires a nonempty backend list");
-    }
-    for (const char *cursor = value;; cursor++) {
-        if (*cursor == ',' || *cursor == '\0') {
-            if (cursor == start || cursor[-1] == ':') {
-                invalid_parameter("backends contains an empty entry");
-            }
-            if (*cursor == '\0') {
-                break;
-            }
-            start = cursor + 1;
-            source = false;
-        } else if (*cursor == ':') {
-            if (source || cursor == start) {
-                invalid_parameter("a backend entry accepts one source suffix");
-            }
-            source = true;
-        } else if (!((*cursor >= 'a' && *cursor <= 'z') || (*cursor >= '0' && *cursor <= '9') || *cursor == '_')) {
-            invalid_parameter("invalid character in backends option");
-        }
-    }
-}
-
-/** Accept the public row estimate. */
-static void validate_rows(DefElem *option, SeenOptions *seen)
-{
-    double rows;
-
-    (void)seen;
-    if (!pg_data_proxy_parse_estimate(defGetString(option), &rows)) {
-        invalid_parameter("invalid public row estimate");
-    }
-}
-
-static void validate_startup_cost(DefElem *option, SeenOptions *seen)
-{
-    double cost;
-
-    (void)seen;
-    if (!pg_data_proxy_parse_estimate(defGetString(option), &cost)) {
-        invalid_parameter("invalid public startup cost");
-    }
-}
-
-/** The options of a foreign table, each with the check that accepts its value. */
 static const struct {
     const char *name;
-    void (*validate)(DefElem *option, SeenOptions *seen);
+    const char *message;
 } options_table[] = {
-    {"rows", validate_rows},
-    {"startup_cost", validate_startup_cost},
-    {"unique_key", validate_unique_key},
-    {"backends", validate_backends},
+    {"rows", "invalid public row estimate"},
+    {"startup_cost", "invalid public startup cost"},
+    {"unique_key", "invalid unique_key option"},
+    {"backends", "invalid backends option"},
 };
 
-/** Return the check of a supported option, or NULL for another name. */
-static void (*option_check(const char *name))(DefElem *, SeenOptions *)
+static void parse_backend_entry(char *name)
 {
-    for (size_t i = 0; i < lengthof(options_table); i++) {
-        if (strcmp(name, options_table[i].name) == 0) {
-            return options_table[i].validate;
+    char *source = (strchr)(name, ':');
+
+    if (source != NULL) {
+        if (source == name || source[1] == '\0') {
+            pg_data_proxy_invalid_parameter("backends contains an empty entry");
+        }
+        if ((strchr)(source + 1, ':') != NULL) {
+            pg_data_proxy_invalid_parameter("a backend entry accepts one source suffix");
+        }
+        *source = '\0';
+    }
+    if (*name < 'a' || *name > 'z' || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_") != strlen(name)) {
+        pg_data_proxy_invalid_parameter("invalid backend name");
+    }
+}
+
+/** Parse the backend grammar once, without identifier truncation or case folding. */
+static List *backend_names(const char *value)
+{
+    List *names;
+    char *copy;
+
+    if (value == NULL || *value == '\0') {
+        pg_data_proxy_invalid_parameter("backends requires a nonempty backend list");
+    }
+    for (const char *cursor = value; *cursor != '\0'; cursor++) {
+        if (*cursor == '"' || isspace((unsigned char)*cursor) || iscntrl((unsigned char)*cursor)) {
+            pg_data_proxy_invalid_parameter("invalid character in backends option");
         }
     }
+    copy = pstrdup(value);
+    if (!SplitGUCList(copy, ',', &names) || names == NIL) {
+        pg_data_proxy_invalid_parameter("backends contains an empty entry");
+    }
+    foreach_ptr(char, name, names)
+    {
+        parse_backend_entry(name);
+    }
+    return names;
+}
 
-    return NULL;
+List *pg_data_proxy_backend_names(Oid table)
+{
+    return backend_names(pg_data_proxy_table_option(table, "backends"));
 }
 
 /** Return the supported option name that is closest to the given name, or NULL when none is near. */
@@ -200,8 +158,7 @@ static const char *closest_option(const char *name)
     return getClosestMatch(&match);
 }
 
-/** Raise the error for an option that the context does not accept. A foreign table gets the closest option name as a
- * hint, as postgres_fdw does. A server has no options, so the hint says that. */
+/** Suggest the closest table option, or identify the supported option context. */
 static pg_noreturn void invalid_option(const char *name, Oid context)
 {
     const char *hint = NULL;
@@ -221,12 +178,31 @@ static pg_noreturn void invalid_option(const char *name, Oid context)
                     hint == NULL ? 0 : errhint("%s", hint)));
 }
 
-/** Require the backend contract. */
-static void validate_required(Oid context, const SeenOptions *seen)
+static void validate_value(DefElem *option, const char *message)
 {
-    if (context == ForeignTableRelationId && !seen->backends) {
-        invalid_parameter("backends is required");
+    const char *value = defGetString(option);
+    double estimate;
+
+    if (strcmp(option->defname, "backends") == 0) {
+        (void)backend_names(value);
+    } else if (strcmp(option->defname, "unique_key") == 0 ? *value == '\0'
+                                                          : !pg_data_proxy_parse_estimate(value, &estimate)) {
+        pg_data_proxy_invalid_parameter(message);
     }
+}
+
+static const char *option_message(const char *name, Oid context)
+{
+    if (context != ForeignTableRelationId &&
+        !(context == ForeignServerRelationId && strcmp(name, "startup_cost") == 0)) {
+        return NULL;
+    }
+    for (size_t index = 0; index < lengthof(options_table); index++) {
+        if (strcmp(name, options_table[index].name) == 0) {
+            return options_table[index].message;
+        }
+    }
+    return NULL;
 }
 
 PG_FUNCTION_INFO_V1(pg_data_proxy_validator);
@@ -236,30 +212,27 @@ Datum pg_data_proxy_validator(PG_FUNCTION_ARGS)
 {
     List *options = untransformRelOptions(PG_GETARG_DATUM(0));
     Oid context = PG_GETARG_OID(1);
-    SeenOptions seen = {0};
+    bool backends = false;
 
     foreach_node(DefElem, option, options)
     {
-        void (*check)(DefElem *, SeenOptions *) = NULL;
-
-        if (context == ForeignTableRelationId) {
-            check = option_check(option->defname);
-        } else if (context == ForeignServerRelationId && strcmp(option->defname, "startup_cost") == 0) {
-            check = validate_startup_cost;
-        }
+        const char *value = defGetString(option);
+        const char *message = option_message(option->defname, context);
 
         if (context == AttributeRelationId && strcmp(option->defname, "source_type") == 0) {
-            if (*defGetString(option) == '\0') {
-                invalid_parameter("source_type requires a nonempty type name");
+            if (*value == '\0') {
+                pg_data_proxy_invalid_parameter("source_type requires a nonempty type name");
             }
-        } else {
-            if (check == NULL) {
-                invalid_option(option->defname, context);
-            }
-            check(option, &seen);
+            continue;
         }
+        if (message == NULL) {
+            invalid_option(option->defname, context);
+        }
+        validate_value(option, message);
+        backends |= strcmp(option->defname, "backends") == 0;
     }
-
-    validate_required(context, &seen);
+    if (context == ForeignTableRelationId && !backends) {
+        pg_data_proxy_invalid_parameter("backends is required");
+    }
     PG_RETURN_VOID();
 }

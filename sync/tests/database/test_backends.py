@@ -83,36 +83,38 @@ class TestValidCapabilities:
 
 
 class TestRegister:
-    """A registration needs a name, a protocol, a vocabulary and a handler of the extension."""
+    """A registration needs an owner-controlled handler and declared capabilities."""
 
     @pytest.mark.parametrize(
-        ("name", "protocol", "capabilities", "options"),
+        ("name", "capabilities", "handler"),
         [
-            pytest.param("Bad", 1, "{}", "{}", id="name-upper-case"),
-            pytest.param("a__b", 1, "{}", "{}", id="name-double-underscore"),
-            pytest.param("register", 1, "{}", "{}", id="name-reserved"),
-            pytest.param("probe", 2, "{}", "{}", id="protocol"),
-            pytest.param("probe", 1, '{"unknown":1}', "{}", id="capabilities"),
-            pytest.param("probe", 1, "{}", "[]", id="options-not-object"),
-            pytest.param("probe", 1, "{}", "{}", id="handler-outside-backends"),
+            pytest.param(
+                "Bad", "{}", "backends.duckdb(internal)", id="name-upper-case"
+            ),
+            pytest.param(
+                "a__b", "{}", "backends.duckdb(internal)", id="name-double-underscore"
+            ),
+            pytest.param(
+                "register", "{}", "backends.duckdb(internal)", id="name-reserved"
+            ),
+            pytest.param(
+                "probe", '{"unknown":1}', "backends.duckdb(internal)", id="capabilities"
+            ),
+            pytest.param(
+                "probe", "{}", "pg_catalog.now()", id="handler-outside-backends"
+            ),
         ],
     )
     async def test_an_invalid_registration_is_refused(
-        self,
-        console_api: Postgres,
-        name: str,
-        protocol: int,
-        capabilities: str,
-        options: str,
+        self, console_api: Postgres, name: str, capabilities: str, handler: str
     ) -> None:
-        """The handler pg_catalog.now() is outside the schema backends, so every case is refused."""
+        """Every case changes one field of an otherwise valid registration."""
         state = await refusal(
             console_api,
-            "SELECT backends.register(%s, 'pg_catalog.now()'::regprocedure, %s, %s::jsonb, %s::jsonb)",
+            "SELECT backends.register(%s, %s::regprocedure, %s::jsonb)",
             name,
-            protocol,
+            handler,
             capabilities,
-            options,
         )
 
         assert state == INVALID_PARAMETER

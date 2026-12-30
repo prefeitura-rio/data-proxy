@@ -120,10 +120,10 @@ static bool empty_aggregate(const ForeignScanState *node)
     if (empty == NIL) {
         return false;
     }
-    foreach_node(Boolean, count, empty)
+    foreach_ptr(const Const, value, empty)
     {
-        slot->tts_values[index] = Int64GetDatum(0);
-        slot->tts_isnull[index++] = !boolVal(count);
+        slot->tts_values[index] = value->constvalue;
+        slot->tts_isnull[index++] = value->constisnull;
     }
     ExecStoreVirtualTuple(slot);
     state->empty_returned = true;

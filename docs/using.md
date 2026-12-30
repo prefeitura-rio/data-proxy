@@ -104,7 +104,8 @@ curl \
   --data-urlencode "order=city"
 ```
 
-Use the shared `approx_count_distinct` RPC for approximate distinct counts.
+Use the DuckDB extension's `approx_count_distinct` function for approximate distinct counts.
+Supply the physical schema name and a JSONB filter array. See the [function arguments](rpc.md#shared-serving-rpcs).
 Use the `Prefer` header to request a row total. Distinct counts and pagination totals answer different questions.
 
 ## Counts

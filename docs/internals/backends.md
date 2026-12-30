@@ -9,7 +9,7 @@ DuckDB is the library extension `pg_data_proxy_duckdb` under `plugin/extensions/
 {{#include ../diagrams/backend-dispatch.mmd}}
 ```
 
-**Where to look in the code:** `plugin/src/backend.c` (dispatch and registry checks), `plugin/include/pg_data_proxy_backend.h` (public ABI) and `plugin/extensions/duckdb/src/duckdb.c` (the DuckDB handler).
+**Where to look in the code:** `plugin/src/registry.c` (registry checks) and `plugin/src/stream.c` (dispatch), `plugin/include/pg_data_proxy_backend.h` (public ABI) and `plugin/extensions/duckdb/src/duckdb.c` (the DuckDB handler).
 
 All SQL and library backends use the private `backends` schema.
 Extension-owned helper objects use `backends.<extension>__<object>`, such as `backends.duckdb__sources`.
@@ -22,24 +22,22 @@ PostgREST does not serve this schema. Request roles cannot register handlers or 
 
 ## Register a handler
 
-The extension owner creates a handler in `backends`. The handler takes one `jsonb` argument and returns `SETOF record`.
+The extension owner creates a handler in `backends`. SQL handlers take `jsonb` and return `SETOF record`.
+C handlers take `internal` and return the backend routine as `internal`.
 It must declare `STABLE`, and its owner must match the owner of `pg_data_proxy`.
 
 ```sql
 SELECT backends.register(
     'crm',
     'backends.crm(jsonb)'::regprocedure,
-    1,
-    '{"predicates":{"bigint":["eq","lt"]},"limit":true}'::jsonb,
-    '{}'::jsonb
+    '{"predicates":{"bigint":["eq","lt"]},"limit":true}'::jsonb
 );
 ```
 
-`data_proxy.backends` stores the name, handler identity, protocol, capabilities, enabled flag and options.
-An unknown protocol version fails registration. Protocol 1 is the only supported version.
+`data_proxy.backends` stores the name, handler identity, capabilities and enabled flag.
 Registration updates an existing backend but does not enable a disabled backend.
 
-`CREATE EXTENSION pg_data_proxy_duckdb` creates `backends.duckdb(jsonb)` and registers it through the same API as other library backends.
+`CREATE EXTENSION pg_data_proxy_duckdb` creates `backends.duckdb(internal)` and registers it through the same API as other library backends.
 Its control file requires `pg_data_proxy` and `pg_duckdb`.
 `backends.duckdb__sources` describes sources inside that backend. Only `ducklake` has a seeded entry.
 Only the owner supplies source load statements and scan-function names. A source is not a separate backend.
@@ -51,6 +49,8 @@ The function reconciles named connections and preserves `ducklake`. It rejects u
 Only BigQuery works as a source adapter, and its settings must remain empty.
 
 Read entries use the connection name in `source`, such as `{"backend":"duckdb","source":"test"}`.
+Source names preserve case, dots and hyphens. Read entries reject commas, colons, double quotes, whitespace and control characters.
+
 The schema's `connection` independently selects ingestion. Both resolve the named deployment definition, not an implicit adapter name.
 The registry stores connection names, adapter types, loader statements and scan-function names. It stores no credential content.
 
@@ -64,11 +64,10 @@ See [Named connections](../k8s.md#named-connections) for deployment configuratio
 The core calls a registered SQL handler with one bound `jsonb` request and a column declaration from the trusted query plan.
 PostgreSQL checks returned record types against that declaration. An incompatible row fails the request.
 
-Each scan validates the request protocol and all selected registry entries before opening a handler. Disabled backends fail before execution.
+Each scan validates all selected registry entries before opening a handler. Disabled backends fail before execution.
 Registry state and capabilities follow the scan snapshot. A registry change affects new scans, not a cursor already in progress.
 The core still checks the handler function contract at dispatch.
 
-The core copies registry options into `request.options`, replacing any options in the request.
 A NULL policy produces no handler call.
 
 Execution uses the extension owner's database privileges and `search_path = pg_catalog, pg_temp`.
@@ -79,34 +78,35 @@ A handler must raise an error instead of returning a partial result after failur
 The core preserves the handler's SQLSTATE.
 
 The core fetches SQL handlers through invisible SPI cursors in batches of at most 1024 rows. It avoids a complete SPI result table.
-PostgreSQL or the SQL handler implementation can still materialize intermediate results. Core RPC services retain their materialized output contract.
+PostgreSQL or the SQL handler implementation can still materialize intermediate results. SQL function wrappers can materialize their results.
 
 ## Library handlers
 
 Compile a library against the same PostgreSQL major version as the server. Include `pg_data_proxy_backend.h` from `plugin/include` or the installed extension headers.
 The core image includes the public header in `/include`.
+Its inline error and JSONB helpers delegate to PostgreSQL. They add no library symbols or callback slots.
 
-The library exports this entry point:
+The registered C handler returns a `PgDataProxyBackendRoutine` through PostgreSQL's function manager.
+The core calls the handler by OID. It performs no separate library-symbol lookup.
+The routine contains ABI version 1, its size and the `open`, `fetch` and `close` callbacks.
+
+The core rejects incompatible versions, sizes and missing callbacks before execution.
+Both libraries must use the same public header. Rebuild and deploy them together after an ABI change.
 
 ```c
-const PgDataProxyBackendApi *pg_data_proxy_backend(void);
-```
+PG_FUNCTION_INFO_V1(crm_handler);
 
-It returns a `PgDataProxyBackendApi` with `abi_version`, `struct_size` and `open`, `fetch` and `close` callbacks.
-The core rejects unknown ABI versions, incompatible sizes and missing callbacks before execution.
-
-```c
-static const PgDataProxyBackendApi api = {
-    .abi_version = PG_DATA_PROXY_BACKEND_ABI_VERSION,
-    .struct_size = (uint32)sizeof(PgDataProxyBackendApi),
-    .open = open_scan,
-    .fetch = fetch_rows,
-    .close = close_scan
-};
-
-const PgDataProxyBackendApi *pg_data_proxy_backend(void)
+Datum crm_handler(PG_FUNCTION_ARGS)
 {
-    return &api;
+    static PgDataProxyBackendRoutine routine = {
+        .abi_version = PG_DATA_PROXY_ABI_VERSION,
+        .struct_size = (uint32)sizeof(PgDataProxyBackendRoutine),
+        .open = open_scan,
+        .fetch = fetch_rows,
+        .close = close_scan
+    };
+
+    PG_RETURN_POINTER(&routine);
 }
 ```
 
@@ -124,39 +124,46 @@ Callbacks must not recursively start another proxy scan.
 The core permits one open library backend stream per session. SQL handler cursors do not occupy that slot. Before another proxy scan needs a backend, it drains the open stream and closes its cursor.
 The suspended consumer retains its unread rows. Concurrent consumers therefore use buffering instead of overlapping backend results.
 
-C backends must honor the descriptor and batch limit. Do not free or retain the request, descriptor or supplied row store.
+C backends must honor the descriptor and batch limit. The request and descriptor remain valid until `close`.
+Do not free them or retain them after `close`. Use the supplied row store only during its fetch callback.
 Use PostgreSQL errors and cancellation checks inside callbacks. A late error aborts the query after a cursor client might receive earlier rows.
 
-The entry point returns the API without source reads. The core can inspect library contracts during planning and scan initialization.
+The handler returns the routine without source reads. The core can inspect library contracts during planning and scan initialization.
 DuckDB rejects `duckdb.force_execution` during this inspection and again at scan start.
 This keeps engine-specific settings outside the core.
 
-Create a `STABLE` C handler with the registration signature in the same library. Its catalog entry identifies the library.
-The core loads `pg_data_proxy_backend` from that library instead of invoking the SQL handler symbol.
+Register the C routine with this SQL signature:
 
 ```sql
-CREATE FUNCTION backends.crm(jsonb) RETURNS SETOF record
+CREATE FUNCTION backends.crm(internal) RETURNS internal
 AS '$libdir/pg_data_proxy_crm', 'crm_handler' LANGUAGE c STABLE;
 ```
 
-
 Supply the library in the server image and configure `dynamic_library_path` for PostgreSQL to load it.
 
-## Core services for extension RPCs
+## Custom extension functions
 
-`pg_data_proxy_core()` exports the versioned `PgDataProxyCoreApi` from the public header.
-Validate `abi_version`, `struct_size` and callbacks before use. Do not import core-private symbols.
+An extension creates ordinary PostgreSQL functions and grants EXECUTE to its intended roles.
+PostgREST exposes functions from its configured schemas as `/rpc/<name>`. The core requires no HTTP registration or PostgREST syntax.
+The backend registry identifies scan implementations. It does not register custom SQL functions.
 
-`column_type` and `bound_text` provide PostgreSQL typing and value binding.
-`scan` resolves access as the owner and dispatches authorized work into the supplied descriptor and tuplestore.
-Its return value counts backend calls, not rows. Zero means no authorized backend ran.
-The core rejects overrides of `table`, `sources`, `policy`, `options`, `version` and `request_id`.
+The C ABI runs in one direction: the core invokes backend routines. Extensions import no core-private symbols or core callback table.
+Backends execute as trusted owner code. The ABI separates responsibilities, not security domains.
 
-`rpc_relation(name, groups, column)` resolves the routed schema, checks token permissions and SELECT privileges, and validates exact column representations.
-It retains the relation lock until transaction end. `rpc_predicates(table, filter)` returns typed exact predicates for the supported RPC filter subset.
-The core owns header interpretation, RBAC checks and filter parsing. Backends own aggregate request construction and result rendering.
+An extension can declare an aggregate and list its name in its backend capabilities.
+The planner accepts built-in aggregates and custom aggregates whose owner matches the core extension owner.
+Custom aggregates take one exact column followed by constant arguments. The request carries these constants in `arguments`.
+The core takes ungrouped empty results from PostgreSQL aggregate metadata.
 
-Extension RPCs never create a second authorization path.
+The DuckDB extension declares `api.approx_count_distinct(anyelement, integer)` and owns its SQL-function wrapper.
+The wrapper validates precision, groups and structured filters, then executes an ordinary aggregate query against the foreign table.
+It checks schema reach before catalog lookup. The foreign scan performs authoritative table authorization through `data_proxy.access()`.
+
+PostgreSQL checks namespace and table privileges. A denied schema raises `42501` before lookup.
+The wrapper returns JSONB through PostgreSQL's `to_jsonb`. Grant callers EXECUTE on both the wrapper and its aggregate.
+
+Filters contain AND-combined objects with exactly `column`, `op` and `value`.
+The [function reference](../rpc.md#shared-serving-rpcs) describes their operators and JSON types.
 
 ## Declare capabilities
 
@@ -174,11 +181,11 @@ The scale cannot exceed the precision. The representation must fit the PostgreSQ
 Missing declarations retain local execution, even when the backend declares the predicate operator.
 
 An empty object declares no pushdown capabilities. Unknown keys, types and operators fail validation.
-Options form an owner-supplied JSON object. Do not store secrets in registry options. Install backends and configure credentials outside the registry.
+Install backends and configure credentials outside the registry.
 
 ## Request and execution contract
 
-Protocol 1 requests include predicate trees and aggregate output aliases.
+Requests include predicate trees and aggregate output aliases.
 The core groups same-backend sources before dispatch and preserves disjoint include/exclude selections.
 It forwards owner-published `table.settings` unchanged in each request.
 
@@ -194,13 +201,15 @@ A backend limit must return its exact top-N candidates. The core never treats ba
 
 An aggregate request replaces `columns` with the result descriptor.
 `aggregate.group_by` maps source columns to output names.
-`aggregate.measures` maps functions and source columns to output names. An empty count column means `count(*)`.
+`aggregate.measures` maps functions and source columns to output names. Custom measures also carry constant `arguments`. An empty count column means `count(*)`.
+
 SQL and library backends return native result values, including exact averages.
 The DuckDB adapter alone uses private sum/count carriers before PostgreSQL numeric finalization.
 
 `api.approx_count_distinct` requires every selected backend to declare the `approx_count_distinct` aggregate.
-The core raises `0A000` (`feature_not_supported`) when that capability is absent.
-The DuckDB extension owns this RPC's aggregate request construction and result handling. Core services provide authorization and typed filter parsing.
+The aggregate transition function raises `0A000` (`feature_not_supported`) when execution requires a local aggregate.
+The DuckDB extension owns this SQL function and validates its precision option.
+The planner prepares the aggregate request. The SQL wrapper converts native rows to JSONB.
 The extension uses `datasketches` with the requested precision.
 
 An empty policy produces no backend call. Ungrouped empty aggregates retain PostgreSQL zero/NULL semantics.

@@ -217,25 +217,32 @@ class TestNamedConnections:
             == "bigquery"
         )
 
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("bq-prod", True, id="hyphen"),
+            pytest.param("My-BQ.Connection", True, id="mixed-case-and-dot"),
+            pytest.param("a.b", True, id="dot"),
+            pytest.param("", False, id="empty"),
+            pytest.param("a,b", False, id="comma"),
+            pytest.param("a:b", False, id="colon"),
+            pytest.param('a"b', False, id="quote"),
+            pytest.param("two words", False, id="space"),
+            pytest.param("a\tb", False, id="tab"),
+            pytest.param("a\nb", False, id="newline"),
+        ],
+    )
     async def test_backend_source_preserves_connection_names(
-        self, isolated_postgres: Postgres
+        self, isolated_postgres: Postgres, source: str, expected: bool
     ) -> None:
-        """Treat connection names as data, not SQL identifiers."""
+        """Preserve opaque names that cannot change the backend-list grammar."""
         assert (
             await scalar(
                 isolated_postgres,
                 "SELECT data_proxy.valid_backends(%s)",
-                json.dumps([{"backend": "duckdb", "source": "My-BQ.Connection"}]),
+                json.dumps([{"backend": "duckdb", "source": source}]),
             )
-            is True
-        )
-        assert (
-            await scalar(
-                isolated_postgres,
-                "SELECT data_proxy.valid_backends(%s)",
-                json.dumps([{"backend": "duckdb", "source": ""}]),
-            )
-            is False
+            is expected
         )
 
 

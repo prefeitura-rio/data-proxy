@@ -16,21 +16,16 @@ CREATE TABLE data_proxy.backends (
         AND name NOT IN ('register', 'unregister')
     ),
     handler regprocedure NOT NULL,
-    -- Protocol versions and partition windows retain their integer API types.
-    -- squawk-ignore prefer-bigint-over-int
-    protocol integer NOT NULL CHECK (protocol = 1),
     capabilities jsonb NOT NULL CHECK (jsonb_typeof(capabilities) = 'object'),
-    enabled boolean NOT NULL DEFAULT TRUE,
-    options jsonb NOT NULL CHECK (jsonb_typeof(options) = 'object')
+    enabled boolean NOT NULL DEFAULT TRUE
 );
 
 COMMENT ON TABLE data_proxy.backends IS
-'Trusted backend handlers, their protocol version, declared capabilities and
-owner-supplied options.';
+'Trusted backend handlers and their declared capabilities.';
 
 COMMENT ON COLUMN data_proxy.backends.handler IS
 'Required SQL handler identity
-C-language handlers identify a library backend.';
+C-language handlers return the backend routine.';
 
 -- +goose StatementBegin
 CREATE FUNCTION backends.valid_capabilities(document jsonb)
@@ -153,7 +148,7 @@ ALTER TABLE data_proxy.backends
 
 -- +goose StatementBegin
 CREATE FUNCTION backends.register(
-    name text, handler regprocedure, protocol integer, capabilities jsonb, options jsonb
+    name text, handler regprocedure, capabilities jsonb
 )
     RETURNS void
     LANGUAGE plpgsql
@@ -179,26 +174,44 @@ BEGIN
         pg_proc
     WHERE
         oid = handler;
-    IF name IS NULL OR name !~ '^[a-z][a-z0-9_]{0,29}$' OR name ~ '__' OR name IN ('register', 'unregister') OR protocol IS DISTINCT FROM 1 OR NOT backends.valid_capabilities(capabilities) OR jsonb_typeof(options) IS DISTINCT FROM 'object' OR implementation.oid IS NULL OR implementation.pronamespace <> 'backends'::regnamespace OR implementation.proowner <> extension_owner OR implementation.prokind <> 'f' OR implementation.provolatile <> 's' OR implementation.pronargs <> 1 OR implementation.proargtypes[0] <> 'jsonb'::regtype OR NOT implementation.proretset OR implementation.prorettype <> 'record'::regtype THEN
+    IF name IS NULL
+        OR name !~ '^[a-z][a-z0-9_]{0,29}$'
+        OR name ~ '__'
+        OR name IN ('register', 'unregister')
+        OR NOT backends.valid_capabilities(capabilities)
+        OR implementation.oid IS NULL
+        OR implementation.pronamespace <> 'backends'::regnamespace
+        OR implementation.proowner <> extension_owner
+        OR implementation.prokind <> 'f'
+        OR implementation.provolatile <> 's'
+        OR implementation.pronargs <> 1
+        OR (CASE WHEN implementation.prolang = (SELECT oid FROM pg_language WHERE lanname = 'c') THEN
+            implementation.proargtypes[0] <> 'internal'::regtype
+            OR implementation.proretset
+            OR implementation.prorettype <> 'internal'::regtype
+        ELSE
+            implementation.proargtypes[0] <> 'jsonb'::regtype
+            OR NOT implementation.proretset
+            OR implementation.prorettype <> 'record'::regtype
+        END)
+    THEN
         RAISE EXCEPTION 'Invalid backend registration'
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
-    INSERT INTO data_proxy.backends AS registered(name, handler, protocol, capabilities, options)
-        VALUES (register.name, register.handler, register.protocol, register.capabilities, register.options)
+    INSERT INTO data_proxy.backends AS registered(name, handler, capabilities)
+        VALUES (register.name, register.handler, register.capabilities)
     ON CONFLICT ON CONSTRAINT backends_pkey
         DO UPDATE SET
             handler = EXCLUDED.handler,
-            protocol = EXCLUDED.protocol,
-            capabilities = EXCLUDED.capabilities,
-            options = EXCLUDED.options;
+            capabilities = EXCLUDED.capabilities;
 END
 $$;
 
 -- +goose StatementEnd
-COMMENT ON FUNCTION backends.register(text, regprocedure, integer, jsonb, jsonb) IS
+COMMENT ON FUNCTION backends.register(text, regprocedure, jsonb) IS
 'Register a stable owner-controlled backend handler
 Re-registration updates
-capabilities and options without enabling a disabled backend.';
+capabilities without enabling a disabled backend.';
 
 -- +goose StatementBegin
 CREATE FUNCTION backends.unregister(name text)
@@ -300,17 +313,11 @@ $$;
 COMMENT ON COLUMN data_proxy.backends.name IS
 'Backend registry name without a double underscore';
 
-COMMENT ON COLUMN data_proxy.backends.protocol IS
-'Request protocol version supported by the handler';
-
 COMMENT ON COLUMN data_proxy.backends.capabilities IS
 'Declared exact operations and source representations';
 
 COMMENT ON COLUMN data_proxy.backends.enabled IS
 'Allow dispatch to this backend';
-
-COMMENT ON COLUMN data_proxy.backends.options IS
-'Owner-controlled backend options copied into each request';
 
 -- +goose Down
 -- +goose StatementBegin
@@ -338,7 +345,7 @@ DROP TABLE data_proxy.backends;
 
 -- Rollback removes a branch-owned function or restores its previous name.
 -- squawk-ignore ban-drop-function
-DROP FUNCTION backends.register(text, regprocedure, integer, jsonb, jsonb);
+DROP FUNCTION backends.register(text, regprocedure, jsonb);
 
 -- Rollback removes a branch-owned function or restores its previous name.
 -- squawk-ignore ban-drop-function
