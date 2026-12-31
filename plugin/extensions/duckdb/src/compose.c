@@ -14,6 +14,20 @@ static pg_noreturn void invalid_source(void)
     ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid or unavailable plain-scan source")));
 }
 
+static JsonbContainer *compose_object(Jsonb *array, uint32 index)
+{
+    const JsonbValue *value;
+
+    if (!JB_ROOT_IS_ARRAY(array)) {
+        invalid_source();
+    }
+    value = getIthJsonbValueFromContainer(&array->root, index);
+    if (value == NULL || value->type != jbvBinary || !JsonContainerIsObject(value->val.binary.data)) {
+        invalid_source();
+    }
+    return value->val.binary.data;
+}
+
 /** Read required string data from an access selection. SQL values remain literals, never SQL fragments. */
 static const char *selection_text(JsonbContainer *selection, const char *name)
 {
@@ -78,13 +92,9 @@ static const char *compose_selections(Jsonb *selections)
     initStringInfo(&sql);
     appendStringInfoString(&sql, "(FALSE");
     for (uint32 index = 0; index < JB_ROOT_COUNT(selections); index++) {
-        const JsonbValue *value = getIthJsonbValueFromContainer(&selections->root, index);
-
-        if (value->type != jbvBinary) {
-            invalid_source();
-        }
+        JsonbContainer *selection = compose_object(selections, index);
         appendStringInfoString(&sql, " OR ");
-        compose_selection(&sql, value->val.binary.data);
+        compose_selection(&sql, selection);
     }
     appendStringInfoChar(&sql, ')');
     return sql.data;
@@ -112,13 +122,9 @@ static const char *compose_backend_columns(Jsonb *columns)
     }
     initStringInfo(&sql);
     for (uint32 index = 0; index < JB_ROOT_COUNT(columns); index++) {
-        const JsonbValue *column = getIthJsonbValueFromContainer(&columns->root, index);
+        JsonbContainer *column = compose_object(columns, index);
 
-        if (column->type != jbvBinary || !JsonContainerIsObject(column->val.binary.data)) {
-            invalid_source();
-        }
-        appendStringInfo(&sql, "%s%s", index == 0 ? "" : ", ",
-                         duckdb_identifier(selection_text(column->val.binary.data, "name")));
+        appendStringInfo(&sql, "%s%s", index == 0 ? "" : ", ", duckdb_identifier(selection_text(column, "name")));
     }
     return sql.data;
 }
@@ -296,16 +302,13 @@ static void predicate_tree(StringInfo sql, JsonbContainer *node)
     }
     appendStringInfoString(sql, negated ? "NOT (" : "(");
     for (uint32 index = 0; index < JB_ROOT_COUNT(children); index++) {
-        const JsonbValue *child = getIthJsonbValueFromContainer(&children->root, index);
+        JsonbContainer *child = compose_object(children, index);
 
-        if (child->type != jbvBinary || !JsonContainerIsObject(child->val.binary.data)) {
-            invalid_source();
-        }
         if (index != 0) {
             appendStringInfoString(sql, conjunction ? " AND " : " OR ");
         }
         appendStringInfoChar(sql, '(');
-        predicate_tree(sql, child->val.binary.data);
+        predicate_tree(sql, child);
         appendStringInfoChar(sql, ')');
     }
     appendStringInfoChar(sql, ')');
@@ -327,13 +330,10 @@ static void compose_predicates(StringInfo sql, Jsonb *request)
         invalid_source();
     }
     for (uint32 index = 0; index < JB_ROOT_COUNT(exact); index++) {
-        const JsonbValue *leaf = getIthJsonbValueFromContainer(&exact->root, index);
+        JsonbContainer *leaf = compose_object(exact, index);
 
-        if (leaf->type != jbvBinary || !JsonContainerIsObject(leaf->val.binary.data)) {
-            invalid_source();
-        }
         appendStringInfoString(sql, " AND (");
-        predicate_tree(sql, leaf->val.binary.data);
+        predicate_tree(sql, leaf);
         appendStringInfoChar(sql, ')');
     }
 }
@@ -350,19 +350,18 @@ static void compose_topn(StringInfo sql, Jsonb *request)
             invalid_source();
         }
         for (uint32 index = 0; index < JB_ROOT_COUNT(order); index++) {
-            const JsonbValue *key = getIthJsonbValueFromContainer(&order->root, index);
+            JsonbContainer *key = compose_object(order, index);
             JsonbValue descending;
             JsonbValue nulls;
 
-            if (key->type != jbvBinary || !JsonContainerIsObject(key->val.binary.data) ||
-                pg_data_proxy_json_get(key->val.binary.data, "descending", &descending) == NULL ||
-                pg_data_proxy_json_get(key->val.binary.data, "nulls_first", &nulls) == NULL ||
-                descending.type != jbvBool || nulls.type != jbvBool) {
+            if (pg_data_proxy_json_get(key, "descending", &descending) == NULL ||
+                pg_data_proxy_json_get(key, "nulls_first", &nulls) == NULL || descending.type != jbvBool ||
+                nulls.type != jbvBool) {
                 invalid_source();
             }
             appendStringInfo(sql, "%s%s %s NULLS %s", index == 0 ? " ORDER BY " : ", ",
-                             duckdb_identifier(selection_text(key->val.binary.data, "column")),
-                             descending.val.boolean ? "DESC" : "ASC", nulls.val.boolean ? "FIRST" : "LAST");
+                             duckdb_identifier(selection_text(key, "column")), descending.val.boolean ? "DESC" : "ASC",
+                             nulls.val.boolean ? "FIRST" : "LAST");
         }
     }
     if (pg_data_proxy_json_get(&request->root, "limit", &value) != NULL) {
@@ -421,10 +420,8 @@ static void compose_measure(StringInfo sql, JsonbContainer *measure)
 }
 
 /** Aggregate over the complete disjoint union, not separately over each source. */
-static const char *compose_aggregate_projection(Jsonb *aggregate)
+static const char *compose_aggregate_projection(Jsonb *groups, Jsonb *measures)
 {
-    Jsonb *groups = compose_member(&aggregate->root, "group_by");
-    Jsonb *measures = compose_member(&aggregate->root, "measures");
     StringInfoData sql;
     bool first = true;
 
@@ -433,41 +430,32 @@ static const char *compose_aggregate_projection(Jsonb *aggregate)
     }
     initStringInfo(&sql);
     for (uint32 index = 0; index < JB_ROOT_COUNT(groups); index++) {
-        const JsonbValue *group = getIthJsonbValueFromContainer(&groups->root, index);
+        JsonbContainer *group = compose_object(groups, index);
 
-        if (group->type != jbvBinary || !JsonContainerIsObject(group->val.binary.data)) {
-            invalid_source();
-        }
-        appendStringInfo(&sql, "%s%s AS %s", first ? "" : ", ",
-                         duckdb_identifier(selection_text(group->val.binary.data, "column")),
-                         duckdb_identifier(selection_text(group->val.binary.data, "output")));
+        appendStringInfo(&sql, "%s%s AS %s", first ? "" : ", ", duckdb_identifier(selection_text(group, "column")),
+                         duckdb_identifier(selection_text(group, "output")));
         first = false;
     }
     for (uint32 index = 0; index < JB_ROOT_COUNT(measures); index++) {
-        const JsonbValue *measure = getIthJsonbValueFromContainer(&measures->root, index);
+        JsonbContainer *measure = compose_object(measures, index);
 
-        if (measure->type != jbvBinary || !JsonContainerIsObject(measure->val.binary.data)) {
-            invalid_source();
-        }
         if (!first) {
             appendStringInfoString(&sql, ", ");
         }
-        compose_measure(&sql, measure->val.binary.data);
+        compose_measure(&sql, measure);
         first = false;
     }
     return sql.data;
 }
 
 /** Group keys retain source names internally and expose only the planned result aliases. */
-static void compose_group_by(StringInfo sql, Jsonb *aggregate)
+static void compose_group_by(StringInfo sql, Jsonb *groups)
 {
-    Jsonb *groups = compose_member(&aggregate->root, "group_by");
-
     for (uint32 index = 0; index < JB_ROOT_COUNT(groups); index++) {
-        const JsonbValue *group = getIthJsonbValueFromContainer(&groups->root, index);
+        JsonbContainer *group = compose_object(groups, index);
 
         appendStringInfo(sql, "%s%s", index == 0 ? " GROUP BY " : ", ",
-                         duckdb_identifier(selection_text(group->val.binary.data, "column")));
+                         duckdb_identifier(selection_text(group, "column")));
     }
 }
 
@@ -480,6 +468,7 @@ const char *duckdb_compose_request(Jsonb *request)
     const char *policy = duckdb_render_policy(policy_data);
     JsonbValue aggregate_value;
     Jsonb *aggregate = NULL;
+    Jsonb *groups = NULL;
     const char *columns;
     const char *projection = "*";
     const char *schema_name = selection_text(&table->root, "schema");
@@ -493,21 +482,17 @@ const char *duckdb_compose_request(Jsonb *request)
     }
     if (pg_data_proxy_json_get(&request->root, "aggregate", &aggregate_value) != NULL) {
         aggregate = compose_member(&request->root, "aggregate");
-        projection = compose_aggregate_projection(aggregate);
+        groups = compose_member(&aggregate->root, "group_by");
+        projection = compose_aggregate_projection(groups, compose_member(&aggregate->root, "measures"));
     }
     columns = aggregate == NULL ? compose_backend_columns(compose_member(&request->root, "columns")) : "*";
     initStringInfo(&sql);
     appendStringInfo(&sql, "SELECT %s FROM (", projection);
     for (uint32 index = 0; index < JB_ROOT_COUNT(sources); index++) {
-        const JsonbValue *value = getIthJsonbValueFromContainer(&sources->root, index);
-        JsonbContainer *source;
+        JsonbContainer *source = compose_object(sources, index);
         const char *include;
         const char *exclude;
 
-        if (value->type != jbvBinary || !JsonContainerIsObject(value->val.binary.data)) {
-            invalid_source();
-        }
-        source = value->val.binary.data;
         include = compose_selections(compose_member(source, "include"));
         exclude = compose_selections(compose_member(source, "exclude"));
         appendStringInfo(&sql, "%sSELECT %s FROM %s", index == 0 ? "" : " UNION ALL ", columns,
@@ -517,7 +502,7 @@ const char *duckdb_compose_request(Jsonb *request)
     appendStringInfoString(&sql, ") AS proxy_sources WHERE TRUE");
     compose_predicates(&sql, request);
     if (aggregate != NULL) {
-        compose_group_by(&sql, aggregate);
+        compose_group_by(&sql, groups);
     }
     compose_topn(&sql, request);
     return sql.data;

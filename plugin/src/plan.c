@@ -26,40 +26,6 @@
 #include "utils/typcache.h"
 #include "nodes/miscnodes.h"
 
-/** Read only declared registry metadata. Native table access avoids recursively invoking another engine's planner hook.
- */
-static List *read_capabilities(Oid table)
-{
-    List *result = NIL;
-
-    foreach_ptr(const char, entry, pg_data_proxy_backend_names(table))
-    {
-        result = lappend(result, pg_data_proxy_backend_capabilities(entry));
-    }
-    return result;
-}
-
-/** Registry privileges must not depend on which request role prepares the query. */
-List *pg_data_proxy_capabilities(Oid table)
-{
-    const ProxyOwnerContext context = pg_data_proxy_save_context();
-    List *result = NIL;
-
-    PG_TRY();
-    {
-        pg_data_proxy_enter_owner(&context);
-        result = read_capabilities(table);
-    }
-    PG_CATCH();
-    {
-        pg_data_proxy_restore_context(&context);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    pg_data_proxy_restore_context(&context);
-    return result;
-}
-
 /** The vocabulary is a JSON array, never a SQL or expression fragment. */
 static bool contains_operation(JsonbContainer *container, const char *operation)
 {
@@ -254,11 +220,10 @@ static bool source_declared(Jsonb *capability, const char *type, const Var *colu
 }
 
 /** An exact source declaration must hold for every configured backend, not merely the first source. */
-bool pg_data_proxy_column_exact(Oid table, const Var *column)
+static bool column_exact(Oid table, const Var *column, const List *capabilities)
 {
     const char *source = NULL;
     const char *type = pg_data_proxy_column_type(column);
-    List *capabilities;
 
     if (type == NULL) {
         return false;
@@ -272,7 +237,6 @@ bool pg_data_proxy_column_exact(Oid table, const Var *column)
     if (source == NULL || pg_strcasecmp(source, type) == 0) {
         return true;
     }
-    capabilities = pg_data_proxy_capabilities(table);
     if (capabilities == NIL) {
         return false;
     }
@@ -304,7 +268,7 @@ static bool bound_value(Node *value)
 }
 
 /** Accept only bare, non-null-extended columns belonging to this scan. */
-const Var *pg_data_proxy_scan_column(Node *node, const RelOptInfo *relation, Oid table)
+const Var *pg_data_proxy_scan_column(Node *node, const RelOptInfo *relation, Oid table, const List *capabilities)
 {
     Var *column;
 
@@ -313,7 +277,7 @@ const Var *pg_data_proxy_scan_column(Node *node, const RelOptInfo *relation, Oid
     }
     column = castNode(Var, node);
     if ((Index)column->varno != relation->relid || column->varlevelsup != 0 || column->varattno <= 0 ||
-        !bms_is_empty(column->varnullingrels) || !pg_data_proxy_column_exact(table, column) ||
+        !bms_is_empty(column->varnullingrels) || !column_exact(table, column, capabilities) ||
         !byte_collation(column->varcollid)) {
         return NULL;
     }
@@ -352,7 +316,7 @@ static const char *comparison(Oid operator, const Var *column)
 typedef struct ProxyPredicatePlan {
     const RelOptInfo *relation;
     Oid table;
-    List *capabilities;
+    const List *capabilities;
     List *values;
     const Bitmapset *outer;
 } ProxyPredicatePlan;
@@ -389,11 +353,11 @@ static List *leaf_plan(ProxyPredicatePlan *plan, const Var *column, const char *
 static const Var *binary_column(const List *args, const ProxyPredicatePlan *plan, bool array, Oid *operator,
                                 Expr **value)
 {
-    const Var *column = pg_data_proxy_scan_column(linitial(args), plan->relation, plan->table);
+    const Var *column = pg_data_proxy_scan_column(linitial(args), plan->relation, plan->table, plan->capabilities);
 
     *value = lsecond(args);
     if (column == NULL && !array && plan->outer != NULL) {
-        column = pg_data_proxy_scan_column(lsecond(args), plan->relation, plan->table);
+        column = pg_data_proxy_scan_column(lsecond(args), plan->relation, plan->table, plan->capabilities);
         *value = linitial(args);
         *operator = get_commutator(*operator);
     }
@@ -449,7 +413,8 @@ static List *plan_binary(Node *clause, ProxyPredicatePlan *plan)
     return leaf_plan(plan, column, operation, value);
 }
 
-bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInfo *restriction)
+bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInfo *restriction,
+                                    const List *capabilities)
 {
     const OpExpr *clause;
     const Var *column;
@@ -465,11 +430,11 @@ bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInf
         !byte_collation(clause->inputcollid)) {
         return false;
     }
-    column = pg_data_proxy_scan_column(linitial(clause->args), relation, table);
+    column = pg_data_proxy_scan_column(linitial(clause->args), relation, table, capabilities);
     outer = lsecond(clause->args);
     operator = clause->opno;
     if (column == NULL) {
-        column = pg_data_proxy_scan_column(lsecond(clause->args), relation, table);
+        column = pg_data_proxy_scan_column(lsecond(clause->args), relation, table, capabilities);
         outer = linitial(clause->args);
         operator = get_commutator(operator);
     }
@@ -512,12 +477,14 @@ static List *plan_leaf(Node *clause, ProxyPredicatePlan *plan)
     if (IsA(clause, NullTest)) {
         const NullTest *test = castNode(NullTest, clause);
 
-        column = test->argisrow ? NULL : pg_data_proxy_scan_column((Node *)test->arg, plan->relation, plan->table);
+        column = test->argisrow
+                     ? NULL
+                     : pg_data_proxy_scan_column((Node *)test->arg, plan->relation, plan->table, plan->capabilities);
         operation = test->nulltesttype == IS_NULL ? "is_null" : "is_not_null";
     } else if (IsA(clause, BooleanTest)) {
         const BooleanTest *test = castNode(BooleanTest, clause);
 
-        column = pg_data_proxy_scan_column((Node *)test->arg, plan->relation, plan->table);
+        column = pg_data_proxy_scan_column((Node *)test->arg, plan->relation, plan->table, plan->capabilities);
         operation = boolean_operation(test->booltesttype);
     }
     if (column == NULL) {
@@ -600,17 +567,33 @@ static List *fetch_limit(const PlannerInfo *root, const List *order, bool exact)
     return pg_data_proxy_constant_limit(query);
 }
 
+static const char *unique_key(Oid relation)
+{
+    const char *key = pg_data_proxy_table_option(relation, "unique_key");
+
+    if (key != NULL && get_attnum(relation, key) <= 0) {
+        pg_data_proxy_invalid_parameter("unique_key must name a column of the foreign table");
+    }
+    return key;
+}
+
+List *pg_data_proxy_order_key(const char *key, const char *type, bool descending, bool nulls_first)
+{
+    return list_make4(makeString(pstrdup(key)), makeString(pstrdup(type)), makeInteger(descending),
+                      makeInteger(nulls_first));
+}
+
 /** Do not claim pathkeys: PostgreSQL always sorts. Only an exact complete total order permits a backend cut. */
 static List *plan_order(const PlannerInfo *root, const ProxyPredicatePlan *plan)
 {
     List *result = NIL;
-    const char *unique = pg_data_proxy_unique_key(plan->table);
+    const char *unique = unique_key(plan->table);
     bool total = false;
 
     foreach_node(SortGroupClause, sort, root->parse->sortClause)
     {
         Node *expression = get_sortgroupclause_expr(sort, root->parse->targetList);
-        const Var *column = pg_data_proxy_scan_column(expression, plan->relation, plan->table);
+        const Var *column = pg_data_proxy_scan_column(expression, plan->relation, plan->table, plan->capabilities);
         const char *name;
         const char *operation;
 
@@ -624,19 +607,17 @@ static List *plan_order(const PlannerInfo *root, const ProxyPredicatePlan *plan)
         }
         name = get_attname(plan->table, column->varattno, false);
         total |= unique != NULL && strcmp(unique, name) == 0;
-        result = lappend(result,
-                         list_make4(makeString(pstrdup(name)), makeString(pstrdup(pg_data_proxy_column_type(column))),
-                                    makeInteger(strcmp(operation, "gt") == 0), makeInteger(sort->nulls_first)));
+        result = lappend(result, pg_data_proxy_order_key(name, pg_data_proxy_column_type(column),
+                                                         strcmp(operation, "gt") == 0, sort->nulls_first));
     }
     return total ? result : NIL;
 }
 
 /** Keep all qualifications in PostgreSQL even when their exact form also reaches each backend. */
 List *pg_data_proxy_plan(const PlannerInfo *root, RelOptInfo *relation, Oid table, List *clauses,
-                         const Bitmapset *outer, List **values)
+                         const Bitmapset *outer, const List *capabilities, List **values)
 {
-    ProxyPredicatePlan plan = {
-        .relation = relation, .table = table, .capabilities = pg_data_proxy_capabilities(table), .outer = outer};
+    ProxyPredicatePlan plan = {.relation = relation, .table = table, .capabilities = capabilities, .outer = outer};
     List *predicates = NIL;
     List *order;
     List *limit;

@@ -7,7 +7,6 @@
 #include "utils/builtins.h"
 #include "utils/acl.h"
 #include "miscadmin.h"
-#include "utils/guc.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
 
@@ -20,17 +19,13 @@ typedef struct ProxyScan {
     MemoryContext context;
 } ProxyScan;
 
-/** Validate catalog backend contracts without resolving claims or opening a source. */
-static void check_backends(const ForeignScanState *node)
+static Oid scan_table(const ForeignScanState *node)
 {
-    if (node->ss.ss_currentRelation != NULL) {
-        (void)pg_data_proxy_capabilities(RelationGetRelid(node->ss.ss_currentRelation));
-    } else {
-        const ForeignScan *scan = castNode(ForeignScan, node->ss.ps.plan);
-        const Oid table = DatumGetObjectId(castNode(Const, list_nth(scan->fdw_private, PROXY_AGG_TABLE))->constvalue);
+    const ForeignScan *scan = castNode(ForeignScan, node->ss.ps.plan);
 
-        (void)pg_data_proxy_capabilities(table);
-    }
+    return node->ss.ss_currentRelation == NULL
+               ? DatumGetObjectId(castNode(Const, list_nth(scan->fdw_private, PROXY_AGG_TABLE))->constvalue)
+               : RelationGetRelid(node->ss.ss_currentRelation);
 }
 
 /** Allocate execution state without resolving claims or invoking a backend during EXPLAIN. */
@@ -39,7 +34,6 @@ void pg_data_proxy_begin_scan(ForeignScanState *node, int flags)
     ProxyScan *state;
     (void)flags;
 
-    check_backends(node);
     state = MemoryContextAllocZero(node->ss.ps.state->es_query_cxt, sizeof(*state));
     state->context =
         AllocSetContextCreate(node->ss.ps.state->es_query_cxt, "pg_data_proxy scan", ALLOCSET_DEFAULT_SIZES);
@@ -89,10 +83,7 @@ static void copy_live_row(TupleTableSlot *output, TupleTableSlot *input)
 static void load_scan(ForeignScanState *node)
 {
     ProxyScan *state = node->fdw_state;
-    const ForeignScan *scan = castNode(ForeignScan, node->ss.ps.plan);
-    const Oid table = node->ss.ss_currentRelation == NULL
-                          ? DatumGetObjectId(castNode(Const, list_nth(scan->fdw_private, PROXY_AGG_TABLE))->constvalue)
-                          : RelationGetRelid(node->ss.ss_currentRelation);
+    const Oid table = scan_table(node);
     TupleDesc descriptor = node->ss.ss_ScanTupleSlot->tts_tupleDescriptor;
     MemoryContext previous = MemoryContextSwitchTo(state->context);
 
@@ -174,17 +165,14 @@ void pg_data_proxy_rescan(ForeignScanState *node)
 void pg_data_proxy_explain_backends(const ForeignScanState *node, struct ExplainState *explain)
 {
     const ProxyScan *state = node->fdw_state;
-    bool requests = false;
-    const char *setting = GetConfigOption("pg_data_proxy.explain_requests", false, false);
 
     if (!explain->analyze || state == NULL) {
         return;
     }
-    (void)parse_bool(setting, &requests);
     foreach_ptr(const ProxyBackendReport, report, pg_data_proxy_stream_reports(state->stream))
     {
         ExplainPropertyInteger(psprintf("pg_data_proxy backend %s rows", report->name), NULL, report->rows, explain);
-        if (requests && superuser()) {
+        if (pg_data_proxy_explain_requests && superuser()) {
             ExplainPropertyText(psprintf("pg_data_proxy backend %s request", report->name),
                                 JsonbToCString(NULL, &report->request->root, (int)VARSIZE(report->request)), explain);
         }

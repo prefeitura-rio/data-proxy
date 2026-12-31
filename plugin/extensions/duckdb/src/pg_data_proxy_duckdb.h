@@ -12,6 +12,7 @@ const char *duckdb_identifier(const char *name);
 const char *duckdb_compose_request(Jsonb *request);
 
 /* interval.c */
+bool duckdb_decimal_type(const char *type, int *precision, int *scale);
 const char *duckdb_render_interval(Jsonb *interval, const char *name, const char *type);
 
 /* policy.c */
@@ -30,9 +31,9 @@ pg_noreturn void duckdb_unavailable(const char *name);
 pg_noreturn void duckdb_wrong_shape(const char *message);
 typedef struct DuckdbTransport DuckdbTransport;
 DuckdbTransport *duckdb_transport_create(const PgDataProxyBackendScan *scan);
-void duckdb_transport_query(StringInfo sql, const PgDataProxyBackendScan *scan, const char *composed,
+void duckdb_transport_query(StringInfo sql, const PgDataProxyBackendScan *call, const char *composed,
                             DuckdbTransport *transport);
-bool duckdb_transport_shape(const PgDataProxyBackendScan *scan, DuckdbTransport *transport, TupleDesc actual);
+bool duckdb_transport_shape(const PgDataProxyBackendScan *call, DuckdbTransport *transport, TupleDesc actual);
 DestReceiver *duckdb_transport_receiver(DuckdbTransport *transport, Tuplestorestate *rows);
 void duckdb_transport_close(DuckdbTransport *transport);
 

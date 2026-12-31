@@ -11,8 +11,6 @@
 --     timestamp, NULLs and nested values.
 --   * A local predicate over jsonb filters after the scan.
 --   * Invalid JSON from DuckDB fails with 22P02 and leaves the backend usable.
---   * duckdb.force_execution = on is rejected at once with XX000 (3 statements), and an
---     unrelated forced DuckDB query still works. Forced execution once ignored cancel.
 --   * EXPLAIN ANALYZE, generic prepared statements and a changing subject work. A
 --     prepared statement reads the subject again on each execution.
 --   * EXPLAIN never executes a scan, with the real pg_duckdb planner hook.

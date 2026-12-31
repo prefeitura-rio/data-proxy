@@ -149,7 +149,21 @@ static bool backend_load_sources(const Jsonb *request)
     return attach;
 }
 
-static const char *attach_catalog(const char *schema, const char *path);
+static const char *attach_catalog(const char *schema, const char *path)
+{
+    const char *catalog = duckdb_ducklake_catalog(schema, path);
+    Datum statement;
+    Oid type = TEXTOID;
+
+    statement =
+        CStringGetTextDatum(psprintf("ATTACH IF NOT EXISTS %s AS %s (DATA_PATH %s, METADATA_SCHEMA %s, READ_ONLY)",
+                                     quote_literal_cstr("ducklake:ducklake_catalog"), duckdb_identifier(catalog),
+                                     quote_literal_cstr(path), quote_literal_cstr(schema)));
+    if (SPI_execute_with_args("SELECT duckdb.raw_query($1)", 1, &type, &statement, NULL, true, 0) != SPI_OK_SELECT) {
+        duckdb_unavailable("DuckLake attachment");
+    }
+    return catalog;
+}
 
 /** The core supplies the published path. The scan never resolves core metadata or accepts caller SQL. */
 void duckdb_attach(Jsonb *request, const char **phase)
@@ -187,22 +201,6 @@ void duckdb_setup(void)
                     true, 0) != SPI_OK_SELECT) {
         duckdb_spi_failed("setup");
     }
-}
-
-static const char *attach_catalog(const char *schema, const char *path)
-{
-    const char *catalog = duckdb_ducklake_catalog(schema, path);
-    Datum statement;
-    Oid type = TEXTOID;
-
-    statement =
-        CStringGetTextDatum(psprintf("ATTACH IF NOT EXISTS %s AS %s (DATA_PATH %s, METADATA_SCHEMA %s, READ_ONLY)",
-                                     quote_literal_cstr("ducklake:ducklake_catalog"), duckdb_identifier(catalog),
-                                     quote_literal_cstr(path), quote_literal_cstr(schema)));
-    if (SPI_execute_with_args("SELECT duckdb.raw_query($1)", 1, &type, &statement, NULL, true, 0) != SPI_OK_SELECT) {
-        duckdb_unavailable("DuckLake attachment");
-    }
-    return catalog;
 }
 
 PG_FUNCTION_INFO_V1(pg_data_proxy_duckdb_attach);

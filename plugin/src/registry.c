@@ -19,6 +19,7 @@
 #include "utils/guc.h"
 #include "utils/inval.h"
 #include "utils/lsyscache.h"
+#include "utils/memutils.h"
 #include "utils/rel.h"
 #include "utils/snapmgr.h"
 #include "utils/syscache.h"
@@ -84,29 +85,29 @@ Oid pg_data_proxy_owner(void)
     return owner;
 }
 
-/** Save all state before PG_TRY, so an error during elevation can still restore the caller. */
-ProxyOwnerContext pg_data_proxy_save_context(void)
+/** Run trusted backend work with restricted name resolution and restore caller state on every exit. */
+void pg_data_proxy_as_owner(void (*action)(void *), void *argument)
 {
-    ProxyOwnerContext context;
+    Oid user;
+    int security;
+    const int guc_level = NewGUCNestLevel();
+    MemoryContext previous = CurrentMemoryContext;
 
-    GetUserIdAndSecContext(&context.user, &context.security);
-    context.guc_level = NewGUCNestLevel();
-    return context;
-}
-
-/** Exclude caller-owned schemas from privileged SQL name resolution. Call only inside the saved PG_TRY block. */
-void pg_data_proxy_enter_owner(const ProxyOwnerContext *context)
-{
-    SetUserIdAndSecContext(pg_data_proxy_owner(), context->security | SECURITY_LOCAL_USERID_CHANGE);
-    set_config_option("search_path", "pg_catalog, pg_temp", PGC_USERSET, PGC_S_SESSION, GUC_ACTION_SAVE, true, 0,
-                      false);
-}
-
-/** Restore privileges first, then unwind owner GUC changes on success, errors and interrupts. */
-void pg_data_proxy_restore_context(const ProxyOwnerContext *context)
-{
-    SetUserIdAndSecContext(context->user, context->security);
-    AtEOXact_GUC(false, context->guc_level);
+    GetUserIdAndSecContext(&user, &security);
+    PG_TRY();
+    {
+        SetUserIdAndSecContext(pg_data_proxy_owner(), security | SECURITY_LOCAL_USERID_CHANGE);
+        set_config_option("search_path", "pg_catalog, pg_temp", PGC_USERSET, PGC_S_SESSION, GUC_ACTION_SAVE, true, 0,
+                          false);
+        action(argument);
+    }
+    PG_FINALLY();
+    {
+        SetUserIdAndSecContext(user, security);
+        AtEOXact_GUC(false, guc_level);
+        MemoryContextSwitchTo(previous);
+    }
+    PG_END_TRY();
 }
 
 /** Fail closed for a disabled backend, a dropped handler or an invalid registry entry. */
@@ -115,7 +116,7 @@ pg_noreturn void pg_data_proxy_backend_unavailable(const char *name)
     ereport(ERROR, (errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE), errmsg("backend %s is unavailable", name)));
 }
 
-/** The fixed registry query returns handler, protocol, enabled, and a request with authoritative options. */
+/** Read a required field from the fixed registry query. */
 static Datum backend_field(int column)
 {
     bool isnull;
@@ -169,7 +170,7 @@ ProxyBackendHandler pg_data_proxy_backend_handler(Oid function)
 
 /** Catalog inspection uses table access, not SQL planning, and may inspect a library API without scanning its source.
  */
-Jsonb *pg_data_proxy_backend_capabilities(const char *name)
+static Jsonb *backend_capabilities(const char *name)
 {
     const Oid oid =
         RangeVarGetRelid(makeRangeVar(pstrdup("data_proxy"), pstrdup("backends"), -1), AccessShareLock, false);
@@ -203,6 +204,30 @@ Jsonb *pg_data_proxy_backend_capabilities(const char *name)
     table_endscan(scan);
     table_close(registry, AccessShareLock);
     return result;
+}
+
+typedef struct ProxyCapabilityRead {
+    Oid table;
+    List *result;
+} ProxyCapabilityRead;
+
+// cppcheck-suppress constParameterCallback
+static void read_capabilities(void *argument)
+{
+    ProxyCapabilityRead *read = argument;
+
+    foreach_ptr(const char, entry, pg_data_proxy_backend_names(read->table))
+    {
+        read->result = lappend(read->result, backend_capabilities(entry));
+    }
+}
+
+List *pg_data_proxy_capabilities(Oid table)
+{
+    ProxyCapabilityRead read = {.table = table};
+
+    pg_data_proxy_as_owner(read_capabilities, &read);
+    return read.result;
 }
 
 static JsonbContainer *backend_container(JsonbContainer *object, const char *name)
@@ -286,16 +311,10 @@ static bool backend_work_capable(const List *capabilities, Jsonb *request)
         if (array == NULL) {
             continue;
         }
-        if (!JsonContainerIsArray(array)) {
-            pg_data_proxy_invalid_parameter("backend work list must be an array");
-        }
         for (uint32 index = 0; index < JsonContainerSize(array); index++) {
             const JsonbValue *entry = getIthJsonbValueFromContainer(array, index);
             JsonbContainer *item;
 
-            if (entry->type != jbvBinary) {
-                pg_data_proxy_invalid_parameter("backend work item must be an object");
-            }
             item = entry->val.binary.data;
             if (!pg_data_proxy_capable(capabilities, category == 0 ? "order" : "aggregates",
                                        category == 0 ? backend_string(item, "type") : NULL,

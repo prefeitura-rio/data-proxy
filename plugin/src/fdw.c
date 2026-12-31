@@ -17,14 +17,16 @@ PG_FUNCTION_INFO_V1(pg_data_proxy_handler);
 
 const Cost pg_data_proxy_tuple_cost = 0.14;
 
-static bool explain_requests;
+bool pg_data_proxy_explain_requests;
+
+enum { DEFAULT_ROWS = 1000 };
 
 /** Reject obsolete or unknown plugin settings rather than accepting custom GUC placeholders. */
 void _PG_init(void)
 {
     DefineCustomBoolVariable("pg_data_proxy.explain_requests",
-                             "Include authorized backend requests in EXPLAIN ANALYZE.", NULL, &explain_requests, false,
-                             PGC_SUSET, 0, NULL, NULL, NULL);
+                             "Include authorized backend requests in EXPLAIN ANALYZE.", NULL,
+                             &pg_data_proxy_explain_requests, false, PGC_SUSET, 0, NULL, NULL, NULL);
     MarkGUCPrefixReserved("pg_data_proxy");
 }
 
@@ -32,7 +34,7 @@ void _PG_init(void)
 static void relation_size(PlannerInfo *root, RelOptInfo *relation, Oid oid)
 {
     const char *configured = pg_data_proxy_table_option(oid, "rows");
-    double rows = PG_DATA_PROXY_DEFAULT_ROWS;
+    double rows = DEFAULT_ROWS;
     (void)root;
 
     if (configured != NULL && !pg_data_proxy_parse_estimate(configured, &rows)) {
@@ -60,6 +62,7 @@ static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
     const Cost startup = pg_data_proxy_startup_cost(oid);
     const Cost total = startup + (relation->rows * (cpu_tuple_cost + pg_data_proxy_tuple_cost));
     List *clauses = list_copy(relation->joininfo);
+    const List *capabilities = pg_data_proxy_capabilities(oid);
 
     foreach_ptr(Expr, expression, relation->reltarget->exprs)
     {
@@ -73,7 +76,7 @@ static void relation_paths(PlannerInfo *root, RelOptInfo *relation, Oid oid)
                                                        NULL, NULL, NIL, NIL));
     foreach_node(RestrictInfo, clause, clauses)
     {
-        if (pg_data_proxy_parameter_clause(relation, oid, clause)) {
+        if (pg_data_proxy_parameter_clause(relation, oid, clause, capabilities)) {
             Relids outer = bms_union(clause->clause_relids, relation->lateral_relids);
             const ParamPathInfo *parameters;
             Cost parameter_cost;
@@ -99,7 +102,8 @@ static ForeignScan *scan_plan(PlannerInfo *root, RelOptInfo *relation, Oid oid, 
         return pg_data_proxy_upper_plan(relation, target_list, outer_plan);
     }
     metadata = pg_data_proxy_plan(root, relation, oid, clauses,
-                                  path->path.param_info == NULL ? NULL : path->path.param_info->ppi_req_outer, &values);
+                                  path->path.param_info == NULL ? NULL : path->path.param_info->ppi_req_outer,
+                                  pg_data_proxy_capabilities(oid), &values);
 
     return make_foreignscan(target_list, extract_actual_clauses(clauses, false), relation->relid, values, metadata, NIL,
                             NIL, outer_plan);

@@ -59,7 +59,7 @@ static JsonbValue *policy_member(JsonbContainer *object, const char *name)
 }
 
 /** Decode a required string, never a JSON number or a null. */
-static const char *policy_string(const JsonbValue *value)
+static char *policy_string(const JsonbValue *value)
 {
     if (value == NULL || value->type != jbvString) {
         invalid_policy();
@@ -87,33 +87,6 @@ static JsonbContainer *policy_array(const JsonbValue *value)
     return array;
 }
 
-/** Accept only decimal precision syntax, never arbitrary SQL in a source type. */
-static bool policy_decimal(const char *type)
-{
-    const char *cursor;
-
-    if (strncmp(type, "DECIMAL(", strlen("DECIMAL(")) == 0) {
-        cursor = type + strlen("DECIMAL(");
-    } else if (strncmp(type, "NUMERIC(", strlen("NUMERIC(")) == 0) {
-        cursor = type + strlen("NUMERIC(");
-    } else {
-        return false;
-    }
-    if (*cursor < '0' || *cursor > '9') {
-        return false;
-    }
-    cursor += strspn(cursor, "0123456789");
-    if (*cursor != ',') {
-        return false;
-    }
-    cursor++;
-    if (*cursor < '0' || *cursor > '9') {
-        return false;
-    }
-    cursor += strspn(cursor, "0123456789");
-    return strcmp(cursor, ")") == 0;
-}
-
 /** Map the closed source-type alphabet to PostgreSQL input functions. */
 static Oid policy_type(const char *type)
 {
@@ -133,12 +106,12 @@ static Oid policy_type(const char *type)
                  {"TIMESTAMPTZ", TIMESTAMPTZOID},
                  {"TIMESTAMP WITH TIME ZONE", TIMESTAMPTZOID}};
 
-    for (size_t index = 0; index < sizeof(types) / sizeof(types[0]); index++) {
+    for (size_t index = 0; index < lengthof(types); index++) {
         if (strcmp(type, types[index].name) == 0) {
             return types[index].oid;
         }
     }
-    if (policy_decimal(type)) {
+    if (duckdb_decimal_type(type, NULL, NULL)) {
         return NUMERICOID;
     }
     invalid_policy();
@@ -147,7 +120,7 @@ static Oid policy_type(const char *type)
 /** Validate a scalar with PostgreSQL, then quote it for DuckDB. Never interpolate source type text as SQL. */
 static const char *policy_literal(const JsonbValue *value, Oid type)
 {
-    const char *input_text = policy_string(value);
+    char *input_text = policy_string(value);
     Oid input;
     Oid parameter;
     Oid output;
@@ -156,7 +129,7 @@ static const char *policy_literal(const JsonbValue *value, Oid type)
 
     getTypeInputInfo(type, &input, &parameter);
     getTypeOutputInfo(type, &output, &varlena);
-    parsed = OidInputFunctionCall(input, pstrdup(input_text), parameter, -1);
+    parsed = OidInputFunctionCall(input, input_text, parameter, -1);
     if (type == DATEOID || type == TIMESTAMPOID || type == TIMESTAMPTZOID) {
         return quote_literal_cstr(JsonEncodeDateTime(NULL, parsed, type, &(int){0}));
     }
@@ -191,7 +164,7 @@ static void policy_intervals(StringInfo sql, JsonbContainer *rule, const char *n
     for (uint32 index = 0; index < JsonContainerSize(intervals); index++) {
         JsonbValue *interval = getIthJsonbValueFromContainer(intervals, index);
 
-        policy_object(policy_container(interval), keys, sizeof(keys) / sizeof(keys[0]));
+        policy_object(policy_container(interval), keys, lengthof(keys));
         appendStringInfo(sql, "%s%s", index == 0 ? "" : " OR ",
                          duckdb_render_interval(JsonbValueToJsonb(interval), name, type));
     }
@@ -206,7 +179,7 @@ static void policy_rule(StringInfo sql, JsonbContainer *rule)
     bool values;
     bool intervals;
 
-    policy_object(rule, keys, sizeof(keys) / sizeof(keys[0]));
+    policy_object(rule, keys, lengthof(keys));
     name = policy_string(policy_member(rule, "column"));
     type = policy_string(policy_member(rule, "type"));
     values = policy_member(rule, "values") != NULL;
@@ -233,7 +206,7 @@ static void policy_group(StringInfo sql, JsonbContainer *group)
     static const char *const keys[] = {"all_of"};
     JsonbContainer *rules;
 
-    policy_object(group, keys, sizeof(keys) / sizeof(keys[0]));
+    policy_object(group, keys, lengthof(keys));
     rules = policy_array(policy_member(group, "all_of"));
     appendStringInfoChar(sql, '(');
     for (uint32 index = 0; index < JsonContainerSize(rules); index++) {
@@ -257,7 +230,7 @@ const char *duckdb_render_policy(Jsonb *policy)
     if (policy == NULL) {
         return NULL;
     }
-    policy_object(&policy->root, keys, sizeof(keys) / sizeof(keys[0]));
+    policy_object(&policy->root, keys, lengthof(keys));
     all = policy_member(&policy->root, "all");
     if (all != NULL) {
         if (JsonContainerSize(&policy->root) != 1 || all->type != jbvBool || !all->val.boolean) {

@@ -65,24 +65,13 @@ const char *pg_data_proxy_table_option(Oid relation, const char *name)
 Cost pg_data_proxy_startup_cost(Oid relation)
 {
     const char *value = pg_data_proxy_table_option(relation, "startup_cost");
-    double cost = PG_DATA_PROXY_STARTUP_COST;
+    enum { DEFAULT_STARTUP_COST = 4300 };
+    double cost = DEFAULT_STARTUP_COST;
 
     if (value != NULL && !pg_data_proxy_parse_estimate(value, &cost)) {
         ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("invalid public startup cost")));
     }
     return cost;
-}
-
-/** Return the declared unique key column, or NULL. The column must exist in the foreign table. */
-const char *pg_data_proxy_unique_key(Oid relation)
-{
-    const char *key = pg_data_proxy_table_option(relation, "unique_key");
-
-    if (key != NULL && get_attnum(relation, key) <= 0) {
-        pg_data_proxy_invalid_parameter("unique_key must name a column of the foreign table");
-    }
-
-    return key;
 }
 
 enum { OPTION_SUGGESTION_DISTANCE = 4 };

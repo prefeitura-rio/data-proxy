@@ -111,6 +111,16 @@ END $$;
 COMMENT ON FUNCTION backends.duckdb__attach_schema(text) IS
 'Attach a published DuckLake catalog with consistent paths and an enabled backend.';
 
+CREATE FUNCTION backends.duckdb__ducklake_reference(metadata data_proxy.meta) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp AS $$
+  SELECT coalesce(e->>'reference',split_part(($1).source_table,'.',-1))
+    FROM jsonb_array_elements(($1).backends) e
+    WHERE e->>'backend'='duckdb' AND e->>'source'='ducklake' LIMIT 1
+$$;
+COMMENT ON FUNCTION backends.duckdb__ducklake_reference(data_proxy.meta) IS
+'Resolve the DuckLake reference from published table metadata.';
+REVOKE ALL ON FUNCTION backends.duckdb__ducklake_reference(data_proxy.meta) FROM public;
+
 CREATE FUNCTION api.files(schema text, "table" text)
 RETURNS TABLE (path text, size_bytes bigint, delete_file text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -133,9 +143,7 @@ BEGIN
   SELECT * INTO metadata FROM data_proxy.meta m
     WHERE m.schema_name=selected AND (m.table_name=requested OR m.source_table=requested);
   IF NOT FOUND THEN RETURN; END IF;
-  SELECT coalesce(e->>'reference',split_part(metadata.source_table,'.',-1)) INTO reference
-    FROM jsonb_array_elements(metadata.backends) e
-    WHERE e->>'backend'='duckdb' AND e->>'source'='ducklake' LIMIT 1;
+  reference:=backends.duckdb__ducklake_reference(metadata);
   IF reference IS NULL THEN
     RAISE EXCEPTION 'File listing requires DuckLake' USING ERRCODE='PT409';
   END IF;
@@ -208,15 +216,17 @@ DECLARE
 BEGIN
   SELECT * INTO metadata FROM data_proxy.meta m WHERE m.schema_name=selected AND m.table_name="table";
   IF NOT FOUND THEN RAISE EXCEPTION 'Unknown published table' USING ERRCODE='PT404'; END IF;
-  SELECT coalesce(e->>'reference',split_part(metadata.source_table,'.',-1)) INTO reference
-    FROM jsonb_array_elements(metadata.backends) e
-    WHERE e->>'backend'='duckdb' AND e->>'source'='ducklake' LIMIT 1;
+  reference:=backends.duckdb__ducklake_reference(metadata);
   IF reference IS NULL THEN RAISE EXCEPTION 'Changes require DuckLake' USING ERRCODE='PT409'; END IF;
   condition:=backends.duckdb__policy_filter(access.policy(selected,metadata.scope_path,
     current_setting(metadata.claim_setting,true),metadata.rls_mappings));
   IF condition IS NULL THEN RETURN; END IF;
   catalog:=backends.duckdb__attach_schema(selected);
-  upper_bound:=coalesce("end",api.current_snapshot());
+  upper_bound:="end";
+  IF upper_bound IS NULL THEN
+    EXECUTE format('SELECT r[''id'']::bigint FROM duckdb.query(%L) r',
+      format('SELECT id FROM %I.current_snapshot()',catalog)) INTO upper_bound;
+  END IF;
   IF "start" IS NULL OR "start"<0 OR upper_bound<"start" THEN
     RAISE EXCEPTION 'Invalid snapshot range' USING ERRCODE='invalid_parameter_value';
   END IF;
@@ -379,163 +389,24 @@ DO $$ DECLARE item record; BEGIN
     EXECUTE format('GRANT EXECUTE ON FUNCTION api.files(text,text), api.current_snapshot(), api.changes(text,bigint,bigint), api.approx_count_distinct(anyelement,integer) TO %s',item.role_name);
   END LOOP;
 END $$;
+WITH operators AS (
+    SELECT '["eq","neq","lt","lte","gt","gte","eq_any","neq_all","distinct","is_null","is_not_null"]'::jsonb AS predicates
+), types AS (
+    SELECT unnest(ARRAY['bigint','boolean','uuid','date','timestamp','timestamptz','text','numeric']) AS name
+)
 SELECT backends.register('duckdb', 'backends.duckdb(internal)'::regprocedure,
-'{
-  "limit": true,
-  "predicates": {
-    "bigint": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null"
-    ],
-    "boolean": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null",
-      "is_true",
-      "is_false",
-      "is_unknown"
-    ],
-    "uuid": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null"
-    ],
-    "date": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null"
-    ],
-    "timestamp": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null"
-    ],
-    "timestamptz": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null"
-    ],
-    "text": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null",
-      "like",
-      "ilike"
-    ],
-    "numeric": [
-      "eq",
-      "neq",
-      "lt",
-      "lte",
-      "gt",
-      "gte",
-      "eq_any",
-      "neq_all",
-      "distinct",
-      "is_null",
-      "is_not_null"
-    ]
-  },
-  "order": {
-    "bigint": [
-      "C",
-      "POSIX"
-    ],
-    "boolean": [
-      "C",
-      "POSIX"
-    ],
-    "uuid": [
-      "C",
-      "POSIX"
-    ],
-    "date": [
-      "C",
-      "POSIX"
-    ],
-    "timestamp": [
-      "C",
-      "POSIX"
-    ],
-    "timestamptz": [
-      "C",
-      "POSIX"
-    ],
-    "text": [
-      "C",
-      "POSIX"
-    ],
-    "numeric": [
-      "C",
-      "POSIX"
-    ]
-  },
-  "aggregates": [
-    "count",
-    "sum",
-    "avg",
-    "min",
-    "max",
-    "approx_count_distinct"
-  ],
-  "source_types": {
+    jsonb_build_object(
+        'limit', true,
+        'predicates', (
+            SELECT jsonb_object_agg(name, predicates || CASE name
+                WHEN 'boolean' THEN '["is_true","is_false","is_unknown"]'::jsonb
+                WHEN 'text' THEN '["like","ilike"]'::jsonb
+                ELSE '[]'::jsonb
+            END) FROM types CROSS JOIN operators
+        ),
+        'order', (SELECT jsonb_object_agg(name, '["C"]'::jsonb) FROM types),
+        'aggregates', '["count","sum","avg","min","max","approx_count_distinct"]'::jsonb,
+        'source_types', '{
     "bigint": [
       "BIGINT",
       "INT64",
@@ -569,5 +440,5 @@ SELECT backends.register('duckdb', 'backends.duckdb(internal)'::regprocedure,
     "numeric": [
       "DECIMAL({p},{s})"
     ]
-  }
-}'::jsonb);
+  }'::jsonb
+    ));

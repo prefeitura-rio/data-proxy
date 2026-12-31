@@ -32,9 +32,9 @@ typedef struct DuckdbScan {
 } DuckdbScan;
 
 /** Native-safe values bypass text. PostgreSQL owns fallback input, type modifiers and AVG division. */
-static Portal backend_duckdb(const PgDataProxyBackendScan *call, Jsonb *request, DuckdbTransport *transport,
-                             const char **phase)
+static Portal backend_duckdb(const PgDataProxyBackendScan *call, DuckdbTransport *transport, const char **phase)
 {
+    Jsonb *request = call->request;
     MemoryContext caller = CurrentMemoryContext;
     const char *composed = duckdb_compose_request(request);
     StringInfoData sql;
@@ -108,7 +108,7 @@ static void duckdb_open(PgDataProxyBackendScan *scan)
     state = palloc0(sizeof(*state));
     scan->state = state;
     state->transport = duckdb_transport_create(scan);
-    cursor = backend_duckdb(scan, scan->request, state->transport, &phase);
+    cursor = backend_duckdb(scan, state->transport, &phase);
     MemoryContextSwitchTo(caller);
     state->portal = pstrdup(cursor->name);
     SPI_finish();

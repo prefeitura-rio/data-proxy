@@ -18,11 +18,7 @@ enum IntervalLimits {
     INTERVAL_BIGINT_DIGITS = 19,
     INTERVAL_INT_DIGITS = 10,
     INTERVAL_NO_TYPMOD = -1,
-    INTERVAL_COLUMN_SLOTS = 5,
-    INTERVAL_DECIMAL_WORDS = 2,
-    INTERVAL_INTEGER_TYPES = 9,
-    INTERVAL_FLOAT_TYPES = 3,
-    INTERVAL_TEMPORAL_KINDS = 3
+    INTERVAL_COLUMN_SLOTS = 5
 };
 
 /** An interval grant as the database stores it. A missing bound is NULL. */
@@ -74,15 +70,15 @@ typedef struct TemporalKind {
     const char *columns[INTERVAL_COLUMN_SLOTS];
 } TemporalKind;
 
-static const IntegerType integer_types[INTERVAL_INTEGER_TYPES] = {
+static const IntegerType integer_types[] = {
     {"BIGINT", INTERVAL_BIGINT_DIGITS}, {"UBIGINT", INTERVAL_UBIGINT_DIGITS}, {"TINYINT", INTERVAL_INT_DIGITS},
     {"SMALLINT", INTERVAL_INT_DIGITS},  {"INTEGER", INTERVAL_INT_DIGITS},     {"INT", INTERVAL_INT_DIGITS},
     {"UTINYINT", INTERVAL_INT_DIGITS},  {"USMALLINT", INTERVAL_INT_DIGITS},   {"UINTEGER", INTERVAL_INT_DIGITS},
 };
 
-static const char *const float_types[INTERVAL_FLOAT_TYPES] = {"FLOAT", "REAL", "DOUBLE"};
+static const char *const float_types[] = {"FLOAT", "REAL", "DOUBLE"};
 
-static const TemporalKind temporal_kinds[INTERVAL_TEMPORAL_KINDS] = {
+static const TemporalKind temporal_kinds[] = {
     {"date", "DATE", DATEOID, {"DATE", NULL}},
     {"timestamp", "TIMESTAMP", TIMESTAMPOID, {"TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS", NULL}},
     {"timestamptz", "TIMESTAMPTZ", TIMESTAMPTZOID, {"TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE", NULL}},
@@ -172,40 +168,35 @@ static NumberBound number_bound(const char *text)
     return bound;
 }
 
-/** Read a whole number from the first length bytes of a text. PostgreSQL parses it and raises an error for a bad one.
- */
-static int whole_number(const char *text, size_t length)
+/** Read decimal syntax shared by unit policies and interval shape checks. */
+bool duckdb_decimal_type(const char *type, int *precision, int *scale)
 {
-    return (int)pg_strtoint32(pnstrdup(text, length));
-}
+    static const char *const prefixes[] = {"DECIMAL(", "NUMERIC("};
 
-/** Read DECIMAL(p,s) or NUMERIC(p,s), and return false for any other text. */
-static bool decimal_shape(const char *type, ColumnShape *shape)
-{
-    static const char *const prefixes[INTERVAL_DECIMAL_WORDS] = {"DECIMAL(", "NUMERIC("};
-    const size_t size = strlen(type);
-
-    for (size_t index = 0; index < INTERVAL_DECIMAL_WORDS; index++) {
+    for (size_t index = 0; index < lengthof(prefixes); index++) {
         const size_t length = strlen(prefixes[index]);
-        size_t comma = length;
+        const char *digits;
+        const char *comma;
+        const char *end;
 
-        if (strncmp(type, prefixes[index], length) != 0 || size < length + 3 || type[size - 1] != ')') {
+        if (strncmp(type, prefixes[index], length) != 0) {
             continue;
         }
-
-        while (comma < size && type[comma] != ',') {
-            comma++;
-        }
-
-        if (comma + 2 >= size) {
+        digits = type + length;
+        comma = digits + strspn(digits, "0123456789");
+        if (comma == digits || *comma != ',') {
             return false;
         }
-
-        shape->scale = whole_number(type + comma + 1, size - comma - 2);
-        shape->digits = whole_number(type + length, comma - length) - shape->scale;
+        end = comma + 1 + strspn(comma + 1, "0123456789");
+        if (end == comma + 1 || strcmp(end, ")") != 0) {
+            return false;
+        }
+        if (precision != NULL && scale != NULL) {
+            *precision = pg_strtoint32(pnstrdup(digits, (size_t)(comma - digits)));
+            *scale = pg_strtoint32(pnstrdup(comma + 1, (size_t)(end - comma - 1)));
+        }
         return true;
     }
-
     return false;
 }
 
@@ -214,18 +205,19 @@ static ColumnShape column_shape(const char *type)
 {
     ColumnShape shape = {.exact = true, .digits = 0, .scale = 0};
 
-    for (size_t index = 0; index < INTERVAL_INTEGER_TYPES; index++) {
+    for (size_t index = 0; index < lengthof(integer_types); index++) {
         if (strcmp(type, integer_types[index].name) == 0) {
             shape.digits = integer_types[index].digits;
             return shape;
         }
     }
 
-    if (decimal_shape(type, &shape)) {
+    if (duckdb_decimal_type(type, &shape.digits, &shape.scale)) {
+        shape.digits -= shape.scale;
         return shape;
     }
 
-    for (size_t index = 0; index < INTERVAL_FLOAT_TYPES; index++) {
+    for (size_t index = 0; index < lengthof(float_types); index++) {
         if (strcmp(type, float_types[index]) == 0) {
             shape.exact = false;
             return shape;
@@ -276,7 +268,7 @@ static IntervalOperand number_operand(const IntervalGrant *grant, const Interval
 /** Find the kind of a temporal interval, and require a column that can hold it. */
 static const TemporalKind *temporal_kind(const IntervalGrant *grant, const IntervalColumn *column)
 {
-    for (size_t index = 0; index < INTERVAL_TEMPORAL_KINDS; index++) {
+    for (size_t index = 0; index < lengthof(temporal_kinds); index++) {
         const TemporalKind *kind = &temporal_kinds[index];
 
         if (strcmp(grant->kind, kind->name) != 0) {
@@ -358,5 +350,3 @@ const char *duckdb_render_interval(Jsonb *interval, const char *name, const char
 
     return interval_condition(&grant, &operand);
 }
-
-/** Render the condition that keeps the rows inside one interval grant, as DuckDB SQL for one column. */

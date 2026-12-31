@@ -69,6 +69,26 @@ COMMIT;
 DO $$ BEGIN
  IF EXISTS(SELECT FROM pg_cursors WHERE statement LIKE '%duckdb.query%') THEN RAISE EXCEPTION 'backend portal leaked'; END IF;
 END$$;
+CREATE FUNCTION plugin_test.stream_bound() RETURNS bigint LANGUAGE plpgsql STABLE AS $$
+DECLARE bound bigint;
+BEGIN
+ SELECT r['bound']::bigint INTO bound FROM duckdb.query('SELECT 0::BIGINT AS bound') r;
+ RETURN bound;
+END $$;
+PREPARE bound_scan AS SELECT count(*) FROM default__plugin.streaming WHERE id>=plugin_test.stream_bound();
+EXECUTE bound_scan;
+BEGIN;
+DECLARE bound_read NO SCROLL CURSOR FOR SELECT * FROM default__plugin.streaming;
+DO $$ DECLARE c refcursor := 'bound_read'; item record; n bigint; BEGIN
+ FETCH NEXT FROM c INTO item;
+ EXECUTE 'EXECUTE bound_scan' INTO n;
+ IF n<>5000 THEN RAISE EXCEPTION 'bound expression lost rows: %',n; END IF;
+ FETCH NEXT FROM c INTO item;
+ IF item.id IS DISTINCT FROM 1::bigint THEN RAISE EXCEPTION 'bound expression changed the open cursor'; END IF;
+END $$;
+COMMIT;
+DEALLOCATE bound_scan;
+DROP FUNCTION plugin_test.stream_bound();
 ALTER FOREIGN TABLE default__plugin.streaming ADD COLUMN discarded text;
 ALTER FOREIGN TABLE default__plugin.streaming DROP COLUMN discarded;
 SET work_mem='64kB';

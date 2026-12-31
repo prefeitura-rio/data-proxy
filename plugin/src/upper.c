@@ -141,7 +141,7 @@ static bool upper_measure(ProxyUpperPlan *plan, Expr *expression)
     }
     if (!aggregate->aggstar && aggregate->args != NIL) {
         column = pg_data_proxy_scan_column((Node *)linitial_node(TargetEntry, aggregate->args)->expr, plan->input,
-                                           plan->table);
+                                           plan->table, plan->capabilities);
     }
     if (!upper_argument(function, column, aggregate)) {
         return false;
@@ -183,7 +183,7 @@ static bool upper_measure(ProxyUpperPlan *plan, Expr *expression)
 /** A group needs PostgreSQL's ordinary equality, not a custom operator with the same spelling. */
 static bool upper_group(ProxyUpperPlan *plan, Expr *expression, const SortGroupClause *group)
 {
-    const Var *column = pg_data_proxy_scan_column((Node *)expression, plan->input, plan->table);
+    const Var *column = pg_data_proxy_scan_column((Node *)expression, plan->input, plan->table, plan->capabilities);
     const char *output;
 
     if (column == NULL || group->eqop != lookup_type_cache(column->vartype, TYPECACHE_EQ_OPR)->eq_opr) {
@@ -290,9 +290,8 @@ static List *upper_order(const PlannerInfo *root, const ProxyUpperPlan *plan)
         if (entry->ressortgroupref != 0) {
             groups = bms_add_member(groups, entry->resno);
         }
-        order = lappend(order,
-                        list_make4(makeString(pstrdup(entry->resname)), makeString(pstrdup(type)),
-                                   makeInteger(strategy == BTGreaterStrategyNumber), makeInteger(sort->nulls_first)));
+        order = lappend(order, pg_data_proxy_order_key(entry->resname, type, strategy == BTGreaterStrategyNumber,
+                                                       sort->nulls_first));
     }
     return bms_num_members(groups) == plan->group_count ? order : NIL;
 }
@@ -318,7 +317,7 @@ void pg_data_proxy_upper_path(RelOptInfo *input, PlannerInfo *root, RelOptInfo *
     }
     plan.input = input;
     plan.capabilities = pg_data_proxy_capabilities(plan.table);
-    metadata = pg_data_proxy_plan(root, input, plan.table, input->baserestrictinfo, NULL, &values);
+    metadata = pg_data_proxy_plan(root, input, plan.table, input->baserestrictinfo, NULL, plan.capabilities, &values);
     if (list_length(list_nth(metadata, PROXY_PREDICATES)) != list_length(input->baserestrictinfo)) {
         return;
     }

@@ -2,6 +2,7 @@
 #include "pg_data_proxy_duckdb.h"
 #include "catalog/pg_type_d.h"
 #include "executor/executor.h"
+#include "executor/spi.h"
 #include "fmgr.h"
 #include "funcapi.h"
 #include "miscadmin.h"
@@ -51,44 +52,8 @@ static const char *backend_column_cast(const char *source, Oid target)
     return "";
 }
 
-/** DuckDB emits exact sum/count carriers for AVG; PostgreSQL owns numeric division and its result scale. */
-static bool backend_average(Jsonb *request, const char *name)
-{
-    JsonbValue aggregate;
-    JsonbValue measures;
-
-    if (pg_data_proxy_json_get(&request->root, "aggregate", &aggregate) == NULL) {
-        return false;
-    }
-
-    if (aggregate.type != jbvBinary || !JsonContainerIsObject(aggregate.val.binary.data) ||
-        pg_data_proxy_json_get(aggregate.val.binary.data, "measures", &measures) == NULL ||
-        measures.type != jbvBinary || !JsonContainerIsArray(measures.val.binary.data)) {
-        pg_data_proxy_invalid_parameter("invalid aggregate measures");
-    }
-
-    for (uint32 index = 0; index < JsonContainerSize(measures.val.binary.data); index++) {
-        const JsonbValue *measure = getIthJsonbValueFromContainer(measures.val.binary.data, index);
-        JsonbValue function;
-        JsonbValue output;
-
-        if (measure->type != jbvBinary || !JsonContainerIsObject(measure->val.binary.data) ||
-            pg_data_proxy_json_get(measure->val.binary.data, "function", &function) == NULL ||
-            pg_data_proxy_json_get(measure->val.binary.data, "output", &output) == NULL || function.type != jbvString ||
-            output.type != jbvString) {
-            pg_data_proxy_invalid_parameter("invalid aggregate measure");
-        }
-
-        if (function.val.string.len == (int)strlen("avg") &&
-            memcmp(function.val.string.val, "avg", strlen("avg")) == 0 && output.val.string.len == (int)strlen(name) &&
-            memcmp(output.val.string.val, name, strlen(name)) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 typedef struct DuckdbColumn {
+    const char *source;
     int attribute;
     bool native;
     bool average;
@@ -119,6 +84,58 @@ static const DuckdbType native_types[] = {{NULL, INT8OID, true},
                                           {timetz_scale, TIMETZOID, false},
                                           {interval_scale, INTERVALOID, false},
                                           {NULL, BYTEAOID, false}};
+
+typedef struct DuckdbReceiver {
+    DestReceiver receiver;
+    const PgDataProxyBackendScan *call;
+    Tuplestorestate *rows;
+    DuckdbTransport *transport;
+} DuckdbReceiver;
+
+struct DuckdbTransport {
+    DuckdbColumn *columns;
+    AttInMetadata *input;
+    Datum *values;
+    bool *nulls;
+    DuckdbReceiver receiver;
+    MemoryContext row_context;
+};
+
+static void backend_averages(const PgDataProxyBackendScan *scan, DuckdbColumn *columns)
+{
+    JsonbValue aggregate;
+    JsonbValue measures;
+
+    if (pg_data_proxy_json_get(&scan->request->root, "aggregate", &aggregate) == NULL) {
+        return;
+    }
+    if (aggregate.type != jbvBinary || !JsonContainerIsObject(aggregate.val.binary.data) ||
+        pg_data_proxy_json_get(aggregate.val.binary.data, "measures", &measures) == NULL ||
+        measures.type != jbvBinary || !JsonContainerIsArray(measures.val.binary.data)) {
+        pg_data_proxy_invalid_parameter("invalid aggregate measures");
+    }
+    for (uint32 index = 0; index < JsonContainerSize(measures.val.binary.data); index++) {
+        const JsonbValue *measure = getIthJsonbValueFromContainer(measures.val.binary.data, index);
+        JsonbValue function;
+        JsonbValue output;
+
+        if (measure->type != jbvBinary || !JsonContainerIsObject(measure->val.binary.data) ||
+            pg_data_proxy_json_get(measure->val.binary.data, "function", &function) == NULL ||
+            pg_data_proxy_json_get(measure->val.binary.data, "output", &output) == NULL || function.type != jbvString ||
+            output.type != jbvString) {
+            pg_data_proxy_invalid_parameter("invalid aggregate measure");
+        }
+        if (function.val.string.len == (int)strlen("avg") &&
+            memcmp(function.val.string.val, "avg", strlen("avg")) == 0) {
+            const int attribute =
+                SPI_fnumber(scan->descriptor, pnstrdup(output.val.string.val, (size_t)output.val.string.len));
+
+            if (attribute > 0) {
+                columns[attribute - 1].average = true;
+            }
+        }
+    }
+}
 
 static const DuckdbType *backend_native_type(Oid type)
 {
@@ -168,8 +185,9 @@ static bool backend_coercion(Oid source, const FormData_pg_attribute *target, Du
     return true;
 }
 
-static bool backend_row_shape(const PgDataProxyBackendScan *call, DuckdbColumn *columns, TupleDesc actual)
+bool duckdb_transport_shape(const PgDataProxyBackendScan *call, DuckdbTransport *transport, TupleDesc actual)
 {
+    DuckdbColumn *columns = transport->columns;
     const int count = call->descriptor->natts;
     const DuckdbColumn *last;
     bool fallback = false;
@@ -240,22 +258,6 @@ static Datum backend_row_value(const Datum *source_values, const bool *source_nu
                              input->atttypmods[position]);
 }
 
-typedef struct DuckdbReceiver {
-    DestReceiver receiver;
-    const PgDataProxyBackendScan *call;
-    Tuplestorestate *rows;
-    DuckdbTransport *transport;
-} DuckdbReceiver;
-
-struct DuckdbTransport {
-    DuckdbColumn *columns;
-    AttInMetadata *input;
-    Datum *values;
-    bool *nulls;
-    DuckdbReceiver receiver;
-    MemoryContext row_context;
-};
-
 static void receiver_start(DestReceiver *self, int operation, TupleDesc descriptor)
 {
     (void)self;
@@ -284,8 +286,7 @@ static bool receiver_row(TupleTableSlot *slot, DestReceiver *destination)
     MemoryContextReset(state->row_context);
     return true;
 }
-static void backend_projection(StringInfo sql, Jsonb *request, const FormData_pg_attribute *column, int index,
-                               DuckdbColumn *transport)
+static void backend_projection(StringInfo sql, const FormData_pg_attribute *column, int index, DuckdbColumn *transport)
 {
     const char *name = NameStr(column->attname);
 
@@ -294,16 +295,16 @@ static void backend_projection(StringInfo sql, Jsonb *request, const FormData_pg
                          quote_literal_cstr(psprintf("%s_sum", name)), quote_identifier(name),
                          quote_literal_cstr(psprintf("%s_count", name)), quote_identifier(psprintf("%s_count", name)));
     } else {
-        const char *source = backend_column_type(request, index);
         appendStringInfo(sql, "%sr[%s]%s%s AS %s", index == 0 ? "" : ", ", quote_literal_cstr(name),
-                         transport->native ? "" : backend_column_cast(source, column->atttypid),
+                         transport->native ? "" : backend_column_cast(transport->source, column->atttypid),
                          transport->native && column->atttypid != TEXTOID ? "" : "::text", quote_identifier(name));
     }
 }
 
-static void backend_query(StringInfo sql, const PgDataProxyBackendScan *call, Jsonb *request, const char *composed,
-                          DuckdbColumn *columns)
+void duckdb_transport_query(StringInfo sql, const PgDataProxyBackendScan *call, const char *composed,
+                            DuckdbTransport *transport)
 {
+    DuckdbColumn *columns = transport->columns;
     int attribute = 1;
 
     resetStringInfo(sql);
@@ -315,7 +316,7 @@ static void backend_query(StringInfo sql, const PgDataProxyBackendScan *call, Js
             duckdb_wrong_shape("backend result descriptor contains a dropped column");
         }
         columns[index].attribute = attribute;
-        backend_projection(sql, request, column, index, &columns[index]);
+        backend_projection(sql, column, index, &columns[index]);
         attribute += columns[index].average ? 2 : 1;
     }
     /* pg_duckdb infers its row type from a literal query at plan time, not a bound parameter. */
@@ -338,26 +339,18 @@ DuckdbTransport *duckdb_transport_create(const PgDataProxyBackendScan *scan)
                                                     .mydest = DestTuplestore},
                                        .call = scan,
                                        .transport = state};
+    backend_averages(scan, state->columns);
     for (int index = 0; index < scan->descriptor->natts; index++) {
         const FormData_pg_attribute *column = TupleDescAttr(scan->descriptor, index);
         const DuckdbType *type = backend_native_type(column->atttypid);
 
         state->columns[index].native = backend_native_column(column);
-        state->columns[index].average = backend_average(scan->request, NameStr(column->attname));
+        if (!state->columns[index].average) {
+            state->columns[index].source = backend_column_type(scan->request, index);
+        }
         state->columns[index].scale = type == NULL ? NULL : type->scale;
     }
     return state;
-}
-
-void duckdb_transport_query(StringInfo sql, const PgDataProxyBackendScan *scan, const char *composed,
-                            DuckdbTransport *transport)
-{
-    backend_query(sql, scan, scan->request, composed, transport->columns);
-}
-
-bool duckdb_transport_shape(const PgDataProxyBackendScan *scan, DuckdbTransport *transport, TupleDesc actual)
-{
-    return backend_row_shape(scan, transport->columns, actual);
 }
 
 DestReceiver *duckdb_transport_receiver(DuckdbTransport *transport, Tuplestorestate *rows)

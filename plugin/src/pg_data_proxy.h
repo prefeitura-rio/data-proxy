@@ -9,8 +9,9 @@
 struct ExplainState;
 
 extern const Cost pg_data_proxy_tuple_cost;
+extern bool pg_data_proxy_explain_requests;
 
-enum { PG_DATA_PROXY_DEFAULT_ROWS = 1000, PG_DATA_PROXY_STARTUP_COST = 4300, PG_DATA_PROXY_FETCH_ROWS = 1024 };
+enum { PG_DATA_PROXY_FETCH_ROWS = 1024 };
 
 /** Execution-only observations. Never place authorization or request data in cached plans. */
 typedef struct ProxyBackendReport {
@@ -19,30 +20,23 @@ typedef struct ProxyBackendReport {
     Jsonb *request;
 } ProxyBackendReport;
 
-/** Save caller privileges and a GUC nesting level before entering a protected owner execution block. */
-typedef struct ProxyOwnerContext {
-    Oid user;
-    int security;
-    int guc_level;
-} ProxyOwnerContext;
-
 /** Planner metadata contains only catalog facts and expression nodes, never claims or policy. */
 enum ProxyPlanField { PROXY_PREDICATES, PROXY_ORDER, PROXY_LIMIT, PROXY_AGG_SPEC, PROXY_AGG_TABLE, PROXY_AGG_EMPTY };
 /* options.c */
 const char *pg_data_proxy_table_option(Oid relation, const char *name);
 List *pg_data_proxy_backend_names(Oid table);
-const char *pg_data_proxy_unique_key(Oid relation);
 bool pg_data_proxy_parse_estimate(const char *input, double *output);
 Cost pg_data_proxy_startup_cost(Oid relation);
 
 /* plan.c */
-bool pg_data_proxy_column_exact(Oid table, const Var *column);
 const char *pg_data_proxy_column_type(const Var *column);
 List *pg_data_proxy_constant_limit(const Query *query);
 List *pg_data_proxy_plan(const PlannerInfo *root, RelOptInfo *relation, Oid table, List *clauses,
-                         const Bitmapset *outer, List **values);
-bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInfo *restriction);
-const Var *pg_data_proxy_scan_column(Node *node, const RelOptInfo *relation, Oid table);
+                         const Bitmapset *outer, const List *capabilities, List **values);
+bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInfo *restriction,
+                                    const List *capabilities);
+const Var *pg_data_proxy_scan_column(Node *node, const RelOptInfo *relation, Oid table, const List *capabilities);
+List *pg_data_proxy_order_key(const char *key, const char *type, bool descending, bool nulls_first);
 Jsonb *pg_data_proxy_bind(ForeignScanState *node);
 List *pg_data_proxy_capabilities(Oid table);
 bool pg_data_proxy_capable(const List *capabilities, const char *category, const char *type, const char *operation);
@@ -54,10 +48,7 @@ ForeignScan *pg_data_proxy_upper_plan(const RelOptInfo *relation, List *target_l
 /* registry.c */
 pg_noreturn void pg_data_proxy_spi_failed(const char *phase);
 pg_noreturn void pg_data_proxy_backend_unavailable(const char *name);
-Jsonb *pg_data_proxy_backend_capabilities(const char *name);
-ProxyOwnerContext pg_data_proxy_save_context(void);
-void pg_data_proxy_enter_owner(const ProxyOwnerContext *context);
-void pg_data_proxy_restore_context(const ProxyOwnerContext *context);
+void pg_data_proxy_as_owner(void (*action)(void *), void *argument);
 Oid pg_data_proxy_owner(void);
 typedef struct ProxyBackendHandler {
     Oid function;

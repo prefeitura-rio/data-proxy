@@ -118,7 +118,7 @@ BEGIN
                                 RETURN FALSE;
                             END IF;
                             IF category.key = 'order' THEN
-                                IF item #>> '{}' NOT IN ('C', 'POSIX') THEN
+                                IF item #>> '{}' <> 'C' THEN
                                     RETURN FALSE;
                                 END IF;
                             ELSIF item #>> '{}' NOT IN ('eq', 'neq', 'lt', 'lte', 'gt', 'gte', 'eq_any', 'neq_all', 'distinct', 'is_null', 'is_not_null', 'like', 'ilike', 'is_true', 'is_false', 'is_unknown') THEN

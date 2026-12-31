@@ -56,7 +56,7 @@ BEGIN
                             RETURN FALSE;
                         END IF;
                         entry := item #>> '{}';
-                        IF category.key = 'order' AND entry NOT IN ('C', 'POSIX') THEN
+                        IF category.key = 'order' AND entry <> 'C' THEN
                             RETURN FALSE;
                         ELSIF category.key = 'predicates' AND entry <> ALL (predicate_names) THEN
                             RETURN FALSE;

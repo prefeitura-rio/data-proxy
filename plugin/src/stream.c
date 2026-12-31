@@ -1,6 +1,5 @@
 #include "postgres.h"
 #include "pg_data_proxy.h"
-#include "access/xact.h"
 #include "catalog/pg_type_d.h"
 #include "executor/executor.h"
 #include "executor/spi.h"
@@ -165,12 +164,10 @@ struct ProxyBackendStream {
     const char *phase;
     bool opened;
     bool done;
-    bool busy;
 };
 
 static ProxyBackendStream *active_stream;
 static ProxyBackendStream *callback_stream;
-static bool stream_callbacks;
 
 // cppcheck-suppress constParameterCallback
 static void stream_reset(void *argument)
@@ -179,16 +176,6 @@ static void stream_reset(void *argument)
         active_stream = NULL;
     }
     if (callback_stream == argument) {
-        callback_stream = NULL;
-    }
-}
-
-static void stream_transaction(XactEvent event, void *argument)
-{
-    (void)argument;
-    if (event == XACT_EVENT_COMMIT || event == XACT_EVENT_ABORT || event == XACT_EVENT_PARALLEL_COMMIT ||
-        event == XACT_EVENT_PARALLEL_ABORT) {
-        active_stream = NULL;
         callback_stream = NULL;
     }
 }
@@ -207,10 +194,6 @@ static ProxyBackendStream *stream_create(TupleDesc descriptor)
     stream->cleanup.func = stream_reset;
     stream->cleanup.arg = stream;
     MemoryContextRegisterResetCallback(context, &stream->cleanup);
-    if (!stream_callbacks) {
-        RegisterXactCallback(stream_transaction, NULL);
-        stream_callbacks = true;
-    }
     MemoryContextSwitchTo(previous);
     return stream;
 }
@@ -226,75 +209,48 @@ static void stream_error_context(void *argument)
                stream->phase == NULL ? "resolve" : stream->phase);
 }
 
-static void stream_owned(ProxyBackendStream *stream, void (*action)(ProxyBackendStream *stream))
+static void stream_owned(ProxyBackendStream *stream, void (*action)(void *))
 {
-    const ProxyOwnerContext owner = pg_data_proxy_save_context();
     MemoryContext previous = MemoryContextSwitchTo(stream->context);
-
     ProxyBackendStream *previous_callback = callback_stream;
     ErrorContextCallback error;
 
     error.callback = stream_error_context;
     error.arg = stream;
     error.previous = error_context_stack;
-
     callback_stream = stream;
-    stream->busy = true;
     PG_TRY();
     {
         error_context_stack = &error;
-        pg_data_proxy_enter_owner(&owner);
-        action(stream);
+        pg_data_proxy_as_owner(action, stream);
     }
     PG_CATCH();
     {
-        stream->busy = false;
         callback_stream = previous_callback;
         if (active_stream == stream) {
             active_stream = NULL;
         }
         MemoryContextSwitchTo(previous);
-        pg_data_proxy_restore_context(&owner);
         PG_RE_THROW();
     }
     PG_END_TRY();
-    stream->busy = false;
     callback_stream = previous_callback;
     MemoryContextSwitchTo(previous);
-    pg_data_proxy_restore_context(&owner);
 }
 
-// cppcheck-suppress constParameterCallback
-static void stream_prepare(ProxyBackendStream *stream)
-{
-    stream->phase = "resolve";
-    if (SPI_connect() != SPI_OK_CONNECT) {
-        pg_data_proxy_spi_failed(__func__);
-    }
-    MemoryContextSwitchTo(stream->context);
-    foreach_ptr(ProxyBackendCall, call, stream->requests)
-    {
-        const ProxyBackendHandler resolved = pg_data_proxy_backend_resolve(call->name, call->request);
-
-        MemoryContextSwitchTo(stream->context);
-        call->function = resolved.function;
-    }
-    SPI_finish();
-    MemoryContextSwitchTo(stream->context);
-}
-
-static void stream_report(ProxyBackendStream *stream, const ProxyBackendCall *call, const Jsonb *request)
+static void stream_report(ProxyBackendStream *stream, const ProxyBackendCall *call)
 {
     ProxyBackendReport *report = palloc0(sizeof(*report));
 
     report->name = pstrdup(call->name);
-    report->request = DatumGetJsonbPCopy(JsonbPGetDatum(request));
+    report->request = call->request;
     stream->reports = lappend(stream->reports, report);
     stream->report = report;
 }
 
-static void stream_close(ProxyBackendStream *stream)
+static void stream_close(void *argument)
 {
+    ProxyBackendStream *stream = argument;
     if (stream->opened) {
         stream->opened = false;
         stream->phase = "close";
@@ -306,8 +262,9 @@ static void stream_close(ProxyBackendStream *stream)
     stream->routine = NULL;
 }
 
-static void stream_fill(ProxyBackendStream *stream)
+static void stream_fill(void *argument)
 {
+    ProxyBackendStream *stream = argument;
     const int64 before = tuplestore_tuple_count(stream->rows);
     bool more = false;
 
@@ -322,7 +279,7 @@ static void stream_fill(ProxyBackendStream *stream)
         stream->phase = "resolve";
         handler = pg_data_proxy_backend_handler(call->function);
 
-        stream_report(stream, call, call->request);
+        stream_report(stream, call);
         stream->routine = handler.routine == NULL ? &sql_routine : handler.routine;
         stream->scan = (PgDataProxyBackendScan){.request = call->request, .descriptor = stream->descriptor};
         if (handler.routine == NULL) {
@@ -337,7 +294,7 @@ static void stream_fill(ProxyBackendStream *stream)
         stream->phase = "open cursor";
         stream->routine->open(&stream->scan);
     }
-    if (stream->opened) {
+    {
         const int64 start = tuplestore_tuple_count(stream->rows);
         int64 fetched;
 
@@ -369,7 +326,7 @@ void pg_data_proxy_stream_drain(void)
     if (stream == NULL) {
         return;
     }
-    if (stream->busy) {
+    if (callback_stream != NULL) {
         pg_data_proxy_invalid_parameter("backend callbacks cannot recursively start a proxy scan");
     }
     previous = MemoryContextSwitchTo(stream->context);
@@ -387,38 +344,37 @@ void pg_data_proxy_stream_drain(void)
     MemoryContextSwitchTo(previous);
 }
 
-static void stream_access(ProxyBackendStream *stream, Oid table, const Jsonb *work)
-{
-    const ProxyOwnerContext owner = pg_data_proxy_save_context();
-    MemoryContext previous = CurrentMemoryContext;
+typedef struct ProxyStreamAccess {
+    ProxyBackendStream *stream;
+    const Jsonb *work;
+    Oid table;
+} ProxyStreamAccess;
 
-    PG_TRY();
+// cppcheck-suppress constParameterCallback
+static void stream_access(void *argument)
+{
+    const ProxyStreamAccess *access = argument;
+    ProxyBackendStream *stream = access->stream;
+
+    if (SPI_connect() != SPI_OK_CONNECT) {
+        pg_data_proxy_spi_failed(__func__);
+    }
+    MemoryContextSwitchTo(stream->context);
+    stream->requests = table_requests(access->table);
+    stream->phase = "resolve";
+    foreach_ptr(ProxyBackendCall, call, stream->requests)
     {
-        pg_data_proxy_enter_owner(&owner);
-        if (SPI_connect() != SPI_OK_CONNECT) {
-            pg_data_proxy_spi_failed(__func__);
+        ProxyBackendHandler resolved;
+
+        if (access->work != NULL) {
+            call->request = DatumGetJsonbP(
+                DirectFunctionCall2(jsonb_concat, JsonbPGetDatum(call->request), JsonbPGetDatum(access->work)));
         }
+        resolved = pg_data_proxy_backend_resolve(call->name, call->request);
         MemoryContextSwitchTo(stream->context);
-        stream->requests = table_requests(table);
-        foreach_ptr(ProxyBackendCall, call, stream->requests)
-        {
-            if (work != NULL) {
-                call->request = DatumGetJsonbP(
-                    DirectFunctionCall2(jsonb_concat, JsonbPGetDatum(call->request), JsonbPGetDatum(work)));
-            }
-        }
-        SPI_finish();
-        stream_prepare(stream);
+        call->function = resolved.function;
     }
-    PG_CATCH();
-    {
-        MemoryContextSwitchTo(previous);
-        pg_data_proxy_restore_context(&owner);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    MemoryContextSwitchTo(previous);
-    pg_data_proxy_restore_context(&owner);
+    SPI_finish();
 }
 
 ProxyBackendStream *pg_data_proxy_stream_begin(Oid table, TupleDesc descriptor, const Jsonb *work)
@@ -430,7 +386,7 @@ ProxyBackendStream *pg_data_proxy_stream_begin(Oid table, TupleDesc descriptor, 
     }
     pg_data_proxy_stream_drain();
     stream = stream_create(descriptor);
-    stream_access(stream, table, work);
+    pg_data_proxy_as_owner(stream_access, &(ProxyStreamAccess){.stream = stream, .table = table, .work = work});
     return stream;
 }
 
