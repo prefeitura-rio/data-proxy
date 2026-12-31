@@ -1,0 +1,10 @@
+%% Notebook use
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant user as User
+  participant notebook as Query tab
+  participant files as Published files
+  user->>notebook: Select tables and write a query
+  notebook->>files: Read authorized files
+  files-->>notebook: Rows
+  notebook-->>user: Show results

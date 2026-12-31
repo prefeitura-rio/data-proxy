@@ -1,28 +1,27 @@
-use std/log
-use ./lib.nu [
-    app-schema
-    execute-sql
-    quote-literal
-    schema-list
-    sync-config
-]
+#!/usr/bin/env nu
 
-# Clean the stale objects of every schema in the configuration.
-def main []: nothing -> nothing {
+# Clean the stale objects of every schema in the configuration, and prune the old workflows.
+
+use std/log
+use lib.nu [fail schema-list run-sql sync-config]
+
+try {
     log info 'Database maintenance started'
 
     let config = sync-config
 
     for schema in ($config | schema-list) {
-        execute-sql postgres/call_cleanup_stale_objects.sql {
-            schema: (app-schema)
-            schema_argument: (quote-literal $schema)
-        } --vars {config: ($config | to json)}
+        run-sql "CALL schemas.cleanup(:'config'::jsonb, :'schema')" --vars {
+            config: ($config | to json --raw)
+            schema: $schema
+        }
     }
 
-    execute-sql postgres/call_prune_workflows.sql {schema: (app-schema)} --vars {
+    run-sql "CALL syncs.prune_workflows(:'retention'::interval)" --vars {
         retention: $"($env.WORKFLOW_RETENTION_DAYS) days"
     }
 
     log info 'Database maintenance completed'
+} catch {|err|
+    fail $'Run the database maintenance: ($err.msg)'
 }

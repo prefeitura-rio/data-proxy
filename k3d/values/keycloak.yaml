@@ -460,7 +460,7 @@ realm:
               "protocolMapper": "oidc-hardcoded-claim-mapper",
               "config": {
                 "claim.name": "role",
-                "claim.value": "dp_operator",
+                "claim.value": "dp_platform",
                 "jsonType.label": "String",
                 "access.token.claim": "true",
                 "id.token.claim": "true",
@@ -2009,7 +2009,7 @@ realm:
               "description": "People who run schemas"
             },
             {
-              "name": "dp_operator",
+              "name": "dp_platform",
               "description": "People who run every project"
             }
           ]
@@ -2384,7 +2384,7 @@ realm:
           ],
           "clientRoles": {
             "data-proxy-console-web": [
-              "dp_operator"
+              "dp_platform"
             ]
           },
           "requiredActions": []

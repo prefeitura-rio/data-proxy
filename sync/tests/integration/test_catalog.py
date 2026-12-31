@@ -26,6 +26,7 @@ from sync.models import (
     LoadedConfig,
     PartitionChange,
     PartitionedTablePlan,
+    ProjectConfig,
     SchemaConfig,
     SyncConfig,
     SyncPlan,
@@ -35,12 +36,9 @@ from sync.settings import settings
 from sync.state import read_table_signature
 from sync.types import DatabaseRow, DuckDBParams
 from tests.constants import PARQUET
-from tests.helpers.core import helm_sql
 from tests.helpers.dbos import workflow_body
 from tests.helpers.ducklake import attach_ducklake, write_tagged_rows
 from tests.helpers.state import partition, sync_config
-
-pytestmark = pytest.mark.postgres
 
 
 async def test_each_schema_writes_to_its_own_metadata_schema(tmp_path: Path) -> None:
@@ -91,14 +89,16 @@ async def test_migration_preserves_scoped_metadata_reader_grants(
         settings.DUCKLAKE_CATALOG_URL.get_secret_value(), autocommit=True
     ) as catalog:
         await catalog.execute(
-            helm_sql(
-                "create_schema_reader",
-                {
-                    "name": Literal(schema),
-                    "signer": Literal("test"),
-                    "writer": Literal("test"),
-                },
-            ).encode()
+            SQL(
+                "SELECT provision.create_reader({schema_name}, {signer_login}, {writer_role})"
+            )
+            .format(
+                schema_name=Literal(schema),
+                signer_login=Literal("test"),
+                writer_role=Literal("test"),
+            )
+            .as_string(None)
+            .encode()
         )
         try:
             await duckdb.execute(
@@ -325,7 +325,9 @@ class TestApplyMaintenance:
         monkeypatch: pytest.MonkeyPatch,
         expiration: str,
     ) -> None:
-        monkeypatch.setattr(settings, "DUCKLAKE_SNAPSHOT_EXPIRATION", expiration)
+        monkeypatch.setattr(
+            settings.duckdb_backend.ducklake, "snapshot_expiration", expiration
+        )
         await attach_catalog(duckdb, catalog_paths, encrypted=False)
         duckdb.connection.execute("CREATE TABLE dl.items (id INTEGER)")
         duckdb.connection.execute("INSERT INTO dl.items VALUES (1)")
@@ -358,7 +360,7 @@ async def test_maintenance_limits_snapshot_count_without_losing_current_rows(
     duckdb: DuckDB, maintenance_paths: DuckLakePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Expire by count even when every snapshot is younger than the age cap."""
-    monkeypatch.setattr(settings, "DUCKLAKE_MAX_SNAPSHOTS", 5)
+    monkeypatch.setattr(settings.duckdb_backend.ducklake, "max_snapshots", 5)
     await attach_catalog(duckdb, maintenance_paths, encrypted=False)
     duckdb.connection.execute("CREATE TABLE dl.items (id INTEGER)")
     for value in range(8):
@@ -389,7 +391,7 @@ async def test_retention_expires_old_snapshots_even_inside_the_count_window(
     monkeypatch: pytest.MonkeyPatch,
     maximum: int,
 ) -> None:
-    monkeypatch.setattr(settings, "DUCKLAKE_MAX_SNAPSHOTS", maximum)
+    monkeypatch.setattr(settings.duckdb_backend.ducklake, "max_snapshots", maximum)
     await attach_catalog(duckdb, maintenance_paths, encrypted=False)
     duckdb.connection.execute("CREATE TABLE dl.items(id INTEGER)")
     for i in range(8):
@@ -463,7 +465,10 @@ async def test_expiration_keeps_the_current_snapshot_even_when_it_is_old(
     executor = Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb)
     expired = await executor.query(
         "duckdb/expired_snapshots",
-        mapping={"interval": Literal("7 days"), "max_snapshots": Literal(5)},
+        mapping={
+            "retention_interval": Literal("7 days"),
+            "max_snapshots": Literal(5),
+        },
         expect=tuple[int],
     )
     assert (current,) not in expired
@@ -511,7 +516,17 @@ async def test_scheduled_maintenance_preserves_idle_data_without_creating_catalo
     async def connect() -> AsyncGenerator[DuckDB]:
         yield duckdb
 
-    document = SyncConfig(schemas={schema: SchemaConfig()}).model_dump_json()
+    document = SyncConfig(
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    schema.split("__", 1)[1]: SchemaConfig(
+                        connection="test",
+                    )
+                }
+            )
+        }
+    ).model_dump_json()
     monkeypatch.setattr(
         workflows,
         "load_sync_config",

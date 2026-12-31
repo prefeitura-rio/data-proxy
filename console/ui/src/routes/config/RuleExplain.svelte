@@ -64,9 +64,9 @@
 			{#if message}<p role="alert" class="text-sm text-error">{message}</p>{/if}
 			{#if answer}
 				<ul class="flex flex-col gap-1 text-sm">
-					{#each answer.any as found (`${found.column}/${found.unit_type}`)}
+					{#each answer.any as found (`${found.column}/${found.attribute}`)}
 						<li>
-							{found.column} ({found.unit_type}):
+							{found.column} ({found.attribute}):
 							{found.values.length > 0 ? found.values.join(', ') : 'no grant'}
 						</li>
 					{/each}
@@ -77,9 +77,9 @@
 								{index + 1}: {card.active ? 'active' : `drops out, no grant of ${card.missing.join(', ')}`}</strong
 							>
 							<ul class="pl-4">
-								{#each card.conditions as found (`${found.column}/${found.unit_type}`)}
+								{#each card.conditions as found (`${found.column}/${found.attribute}`)}
 									<li>
-										{found.column} ({found.unit_type}):
+										{found.column} ({found.attribute}):
 										{found.values.length > 0 ? found.values.join(', ') : 'no grant'}
 									</li>
 								{/each}

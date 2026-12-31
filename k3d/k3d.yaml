@@ -27,10 +27,13 @@ options:
       - arg: --disable=traefik
         nodeFilters:
           - server:*
-      - arg: --kubelet-arg=feature-gates=KubeletInUserNamespace=true
+      - arg: --kubelet-arg=feature-gates=KubeletInUserNamespace=true,ImageVolume=true
         nodeFilters:
           - server:*
           - agent:*
+      - arg: --kube-apiserver-arg=feature-gates=ImageVolume=true
+        nodeFilters:
+          - server:*
   kubeconfig:
     updateDefaultKubeconfig: false
     switchCurrentContext: false

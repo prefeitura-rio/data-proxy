@@ -1,0 +1,27 @@
+%% Sync state tables
+erDiagram
+
+"syncs.scope" }o--|| "config.schemas" : ""
+
+"syncs.error_log" {
+  bigint id
+  text reason
+  jsonb fields
+  timestamp_with_time_zone recorded_at
+}
+"syncs.scope" {
+  text workflow_id
+  text run_id
+  text schema_name
+  text table_name
+}
+"config.schemas" {
+  text name
+  text claim
+  boolean encrypted
+  timestamp_with_time_zone updated_at
+  text updated_by
+  text project
+  text short_name
+  text connection
+}

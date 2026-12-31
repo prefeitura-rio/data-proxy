@@ -9,17 +9,18 @@ import sync.sources.registry as source_registry
 from sync import planning
 from sync.duckdb import DuckDB
 from sync.models import (
+    AttributeMapping,
     DuckLakeTableConfig,
     FullTable,
     PartitionChange,
     PartitionedTable,
+    ProjectConfig,
     RlsRule,
     SchemaConfig,
     Strategy,
     SyncConfig,
     TableConfig,
     TableState,
-    UnitMapping,
 )
 from sync.planning import (
     build_partition_tasks,
@@ -32,7 +33,7 @@ from sync.planning import (
 from sync.postgres import Postgres
 from sync.sources.partitions import (
     RangeSelection,
-    order_partition_ids,
+    RemainderSelection,
     partition_sort_key,
 )
 from sync.sources.source import Source
@@ -116,7 +117,7 @@ class TestRemovalOnlyPartitionPlanning:
     ) -> None:
         """Return a deletion plan and no extraction tasks when all rows disappear."""
         table = PartitionedTable(
-            name="p.d.t", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.t", resolved_schema="app", resolved_connection="test"
         )
         previous = partition("1", signature="old")
         stored = TableState(
@@ -188,7 +189,7 @@ class TestChangedPartitionPlanning:
     ) -> None:
         """Extract changed partitions with the discovered JSON columns."""
         table = PartitionedTable(
-            name="p.d.t", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.t", resolved_schema="app", resolved_connection="test"
         )
         current = {"1": partition("1", signature="new")}
         source = MagicMock()
@@ -226,15 +227,24 @@ class TestDetectChanges:
     ) -> None:
         """Skip unchanged and partitioned tables."""
         unchanged = FullTable(
-            name="p.d.unchanged", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.unchanged", resolved_schema="app", resolved_connection="test"
         )
         changed = FullTable(
-            name="p.d.changed", resolved_schema="app", resolved_source="bigquery"
+            name="p.d.changed", resolved_schema="app", resolved_connection="test"
         )
         config = SyncConfig(
-            schemas={
-                "app": SchemaConfig(
-                    tables=[unchanged, changed, PartitionedTable(name="p.d.part")]
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            connection="test",
+                            tables=[
+                                unchanged,
+                                changed,
+                                PartitionedTable(name="p.d.part"),
+                            ],
+                        )
+                    }
                 )
             }
         )
@@ -284,7 +294,7 @@ class TestConfiguredSources:
             AsyncMock(spec=DuckDB),
             [
                 FullTable(
-                    name="p.d.one", resolved_schema="app", resolved_source="bigquery"
+                    name="p.d.one", resolved_schema="app", resolved_connection="test"
                 )
             ],
             "bucket",
@@ -293,10 +303,10 @@ class TestConfiguredSources:
 
         source.close.assert_awaited_once()
 
-    def test_scopes_cached_sources_to_the_schema(
+    def test_scopes_cached_sources_to_the_connection(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Do not reuse one source type across schema-specific settings."""
+        """Do not reuse one adapter across different connections."""
         first = MagicMock()
         second = MagicMock()
         configure = MagicMock(side_effect=[first, second])
@@ -305,18 +315,22 @@ class TestConfiguredSources:
         one = FullTable(
             name="p.d.one",
             resolved_schema="one",
-            resolved_source="example",
-            resolved_source_settings={"location": "one"},
+            resolved_connection="first",
         )
         two = FullTable(
             name="p.d.two",
             resolved_schema="two",
-            resolved_source="example",
-            resolved_source_settings={"location": "two"},
+            resolved_connection="second",
         )
 
         assert configured_source(one, active) is first
         assert configured_source(two, active) is second
+        assert (
+            configured_source(
+                one.model_copy(update={"resolved_schema": "third"}), active
+            )
+            is first
+        )
         assert configure.call_count == 2
 
 
@@ -329,7 +343,16 @@ class TestSourceCapabilities:
     ) -> None:
         """Fail before querying an source that lacks partition support."""
         config = SyncConfig(
-            schemas={"app": SchemaConfig(tables=[PartitionedTable(name="p.d.events")])}
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "app": SchemaConfig(
+                            connection="test",
+                            tables=[PartitionedTable(name="p.d.events")],
+                        )
+                    }
+                )
+            }
         )
         monkeypatch.setattr(
             source_registry.sources,
@@ -365,7 +388,8 @@ class TestPartitionBatching:
         )
 
         assert {pid: change.path for pid, change in changes.items()} == dict.fromkeys(
-            ("0", "10", "20", "30"), "s3://bucket/tmp/app/t/batches/0/data.parquet"
+            ("0", "10", "20", "30"),
+            "s3://bucket/tmp/default__app/t/batches/0/data.parquet",
         )
         assert [task.selections for task in tasks] == [
             [RangeSelection(partition_id="0", column="cpf", lower=0, upper=40)]
@@ -398,7 +422,7 @@ class TestPartitionBatching:
             for task in tasks
         ] == expected_sizes
         assert [task.bucket_path for task in tasks] == [
-            f"s3://bucket/tmp/app/t/batches/{index}/data.parquet"
+            f"s3://bucket/tmp/default__app/t/batches/{index}/data.parquet"
             for index in range(len(expected_sizes))
         ]
         assert all(len(task.selections) == 1 for task in tasks)
@@ -439,7 +463,9 @@ class TestTableSignature:
                 FullTable(
                     name="p.d.t",
                     rls=[
-                        RlsRule(conditions=[UnitMapping(column="id", unit_type="unit")])
+                        RlsRule(
+                            conditions=[AttributeMapping(column="id", attribute="unit")]
+                        )
                     ],
                 ),
                 None,
@@ -447,7 +473,9 @@ class TestTableSignature:
                     name="p.d.t",
                     rls=[
                         RlsRule(
-                            conditions=[UnitMapping(column="id", unit_type="region")]
+                            conditions=[
+                                AttributeMapping(column="id", attribute="region")
+                            ]
                         )
                     ],
                 ),
@@ -509,10 +537,10 @@ class TestTableSignature:
         self, schema_x: str, schema_y: str
     ) -> None:
         table_x = FullTable(
-            name="p.d.t", resolved_schema=schema_x, resolved_source="bigquery"
+            name="p.d.t", resolved_schema=schema_x, resolved_connection="test"
         )
         table_y = FullTable(
-            name="p.d.t", resolved_schema=schema_y, resolved_source="bigquery"
+            name="p.d.t", resolved_schema=schema_y, resolved_connection="test"
         )
         assert table_signature(table_x, None, "m") == table_signature(
             table_y, None, "m"
@@ -520,25 +548,6 @@ class TestTableSignature:
 
 
 class TestPartitionOrdering:
-    @given(
-        partition_ids=st.lists(
-            st.integers(0, 10_000).map(str), min_size=0, max_size=12, unique=True
-        ),
-        include_remainder=st.booleans(),
-    )
-    def test_orders_numeric_ids_before_remainder(
-        self, partition_ids: list[str], include_remainder: bool
-    ) -> None:
-        """Order numeric IDs ascending and place the remainder last."""
-        changed = set(partition_ids)
-        if include_remainder:
-            changed.add("__NULL__")
-        ordered = order_partition_ids(changed)
-        numeric = [value for value in ordered if value != "__NULL__"]
-        assert numeric == sorted(numeric, key=int)
-        if "__NULL__" in changed:
-            assert ordered[-1] == "__NULL__"
-
     @pytest.mark.parametrize(
         ("ids", "expected"),
         [
@@ -554,8 +563,26 @@ class TestPartitionOrdering:
             ),
         ],
     )
-    def test_sorts_ids_by_value(self, ids: list[str], expected: list[str]) -> None:
-        assert sorted(ids, key=partition_sort_key) == expected
+    def test_sorts_partitions_by_bounds(
+        self, ids: list[str], expected: list[str]
+    ) -> None:
+        partitions = [
+            partition(
+                partition_id,
+                RemainderSelection(column="id", start=0, end=10)
+                if partition_id == "__NULL__"
+                else RangeSelection(
+                    partition_id=partition_id,
+                    column="id",
+                    lower=int(partition_id),
+                    upper=int(partition_id) + 1,
+                ),
+            )
+            for partition_id in ids
+        ]
+        assert [
+            item.partition_id for item in sorted(partitions, key=partition_sort_key)
+        ] == expected
 
 
 class TestSchemaPlanGrouping:
@@ -566,10 +593,10 @@ class TestSchemaPlanGrouping:
         """Group full-table plans under their resolved schemas."""
         tables = [
             FullTable(
-                name="p.one.first", resolved_schema="one", resolved_source="bigquery"
+                name="p.one.first", resolved_schema="one", resolved_connection="test"
             ),
             FullTable(
-                name="p.two.second", resolved_schema="two", resolved_source="bigquery"
+                name="p.two.second", resolved_schema="two", resolved_connection="test"
             ),
         ]
         selected = [
@@ -578,9 +605,13 @@ class TestSchemaPlanGrouping:
             if enabled
         ]
         config = SyncConfig(
-            schemas={
-                "one": SchemaConfig(tables=[tables[0]]),
-                "two": SchemaConfig(tables=[tables[1]]),
+            projects={
+                "default": ProjectConfig(
+                    schemas={
+                        "one": SchemaConfig(connection="test", tables=[tables[0]]),
+                        "two": SchemaConfig(connection="test", tables=[tables[1]]),
+                    }
+                )
             }
         )
         signatures = {table.name: "signature" for table in selected}

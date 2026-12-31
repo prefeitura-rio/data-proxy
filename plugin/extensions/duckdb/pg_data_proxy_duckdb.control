@@ -1,0 +1,5 @@
+comment = 'DuckDB library backend for pg_data_proxy'
+default_version = '1.0.0'
+module_pathname = 'pg_data_proxy_duckdb'
+requires = 'pg_data_proxy,pg_duckdb'
+relocatable = false

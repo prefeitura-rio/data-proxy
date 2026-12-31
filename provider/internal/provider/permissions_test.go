@@ -33,9 +33,9 @@ func readPermissions(t *testing.T, status int, body string) ([]string, []diagnos
 
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodGet || req.URL.RequestURI() != "/rpc/permissions" ||
-			req.Header.Get("Accept-Profile") != "console" {
+			req.Header.Get("Accept-Profile") != "config" {
 			t.Errorf(
-				"request = %s %s with Accept-Profile %q, want GET /rpc/permissions with console",
+				"request = %s %s with Accept-Profile %q, want GET /rpc/permissions with config",
 				req.Method,
 				req.URL.RequestURI(),
 				req.Header.Get("Accept-Profile"),

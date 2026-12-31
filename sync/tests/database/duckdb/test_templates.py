@@ -6,12 +6,9 @@ from psycopg.sql import Identifier, Literal
 
 from sync.duckdb import DuckDB
 from sync.executor import Executor
-from sync.sources.bigquery.clients import BigQuery
-from sync.sources.bigquery.partitions import PartitionMetadata, partition_rows
 from sync.templates import render_template
 from sync.types import DatabaseRow, DescribeRow, DuckDBParams, TemplateValue
 from tests.constants import (
-    MODIFIED,
     PARQUET,
 )
 from tests.helpers.ducklake import (
@@ -105,7 +102,7 @@ class TestDuckdbTemplates:
         )
         await executor.execute(
             "duckdb/delete_partition",
-            mapping={"table": Identifier("people"), "predicate": ""},
+            mapping={"table": Identifier("people"), "partition_predicate": ""},
         )
         count = await ducklake_row_count(duckdb, "people")
         assert count == 0
@@ -212,7 +209,7 @@ class TestDuckdbTemplates:
         )
         configured = await executor.query(
             "duckdb/get_sort",
-            {"metadata": "__ducklake_metadata_dl"},
+            {"metadata_catalog": "__ducklake_metadata_dl"},
             params=["people"],
             expect=tuple[str],
         )
@@ -222,7 +219,7 @@ class TestDuckdbTemplates:
         )
         reset = await executor.query(
             "duckdb/get_sort",
-            {"metadata": "__ducklake_metadata_dl"},
+            {"metadata_catalog": "__ducklake_metadata_dl"},
             params=["people"],
             expect=tuple[str],
         )
@@ -240,7 +237,7 @@ class TestDuckdbTemplates:
         async def keys() -> list[tuple[int]]:
             return await executor.query(
                 "duckdb/get_partitioning",
-                {"metadata": "__ducklake_metadata_dl"},
+                {"metadata_catalog": "__ducklake_metadata_dl"},
                 params=["people"],
                 expect=tuple[int],
             )
@@ -295,7 +292,7 @@ class TestDuckdbTemplates:
 
         await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb).execute(
             "duckdb/set_option",
-            mapping={"option": "parquet_compression", "value": "'zstd'"},
+            mapping={"option_name": "parquet_compression", "option_value": "'zstd'"},
         )
 
         rows = await duckdb.query(
@@ -336,19 +333,19 @@ class TestDuckdbTemplates:
         lower, upper = 12, 17
         mapping: dict[str, TemplateValue] = {
             "json_columns": [],
-            "source": f"read_parquet('{PARQUET}')",
-            "column": "cpf",
-            "lower": Literal(lower),
-            "upper": Literal(upper),
+            "source_expression": f"read_parquet('{PARQUET}')",
+            "partition_column": "cpf",
+            "lower_bound": Literal(lower),
+            "upper_bound": Literal(upper),
         }
         part, rest = tmp_path / "part.parquet", tmp_path / "rest.parquet"
         executor: Executor[DuckDBParams, list[DatabaseRow]] = Executor(conn=duckdb)
 
         await executor.execute(
-            "duckdb/write_partition", mapping={**mapping, "path": f"'{part}'"}
+            "duckdb/write_partition", mapping={**mapping, "parquet_path": f"'{part}'"}
         )
         await executor.execute(
-            "duckdb/write_remainder", mapping={**mapping, "path": f"'{rest}'"}
+            "duckdb/write_remainder", mapping={**mapping, "parquet_path": f"'{rest}'"}
         )
 
         inside = f"cpf >= {lower} AND cpf < {upper}"
@@ -375,11 +372,11 @@ class TestDuckdbTemplates:
         target = tmp_path / "groups.parquet"
         mapping: dict[str, TemplateValue] = {
             "json_columns": [],
-            "source": "range(25000) AS t(n)",
-            "column": "n",
-            "lower": Literal(lower),
-            "upper": Literal(upper),
-            "path": f"'{target}'",
+            "source_expression": "range(25000) AS t(n)",
+            "partition_column": "n",
+            "lower_bound": Literal(lower),
+            "upper_bound": Literal(upper),
+            "parquet_path": f"'{target}'",
         }
 
         await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb).execute(
@@ -394,6 +391,72 @@ class TestDuckdbTemplates:
         assert isinstance(largest, int)
         assert largest <= 10_240
 
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            pytest.param("[INTERVAL '-1 day', NULL]", id="list"),
+            pytest.param("{'period': INTERVAL '-2 months'}", id="struct"),
+            pytest.param(
+                "MAP(['a','b'], [INTERVAL '-3 microseconds', NULL])", id="map"
+            ),
+            pytest.param(
+                "[{'period': INTERVAL '-1 month 2 days -3 microseconds'}, NULL]",
+                id="struct-list",
+            ),
+        ],
+    )
+    async def test_nested_intervals_survive_json_ducklake(
+        self, duckdb: DuckDB, tmp_path: Path, expression: str
+    ) -> None:
+        """Nested intervals retain signed components and NULL values through both stores."""
+        await attach_ducklake(duckdb, tmp_path)
+        target = tmp_path / "nested.parquet"
+        source = f"(SELECT {expression} AS payload UNION ALL SELECT NULL)"
+        await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb).execute(
+            "duckdb/write_all",
+            mapping={
+                "json_columns": ["payload"],
+                "source_expression": source,
+                "parquet_path": Literal(str(target)),
+            },
+        )
+        await duckdb.execute(
+            f"CREATE TABLE dl.nested AS SELECT * FROM read_parquet('{target}')"
+        )
+        assert await duckdb.query(
+            "SELECT payload::VARCHAR FROM dl.nested"
+        ) == await duckdb.query(f"SELECT to_json(payload)::VARCHAR FROM {source}")
+
+    @pytest.mark.asyncio
+    async def test_write_preserves_signed_intervals_through_ducklake(
+        self, duckdb: DuckDB, tmp_path: Path
+    ) -> None:
+        """Text preserves signed components and microseconds through both stores."""
+        await attach_ducklake(duckdb, tmp_path)
+        target = tmp_path / "intervals.parquet"
+        source = """(VALUES
+            (0, INTERVAL '-2 months'), (1, INTERVAL '-1 day'),
+            (2, INTERVAL '-1 microsecond'),
+            (3, INTERVAL '-1 month 2 days -3 microseconds'),
+            (4, INTERVAL '1 month 2 days 3 microseconds'),
+            (5, NULL::INTERVAL)
+        ) t(id, period)"""
+        await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb).execute(
+            "duckdb/write_all",
+            mapping={
+                "json_columns": [],
+                "interval_columns": ['"period"'],
+                "source_expression": source,
+                "parquet_path": Literal(str(target)),
+            },
+        )
+        await duckdb.execute(
+            f"CREATE TABLE dl.intervals AS SELECT * FROM read_parquet('{target}')"
+        )
+        assert await duckdb.query(
+            "SELECT id, period::INTERVAL::VARCHAR FROM dl.intervals ORDER BY id"
+        ) == await duckdb.query(f"SELECT id, period::VARCHAR FROM {source} ORDER BY id")
+
     @pytest.mark.asyncio
     async def test_write_all_copies_every_row_of_the_source(
         self, duckdb: DuckDB, tmp_path: Path
@@ -405,34 +468,14 @@ class TestDuckdbTemplates:
             "duckdb/write_all",
             mapping={
                 "json_columns": [],
-                "source": f"read_parquet('{PARQUET}')",
-                "path": f"'{target}'",
+                "source_expression": f"read_parquet('{PARQUET}')",
+                "parquet_path": f"'{target}'",
             },
         )
 
         assert await count_rows(duckdb, target) == await count_rows(
             duckdb, Path(PARQUET)
         )
-
-
-class TestBigQueryTemplates:
-    """The BigQuery template, run with the mocked client."""
-
-    @pytest.mark.asyncio
-    async def test_partitions_returns_validated_partition_rows(
-        self, bigquery: BigQuery
-    ) -> None:
-        """Return validated partition metadata rows from the mocked BigQuery."""
-        rows = await partition_rows(bigquery, "test", "dataset", "range_buckets")
-
-        assert {row.partition_id: row for row in rows} == {
-            partition_id: PartitionMetadata(
-                partition_id=partition_id,
-                last_modified_time=MODIFIED.replace(tzinfo=None),
-                logical_bytes=1_000_000,
-            )
-            for partition_id in ("0", "20")
-        }
 
 
 @pytest.mark.parametrize(
@@ -450,7 +493,7 @@ def test_limits_template_sets_the_limits_of_a_duckdb_connection(
         "duckdb/limits",
         {
             "memory_limit": Literal(memory_limit),
-            "threads": Literal(threads),
+            "thread_count": Literal(threads),
             "temp_directory": Literal(temp_directory),
         },
     )

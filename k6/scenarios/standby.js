@@ -1,16 +1,16 @@
 /** @import { Kubernetes } from 'k6/x/kubernetes' */
 import { sleep } from "k6";
 import {
-    checkSql,
-    clusterObject,
-    clusterSettled,
-    info,
-    killPod,
-    readUncached,
-    readyInstances,
-    scenario,
-    userToken,
-    waitUntil,
+  checkSql,
+  clusterObject,
+  clusterSettled,
+  info,
+  killPod,
+  readUncached,
+  readyInstances,
+  scenario,
+  userToken,
+  waitUntil,
 } from "../lib/index.js";
 
 const { expect, requirePrecondition } = scenario("standby");
@@ -28,45 +28,50 @@ const REBUILD_TIMEOUT_SECONDS = 900;
  * @param {Kubernetes} k8s
  */
 function standbyLoss(k8s) {
-    const primary = clusterObject(k8s).status?.currentPrimary;
+  const primary = clusterObject(k8s).status?.currentPrimary;
 
-    const standby = readyInstances(k8s)
-        .map((pod) => pod.metadata.name)
-        .find((name) => name !== primary);
+  const standby = readyInstances(k8s)
+    .map((pod) => pod.metadata.name)
+    .find((name) => name !== primary);
 
-    requirePrecondition("the cluster has a standby", standby !== undefined, { primary });
-    if (standby === undefined) return;
-    info("kill_pod", { pod: standby, role: "standby" });
-    killPod(k8s, standby);
-    let failed = 0;
+  requirePrecondition("the cluster has a standby", standby !== undefined, { primary });
+  if (standby === undefined) return;
+  info("kill_pod", { pod: standby, role: "standby" });
+  killPod(k8s, standby);
+  let failed = 0;
 
-    for (let sample = 0; sample < SAMPLES; sample++) {
-        if (readUncached(userToken()).status !== 200) failed += 1;
-        sleep(SAMPLE_INTERVAL_SECONDS);
-    }
+  for (let sample = 0; sample < SAMPLES; sample++) {
+    if (readUncached(userToken()).status !== 200) failed += 1;
+    sleep(SAMPLE_INTERVAL_SECONDS);
+  }
 
-    info("reads_during_outage", { down: "standby", failed, samples: SAMPLES });
-    expect("reads keep working while a standby is down", failed <= TOLERATED_FAILURES);
-    expect("the primary doesn't change when a standby is lost", clusterObject(k8s).status?.currentPrimary === primary);
+  info("reads_during_outage", { down: "standby", failed, samples: SAMPLES });
+  expect("reads keep working while a standby is down", failed <= TOLERATED_FAILURES);
+  expect(
+    "the primary doesn't change when a standby is lost",
+    clusterObject(k8s).status?.currentPrimary === primary,
+  );
 
-    expect(
-        "the standby comes back and the cluster settles",
-        waitUntil(
-            REBUILD_TIMEOUT_SECONDS,
-            () => clusterSettled(k8s),
-            "the cluster to settle after the loss of a standby",
-        ),
-    );
+  expect(
+    "the standby comes back and the cluster settles",
+    waitUntil(
+      REBUILD_TIMEOUT_SECONDS,
+      () => clusterSettled(k8s),
+      "the cluster to settle after the loss of a standby",
+    ),
+  );
 
-    checkSql(
-        k8s,
-        "standby-streaming-again",
-        "SELECT count(*) >= 1 FROM pg_stat_replication WHERE state = 'streaming'",
-        "t",
-    );
+  checkSql(
+    k8s,
+    "standby-streaming-again",
+    "SELECT count(*) >= 1 FROM pg_stat_replication WHERE state = 'streaming'",
+    "t",
+  );
 
-    expect("reads work after the standby returns", readUncached(userToken()).status === 200);
+  expect("reads work after the standby returns", readUncached(userToken()).status === 200);
 }
 
 /** @type {Step[]} */
-export const steps = [{ scenario: "standby", name: "standbyLoss", stage: 880, run: ({ k8s }) => standbyLoss(k8s) }];
+export const steps = [
+  { scenario: "standby", name: "standbyLoss", stage: 880, run: ({ k8s }) => standbyLoss(k8s) },
+];

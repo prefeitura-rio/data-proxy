@@ -1,4 +1,4 @@
----@meta
+---@meta tableshape
 
 --- A schema: a name, the fields of the data, and the checker that validates and converts a value.
 ---@class Schema<T>: pl.Class
@@ -108,3 +108,5 @@ function types.range(min, max) end
 ---@field VERSION string
 ---@field is_type fun(value: any): boolean True if the value is a type, and not a literal value.
 local tableshape = {}
+
+return tableshape

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .constants import LEGACY_SCHEDULE, SCHEDULE_PREFIX
+from .constants import SCHEDULE_PREFIX
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Collection
@@ -25,7 +25,7 @@ def schedule_name(schema: str) -> str:
 def plan_schedules(schemas: Collection[str], existing: Collection[str]) -> SchedulePlan:
     """Plan the changes that make one schedule exist for each schema.
 
-    A schedule of a removed schema goes, and so does the old global schedule. A schedule without the prefix stays.
+    Delete schedules for removed schemas. Keep schedules without the sync prefix.
     """
     kept = set(existing)
     wanted = {schedule_name(schema) for schema in schemas}
@@ -37,7 +37,6 @@ def plan_schedules(schemas: Collection[str], existing: Collection[str]) -> Sched
         delete=sorted(
             name
             for name in kept
-            if name == LEGACY_SCHEDULE
-            or (name.startswith(SCHEDULE_PREFIX) and name not in wanted)
+            if name.startswith(SCHEDULE_PREFIX) and name not in wanted
         ),
     )

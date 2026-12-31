@@ -1,14 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Create the pg_duckdb S3 secret for the test object storage.",
-  "inputs": {
-    "endpoint": "Storage host and port.",
-    "access_key": "Storage access key.",
-    "secret_key": "Storage secret key."
-  }
-}
-#}
+{# Create the pg_duckdb S3 secret for the test object storage. #}
 SELECT duckdb.raw_query(
     'CREATE OR REPLACE SECRET test_s3 ('
     || 'TYPE S3, KEY_ID ''{{ access_key }}'', SECRET ''{{ secret_key }}'', '

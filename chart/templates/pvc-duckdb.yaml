@@ -1,4 +1,4 @@
-{{- with .Values.ducklake.secrets.storage.storageClass }}
+{{- with (include "data-proxy.duckdbConfig" . | fromYaml).secrets.storage.storageClass }}
 {{- $storageClass := . -}}
 ---
 apiVersion: v1
@@ -11,9 +11,9 @@ metadata:
     app.kubernetes.io/component: duckdb-storage
 spec:
   accessModes:
-    - {{ $.Values.ducklake.secrets.storage.accessMode | quote }}
+    - {{ (include "data-proxy.duckdbConfig" $ | fromYaml).secrets.storage.accessMode | quote }}
   storageClassName: {{ $storageClass | quote }}
   resources:
     requests:
-      storage: {{ $.Values.ducklake.secrets.storage.size | quote }}
+      storage: {{ (include "data-proxy.duckdbConfig" $ | fromYaml).secrets.storage.size | quote }}
 {{- end }}

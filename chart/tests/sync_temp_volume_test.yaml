@@ -14,18 +14,19 @@ tests:
           any: true
       - notExists:
           path: spec.template.spec.securityContext.fsGroup
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: DUCKDB_TEMP_DIRECTORY
-            value: /tmp/duckdb
 
   - it: mounts an ephemeral claim at the spill folder and sets the group of the sync user
     set:
-      sync.duckdb.tempVolume.enabled: true
-      sync.duckdb.tempVolume.type: ephemeral
-      sync.duckdb.tempVolume.size: 80Gi
-      sync.duckdb.tempVolume.storageClassName: premium-rwo
+      sync.duckdb:
+        memoryLimit: 1GB
+        threads: 2
+        tempDirectory: /tmp/duckdb
+        tempVolume:
+          enabled: true
+          type: ephemeral
+          size: 80Gi
+          storageClassName: premium-rwo
+        sources: []
     asserts:
       - contains:
           path: spec.template.spec.volumes
@@ -53,16 +54,32 @@ tests:
 
   - it: leaves the storage class out of an ephemeral claim when it is empty
     set:
-      sync.duckdb.tempVolume.enabled: true
+      sync.duckdb:
+        memoryLimit: 1GB
+        threads: 2
+        tempDirectory: /tmp/duckdb
+        tempVolume:
+          enabled: true
+          type: ephemeral
+          size: 50Gi
+          storageClassName: ''
+        sources: []
     asserts:
       - notExists:
           path: spec.template.spec.volumes[?(@.name=="duckdb-temp")].ephemeral.volumeClaimTemplate.spec.storageClassName
 
   - it: limits the size of an emptyDir spill volume
     set:
-      sync.duckdb.tempVolume.enabled: true
-      sync.duckdb.tempVolume.type: emptyDir
-      sync.duckdb.tempVolume.size: 30Gi
+      sync.duckdb:
+        memoryLimit: 1GB
+        threads: 2
+        tempDirectory: /tmp/duckdb
+        tempVolume:
+          enabled: true
+          type: emptyDir
+          size: 30Gi
+          storageClassName: ''
+        sources: []
     asserts:
       - contains:
           path: spec.template.spec.volumes
@@ -73,14 +90,17 @@ tests:
 
   - it: moves the spill folder and its mount together
     set:
-      sync.duckdb.tempDirectory: /spill
-      sync.duckdb.tempVolume.enabled: true
+      sync.duckdb:
+        memoryLimit: 1GB
+        threads: 2
+        tempDirectory: /spill
+        tempVolume:
+          enabled: true
+          type: ephemeral
+          size: 50Gi
+          storageClassName: ''
+        sources: []
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: DUCKDB_TEMP_DIRECTORY
-            value: /spill
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
@@ -89,8 +109,16 @@ tests:
 
   - it: refuses an unknown spill volume type
     set:
-      sync.duckdb.tempVolume.enabled: true
-      sync.duckdb.tempVolume.type: hostPath
+      sync.duckdb:
+        memoryLimit: 1GB
+        threads: 2
+        tempDirectory: /tmp/duckdb
+        tempVolume:
+          enabled: true
+          type: hostPath
+          size: 50Gi
+          storageClassName: ''
+        sources: []
     asserts:
       - failedTemplate:
           errorPattern: must be emptyDir or ephemeral

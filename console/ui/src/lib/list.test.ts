@@ -59,7 +59,7 @@ describe('containsFilter', () => {
 		['no text', ['subject'], '', ''],
 		['blank text', ['subject'], '   ', ''],
 		['one column', ['subject'], 'ana', '&subject=ilike.*ana*'],
-		['two columns', ['subject', 'unit_id'], 'ana', '&or=(subject.ilike.*ana*,unit_id.ilike.*ana*)'],
+		['two columns', ['subject', 'value'], 'ana', '&or=(subject.ilike.*ana*,value.ilike.*ana*)'],
 		['text with operators', ['subject'], 'a*b,(c)', '&subject=ilike.*abc*'],
 		['text with spaces and accents', ['reason'], ' são paulo ', '&reason=ilike.*s%C3%A3o%20paulo*']
 	])('builds the filter for %s', (_, columns, text, filter) => {

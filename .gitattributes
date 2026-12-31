@@ -1,0 +1,3 @@
+# Preserve the aligned output of PostgreSQL's isolation runner.
+plugin/tests/*/isolation/expected/*.out -whitespace
+nix/services/bigquery/emulator.patch -whitespace

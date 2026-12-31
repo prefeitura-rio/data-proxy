@@ -1,0 +1,13 @@
+%% Sync step: start
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant caller as User or schedule
+  participant queue as Sync queue
+  participant worker as Sync worker
+  participant setup as Schema setup
+  participant config as Configuration
+  caller->>queue: Request a run
+  worker->>queue: Take next run
+  worker->>setup: Prepare configured schemas
+  worker->>config: Read current settings
+  config-->>worker: Configuration snapshot

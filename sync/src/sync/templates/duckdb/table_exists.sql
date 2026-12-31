@@ -1,10 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Check whether a DuckLake table exists.",
-  "inputs": {}
-}
-#}
+{# Check whether a DuckLake table exists. #}
 -- noqa: disable=PRS
 -- The SQLFluff DuckDB dialect can't parse this statement.
 SELECT count(*)

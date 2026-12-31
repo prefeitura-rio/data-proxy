@@ -35,8 +35,8 @@ def build_extraction_query(
 ) -> tuple[str, dict[str, TemplateValue]]:
     """Return one extraction template and its values."""
     mapping: dict[str, TemplateValue] = {
-        "source": sources.configure(task.source, task.source_settings).scan(task.table),
-        "path": Literal(path),
+        "source_expression": sources.configure(task.connection).scan(task.table),
+        "parquet_path": Literal(path),
         "json_columns": [
             Identifier(column).as_string(None) for column in task.json_columns
         ],
@@ -50,16 +50,16 @@ def build_extraction_query(
             | TimeRangeSelection(column=column, lower=lower, upper=upper)
         ):
             mapping |= {
-                "column": Identifier(column),
-                "lower": Literal(lower),
-                "upper": Literal(upper),
+                "partition_column": Identifier(column),
+                "lower_bound": Literal(lower),
+                "upper_bound": Literal(upper),
             }
             return "duckdb/write_partition", mapping
         case RemainderSelection(column=column, start=start, end=end):
             mapping |= {
-                "column": Identifier(column),
-                "lower": Literal(start),
-                "upper": Literal(end),
+                "partition_column": Identifier(column),
+                "lower_bound": Literal(start),
+                "upper_bound": Literal(end),
             }
             return "duckdb/write_remainder", mapping
         case _:  # pragma: no cover
@@ -76,24 +76,32 @@ FIRST_REQUEST = threading.Lock()
 async def run_extraction(duckdb_conn: DuckDB, task: DumpTask, report: Report) -> None:
     """Extract each selection to its own scratch Parquet file, and report each step."""
     executor: Executor[DuckDBParams, list[DatabaseRow]] = Executor(conn=duckdb_conn)
-    scan = sources.configure(task.source, task.source_settings).scan(task.table)
+    source = sources.configure(task.connection)
+    scan = source.scan(task.table)
     await asyncify(FIRST_REQUEST.acquire)()
     try:
+        await duckdb_conn.execute(source.prepare(task.table).as_string(None))
         columns = await executor.query(
             "duckdb/describe_source",
-            {"source": scan},
+            {"source_expression": scan},
             expect=DescribeRow,
         )
     finally:
         FIRST_REQUEST.release()
 
     await report("Source described", columns=len(columns))
+    interval_columns = [
+        Identifier(column[0]).as_string(None)
+        for column in columns
+        if column[1].upper() == "INTERVAL"
+    ]
 
     total = len(task.selections)
     for index, (selection, path) in enumerate(
         zip(task.selections, task.output_paths, strict=True), start=1
     ):
         template, mapping = build_extraction_query(task, selection, path)
+        mapping["interval_columns"] = interval_columns
         started = monotonic()
         written = await executor.query(
             template,

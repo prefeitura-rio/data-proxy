@@ -2,21 +2,28 @@ sync:
   image: gcr.io/proj/data-proxy-sync:1.0.0
   imagePullPolicy: IfNotPresent
   schedule: "0 2 * * *"
-  config:
-    schemas:
-      test:
-        claim: preferred_username
-        tables:
-          - name: rj-ia-desenvolvimento.dev.full_table
-            strategy: full
-            rls:
-              - column: unit_id
-                unit_type: unit
 
-ducklake:
-  secrets:
-    storage:
-      storageClass: standard
+dataProxy:
+  plugins:
+  - name: pg_data_proxy_duckdb
+    image: ghcr.io/prefeitura-rio/data-proxy-pg_data_proxy_duckdb:3286ea2
+    config:
+      maxMemory: 1GB
+      threads: 4
+      sources: {}
+      secrets:
+        storage:
+          size: 1Gi
+          storageClass: standard
+          accessMode: ReadWriteMany
+      ducklake:
+        catalogPath: ducklake
+        targetFileSize: 512MB
+        snapshotExpiration: 7d
+        maxSnapshots: 5
+        maxCompactedFiles: 10
+        rewriteDeleteThreshold: 0.95
+        readerSecret: ''
 
 cnpg:
   db:
@@ -50,8 +57,6 @@ redis:
   existingSecret: data-proxy-redis
   host: redis-writer
   writerAddress: redis-writer:6379
-  writerHost: redis-writer
-  writerPort: 6379
 
 auth:
   anonRole: anon

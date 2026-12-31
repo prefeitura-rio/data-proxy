@@ -19,7 +19,18 @@ spec:
       limits:
         cpu: "3"
         memory: 4Gi
+    volumes:
+      - name: trusted-ca
+        secret:
+          secretName: bigquery-ca
+    volumeMounts:
+      - name: trusted-ca
+        mountPath: /etc/ssl/certs/ca-certificates.crt
+        subPath: ca-certificates.crt
+        readOnly: true
     env:
+      - name: SSL_CERT_FILE
+        value: /etc/ssl/certs/ca-certificates.crt
       - name: BASE_URL
         value: http://istio-ingressgateway.istio-ingress.svc.cluster.local
       - name: API_HOST
@@ -55,6 +66,6 @@ spec:
       - name: K8S_SA_TOKEN_PATH
         value: /var/run/secrets/kubernetes.io/serviceaccount/token
       - name: PARTITIONED_SOURCE
-        value: rj-ia-desenvolvimento.dev.partitioned_table
+        value: test.datasets.partitioned_table
       - name: SNAPSHOT_SOURCE
-        value: rj-ia-desenvolvimento.dev.snapshot_table
+        value: test.datasets.snapshot_table

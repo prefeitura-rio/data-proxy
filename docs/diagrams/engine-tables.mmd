@@ -1,0 +1,32 @@
+%% Engine tables
+erDiagram
+
+"data_proxy.state" {
+  text table_name
+  jsonb state
+}
+"data_proxy.meta" {
+  text schema_name
+  text table_name
+  text source_table
+  text scope_path
+  text claim_setting
+  jsonb rls_mappings
+  text__ column_names
+  jsonb backends
+  jsonb settings
+}
+"data_proxy.backends" {
+  text name
+  regprocedure handler
+  integer protocol
+  jsonb capabilities
+  boolean enabled
+  jsonb options
+}
+"backends.duckdb__sources" {
+  text name
+  text type
+  text load
+  text scan_function
+}

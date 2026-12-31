@@ -2,6 +2,15 @@ sync:
   replicas: 2
   duckdb:
     memoryLimit: 3GB
+    threads: 2
+    tempDirectory: /tmp/duckdb
+    tempVolume:
+      enabled: false
+      type: ephemeral
+      size: 50Gi
+      storageClassName: ''
+    sources:
+    - test
   resources:
     limits:
       memory: 12Gi
@@ -13,49 +22,6 @@ sync:
     enabled: true
     intervalSeconds: 30
     graceSeconds: 120
-  config:
-    schemas:
-      test:
-        source:
-          type: bigquery
-        claim: preferred_username
-        tables:
-          - name: rj-ia-desenvolvimento.dev.full_table
-            strategy: full
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.snapshot_table
-            strategy: full
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.big_table
-            strategy: partitioned
-            "n": 30
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.multi_rls_table
-            strategy: full
-            rls:
-              - column: region_id
-                unit_type: region
-              - column: group_id
-                unit_type: group
-          - name: rj-ia-desenvolvimento.dev.failing_table
-            strategy: full
-            rls:
-              - column: unit_id
-                unit_type: unit
-          - name: rj-ia-desenvolvimento.dev.partitioned_table
-            strategy: partitioned
-            fallback: true
-            "n": 4
-            cache_ttl: 600
-            rls:
-              - column: unit_id
-                unit_type: unit
 jobs:
   image: registry.localhost:5001/data-proxy-jobs:local
   backup:
@@ -106,19 +72,37 @@ redis:
   existingSecret: data-proxy-redis
   host: data-proxy-valkey-0.data-proxy-valkey-headless.data-proxy.svc.cluster.local
   writerAddress: data-proxy-valkey-0.data-proxy-valkey-headless.data-proxy.svc.cluster.local:6379
-  writerHost: data-proxy-valkey-0.data-proxy-valkey-headless.data-proxy.svc.cluster.local
-  writerPort: 6379
-gcp:
-  existingSecret: gcp
 swaggerUi:
   enabled: true
-ducklake:
-  secrets:
-    storage:
-      storageClass: k3d-rwx
 proxy:
   cacheTtl: 5
   image: registry.localhost:5001/data-proxy-proxy:local
+dataProxy:
+  plugins:
+  - name: pg_data_proxy_duckdb
+    image: registry.localhost:5001/data-proxy-pg_data_proxy_duckdb:local
+    config:
+      maxMemory: 1GB
+      threads: 4
+      sources:
+        test:
+          type: bigquery
+          settings: {}
+          credentials:
+            existingSecret: source-test
+      secrets:
+        storage:
+          size: 1Gi
+          storageClass: k3d-rwx
+          accessMode: ReadWriteMany
+      ducklake:
+        catalogPath: ducklake
+        targetFileSize: 512MB
+        snapshotExpiration: 7d
+        maxSnapshots: 5
+        maxCompactedFiles: 10
+        rewriteDeleteThreshold: 0.95
+        readerSecret: ''
 cnpg:
   db:
     name: data-proxy
@@ -151,7 +135,7 @@ ingress:
   retries:
     attempts: 2
     perTryTimeout: 30s
-    retryOn: "503"
+    retryOn: "reset,connect-failure"
   auth:
     enabled: true
     issuer: http://keycloak.keycloak.svc.cluster.local:8080/realms/dev
@@ -159,6 +143,8 @@ ingress:
     audience: dev
 console:
   enabled: true
+  notebooks:
+    host: notebooks.localhost
   oidc:
     issuer: http://keycloak.keycloak.svc.cluster.local:8080/realms/dev
     clientId: data-proxy-console-web
@@ -166,6 +152,6 @@ console:
   storage:
     endpoint: http://data-proxy-seaweedfs-all-in-one.data-proxy.svc.cluster.local:8333
     perSchemaIdentities: true
-notebooks:
-  enabled: true
-  host: notebooks.localhost
+
+trustedCa:
+  existingSecret: bigquery-ca

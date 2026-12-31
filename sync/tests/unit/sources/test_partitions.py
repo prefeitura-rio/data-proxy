@@ -7,13 +7,15 @@ from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
 from whenever import PlainDateTime
 
-from sync.sources.partitions import (
-    PhysicalPartition,
+from sync.sources.bigquery.models import (
     RangeConfig,
-    RangeSelection,
-    RemainderSelection,
     TimeConfig,
     TimeGranularity,
+)
+from sync.sources.partitions import (
+    PhysicalPartition,
+    RangeSelection,
+    RemainderSelection,
     TimeRangeSelection,
 )
 from tests.strategies import (

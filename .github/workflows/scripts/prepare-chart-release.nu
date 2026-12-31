@@ -1,31 +1,28 @@
 #!/usr/bin/env nu
 
+# Pin the chart images, set the chart version and bump the DBOS application version when the sync source changed.
+
 use ../../../scripts/lib.nu IMAGES
-use lib.nu [checked fail]
+use lib.nu [checked fail registry-context]
 
 try {
     let version = $env.CHART_VERSION | into semver
 
     if $version.pre != '' or $version.build != '' { fail 'CHART_VERSION must be a stable version' }
 
-    let repository = $env.CI_REPOSITORY? | default ($env.GITHUB_REPOSITORY?)
-
-    if ($repository | is-empty) { fail 'The repository is required' }
-
-    let owner = $repository | parse '{owner}/{repository}' | get 0.owner
-
-    let registry = $env.CI_REGISTRY? | default ghcr.io
+    let context = registry-context
 
     let replacements = $IMAGES | each {|image|
 
-        let sha = $env | get --optional $image.sha_env
+        let sha_env = $'($image.id | str uppercase)_SHA'
+        let sha = $env | get --optional $sha_env
 
-        if ($sha | is-empty) { fail $'Missing ($image.sha_env)' }
+        if ($sha | is-empty) { fail $'Missing ($sha_env)' }
 
-        let name = $env | get --optional $'($image.id | str uppercase)_IMAGE' | default $image.name
+        let name = $env | get --optional $'($image.id | str uppercase)_IMAGE' | default $'data-proxy-($image.id)'
         {
             pattern: $image.values_pattern
-            line: $'  image: ($registry)/($owner)/($name):($sha)'
+            reference: $'($context.registry)/($context.owner)/($name):($sha)'
         }
     }
 
@@ -34,11 +31,11 @@ try {
     | lines
     | each {|line|
             $replacements | reduce --fold $line {|replacement, value|
-                if $value =~ $replacement.pattern { $replacement.line } else { $value }
+                if $value =~ $replacement.pattern { $value | str replace --regex '^(\s*)image: .*$' $'${1}image: ($replacement.reference)' } else { $value }
             }
         }
 
-    if ($replacements | any {|replacement| $replacement.line not-in $values }) { fail 'An image pin is missing' }
+    if ($replacements | any {|replacement| not ($values | any {|line| $line | str ends-with $'image: ($replacement.reference)' }) }) { fail 'An image pin is missing' }
 
     $values | append "" | str join (char nl) | save --force chart/values.yaml
 
@@ -83,7 +80,7 @@ try {
                 line: $'    DBOS_APPLICATION_VERSION: str = "($next)"'
             }
             {
-                file: docs/operations/environment.md
+                file: docs/internals/environment.md
                 pattern: '^\| `DBOS_APPLICATION_VERSION` \|'
                 line: $'| `DBOS_APPLICATION_VERSION` | `($next)` | DBOS application version. |'
             }

@@ -1,14 +1,14 @@
 #!/usr/bin/env nu
 
+# Decide whether to release the chart and write the version and image tags to the step outputs.
+
 use ../../../scripts/lib.nu IMAGES
-use lib.nu [checked fail]
+use lib.nu [checked fail write-outputs]
 
 try {
     let source = $env.GITHUB_SHA? | default { checked 'Read the built image source' git rev-parse HEAD | str trim }
 
     let sha = $source | str substring 0..<7
-
-    let current = open chart/Chart.yaml | get version
 
     let base = checked 'List release tags' git tag --sort=-v:refname
     | lines
@@ -30,8 +30,6 @@ try {
     } else { null }
 
     let outputs = {
-        current: $current
-        release: (($tag != null) | into string)
         skip: (($tag == null) | into string)
     }
     | merge (
@@ -40,14 +38,8 @@ try {
         }
     )
     | if $tag == null { } else {
-        insert tag $tag | insert next ($tag | str replace helm-v '')
+        insert tag $tag
     }
 
-    let destination = $env.CI_OUTPUT_FILE? | default ($env.GITHUB_OUTPUT?)
-
-    $outputs
-    | items {|name, value| $'($name)=($value)' }
-    | append ''
-    | str join (char nl)
-    | if ($destination | is-empty) { print --no-newline } else { save --append $destination }
+    $outputs | write-outputs
 } catch {|err| fail $'Resolve chart release inputs and decide whether to release: ($err.msg)' }

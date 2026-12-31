@@ -1,0 +1,48 @@
+suite: Notebooks belong to the console
+release:
+  name: data-proxy
+  namespace: default
+templates:
+  - deployment-notebooks.yaml
+  - services.yaml
+  - networkpolicy.yaml
+  - istio.yaml
+set:
+  redis.host: redis-writer
+  console.enabled: true
+  console.notebooks.host: notebooks.example.test
+  console.storage.endpoint: https://storage.example.test
+  ingress.host: api.example.test
+tests:
+  - it: deploys notebooks whenever the console is enabled
+    template: deployment-notebooks.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [node, notebooks/serve.ts]
+  - it: creates the notebook service with the console
+    template: services.yaml
+    documentSelector:
+      path: metadata.name
+      value: data-proxy-notebooks
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 8080
+  - it: creates no notebook deployment without the console
+    template: deployment-notebooks.yaml
+    set:
+      console.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: uses the nested notebook resources
+    template: deployment-notebooks.yaml
+    set:
+      console.notebooks.resources.limits.memory: 128Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 128Mi

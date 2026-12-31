@@ -81,10 +81,10 @@
 			pages={['page']}
 			submit="Search"
 		>
-			<Field label="Subject or unit id contains" name="q" defaultValue={page.url.searchParams.get('q') ?? ''} />
+			<Field label="Subject or value contains" name="q" defaultValue={page.url.searchParams.get('q') ?? ''} />
 		</FilterForm>
 		<Table
-			head={['Scope', 'Subject', 'Unit type', 'Unit id', '']}
+			head={['Scope', 'Subject', 'Attribute', 'Value', '']}
 			caption="Access policy"
 			count={rows.length}
 			empty="No policy matches this search."
@@ -93,7 +93,7 @@
 				<tr>
 					<td>{scopeLabel(row.scope)}</td>
 					<td>{row.subject}</td>
-					<td>{row.unit_type ?? ''}</td>
+					<td>{row.attribute ?? ''}</td>
 					<td>{grantLabel(row)}</td>
 					<td class="whitespace-nowrap">
 						{#if data.can.edit}<EditButton aria-label="Edit {row.subject}" onclick={() => (editing = row)} />{/if}
@@ -127,11 +127,11 @@
 					</select>
 				</label>
 				<Field label="Subject" name="subject" placeholder="subject" required />
-				<Field label="Unit type" name="unit_type" placeholder="unit type" required />
+				<Field label="Attribute" name="attribute" placeholder="attribute" required />
 				<GrantValue multiple />
 				<SubmitButton class="btn-primary btn-sm" pending={add.pending}><Plus size={14} /> Add</SubmitButton>
 				<p id="unit-id-help" class="basis-full text-xs text-base-content/60">
-					One id, or several separated by a comma or a new line. For every row use unit type * and unit id *.
+					One id, or several separated by a comma or a new line. For every row use attribute * and value *.
 				</p>
 			</form>
 		{/if}
@@ -152,12 +152,12 @@
 	{#if editing}
 		<input type="hidden" name="old_scope" value={editing.scope} />
 		<input type="hidden" name="old_subject" value={editing.subject} />
-		<input type="hidden" name="old_unit_type" value={editing.unit_type ?? ''} />
-		<input type="hidden" name="old_unit_id" value={editing.unit_id ?? ''} />
-		<input type="hidden" name="old_range" value={JSON.stringify(editing.range)} />
+		<input type="hidden" name="old_attribute" value={editing.attribute ?? ''} />
+		<input type="hidden" name="old_value" value={editing.value ?? ''} />
+		<input type="hidden" name="old_interval" value={JSON.stringify(editing.interval)} />
 		<Field label="Subject" name="subject" value={editing.subject} required />
-		<Field label="Unit type" name="unit_type" value={editing.unit_type ?? ''} required />
-		<GrantValue unit={editing.unit_id} range={editing.range} />
+		<Field label="Attribute" name="attribute" value={editing.attribute ?? ''} required />
+		<GrantValue value={editing.value} interval={editing.interval} />
 	{/if}
 </FormDialog>
 
@@ -172,13 +172,13 @@
 >
 	{#if removing}
 		<p>
-			{removing.subject} loses access to {removing.unit_type}:{grantLabel(removing)} in {scopeLabel(removing.scope)}.
+			{removing.subject} loses access to {removing.attribute}:{grantLabel(removing)} in {scopeLabel(removing.scope)}.
 			The change takes effect immediately.
 		</p>
 		<input type="hidden" name="old_scope" value={removing.scope} />
 		<input type="hidden" name="old_subject" value={removing.subject} />
-		<input type="hidden" name="old_unit_type" value={removing.unit_type ?? ''} />
-		<input type="hidden" name="old_unit_id" value={removing.unit_id ?? ''} />
-		<input type="hidden" name="old_range" value={JSON.stringify(removing.range)} />
+		<input type="hidden" name="old_attribute" value={removing.attribute ?? ''} />
+		<input type="hidden" name="old_value" value={removing.value ?? ''} />
+		<input type="hidden" name="old_interval" value={JSON.stringify(removing.interval)} />
 	{/if}
 </FormDialog>

@@ -6,6 +6,7 @@ import { createGrant, policyPrefix } from '#lib/server/grant.js';
 import { identityFor } from '#lib/server/identities.js';
 import { storageIam } from '#lib/server/iam.js';
 import { catalogKeys } from '#lib/server/keys.js';
+import { API } from '#lib/server/postgrest.js';
 import { sealText, unsealText } from '#lib/server/session.js';
 import { querySettings } from '#lib/server/settings.js';
 import { signWith } from '#lib/server/signer.js';
@@ -27,7 +28,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 
 	const result = await createGrant(schema, tables, {
 		authorize: (name, table) =>
-			client.get(`/rpc/files?schema=${encodeURIComponent(name)}&table=${encodeURIComponent(table)}`, v.unknown()),
+			client.get(`/rpc/files?schema=${encodeURIComponent(name)}&table=${encodeURIComponent(table)}`, v.unknown(), API),
 		list: (name, names) => listFiles(settings.catalogUrl, name, names),
 		signerFor: async (dataPath) => {
 			const { iam, keysSecret, catalogUrl, signer } = settings;

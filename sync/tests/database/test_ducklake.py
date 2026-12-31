@@ -11,6 +11,7 @@ from sync.ducklake import (
     attach_catalog,
     commit_table,
     drop_tables_except,
+    ensure_table,
     evolve_table_schema,
 )
 from sync.executor import Executor
@@ -312,6 +313,33 @@ class TestRangeSourceKeepsTheTableUnpartitioned:
 class TestDucklakeEvolveSchema:
     """DuckLake schema evolution behavior against a real catalog."""
 
+    async def test_interval_text_change_names_the_column_before_any_alteration(
+        self, duckdb: DuckDB, tmp_path: Path
+    ) -> None:
+        """Reject the hard cut without changing rows, columns or snapshots."""
+        await attach_ducklake(duckdb, tmp_path)
+        await duckdb.execute("CREATE TABLE dl.people (id INTEGER, period INTERVAL)")
+        await duckdb.execute("INSERT INTO dl.people VALUES (1, INTERVAL '1 day')")
+        snapshots = await snapshot_count(duckdb)
+        path = tmp_path / "interval-text.parquet"
+        await duckdb.execute(
+            f"COPY (SELECT '-1 day' AS period) TO '{path}' (FORMAT PARQUET)"
+        )
+        with pytest.raises(
+            ValueError, match=r"Column 'period' of table 'people'.*Recreate the table"
+        ):
+            await ensure_table(
+                duckdb,
+                FullTable(name="p.d.people", resolved_schema="app"),
+                str(path),
+                None,
+            )
+        assert await duckdb.query("SELECT id, period::VARCHAR FROM dl.people") == [
+            (1, "1 day")
+        ]
+        assert await ducklake_columns(duckdb, "people") == {"id", "period"}
+        assert await snapshot_count(duckdb) == snapshots
+
     @pytest.mark.asyncio
     async def test_adds_drops_and_promotes_columns(
         self, duckdb: DuckDB, tmp_path: Path
@@ -371,7 +399,10 @@ class TestDucklakeMaintenance:
 
         expired = await executor.query(
             "duckdb/expired_snapshots",
-            mapping={"interval": Literal("0 seconds"), "max_snapshots": Literal(1)},
+            mapping={
+                "retention_interval": Literal("0 seconds"),
+                "max_snapshots": Literal(1),
+            },
             expect=tuple[int],
         )
         assert len(expired) > 0
@@ -379,7 +410,7 @@ class TestDucklakeMaintenance:
             "duckdb/expire_snapshots", params=[[row[0] for row in expired]]
         )
         await executor.execute(
-            "duckdb/cleanup_files", mapping={"interval": Literal("0 seconds")}
+            "duckdb/cleanup_files", mapping={"grace_interval": Literal("0 seconds")}
         )
 
         assert await snapshot_count(duckdb) < snapshots_before

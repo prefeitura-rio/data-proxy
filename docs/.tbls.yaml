@@ -7,19 +7,33 @@ application:
     - public.*
     - duckdb.*
   viewpoints:
-    - name: application
-      desc: Application database tables
+    - name: config-tables
+      desc: Configuration tables
       tables:
         - config.projects
+        - config.connections
         - config.schemas
         - config.tables
         - config.rls
         - config.audit
+    - name: sync-tables
+      desc: Sync state tables
+      tables:
+        - config.schemas
+        - syncs.scope
+        - syncs.error_log
+    - name: engine-tables
+      desc: Engine tables
+      tables:
         - data_proxy.*
+        - backends.*
+    - name: access-tables
+      desc: Access and rules tables
+      tables:
         - rbac.*
         - access.*
   relations:
-    - table: data_proxy.scope
+    - table: syncs.scope
       columns:
         - schema_name
       parentTable: config.schemas

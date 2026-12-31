@@ -2,16 +2,16 @@
 /** @import { Kubernetes, KubernetesCluster, KubernetesKinds, KubernetesPod } from 'k6/x/kubernetes' */
 import http from "k6/http";
 import {
-    CLUSTER_NAME,
-    CLUSTER_SCALER,
-    FULL_TABLE,
-    MIN_INSTANCES,
-    NAMESPACE,
-    PARALLEL_READS,
-    PAUSED_REPLICAS,
-    PGDOG,
-    SECRETS_MOUNT,
-    SECRETS_SUBPATH,
+  CLUSTER_NAME,
+  CLUSTER_SCALER,
+  FULL_TABLE,
+  MIN_INSTANCES,
+  NAMESPACE,
+  PARALLEL_READS,
+  PAUSED_REPLICAS,
+  PGDOG,
+  SECRETS_MOUNT,
+  SECRETS_SUBPATH,
 } from "./env.js";
 
 /**
@@ -20,14 +20,16 @@ import {
  * @returns {KubernetesPod[]}
  */
 export function readyInstances(k8s) {
-    const pods = k8s.list("Pod", NAMESPACE);
+  const pods = k8s.list("Pod", NAMESPACE);
 
-    return pods.filter(
-        (pod) =>
-            pod.metadata.labels?.["cnpg.io/podRole"] === "instance" &&
-            Boolean(pod.status?.podIP) &&
-            pod.status?.conditions?.some((condition) => condition.type === "Ready" && condition.status === "True"),
-    );
+  return pods.filter(
+    (pod) =>
+      pod.metadata.labels?.["cnpg.io/podRole"] === "instance" &&
+      Boolean(pod.status?.podIP) &&
+      pod.status?.conditions?.some(
+        (condition) => condition.type === "Ready" && condition.status === "True",
+      ),
+  );
 }
 
 /**
@@ -36,21 +38,12 @@ export function readyInstances(k8s) {
  * @param {string} component
  * @returns {KubernetesPod[]}
  */
-export function podsForComponent(k8s, component) {
-    const pods = k8s.list("Pod", NAMESPACE);
+function podsForComponent(k8s, component) {
+  const pods = k8s.list("Pod", NAMESPACE);
 
-    return pods.filter((pod) => (pod.metadata.labels?.["app.kubernetes.io/component"] || "") === component);
-}
-
-/**
- * Reads the PostgREST deployment revision from the Kubernetes API.
- * @param {Kubernetes} k8s
- * @returns {string}
- */
-export function postgrestDeploymentRevision(k8s) {
-    const deployment = k8s.get("Deployment.apps", "data-proxy-postgrest", NAMESPACE);
-
-    return String(deployment.status?.observedGeneration || "0");
+  return pods.filter(
+    (pod) => (pod.metadata.labels?.["app.kubernetes.io/component"] || "") === component,
+  );
 }
 
 /**
@@ -61,7 +54,7 @@ export function postgrestDeploymentRevision(k8s) {
  * @returns {KubernetesKinds[K] | undefined}
  */
 function findObject(k8s, kind, name) {
-    return k8s.list(kind, NAMESPACE).find((item) => item.metadata.name === name);
+  return k8s.list(kind, NAMESPACE).find((item) => item.metadata.name === name);
 }
 
 /**
@@ -69,7 +62,7 @@ function findObject(k8s, kind, name) {
  * @returns {KubernetesCluster}
  */
 export function clusterObject(k8s) {
-    return k8s.get("Cluster.postgresql.cnpg.io", CLUSTER_NAME, NAMESPACE);
+  return k8s.get("Cluster.postgresql.cnpg.io", CLUSTER_NAME, NAMESPACE);
 }
 
 /**
@@ -78,14 +71,14 @@ export function clusterObject(k8s) {
  * @returns {boolean}
  */
 export function clusterSettled(k8s) {
-    const cluster = clusterObject(k8s);
-    const instances = cluster.spec.instances;
+  const cluster = clusterObject(k8s);
+  const instances = cluster.spec.instances;
 
-    return (
-        instances >= MIN_INSTANCES &&
-        cluster.status?.readyInstances === instances &&
-        cluster.status?.phase === "Cluster in healthy state"
-    );
+  return (
+    instances >= MIN_INSTANCES &&
+    cluster.status?.readyInstances === instances &&
+    cluster.status?.phase === "Cluster in healthy state"
+  );
 }
 
 /**
@@ -94,7 +87,7 @@ export function clusterSettled(k8s) {
  * @returns {boolean}
  */
 export function pgdogAvailable(k8s) {
-    return (findObject(k8s, "Deployment.apps", PGDOG)?.status?.availableReplicas ?? 0) >= 1;
+  return (findObject(k8s, "Deployment.apps", PGDOG)?.status?.availableReplicas ?? 0) >= 1;
 }
 
 /**
@@ -103,9 +96,9 @@ export function pgdogAvailable(k8s) {
  * @returns {boolean}
  */
 export function clusterScalerAutoscales(k8s) {
-    const scaler = findObject(k8s, "ScaledObject.keda.sh", CLUSTER_SCALER);
+  const scaler = findObject(k8s, "ScaledObject.keda.sh", CLUSTER_SCALER);
 
-    return scaler !== undefined && scaler.metadata.annotations?.[PAUSED_REPLICAS] === undefined;
+  return scaler !== undefined && scaler.metadata.annotations?.[PAUSED_REPLICAS] === undefined;
 }
 
 /**
@@ -115,24 +108,24 @@ export function clusterScalerAutoscales(k8s) {
  * @returns {boolean}
  */
 export function postgresPodsMountSecret(k8s, expected) {
-    const pods = k8s
-        .list("Pod", NAMESPACE)
-        .filter(
-            (pod) =>
-                pod.metadata.labels?.["cnpg.io/cluster"] === CLUSTER_NAME &&
-                pod.metadata.labels?.["cnpg.io/instanceName"] !== undefined,
-        );
-
-    return (
-        pods.length === expected &&
-        pods.every((pod) =>
-            pod.spec.containers.some((container) =>
-                (container.volumeMounts ?? []).some(
-                    (mount) => mount.mountPath === SECRETS_MOUNT && mount.subPath === SECRETS_SUBPATH,
-                ),
-            ),
-        )
+  const pods = k8s
+    .list("Pod", NAMESPACE)
+    .filter(
+      (pod) =>
+        pod.metadata.labels?.["cnpg.io/cluster"] === CLUSTER_NAME &&
+        pod.metadata.labels?.["cnpg.io/instanceName"] !== undefined,
     );
+
+  return (
+    pods.length === expected &&
+    pods.every((pod) =>
+      pod.spec.containers.some((container) =>
+        (container.volumeMounts ?? []).some(
+          (mount) => mount.mountPath === SECRETS_MOUNT && mount.subPath === SECRETS_SUBPATH,
+        ),
+      ),
+    )
+  );
 }
 
 /**
@@ -142,15 +135,15 @@ export function postgresPodsMountSecret(k8s, expected) {
  * @returns {K6Response[]}
  */
 export function uncachedReads(baseUrl, headers) {
-    const seed = Date.now();
+  const seed = Date.now();
 
-    return http.batch(
-        Array.from({ length: PARALLEL_READS }, (_, index) => ({
-            method: "GET",
-            url: `${baseUrl}/${FULL_TABLE}?select=id&limit=${100 + ((seed + index) % 800)}`,
-            params: { headers, tags: { name: "mode_uncached_read" } },
-        })),
-    );
+  return http.batch(
+    Array.from({ length: PARALLEL_READS }, (_, index) => ({
+      method: "GET",
+      url: `${baseUrl}/${FULL_TABLE}?select=id&limit=${100 + ((seed + index) % 800)}`,
+      params: { headers, tags: { name: "mode_uncached_read" } },
+    })),
+  );
 }
 
 /**
@@ -158,20 +151,20 @@ export function uncachedReads(baseUrl, headers) {
  * @returns {Record<string, number>}
  */
 export function scalingReplicaCounts(k8s) {
-    const deployments = k8s.list("Deployment.apps", NAMESPACE);
+  const deployments = k8s.list("Deployment.apps", NAMESPACE);
 
-    /** @type {Record<string, number>} */
-    const baseline = {};
+  /** @type {Record<string, number>} */
+  const baseline = {};
 
-    for (const deployment of deployments) {
-        const component = deployment.metadata.labels?.["app.kubernetes.io/component"];
+  for (const deployment of deployments) {
+    const component = deployment.metadata.labels?.["app.kubernetes.io/component"];
 
-        if (component === "proxy" || component === "postgrest" || component === "pgdog") {
-            baseline[deployment.metadata.name] = deployment.spec.replicas || 0;
-        }
+    if (component === "proxy" || component === "postgrest" || component === "pgdog") {
+      baseline[deployment.metadata.name] = deployment.spec.replicas || 0;
     }
+  }
 
-    return baseline;
+  return baseline;
 }
 
 /**
@@ -182,9 +175,10 @@ export function scalingReplicaCounts(k8s) {
  * @returns {K6Response | undefined}
  */
 export function podMetrics(k8s, component, port = 3001) {
-    const ip = podsForComponent(k8s, component).find((pod) => pod.status?.podIP !== undefined)?.status?.podIP;
+  const ip = podsForComponent(k8s, component).find((pod) => pod.status?.podIP !== undefined)?.status
+    ?.podIP;
 
-    return ip === undefined
-        ? undefined
-        : http.get(`http://${ip}:${port}/metrics`, { tags: { name: `${component}:metrics` } });
+  return ip === undefined
+    ? undefined
+    : http.get(`http://${ip}:${port}/metrics`, { tags: { name: `${component}:metrics` } });
 }

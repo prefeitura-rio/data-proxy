@@ -87,7 +87,7 @@ func TestSchemaDataSource(t *testing.T) {
 			apiClient := newStepClient(t, []step{{method: "GET", uri: testCase.uri, response: "[" + schemaRowJSON + "]"}})
 			config := testCase.config
 			null := types.StringNull()
-			config.ID, config.Source, config.Settings, config.Claim = null, null, null, null
+			config.ID, config.Connection, config.Claim = null, null, null
 			config.Encrypted, config.UpdatedAt, config.UpdatedBy = types.BoolNull(), types.StringNull(), types.StringNull()
 
 			resp, got := readDataSource(t, provider.NewSchemaDataSource(), apiClient, config)
@@ -101,7 +101,7 @@ func TestSchemaDataSource(t *testing.T) {
 			resp.State.Get(context.Background(), &state)
 
 			if state.Name.ValueString() != "sales_orders" || state.Claim.ValueString() != "preferred_username" ||
-				state.Settings.ValueString() != `{"b":1,"a":2}` {
+				state.Connection.ValueString() != "test" {
 				t.Errorf("state = %+v, want the schema row", state)
 			}
 		})
@@ -115,7 +115,7 @@ func TestSchemaDataSourceReportsAMissingSchema(t *testing.T) {
 
 	_, got := readDataSource(t, provider.NewSchemaDataSource(), c, provider.SchemaDataModel{
 		ID: types.StringNull(), Name: types.StringValue("none"), Project: types.StringNull(), ShortName: types.StringNull(),
-		Source: types.StringNull(), Settings: types.StringNull(), Claim: types.StringNull(), Encrypted: types.BoolNull(),
+		Connection: types.StringNull(), Claim: types.StringNull(), Encrypted: types.BoolNull(),
 		UpdatedAt: types.StringNull(), UpdatedBy: types.StringNull(),
 	})
 
@@ -138,7 +138,6 @@ func TestTableDataSource(t *testing.T) {
 		Schema:       types.StringNull(),
 		Strategy:     types.StringNull(),
 		N:            types.Int64Null(),
-		Fallback:     types.BoolNull(),
 		CacheTTL:     types.Int64Null(),
 		Partitioning: types.StringNull(),
 		Sort:         types.ListNull(types.StringType),
@@ -172,8 +171,8 @@ func TestDocumentDataSources(t *testing.T) {
 		{
 			name:     "config",
 			source:   provider.NewConfigDataSource,
-			uri:      "/rpc/config",
-			response: `{"projects":{}}`,
+			uri:      "/rpc/current",
+			response: `{"projects":{"sales":{"schemas":{"orders":{"connection":"test","tables":[]}}}}}`,
 		},
 	}
 
@@ -409,8 +408,9 @@ data "data_proxy_audit" "this" {
 					acc.TestCheckResourceAttr("data.data_proxy_project.this", "id", project),
 					acc.TestCheckResourceAttr("data.data_proxy_schema.by_parts", "name", project+"__orders"),
 					acc.TestCheckResourceAttr("data.data_proxy_schema.by_parts", "claim", "preferred_username"),
+					acc.TestCheckResourceAttr("data.data_proxy_schema.by_parts", "connection_name", "test"),
 					acc.TestCheckResourceAttr("data.data_proxy_table.this", "cache_ttl", "30"),
-					acc.TestCheckResourceAttr("data.data_proxy_table.this", "rls.0.unit_type", "unit"),
+					acc.TestCheckResourceAttr("data.data_proxy_table.this", "rls.0.attribute", "unit"),
 					acc.TestCheckResourceAttrWith("data.data_proxy_audit.this", "entries.#", func(value string) error {
 						if value == "0" {
 							return fmt.Errorf("%w: the history of %s", errNoEntry, project)
@@ -420,7 +420,9 @@ data "data_proxy_audit" "this" {
 					}),
 					acc.TestCheckResourceAttrWith("data.data_proxy_config.this", "document", func(value string) error {
 						var document struct {
-							Projects map[string]json.RawMessage `json:"projects"`
+							Projects map[string]struct {
+								Schemas map[string]map[string]json.RawMessage `json:"schemas"`
+							} `json:"projects"`
 						}
 
 						err := json.Unmarshal([]byte(value), &document)
@@ -428,8 +430,14 @@ data "data_proxy_audit" "this" {
 							return fmt.Errorf("decode the export: %w", err)
 						}
 
-						if _, ok := document.Projects[project]; !ok {
-							return fmt.Errorf("%w: the export has project %s", errNoEntry, project)
+						schema := document.Projects[project].Schemas["orders"]
+						if string(schema["connection"]) != `"test"` {
+							return fmt.Errorf("%w: the export needs connection test in %s.orders", errNoEntry, project)
+						}
+						for _, obsolete := range []string{"source", "settings"} {
+							if _, exists := schema[obsolete]; exists {
+								return fmt.Errorf("%w: the export contains obsolete %s", errNoEntry, obsolete)
+							}
 						}
 
 						return nil

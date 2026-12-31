@@ -1,19 +1,4 @@
-{#
-{
-  "kind": "template",
-  "description": "Publish two DuckLake snapshots of people the way the sync worker does: Parquet files only, and a sort order set with the first snapshot.",
-  "inputs": {
-    "catalog_url": "libpq URI of the catalog database.",
-    "metadata_schema": "Schema of the catalog database that holds the DuckLake tables.",
-    "data_path": "DuckLake data path.",
-    "endpoint": "Storage host and port.",
-    "access_key": "Storage access key.",
-    "secret_key": "Storage secret key.",
-    "first": "Parquet path of the first snapshot.",
-    "second": "Parquet path of the second snapshot."
-  }
-}
-#}
+{# Publish two DuckLake snapshots of people the way the sync worker does. #}
 -- noqa: disable=PRS
 -- The SQLFluff DuckDB dialect can't parse this statement.
 INSTALL httpfs;
@@ -27,7 +12,7 @@ ATTACH 'ducklake:postgres:{{ catalog_url }}' AS lake (
     METADATA_SCHEMA '{{ metadata_schema }}'
 );
 BEGIN;
-CREATE TABLE lake.people AS SELECT * FROM read_parquet('{{ first }}');
+CREATE TABLE lake.people AS SELECT * FROM read_parquet('{{ first_snapshot_path }}');
 ALTER TABLE lake.people SET SORTED BY (cpf);
 COMMIT;
-INSERT INTO lake.people SELECT * FROM read_parquet('{{ second }}');
+INSERT INTO lake.people SELECT * FROM read_parquet('{{ second_snapshot_path }}');

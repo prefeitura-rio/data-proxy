@@ -128,10 +128,26 @@ async def run_sync(
         loaded = await load_sync_config()
         await publish_swagger_schemas(loaded.document)
         scope = SyncScope.model_validate({} if context is None else context)
+        visible_schemas = (
+            scope.schemas
+            if len(scope.schemas) > 0
+            else list(
+                SyncConfig.model_validate_json(loaded.document).scoped(scope).schemas
+            )
+        )
+        await record_scope(run_id, sorted(visible_schemas), [])
         work = await build_sync_work(run_id, loaded.document, scope)
         if len(work.plans) == 0:
             await logs.info("Sync planning completed", changes="none")
-            if await reconcile_idle_schemas(loaded.document, scope):
+            if await reconcile_idle_schemas(
+                loaded.document,
+                scope,
+                **(
+                    {"failed_tables": work.failed_tables}
+                    if len(work.failed_tables) > 0
+                    else {}
+                ),
+            ):
                 await reload_postgrest()
             return
 
@@ -155,7 +171,15 @@ async def run_sync(
                 (await handle.get_result()).failed_paths
             )
 
-        postgrest_reload_required = await seed_schemas(work.plans, loaded.document)
+        postgrest_reload_required = await seed_schemas(
+            work.plans,
+            loaded.document,
+            **(
+                {"failed_tables": work.failed_tables}
+                if len(work.failed_tables) > 0
+                else {}
+            ),
+        )
 
         publish_handles: list[WorkflowHandleAsync[int | None]] = []
         for plan in work.plans:

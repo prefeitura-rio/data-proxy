@@ -107,6 +107,7 @@ Then('the grant lists {int} tables', ({ world }, count: number) => {
 
 When('I try to add the schema {string}', async ({ page }, name: string) => {
 	await page.getByPlaceholder('short name', { exact: true }).first().fill(name);
+	await page.locator('form[action="?/createSchema"] select[name=connection]').selectOption('test');
 	await page.getByRole('button', { name: 'Add schema' }).click();
 });
 
@@ -117,21 +118,20 @@ When('I try to add the table {name} to the schema {name}', async ({ page }, tabl
 });
 
 const tableRow = (page: Page, table: string) =>
-	page.getByRole('row', { name: new RegExp(`^${table.replaceAll('.', '\\.')} `) });
+	page.getByRole('row', {
+		name: new RegExp(`^${table.replaceAll('.', '\\.')} `)
+	});
 
-When(
-	'I edit the table {name} to be partitioned with n {string} and fallback',
-	async ({ page }, table: string, n: string) => {
-		await tableRow(page, table).getByRole('button', { name: 'Edit' }).click();
+When('I edit the table {name} to be partitioned with n {string}', async ({ page }, table: string, n: string) => {
+	await tableRow(page, table).getByRole('button', { name: 'Edit' }).click();
 
-		const dialog = page.locator('dialog[open]');
+	const dialog = page.locator('dialog[open]');
 
-		await dialog.locator('select[name=strategy]').selectOption('partitioned');
-		await dialog.locator('input[name=n]').fill(n);
-		await dialog.getByLabel('fallback').check();
-		await saved(page, () => dialog.getByRole('button', { name: 'Save' }).click());
-	}
-);
+	await dialog.locator('select[name=strategy]').selectOption('partitioned');
+	await dialog.locator('input[name=n]').fill(n);
+	await expect(dialog.getByLabel('fallback')).toHaveCount(0);
+	await saved(page, () => dialog.getByRole('button', { name: 'Save' }).click());
+});
 
 When('I try to edit the table {name} with n {string}', async ({ page }, table: string, n: string) => {
 	await tableRow(page, table).getByRole('button', { name: 'Edit' }).click();
@@ -222,9 +222,11 @@ Then('the schema {name} still has the claim {string}', async ({ page }, schema: 
 });
 
 When('I preview the import of a file with the text {string}', async ({ page }, text: string) => {
-	await page
-		.locator('input[type=file]')
-		.setInputFiles({ name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from(text) });
+	await page.locator('input[type=file]').setInputFiles({
+		name: 'broken.json',
+		mimeType: 'application/json',
+		buffer: Buffer.from(text)
+	});
 });
 
 When('I remember the exported file', ({ world }) => {

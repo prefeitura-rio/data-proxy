@@ -17,13 +17,11 @@ set:
   console.oidc.issuer: https://idp.example.test/realms/dev
   console.oidc.clientSecret: client-secret
   console.storage.endpoint: https://storage.example.test
-  notebooks.enabled: true
-  notebooks.host: notebooks.example.test
+  console.notebooks.host: notebooks.example.test
 tests:
   - it: runs nothing of either when both are off
     set:
       console.enabled: false
-      notebooks.enabled: false
     asserts:
       - hasDocuments:
           count: 0
@@ -175,7 +173,7 @@ tests:
           value: ghcr.io/example/console:test
       - equal:
           path: spec.template.spec.containers[0].command
-          value: [node, notebooks/server.ts]
+          value: [node, notebooks/serve.ts]
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -207,7 +205,7 @@ tests:
   - it: checks the health of the notebooks and takes their limits from the values
     template: deployment-notebooks.yaml
     set:
-      notebooks.resources:
+      console.notebooks.resources:
         limits:
           memory: 100Mi
     asserts:

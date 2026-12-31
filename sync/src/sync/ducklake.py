@@ -51,7 +51,7 @@ def data_folder(schema: str) -> str:
 
 def data_path(schema: str) -> str:
     """Return the S3 location of the DuckLake data files of a schema."""
-    return f"s3://{settings.S3_BUCKET}/{settings.DUCKLAKE_CATALOG_PATH}/{quote(data_folder(schema), safe='')}"
+    return f"s3://{settings.S3_BUCKET}/{settings.duckdb_backend.ducklake.catalog_path}/{quote(data_folder(schema), safe='')}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,6 +266,11 @@ async def evolve_table_schema(
 
         if same_column_type(existing_type, source_type):
             continue
+        if existing_type.upper() == "INTERVAL" and source_type.upper() == "VARCHAR":
+            raise ValueError(
+                f"Column {column!r} of table {table_name!r} has type INTERVAL in DuckLake, "
+                "but the dump writes VARCHAR. Recreate the table to change its type."
+            )
 
         alterations.append(
             {
@@ -290,7 +295,7 @@ async def current_sort(duckdb_conn: DuckDB, table: TableConfig) -> list[str]:
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/get_sort",
         {
-            "metadata": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
+            "metadata_catalog": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
         },
         params=[table.table_name],
         expect=tuple[str],
@@ -304,7 +309,7 @@ async def has_partitioning(duckdb_conn: DuckDB, table: TableConfig) -> bool:
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/get_partitioning",
         {
-            "metadata": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
+            "metadata_catalog": f"__ducklake_metadata_dl.{Identifier(table.resolved_schema).as_string(None)}"
         },
         params=[table.table_name],
         expect=tuple[int],
@@ -326,7 +331,7 @@ async def table_exists(duckdb_conn: DuckDB, table_name: str) -> bool:
 
 def table_prefix(schema: str, table: str) -> str:
     """Return the key prefix of the folder that holds the data files of one table."""
-    return f"{settings.DUCKLAKE_CATALOG_PATH}/{quote(data_folder(schema), safe='')}/main/{table}"
+    return f"{settings.duckdb_backend.ducklake.catalog_path}/{quote(data_folder(schema), safe='')}/main/{table}"
 
 
 async def drop_tables_except(duckdb_conn: DuckDB, keep: set[str]) -> list[str]:
@@ -481,7 +486,7 @@ async def delete_existing_rows(
 
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/delete_partition",
-        mapping={"table": name, "predicate": predicate},
+        mapping={"table": name, "partition_predicate": predicate},
     )
 
 
@@ -541,7 +546,7 @@ async def attach_catalog(
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/attach",
         mapping={
-            "catalog": Literal(paths.catalog),
+            "catalog_uri": Literal(paths.catalog),
             "data_path": Literal(paths.data),
             "metadata_schema": Literal(paths.metadata_schema),
             "encrypted": encrypted,
@@ -557,22 +562,22 @@ async def configure_catalog(
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/set_option",
         mapping={
-            "option": "target_file_size",
-            "value": Literal(settings.DUCKLAKE_TARGET_FILE_SIZE),
+            "option_name": "target_file_size",
+            "option_value": Literal(settings.duckdb_backend.ducklake.target_file_size),
         },
     )
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/set_option",
         mapping={
-            "option": "parquet_row_group_size",
-            "value": Literal(PARQUET_ROW_GROUP_SIZE),
+            "option_name": "parquet_row_group_size",
+            "option_value": Literal(PARQUET_ROW_GROUP_SIZE),
         },
     )
     await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).execute(
         "duckdb/set_option",
         mapping={
-            "option": "parquet_row_group_size_bytes",
-            "value": Literal(PARQUET_ROW_GROUP_BYTES),
+            "option_name": "parquet_row_group_size_bytes",
+            "option_value": Literal(PARQUET_ROW_GROUP_BYTES),
         },
     )
 
@@ -586,20 +591,22 @@ async def apply_maintenance(
     await executor.execute(
         "duckdb/maintenance",
         mapping={
-            "max_compacted_files": Literal(settings.DUCKLAKE_MAX_COMPACTED_FILES),
+            "max_compacted_files": Literal(
+                settings.duckdb_backend.ducklake.max_compacted_files
+            ),
             "rewrite_delete_threshold": Literal(
-                settings.DUCKLAKE_REWRITE_DELETE_THRESHOLD
+                settings.duckdb_backend.ducklake.rewrite_delete_threshold
             ),
         },
     )
     interval = Literal(
-        f"{settings.DUCKLAKE_SNAPSHOT_EXPIRATION.removesuffix('d')} days"
+        f"{settings.duckdb_backend.ducklake.snapshot_expiration.removesuffix('d')} days"
     )
     expired = await executor.query(
         "duckdb/expired_snapshots",
         mapping={
-            "interval": interval,
-            "max_snapshots": Literal(settings.DUCKLAKE_MAX_SNAPSHOTS),
+            "retention_interval": interval,
+            "max_snapshots": Literal(settings.duckdb_backend.ducklake.max_snapshots),
         },
         expect=tuple[int],
     )
@@ -607,7 +614,7 @@ async def apply_maintenance(
         await executor.execute(
             "duckdb/expire_snapshots", params=[[row[0] for row in expired]]
         )
-    await executor.execute("duckdb/cleanup_files", mapping={"interval": interval})
+    await executor.execute("duckdb/cleanup_files", mapping={"grace_interval": interval})
 
     return await current_snapshot_id(duckdb_conn)
 

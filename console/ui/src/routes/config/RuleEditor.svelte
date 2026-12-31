@@ -71,7 +71,7 @@
 
 		{#each rules.listFields(groups) as { entry, group } (entry.id)}
 			<input type="hidden" name="rule_column" value={entry.column} />
-			<input type="hidden" name="rule_unit_type" value={entry.unit_type} />
+			<input type="hidden" name="rule_attribute" value={entry.attribute} />
 			<input type="hidden" name="rule_group" value={group} />
 		{/each}
 

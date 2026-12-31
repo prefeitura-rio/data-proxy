@@ -17,7 +17,6 @@ from duckdb import DuckDBPyConnection
 from psycopg.sql import Literal
 
 from .settings import settings
-from .sources.registry import sources
 from .templates import render_template
 
 if TYPE_CHECKING:
@@ -31,7 +30,7 @@ def spill_directory() -> Path:
 
     Connections that spill to the same folder overwrite the files of each other, and DuckDB crashes.
     """
-    return Path(settings.DUCKDB_TEMP_DIRECTORY) / uuid4().hex
+    return Path(settings.duckdb.temp_directory) / uuid4().hex
 
 
 def limits_sql(spill: Path) -> str:
@@ -39,8 +38,8 @@ def limits_sql(spill: Path) -> str:
     return render_template(
         "duckdb/limits",
         {
-            "memory_limit": Literal(settings.DUCKDB_MEMORY_LIMIT),
-            "threads": Literal(settings.DUCKDB_THREADS),
+            "memory_limit": Literal(settings.duckdb.memory_limit),
+            "thread_count": Literal(settings.duckdb.threads),
             "temp_directory": Literal(str(spill)),
         },
     )
@@ -64,13 +63,6 @@ class DuckDB:
                 "s3_secret_key": Literal(settings.S3_SECRET_KEY.get_secret_value()),
                 "s3_endpoint": Literal(settings.S3_ENDPOINT),
                 "s3_use_ssl": "true" if settings.S3_USE_SSL else "false",
-                "source_extensions": sorted(
-                    {
-                        extension
-                        for source in sources.all()
-                        for extension in source.extensions
-                    }
-                ),
             },
         )
 

@@ -13,9 +13,9 @@ import (
 // The rows that the test server answers: a project, a schema and a table.
 const (
 	projectRow = `{"name":"sales","updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
-	schemaRow  = `{"name":"sales_orders","project":"sales","short_name":"orders","source":"bigquery","settings":null,` +
+	schemaRow  = `{"name":"sales_orders","project":"sales","short_name":"orders","connection":"test",` +
 		`"claim":"preferred_username","encrypted":false,"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
-	tableRow = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"fallback":false,` +
+	tableRow = `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,"backends":[{"backend":"duckdb","source":"ducklake"}],` +
 		`"cache_ttl":60,"partitioning":null,"sort":["order_id"],"updated_at":"t","updated_by":"u"}`
 )
 
@@ -24,8 +24,8 @@ func TestConfigOperations(t *testing.T) {
 
 	wantProject := client.Project{Name: "sales", UpdatedAt: "2026-01-01T00:00:00Z", UpdatedBy: "terraform"}
 	wantSchema := client.Schema{
-		Name: "sales_orders", Project: "sales", ShortName: "orders", Source: "bigquery",
-		Settings: json.RawMessage("null"), Claim: new("preferred_username"),
+		Name: "sales_orders", Project: "sales", ShortName: "orders", Connection: "test",
+		Claim:     new("preferred_username"),
 		UpdatedAt: "2026-01-01T00:00:00Z", UpdatedBy: "terraform",
 	}
 	wantTable := client.Table{
@@ -75,13 +75,13 @@ func TestConfigOperations(t *testing.T) {
 			name: "create a schema from a project and a short name",
 			steps: []step{{
 				method: "POST", uri: "/schemas", contentProfile: "config",
-				body:   `{"project":"sales","short_name":"orders","claim":"preferred_username","encrypted":false}`,
+				body:   `{"project":"sales","short_name":"orders","connection":"test","claim":"preferred_username","encrypted":false}`,
 				status: 201, response: "[" + schemaRow + "]",
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return c.CreateSchema(
 					ctx,
-					client.SchemaInput{Project: "sales", ShortName: "orders", Claim: new("preferred_username")},
+					client.SchemaInput{Project: "sales", ShortName: "orders", Connection: "test", Claim: new("preferred_username")},
 				)
 			},
 			want: wantSchema,
@@ -105,17 +105,17 @@ func TestConfigOperations(t *testing.T) {
 			want: wantSchema,
 		},
 		{
-			name: "update a schema and clear its settings",
+			name: "update a schema connection",
 			steps: []step{{
 				method: "PATCH", uri: "/schemas?name=eq.sales_orders", contentProfile: "config",
-				body:     `{"source":"bigquery","settings":null,"claim":"preferred_username","encrypted":false}`,
+				body:     `{"connection":"test","claim":"preferred_username","encrypted":false}`,
 				response: "[" + schemaRow + "]",
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return c.UpdateSchema(
 					ctx,
 					"sales_orders",
-					client.SchemaUpdate{Source: "bigquery", Claim: new("preferred_username")},
+					client.SchemaUpdate{Connection: "test", Claim: new("preferred_username")},
 				)
 			},
 			want: wantSchema,
@@ -135,7 +135,7 @@ func TestConfigOperations(t *testing.T) {
 					uri:            "/tables",
 					contentProfile: "config",
 					body: `{"name":"sales.orders","schema":"sales_orders","strategy":"partitioned","n":3,` +
-						`"fallback":false,"cache_ttl":60,"sort":["order_id"]}`,
+						`"cache_ttl":60,"sort":["order_id"]}`,
 					status:   201,
 					response: "[" + tableRow + "]",
 				},
@@ -163,7 +163,7 @@ func TestConfigOperations(t *testing.T) {
 					method:         "PATCH",
 					uri:            "/tables?name=eq.sales.orders",
 					contentProfile: "config",
-					body: `{"strategy":"partitioned","n":3,"fallback":false,"cache_ttl":null,"partitioning":null,` +
+					body: `{"strategy":"partitioned","n":3,"cache_ttl":null,"partitioning":null,` +
 						`"sort":["order_id"]}`,
 					response: "[" + tableRow + "]",
 				},
@@ -189,18 +189,18 @@ func TestConfigOperations(t *testing.T) {
 			steps: []step{{
 				method: "POST", uri: "/rpc/rules", contentProfile: "config",
 				response: `[{"table":"sales.orders","groups":[` +
-					`{"conditions":[{"column":"area","unit_type":"area"}]},` +
-					`{"conditions":[{"column":"region_id","unit_type":"region"},{"column":"unit_id","unit_type":"unit"}]}]},` +
-					`{"table":"other.table","groups":[{"conditions":[{"column":"x","unit_type":"y"}]}]}]`,
+					`{"conditions":[{"column":"area","attribute":"area"}]},` +
+					`{"conditions":[{"column":"region_id","attribute":"region"},{"column":"unit_id","attribute":"unit"}]}]},` +
+					`{"table":"other.table","groups":[{"conditions":[{"column":"x","attribute":"y"}]}]}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return c.ListRLS(ctx, "sales.orders")
 			},
 			want: []client.RLSRule{
-				{Conditions: []client.RLSCondition{{ColumnName: "area", UnitType: "area"}}},
+				{Conditions: []client.RLSCondition{{ColumnName: "area", Attribute: "area"}}},
 				{Conditions: []client.RLSCondition{
-					{ColumnName: "region_id", UnitType: "region"},
-					{ColumnName: "unit_id", UnitType: "unit"},
+					{ColumnName: "region_id", Attribute: "region"},
+					{ColumnName: "unit_id", Attribute: "unit"},
 				}},
 			},
 		},
@@ -218,16 +218,16 @@ func TestConfigOperations(t *testing.T) {
 			steps: []step{{
 				method: "POST", uri: "/rpc/rules", contentProfile: "config",
 				body: `{"table":"sales.orders","groups":[` +
-					`{"conditions":[{"column":"area","unit_type":"area"}]},` +
-					`{"conditions":[{"column":"region_id","unit_type":"region"},{"column":"unit_id","unit_type":"unit"}]}]}`,
+					`{"conditions":[{"column":"area","attribute":"area"}]},` +
+					`{"conditions":[{"column":"region_id","attribute":"region"},{"column":"unit_id","attribute":"unit"}]}]}`,
 				response: nullJSON,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
 				return nil, c.ReplaceRLS(ctx, "sales.orders", []client.RLSRule{
-					{Conditions: []client.RLSCondition{{ColumnName: "area", UnitType: "area"}}},
+					{Conditions: []client.RLSCondition{{ColumnName: "area", Attribute: "area"}}},
 					{Conditions: []client.RLSCondition{
-						{ColumnName: "region_id", UnitType: "region"},
-						{ColumnName: "unit_id", UnitType: "unit"},
+						{ColumnName: "region_id", Attribute: "region"},
+						{ColumnName: "unit_id", Attribute: "unit"},
 					}},
 				})
 			},
@@ -245,7 +245,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "read the health of a schema",
 			steps: []step{{
-				method: "GET", uri: "/health?name=eq.sales_orders", acceptProfile: "console",
+				method: "GET", uri: "/health?name=eq.sales_orders", acceptProfile: "api",
 				response: `[{"name":"sales_orders","schema_exists":true,"view_count":3}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
@@ -256,7 +256,7 @@ func TestConfigOperations(t *testing.T) {
 		{
 			name: "read the sync state of a table",
 			steps: []step{{
-				method: "GET", uri: "/synced?name=eq.sales.orders",
+				method: "GET", uri: "/synced?name=eq.sales.orders", acceptProfile: "api",
 				response: `[{"schema":"sales_orders","name":"sales.orders","synced":true,"signature":"abc","partition_count":2}]`,
 			}},
 			run: func(ctx context.Context, c *client.Client) (any, error) {
@@ -295,10 +295,13 @@ func TestConfigOperations(t *testing.T) {
 			want:  []client.HistoryEntry{},
 		},
 		{
-			name:  "export the configuration",
-			steps: []step{{method: "GET", uri: "/rpc/config", acceptProfile: "config", response: `{"projects":{}}`}},
-			run:   func(ctx context.Context, c *client.Client) (any, error) { return c.Config(ctx) },
-			want:  json.RawMessage(`{"projects":{}}`),
+			name: "export the configuration with a named connection",
+			steps: []step{{
+				method: "GET", uri: "/rpc/current", acceptProfile: "config",
+				response: `{"projects":{"sales":{"schemas":{"orders":{"connection":"test","tables":[]}}}}}`,
+			}},
+			run:  func(ctx context.Context, c *client.Client) (any, error) { return c.Config(ctx) },
+			want: json.RawMessage(`{"projects":{"sales":{"schemas":{"orders":{"connection":"test","tables":[]}}}}}`),
 		},
 	}
 
@@ -385,7 +388,7 @@ func TestConfigOperationsReportErrors(t *testing.T) {
 				return c.ReplaceRLS(
 					ctx,
 					"sales.orders",
-					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", UnitType: "b"}}}},
+					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", Attribute: "b"}}}},
 				)
 			},
 			wantKind: client.ErrForbidden,
@@ -398,7 +401,7 @@ func TestConfigOperationsReportErrors(t *testing.T) {
 				return c.ReplaceRLS(
 					ctx,
 					"sales.orders",
-					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", UnitType: "b"}}}},
+					[]client.RLSRule{{Conditions: []client.RLSCondition{{ColumnName: "a", Attribute: "b"}}}},
 				)
 			},
 			wantKind: client.ErrInvalid,

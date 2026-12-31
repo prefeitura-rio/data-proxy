@@ -1,6 +1,6 @@
 -- Handle one request: read it, route it, answer from the cache or PostgREST, and send the answer.
 
-local Lock = require("resty.lock") --[[@as CacheLocks]]
+local Lock = require("resty.lock")
 local Redis = require("proxy.redis")
 local cache = require("proxy.cache")
 local constants = require("proxy.constants")
@@ -44,7 +44,7 @@ local function read_nginx_request(config)
 		generation = 0,
 		data_generation = 0,
 		headers_in = headers,
-		headers_out = ngx.header --[[@as table<string,string>]],
+		headers_out = ngx.header,
 		cache_ttl = config.cache_ttl,
 		max_body = config.max_body,
 		postgrest = config.postgrest,

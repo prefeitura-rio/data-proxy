@@ -122,36 +122,10 @@ func TestReservedProjectsAreRefused(t *testing.T) {
 	}
 }
 
-func TestSchemaNamesBeforeAndAfterTheProject(t *testing.T) {
+func TestPhysicalSchemaNameUsesTheDefaultProject(t *testing.T) {
 	t.Parallel()
-
-	tests := []struct {
-		name     string
-		physical string
-		legacy   string
-	}{
-		{"a schema of the project default", "default__api_bcadastro", "api_bcadastro"},
-		{"a schema of another project", "sales__orders", "sales_orders"},
-		{"a name without the form", "plain", "plain"},
-	}
-
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := provider.LegacySchemaName(testCase.physical); got != testCase.legacy {
-				t.Errorf("legacySchemaName(%q) = %q, want %q", testCase.physical, got, testCase.legacy)
-			}
-		})
-	}
 
 	if got := provider.PhysicalSchemaName("", "hr"); got != "default__hr" {
 		t.Errorf("physicalSchemaName with no project = %q, want default__hr", got)
-	}
-
-	if !provider.RenamedSchema("sales_orders", "sales__orders") ||
-		provider.RenamedSchema("sales__orders", "sales__orders") ||
-		provider.RenamedSchema("hr", "sales__orders") {
-		t.Error("renamedSchema must be true only for a legacy name of the planned schema")
 	}
 }

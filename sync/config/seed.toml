@@ -14,8 +14,11 @@ partition_days = 8
 rows = 5000
 
 [tables.big_table]
-rows = 1000000
+rows = 10000
 partition_days = 30
 
 [tables.new_schema_table]
 rows = 50
+
+[tables.load_table]
+rows = 1000000

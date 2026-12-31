@@ -1,0 +1,35 @@
+Parsed test spec with 2 sessions
+
+starting permutation: first_row disable_second finish_snapshot new_scan
+authenticate
+------------
+            
+(1 row)
+
+step first_row: 
+ BEGIN;
+ DECLARE registry_read NO SCROLL CURSOR FOR SELECT * FROM default__plugin.registry_snapshot;
+ DO $$ DECLARE c refcursor := 'registry_read'; row record; BEGIN
+  FETCH NEXT FROM c INTO row;
+  IF row.id<>0 THEN RAISE EXCEPTION 'wrong first row'; END IF;
+ END $$;
+
+step disable_second: UPDATE data_proxy.backends SET enabled=false WHERE name='snapshot_second';
+step finish_snapshot: 
+ DO $$ DECLARE c refcursor := 'registry_read'; row record; i integer:=1; BEGIN
+  LOOP
+   FETCH NEXT FROM c INTO row; EXIT WHEN NOT FOUND;
+   IF row.id<>i THEN RAISE EXCEPTION 'snapshot row mismatch at %',i; END IF;
+   i:=i+1;
+  END LOOP;
+  IF i<>5000 THEN RAISE EXCEPTION 'snapshot lost rows: %',i; END IF;
+ END $$;
+ COMMIT;
+
+step new_scan: SELECT count(*) FROM default__plugin.registry_snapshot;
+ERROR:  backend snapshot_second is unavailable
+raw_query
+---------
+         
+(1 row)
+

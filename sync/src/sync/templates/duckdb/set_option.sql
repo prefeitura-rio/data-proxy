@@ -1,11 +1,2 @@
-{#
-{
-  "kind": "template",
-  "description": "Set one persistent DuckLake option.",
-  "inputs": {
-    "option": "DuckLake option name.",
-    "value": "SQL literal option value."
-  }
-}
-#}
-CALL dl.set_option('{{ option }}', {{ value }})
+{# Set one persistent DuckLake option. #}
+CALL dl.set_option('{{ option_name }}', {{ option_value }})

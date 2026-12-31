@@ -10,11 +10,15 @@ curl \
 
 ## Request routing
 
-The proxy reads the first two segments of the path as the project and the schema. The project must match the token’s single `project` claim, even for administrators. The `schemas` claim contains short names, not qualified paths. It answers 404 when the configuration has no such schema. The segments `access`, `config`, `console`, `rbac`, `dbos`, `public`, `duckdb`, `rpc`, `docs` and `v1` never name a project. The proxy replaces any `Accept-Profile` header that the client sends.
+The proxy reads the first two path segments as the project and the schema. For project-bound tokens, the project must match the single `project` claim, even for administrators. A platform token with project `*` can reach other projects. The `schemas` claim contains short names, not qualified paths.
 
-The proxy sends every request to the `postgrest` Deployment, which connects through PgDog. PgDog sends a `GET` to a standby and every write to the primary. See [Topology](operations/topology.md).
+- The proxy returns 404 when the configuration has no such schema.
+- The reserved project names are `access`, `config`, `console`, `rbac`, `dbos`, `schemas`, `syncs`, `postgrest`, `api`, `public`, `duckdb`, `rpc`, `docs` and `v1`.
+- The proxy replaces any `Accept-Profile` header that the client sends.
 
-Sync tells PostgREST to reload its schema once when generated serving PostgreSQL objects change. The database waits until every standby replayed the change, then sends a `NOTIFY` on the `pgrst` channel. No pod restarts. The workflow requires its sync metric checkpoints. A failure to record a metric fails the related workflow, so operators never treat an unobserved run as successful.
+Reads can reach a replica before recent changes arrive. See [visibility delays](behaviors.md#2-a-read-can-precede-replication-of-a-write).
+
+API definitions refresh after a sync changes the served tables or columns. No application restart is necessary.
 
 ## OpenAPI
 
@@ -26,9 +30,9 @@ ${BASE_URL}/docs/<project>/<schema>/
 
 The page loads the document of each schema without a token. The document lists table and column names and exposes no data. Use the Authorize control with the token value only to send test requests. The page adds `Bearer `.
 
-Select a Project, then a Schema within that project. The selectors navigate to `/docs/<project>/<schema>/`. Direct links and page refreshes retain the selection. The page groups table operations and RPCs within the selected schema. Operation paths include the project and schema, such as `/myproject/my_schema/participants` and `/myproject/my_schema/rpc/agg`. The page calls `/<project>/<schema>/` for the OpenAPI document.
+Select a Project, then a Schema within that project. The selectors navigate to `/docs/<project>/<schema>/`. Direct links and page refreshes retain the selection. The page groups table operations and RPCs within the selected schema. Operation paths include the project and schema, such as `/myproject/my_schema/participants` and `/myproject/my_schema/rpc/approx_count_distinct`. The page calls `/<project>/<schema>/` for the OpenAPI document.
 
-Opening `/docs/` selects the first available schema. Existing links with `?schema=<project>__<schema>` still work and become hierarchical URLs. That conversion preserves operation anchors. An unknown project or schema shows an error instead of loading another schema.
+The page requires a project and schema in its path. An unknown project or schema shows an error.
 
 A sync worker updates the schema list at startup, after each schema change and at the start of every sync run. Reload the page after the ConfigMap update reaches the Swagger pod, which can take about a minute.
 
@@ -42,28 +46,83 @@ A sync worker updates the schema list at startup, after each schema change and a
 | List           | `?id=in.(1,2,3)`                            |
 | Order and page | `?order=updated_at.desc&limit=20&offset=40` |
 
-Combine filters with `&`. PostgREST applies them with AND. row-level security (RLS) filters rows in the DuckDB scan. The proxy also pushes the filters, the selected columns and the `limit` into the scan, so they reduce the data that DuckDB reads. See [Query pushdown](proxy/pushdown.md).
+Combine filters with `&`. PostgREST applies them with AND, and row policies limit which rows the caller can read.
 
-A `select` with `sum()`, `avg()`, `count()`, `min()` or `max()` and a group runs inside DuckDB, so it stays fast on large tables. See [Query pushdown](proxy/pushdown.md#aggregates).
+Aggregates use the rows that the caller can read. See [Aggregates and totals](#aggregates-and-totals).
 
-## Distinct count estimate
+## Column conversion
 
-Each schema has a read-only RPC named `hll`. It estimates the number of distinct values of a column with a HyperLogLog sketch, in DuckDB. It takes the table in `table` and the column in `column`. The optional `group_by` gives one estimate for each value of another column, and `lg_k` sets the precision from 4 to 21. The default is 12, which gives a mean error of about 1 percent.
+Conversion is automatic for each column. Supported source and PostgreSQL types use native values. Other combinations use PostgreSQL text input.
+Invalid values still fail the request.
+
+| PostgreSQL type | Transport | Limitations |
+| --- | --- | --- |
+| `smallint`, `integer`, `bigint` | Native | Integer widening and narrowing use checked PostgreSQL casts. Overflow raises SQLSTATE `22003`. |
+| `numeric` | Native | Integer sources also convert natively. PostgreSQL applies numeric precision and scale. |
+| `real`, `double precision` | Native | Matching floating-point types and `real` to `double precision` avoid text. Other combinations use text. |
+| `boolean`, `uuid`, `date` | Native | Native date bounds failures raise SQLSTATE `XX000` through pg_duckdb. |
+| `timestamp`, `timestamptz` | Native | PostgreSQL rounds the declared precision. Native bounds failures raise SQLSTATE `XX000`. |
+| `time`, `timetz`, `interval` | Native | PostgreSQL applies the declared precision. Source storage limits still apply. |
+| `bytea` | Native | Binary sources retain their bytes without text interpretation. |
+| `text` | Native | DuckDB produces text, and PostgreSQL receives that value directly. |
+| Arrays of these scalar types | Native | Element types must match. Array type modifiers require text conversion. Arrays must remain rectangular and cannot contain NULL nested arrays. |
+| `json`, `jsonb` | Text | PostgreSQL parses JSON. Nested source values first become JSON text. |
+| Other types or source combinations | Text | The source text must satisfy the PostgreSQL type and its constraints. |
+
+`TIMESTAMP_NS` sources truncate toward the Unix epoch when the declared PostgreSQL type is `timestamp`.
+PostgreSQL then applies any precision modifier. This order can differ from text input, which first rounds to microseconds.
+Values that differ only in discarded digits can become equal.
+Keep the column as `text` when a client needs all nine fractional digits.
+The automatic schema mapping already keeps `TIMESTAMP_NS` as `text`.
+
+Numeric sources truncate toward zero before conversion into integer columns: `1.9` becomes `1`, and `-1.9` becomes `-1`.
+PostgreSQL checks the truncated value against the integer bounds. Overflow raises SQLSTATE `22003`. PostgreSQL also rejects non-finite values.
+
+JSON conversion still rejects non-finite numbers instead of silently changing them.
+Native transport does not widen predicate pushdown. Backend capabilities and source representations still determine which operations execute remotely.
+
+Sync stores scalar `INTERVAL` values as text before writing Parquet. This preserves negative components and microseconds through DuckLake.
+The automatic schema mapping exposes these columns as `text`.
+Nested interval values use JSON, which preserves negative components and nested NULL values. Their automatic schema mapping is `jsonb`.
+
+DuckLake cannot directly change an existing `INTERVAL` column to `VARCHAR`.
+Sync names the table and column in an error and requires table recreation before any schema alteration.
+
+See [Synced ranges](internals/pushdown.md#synced-ranges) for selection merging and boundary validation.
+
+## Aggregates and totals
+
+Use native aggregate selects on the table endpoint:
 
 ```bash
 curl \
   --header "Authorization: Bearer ${TOKEN}" \
-  --get "${BASE_URL}/myproject/my_schema/rpc/hll" \
-  --data-urlencode "table=participants" \
-  --data-urlencode "column=cpf" \
-  --data-urlencode "group_by=city"
+  --get "${BASE_URL}/myproject/my_schema/participants" \
+  --data-urlencode "select=city,total:count()" \
+  --data-urlencode "order=city"
 ```
 
-The answer is `[{"city": "Rio", "estimate": 18211}]`, or `[{"estimate": 18211}]` without `group_by`. The column and the `group_by` column must be a text, a whole number, a date or a true-or-false column. The estimate applies the row policy of the table. The function answers `409` for a table with a fallback source, because it reads only DuckLake.
+Use the DuckDB extension's `approx_count_distinct` function for approximate distinct counts.
+Supply the physical schema name and a JSONB filter array. See the [function arguments](rpc.md#shared-serving-rpcs).
+Use the `Prefer` header to request a row total. Distinct counts and pagination totals answer different questions.
 
-Use `Prefer: count=exact` to request a total. Read the total from `Content-Range`. A count reads every row, so the proxy doesn't push the `limit` for it.
+## Counts
+
+Send `Prefer: count=exact`, `Prefer: count=planned` or `Prefer: count=estimated` with a table request. The total appears in the `Content-Range` response header.
+
+| Mode        | Result                                                                    |
+| ----------- | ------------------------------------------------------------------------- |
+| `exact`     | Counts the rows that match the request and its access policy.             |
+| `planned`   | Returns a planner estimate without counting every matching row.           |
+| `estimated` | Uses an exact count for small results and an estimate for larger results. |
+
+Planned totals can differ from the number of visible rows. The default foreign-table estimate is 1000 rows, so use `exact` when the client needs an exact total.
+
+Approximate distinct counts estimate the different values of a column, not the number of rows for pagination. See [API examples](examples.md#read-exact-planned-and-estimated-totals) for count headers and [RPC reference](rpc.md#shared-serving-rpcs) for distinct counts.
 
 ## DuckLake change feed
+
+The change feed requires `read_ducklake`, which the built-in administrator roles provide. The [API examples](examples.md) cover ordinary table reads instead.
 
 Each schema has a read-only RPC named `changes`. It takes the table in the argument `table`, and it accepts `start` and an optional `end`. It returns the DuckLake change type, the snapshot ID, the row ID and the row. The row is the object `data`, with one key for each column of the table.
 
@@ -79,7 +138,7 @@ curl \
 
 A client reads a column with a JSON path, for example `data->>cpf`, and filters with `data->>cpf=eq.1`.
 
-Use the schema RPC `snapshot` to get the current cursor before or after reading a range:
+Use the schema RPC `snapshot` to get the current cursor before or after reading an interval:
 
 ```bash
 curl \
@@ -88,137 +147,31 @@ curl \
   "${BASE_URL}/myproject/my_schema/rpc/snapshot"
 ```
 
-Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages. The default retention keeps at most five snapshots per schema catalog and expires snapshots older than seven days. The current snapshot always remains. Consumers must advance within the retained window, which can be shorter than seven days. Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404. Rebuild the consumer state from current rows and obtain a new cursor with `snapshot`.
+Snapshot bounds are inclusive. The feed returns deleted rows as preimages. The same schema scope and row policy apply to change rows, including deleted preimages.
+
+Consumers must advance within the [snapshot retention window](sync.md#snapshot-retention). A busy catalog can shorten that window.
+
+Snapshot expiration removes history that references expired snapshots. A cursor names an actual retained snapshot, not snapshot zero or an arithmetic offset. An expired change-feed cursor returns 404.
+
+Rebuild the consumer state from current rows and obtain a new cursor with `snapshot`.
 
 ## The configuration schema
 
-The configuration lives in the schema `config`. The console and the Terraform provider use the same endpoints. The schema `console` keeps the run views, the schedules and their controls. Send `Accept-Profile: config` and `Content-Profile: config` for these objects:
-
-| Object | Place |
-| --- | --- |
-| tables `projects`, `schemas`, `tables`, `rls` | `config` |
-| view `catalog` | `config` |
-| audit table | `config.audit` |
-| configuration RPC | `GET /rpc/config` and `POST /rpc/config` |
-| row-rule RPC | GET and POST `/rpc/rules` |
-| data source of the Terraform provider | `data_proxy_audit` |
-
-The audit records the projects too, with an empty schema name. The project name `config` is reserved.
+Manage configuration through the console, [Terraform](terraform.md) or [configuration RPCs](rpc.md#configuration).
+Management requests use PostgREST rather than the public data endpoint.
 
 ### One configuration resource
 
-Internal PostgREST serves `GET /rpc/config` and `POST /rpc/config` with the `config` profile. The public data proxy refuses this profile.
-
-| Request | Result |
-| --- | --- |
-| GET with no query | Full configuration grouped by project, within the caller's scope. Includes empty projects. |
-| GET with `query={"view":"full","project":"sales","schema":"orders"}` | The same document restricted to the named project and short schema name. |
-| GET with `query={"view":"proxy"}` | Cache settings, policy revision and cache-sharing scopes. No source settings or row rules. |
-| POST with `{"document": {"projects": {}}}` | Import the document in one transaction. |
-
-URL-encode the JSON query:
-
-```bash
-curl --get "${POSTGREST_URL}/rpc/config" \
-  --header 'Accept-Profile: config' \
-  --data-urlencode 'query={"view":"proxy"}'
-```
-
-Queries accept only `view`, `project` and `schema`, with string values. The proxy view accepts no project or schema filter. Unknown keys, invalid types and unknown views fail. Filters never expand a token's scope.
-
-Full reads require `read_config`. Anonymous requests must explicitly select the restricted proxy view. Imports require `import_config` and the existing configuration write permissions. Imports reject queries, cache metadata and unknown top-level fields. Imports accept project-grouped documents and the top-level `schemas` form. Imports never delete omitted schemas or tables.
-
-`/console/config/export` calls this GET endpoint with the user's token and downloads its response as `sync.json`. Set `preview: true` on POST `/rpc/config` to preview the import. Both modes return `{preview, changes}`. Preview leaves configuration, audit rows and queued workflows unchanged.
-
-See the [RPC reference](rpc.md) for resource names, commands and arguments.
+GET `/rpc/current` reads the configuration that your token can access. POST `/rpc/current` previews or imports a project-grouped document.
+Use the `config` profile and the required configuration permissions. Imports do not delete omitted schemas or tables.
+Preview lists the proposed changes without saving them. See the [RPC reference](rpc.md#configuration) for fields and responses.
 
 ## Response source and cache
 
-Read responses include:
+Read responses include `X-Cache: HIT` or `X-Cache: MISS`.
 
-| Header                | Values                                           |
-| --------------------- | ------------------------------------------------ |
-| `X-Source`            | `ducklake`, `<adapter>`, `ducklake+<adapter>`    |
-| `X-DuckLake-Snapshot` | The DuckLake snapshot the response was read from |
-| `X-Cache`             | `HIT`, `MISS`                                    |
+The proxy compresses a JSON answer with gzip when the request has `Accept-Encoding: gzip`. Browsers and the usual HTTP libraries send this header and decode the answer without a setting. A client that does not send it, such as `curl` without `--compressed`, gets the plain body. A partial answer with the status `206` is not compressed.
 
-`X-Source` lists the sources the request queried, not the sources that returned rows. `<adapter>` is the name of the source adapter, such as `bigquery`. A response that access control stopped has neither `X-Source` nor `X-DuckLake-Snapshot`. `X-DuckLake-Snapshot` is absent when only the source was queried. Rows from the source are always current, so they carry no snapshot.
+Use the `snapshot` and `changes` RPCs for the change feed, not historical table reads.
 
-A cache hit returns the headers of the answer it stored. Use `X-Cache` to tell a hit from a miss.
-
-The proxy compresses a JSON answer with gzip when the request has `Accept-Encoding: gzip`. Browsers and the usual HTTP libraries send this header and decode the answer without a setting. A client that doesn't send it, such as `curl` without `--compressed`, gets the plain body. A partial answer with the status `206` isn't compressed.
-
-### Pin a snapshot
-
-Send `X-DuckLake-Snapshot` to read DuckLake as of one snapshot. A pinned request reads DuckLake only and never the source:
-
-```bash
-curl \
-  --header "Authorization: Bearer ${TOKEN}" \
-  --header "X-DuckLake-Snapshot: 42" \
-  "${BASE_URL}/myproject/my_schema/my_table?limit=20"
-```
-
-An unknown or expired snapshot returns `404`, and a value that's not a whole number returns `400`. The default retention keeps at most five snapshots per schema catalog, with a seven-day age limit. A table that has no published data and no fallback also returns `404`.
-
-Use these headers for troubleshooting, not authorization.
-
-See [Security](security/index.md) for token and access-policy setup.
-
----
-
-## Try it locally
-
-Add this entry to `/etc/hosts`:
-
-```text
-127.0.0.1 data-proxy.local
-```
-
-Run each port-forward command in a separate terminal. Select the local kubeconfig and context explicitly:
-
-```bash
-kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n istio-ingress port-forward svc/istio-ingressgateway 3111:80
-kubectl --kubeconfig k3d/.kubeconfig --context k3d-data-proxy -n keycloak port-forward svc/keycloak 8180:8080
-```
-
-Request a token in Nushell. The Host header preserves the issuer that the local gateway expects. The credentials below belong only to the test realm:
-
-```nu
-let url = "http://127.0.0.1:8180/realms/dev/protocol/openid-connect/token"
-$env.TOKEN = (http post
-    --content-type application/x-www-form-urlencoded
-    --headers {Host: "keycloak.keycloak.svc.cluster.local:8080"}
-    $url
-    {grant_type: client_credentials, client_id: api, client_secret: test-secret}
-    | get access_token)
-```
-
-Use the token to query the local API:
-
-```nu
-http get --headers {Host: "data-proxy.local", Authorization: $"Bearer ($env.TOKEN)"} "http://data-proxy.local:3111/default/test/full_table?limit=1"
-```
-
-For another realm, supply `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` through your environment. Use HTTPS outside the local test realm. Native HTTP requests keep credentials out of process and Pod arguments:
-
-```nu
-let url = $"($env.OIDC_ISSUER | str trim --right --char /)/protocol/openid-connect/token"
-let form = {
-    grant_type: client_credentials
-    client_id: $env.OIDC_CLIENT_ID
-    client_secret: $env.OIDC_CLIENT_SECRET
-}
-$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $form | get access_token)
-```
-
-Add a `scope` field to request specific scopes. For a public client, omit `client_secret` from the form. If the client permits password grants, supply `OIDC_USERNAME` and `OIDC_PASSWORD` through your environment. Replace the previous token request with:
-
-```nu
-let password_form = ($form | merge {
-    grant_type: password
-    username: $env.OIDC_USERNAME
-    password: $env.OIDC_PASSWORD
-})
-$env.TOKEN = (http post --content-type application/x-www-form-urlencoded $url $password_form | get access_token)
-```
+See [Security](security.md) for token and access-policy setup.

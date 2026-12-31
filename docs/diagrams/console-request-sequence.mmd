@@ -1,0 +1,12 @@
+%% Console request sequence
+sequenceDiagram
+  participant browser as Browser
+  participant app as Console server
+  participant api as PostgREST
+  participant pg as PostgreSQL
+  browser->>app: Request a page or action
+  app->>api: Request with the user token
+  api->>pg: Run authorized SQL
+  pg-->>api: Result
+  api-->>app: Response
+  app-->>browser: Page or action result

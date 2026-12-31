@@ -1,0 +1,40 @@
+%% Plugin internals and the one-way backend ABI
+flowchart TB
+  pg["PostgreSQL planner and executor"]
+  subgraph core["Core: pg_data_proxy"]
+    fdw["fdw.c<br/>FDW callbacks and estimates"]
+    plan["plan.c / upper.c<br/>Exact predicates, top-N and aggregates"]
+    options["options.c<br/>Foreign-table and column options"]
+    scan["scan.c<br/>Iteration, parameters and rescans"]
+    stream["stream.c<br/>Authorized requests and batch lifecycle<br/>SQL-handler cursor adapter"]
+    registry["registry.c<br/>Owner context, registry and routine validation"]
+    fdw --> plan
+    options --> plan
+    fdw --> scan
+    plan -->|"execution plan"| scan
+    scan --> stream
+    stream --> registry
+  end
+  pg --> fdw
+  access["data_proxy.requests / data_proxy.access<br/>Permissions, row policy and source selections"]
+  stream --> access
+  abi["pg_data_proxy_backend.h<br/>PgDataProxyBackendRoutine<br/>open / fetch / close"]
+  registry -->|"C handler returns routine"| abi
+  stream -->|"invoke callbacks"| abi
+  sql["SQL handler<br/>SETOF record"]
+  stream -->|"SPI cursor"| sql
+  subgraph backend["DuckDB backend"]
+    duckdb["duckdb.c<br/>Routine handler and cursor lifecycle"]
+    compose["compose.c / policy.c / interval.c<br/>Query and row-policy rendering"]
+    source["source.c<br/>Source setup and attachment"]
+    transport["transport.c<br/>Type conversion and tuple receiver"]
+    duckdb --> compose
+    duckdb --> source
+    duckdb --> transport
+  end
+  abi --> duckdb
+  engine["pg_duckdb / DuckDB<br/>Source execution"]
+  compose --> engine
+  source --> engine
+  engine --> transport
+  transport -->|"native row batches"| stream

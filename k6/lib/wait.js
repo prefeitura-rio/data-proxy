@@ -10,25 +10,26 @@ import { heartbeat, info, warn } from "./log.js";
  * @returns {boolean}
  */
 export function waitUntil(timeoutSeconds, probe, label) {
-    const started = Date.now();
-    const seconds = () => Math.round((Date.now() - started) / 1000);
-    const beat = heartbeat("waiting", { label, timeout: timeoutSeconds });
-    if (label !== undefined) info("wait_started", { label, timeout: timeoutSeconds });
-    const deadline = started + timeoutSeconds * 1000;
+  const started = Date.now();
+  const seconds = () => Math.round((Date.now() - started) / 1000);
+  const beat = heartbeat("waiting", { label, timeout: timeoutSeconds });
+  if (label !== undefined) info("wait_started", { label, timeout: timeoutSeconds });
+  const deadline = started + timeoutSeconds * 1000;
 
-    while (Date.now() < deadline) {
-        if (probe()) {
-            if (label !== undefined) info("wait_done", { label, seconds: seconds() });
+  while (Date.now() < deadline) {
+    if (probe()) {
+      if (label !== undefined) info("wait_done", { label, seconds: seconds() });
 
-            return true;
-        }
-
-        if (label !== undefined) beat();
-        sleep(POLL_INTERVAL);
+      return true;
     }
 
-    const ok = probe();
-    if (label !== undefined) (ok ? info : warn)(ok ? "wait_done" : "wait_timed_out", { label, seconds: seconds() });
+    if (label !== undefined) beat();
+    sleep(POLL_INTERVAL);
+  }
 
-    return ok;
+  const ok = probe();
+  if (label !== undefined)
+    (ok ? info : warn)(ok ? "wait_done" : "wait_timed_out", { label, seconds: seconds() });
+
+  return ok;
 }

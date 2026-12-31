@@ -5,7 +5,6 @@ from typing import assert_never
 from psycopg.sql import SQL, Composable, Identifier, Literal
 
 from .sources.partitions import (
-    PhysicalPartition,
     RangeSelection,
     RemainderSelection,
     TimeRangeSelection,
@@ -37,8 +36,3 @@ def selection_condition(
     return SQL("({} >= {} AND {} < {})").format(
         column_value, Literal(lower), column_value, Literal(upper)
     )
-
-
-def partition_condition(partition: PhysicalPartition) -> Composable:
-    """Return the SQL predicate that matches one partition."""
-    return selection_condition(partition.selection)

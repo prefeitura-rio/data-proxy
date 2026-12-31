@@ -1,0 +1,12 @@
+%% Sync step: dump
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant run as Sync run
+  participant worker as Dump workers
+  participant source as Source
+  participant files as Temporary files
+  run->>worker: Start queued tasks
+  worker->>source: Read selected rows
+  source-->>worker: Source data
+  worker->>files: Write scratch Parquet
+  worker-->>run: Return task results

@@ -1,0 +1,10 @@
+{
+  "duckdb": {
+    "memoryLimit": "1GB",
+    "threads": 2,
+    "tempDirectory": "/tmp/duckdb",
+    "tempVolume": {"enabled": false, "type": "ephemeral", "size": "50Gi", "storageClassName": ""},
+    "sources": []
+  },
+  "unrelated": {"anything": [1, 2]}
+}

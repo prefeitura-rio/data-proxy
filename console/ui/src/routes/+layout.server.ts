@@ -41,7 +41,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies, url }) => {
 		return { permissions: [], tabs: [], identity, projects: [], project: null };
 	}
 
-	const result = await api(locals.session).get('/rpc/permissions', v.array(v.string()));
+	const result = await api(locals.session).get('/rpc/permissions', v.array(v.string()), CONFIG);
 
 	if (!result.ok && result.status === 401) {
 		clearSession(cookies);

@@ -1,0 +1,10 @@
+%% Sync step: reconcile
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant worker as Sync worker
+  participant source as Source
+  participant database as PostgreSQL
+  worker->>source: Read column definitions
+  source-->>worker: Column names and types
+  worker->>database: Update serving definitions
+  database-->>worker: Report definition changes

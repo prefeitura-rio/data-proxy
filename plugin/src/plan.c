@@ -1,0 +1,790 @@
+#include "postgres.h"
+#include "pg_data_proxy.h"
+#include "access/stratnum.h"
+#include "access/transam.h"
+#include "catalog/pg_type_d.h"
+#include "common/int.h"
+#include "executor/executor.h"
+#include "executor/spi.h"
+#include "commands/defrem.h"
+#include "foreign/foreign.h"
+#include "utils/numeric.h"
+#include "mb/pg_wchar.h"
+#include "miscadmin.h"
+#include "nodes/makefuncs.h"
+#include "nodes/nodeFuncs.h"
+#include "optimizer/clauses.h"
+#include "optimizer/optimizer.h"
+#include "optimizer/restrictinfo.h"
+#include "optimizer/tlist.h"
+#include "utils/array.h"
+#include "utils/builtins.h"
+#include "utils/json.h"
+#include "utils/lsyscache.h"
+#include "utils/memutils.h"
+#include "utils/pg_locale.h"
+#include "utils/typcache.h"
+#include "nodes/miscnodes.h"
+
+/** The vocabulary is a JSON array, never a SQL or expression fragment. */
+static bool contains_operation(JsonbContainer *container, const char *operation)
+{
+    JsonbValue value = {.type = jbvString, .val.string = {.len = (int)strlen(operation), .val = pstrdup(operation)}};
+
+    return JsonContainerIsArray(container) && findJsonbValueFromContainer(container, JB_FARRAY, &value) != NULL;
+}
+
+/** One capability lookup keeps the three protocol keys together. */
+typedef struct ProxyCapabilityQuery {
+    const char *category;
+    const char *type;
+    const char *operation;
+} ProxyCapabilityQuery;
+
+/** A missing type or category declares no exact work. */
+static bool document_capable(Jsonb *document, const ProxyCapabilityQuery *query)
+{
+    JsonbValue value;
+    JsonbContainer *container;
+
+    if (pg_data_proxy_json_get(&document->root, query->category, &value) == NULL) {
+        return false;
+    }
+    if (query->operation == NULL) {
+        return value.type == jbvBool && value.val.boolean;
+    }
+    if (value.type != jbvBinary) {
+        return false;
+    }
+    container = value.val.binary.data;
+    if (query->type != NULL) {
+        if (!JsonContainerIsObject(container) || pg_data_proxy_json_get(container, query->type, &value) == NULL ||
+            value.type != jbvBinary) {
+            return false;
+        }
+        container = value.val.binary.data;
+    }
+    return contains_operation(container, query->operation);
+}
+
+/** Missing declarations always mean local work, including an absent registry row. */
+bool pg_data_proxy_capable(const List *capabilities, const char *category, const char *type, const char *operation)
+{
+    const ProxyCapabilityQuery query = {.category = category, .type = type, .operation = operation};
+
+    if (capabilities == NIL) {
+        return false;
+    }
+    foreach_ptr(Jsonb, document, capabilities)
+    {
+        if (!document_capable(document, &query)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+typedef struct ProxyNumericModifier {
+    int precision;
+    int scale;
+} ProxyNumericModifier;
+
+static ProxyNumericModifier numeric_modifier(int32 typmod)
+{
+    enum { PRECISION_SHIFT = 16, SCALE_MASK = 0x7ff };
+    const int modifier = typmod >= (int32)VARHDRSZ ? typmod - (int)VARHDRSZ : 0;
+
+    return (ProxyNumericModifier){.precision = modifier >> PRECISION_SHIFT, .scale = modifier & SCALE_MASK};
+}
+
+/** The initial exact alphabet deliberately excludes floats, domains and unconstrained numerics. */
+const char *pg_data_proxy_column_type(const Var *column)
+{
+    enum { NUMERIC_PRECISION_MAX = 18 };
+    const ProxyNumericModifier modifier = numeric_modifier(column->vartypmod);
+
+    switch (column->vartype) {
+    case INT8OID:
+        return "bigint";
+    case BOOLOID:
+        return "boolean";
+    case UUIDOID:
+        return "uuid";
+    case DATEOID:
+        return "date";
+    case TIMESTAMPOID:
+        return "timestamp";
+    case TIMESTAMPTZOID:
+        return "timestamptz";
+    case TEXTOID:
+        return GetDatabaseEncoding() == PG_UTF8 ? "text" : NULL;
+    case NUMERICOID:
+        return column->vartypmod == -1 ||
+                       (column->vartypmod >= (int32)VARHDRSZ && modifier.precision <= NUMERIC_PRECISION_MAX &&
+                        modifier.scale <= modifier.precision)
+                   ? "numeric"
+                   : NULL;
+    default:
+        return NULL;
+    }
+}
+
+/** Read a bounded unsigned parameter and advance only across its digits. */
+static int source_parameter(const char **source)
+{
+    enum { MAX_DIGITS = 2, BASE = 10 };
+    int value = 0;
+    int digits = 0;
+
+    while (**source >= '0' && **source <= '9' && digits < MAX_DIGITS) {
+        value = (value * BASE) + (**source - '0');
+        *source += 1;
+        digits++;
+    }
+    return digits == 0 ? -1 : value;
+}
+
+/** Numeric placeholders describe a protocol precision, not an engine-specific spelling. */
+static bool source_precision(const Var *column, int precision, int scale)
+{
+    enum { MAX_PRECISION = 18 };
+
+    if (precision == -1 && scale == -1) {
+        return true;
+    }
+    if (column->vartype != NUMERICOID || precision < 1 || precision > MAX_PRECISION || scale < 0 || scale > precision) {
+        return false;
+    }
+    if (column->vartypmod >= (int32)VARHDRSZ) {
+        const ProxyNumericModifier modifier = numeric_modifier(column->vartypmod);
+        return precision == modifier.precision && scale == modifier.scale;
+    }
+    return column->vartypmod == -1;
+}
+
+/** Source templates contain only literal bytes and bounded precision/scale placeholders. */
+static bool source_template(const char *pattern, const Var *column, const char *source)
+{
+    int precision = -1;
+    int scale = -1;
+
+    while (*pattern != '\0') {
+        if (strncmp(pattern, "{p}", strlen("{p}")) == 0 || strncmp(pattern, "{s}", strlen("{s}")) == 0) {
+            const bool is_precision = pattern[1] == 'p';
+            const int value = source_parameter(&source);
+
+            if (value < 0 || (is_precision ? precision != -1 : scale != -1)) {
+                return false;
+            }
+            if (is_precision) {
+                precision = value;
+            } else {
+                scale = value;
+            }
+            pattern += strlen("{p}");
+        } else {
+            if (*source == '\0' || pg_toupper((unsigned char)*pattern) != pg_toupper((unsigned char)*source)) {
+                return false;
+            }
+            pattern++;
+            source++;
+        }
+    }
+    if (*source != '\0') {
+        return false;
+    }
+    return source_precision(column, precision, scale);
+}
+
+/** Each backend owns its source vocabulary and exactness proof. The core knows only protocol type names. */
+static bool source_declared(Jsonb *capability, const char *type, const Var *column, const char *source)
+{
+    JsonbValue types;
+    JsonbValue patterns;
+
+    if (pg_data_proxy_json_get(&capability->root, "source_types", &types) == NULL || types.type != jbvBinary ||
+        !JsonContainerIsObject(types.val.binary.data) ||
+        pg_data_proxy_json_get(types.val.binary.data, type, &patterns) == NULL || patterns.type != jbvBinary ||
+        !JsonContainerIsArray(patterns.val.binary.data)) {
+        return false;
+    }
+    for (uint32 index = 0; index < JsonContainerSize(patterns.val.binary.data); index++) {
+        const JsonbValue *value = getIthJsonbValueFromContainer(patterns.val.binary.data, index);
+
+        if (value->type == jbvString &&
+            source_template(pnstrdup(value->val.string.val, (size_t)value->val.string.len), column, source)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** An exact source declaration must hold for every configured backend, not merely the first source. */
+static bool column_exact(Oid table, const Var *column, const List *capabilities)
+{
+    const char *source = NULL;
+    const char *type = pg_data_proxy_column_type(column);
+
+    if (type == NULL) {
+        return false;
+    }
+    foreach_node(DefElem, option, GetForeignColumnOptions(table, column->varattno))
+    {
+        if (strcmp(option->defname, "source_type") == 0) {
+            source = defGetString(option);
+        }
+    }
+    if (source == NULL || pg_strcasecmp(source, type) == 0) {
+        return true;
+    }
+    if (capabilities == NIL) {
+        return false;
+    }
+    foreach_ptr(Jsonb, capability, capabilities)
+    {
+        if (!source_declared(capability, type, column, source)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** A byte collation preserves both equality and ordering, including nondeterministic-collation exclusions. */
+static bool byte_collation(Oid collation)
+{
+    const struct pg_locale_struct *locale;
+
+    if (!OidIsValid(collation)) {
+        return true;
+    }
+    locale = pg_newlocale_from_collation(collation);
+    return locale->deterministic && locale->collate_is_c;
+}
+
+/** Bind scan-invariant values as the caller, never under owner privileges. */
+static bool bound_value(Node *value)
+{
+    return !contain_var_clause(value) && !contain_subplans(value) && !contain_volatile_functions(value);
+}
+
+/** Accept only bare, non-null-extended columns belonging to this scan. */
+const Var *pg_data_proxy_scan_column(Node *node, const RelOptInfo *relation, Oid table, const List *capabilities)
+{
+    Var *column;
+
+    if (!IsA(node, Var)) {
+        return NULL;
+    }
+    column = castNode(Var, node);
+    if ((Index)column->varno != relation->relid || column->varlevelsup != 0 || column->varattno <= 0 ||
+        !bms_is_empty(column->varnullingrels) || !column_exact(table, column, capabilities) ||
+        !byte_collation(column->varcollid)) {
+        return NULL;
+    }
+    return column;
+}
+
+/** Classify built-in operators by their default btree family, not by user-controlled operator spelling. */
+static const char *comparison(Oid operator, const Var *column)
+{
+    const TypeCacheEntry *entry = lookup_type_cache(column->vartype, TYPECACHE_BTREE_OPFAMILY);
+    const Oid negator = get_negator(operator);
+
+    if (operator >= FirstGenbkiObjectId || !OidIsValid(entry->btree_opf)) {
+        return NULL;
+    }
+    switch (get_op_opfamily_strategy(operator, entry->btree_opf)) {
+    case BTLessStrategyNumber:
+        return "lt";
+    case BTLessEqualStrategyNumber:
+        return "lte";
+    case BTEqualStrategyNumber:
+        return "eq";
+    case BTGreaterEqualStrategyNumber:
+        return "gte";
+    case BTGreaterStrategyNumber:
+        return "gt";
+    default:
+        if (OidIsValid(negator) && get_op_opfamily_strategy(negator, entry->btree_opf) == BTEqualStrategyNumber) {
+            return "neq";
+        }
+        return NULL;
+    }
+}
+
+/** One leaf owns one runtime value, including a typed NULL for unary operations. */
+typedef struct ProxyPredicatePlan {
+    const RelOptInfo *relation;
+    Oid table;
+    const List *capabilities;
+    List *values;
+    const Bitmapset *outer;
+} ProxyPredicatePlan;
+
+/** Preserve the column's representation. Integer widening in PostgreSQL comparisons remains exact. */
+static bool compatible_value(Oid column, Oid value)
+{
+    return column == value || (column == INT8OID && (value == INT2OID || value == INT4OID));
+}
+
+/** Leaf metadata uses only PostgreSQL nodes so cached plans copy and serialize it safely. */
+static List *leaf_plan(ProxyPredicatePlan *plan, const Var *column, const char *operation, Expr *value)
+{
+    const char *type;
+    List *leaf;
+
+    const Var *outer = IsA(value, Var) ? castNode(Var, value) : NULL;
+    const bool parameter = outer != NULL && outer->varlevelsup == 0 && outer->varattno > 0 &&
+                           bms_is_empty(outer->varnullingrels) && bms_is_member(outer->varno, plan->outer);
+
+    if (column == NULL || operation == NULL || (!bound_value((Node *)value) && !parameter)) {
+        return NIL;
+    }
+    type = pg_data_proxy_column_type(column);
+    if (!pg_data_proxy_capable(plan->capabilities, "predicates", type, operation)) {
+        return NIL;
+    }
+    leaf = list_make4(makeString(get_attname(plan->table, column->varattno, false)), makeString(pstrdup(type)),
+                      makeString(pstrdup(operation)), makeInteger(list_length(plan->values)));
+    plan->values = lappend(plan->values, value);
+    return leaf;
+}
+
+static const Var *binary_column(const List *args, const ProxyPredicatePlan *plan, bool array, Oid *operator,
+                                Expr **value)
+{
+    const Var *column = pg_data_proxy_scan_column(linitial(args), plan->relation, plan->table, plan->capabilities);
+
+    *value = lsecond(args);
+    if (column == NULL && !array && plan->outer != NULL) {
+        column = pg_data_proxy_scan_column(lsecond(args), plan->relation, plan->table, plan->capabilities);
+        *value = linitial(args);
+        *operator = get_commutator(*operator);
+    }
+    return column;
+}
+
+/** Recognize catalog comparison operators, including PostgreSQL ANY/ALL and DISTINCT encodings. */
+static List *plan_binary(Node *clause, ProxyPredicatePlan *plan)
+{
+    const bool array = IsA(clause, ScalarArrayOpExpr);
+    const List *args = array ? castNode(ScalarArrayOpExpr, clause)->args : castNode(OpExpr, clause)->args;
+    Oid operator = array ? castNode(ScalarArrayOpExpr, clause)->opno : castNode(OpExpr, clause)->opno;
+    const Var *column;
+    Expr *value;
+    Oid value_type;
+    const char *operation;
+
+    if (list_length(args) != 2 || !byte_collation(array ? castNode(ScalarArrayOpExpr, clause)->inputcollid
+                                                        : castNode(OpExpr, clause)->inputcollid)) {
+        return NIL;
+    }
+    column = binary_column(args, plan, array, &operator, &value);
+    value_type = array ? get_element_type(exprType((Node *)value)) : exprType((Node *)value);
+    if (column == NULL || !OidIsValid(operator) || !compatible_value(column->vartype, value_type)) {
+        return NIL;
+    }
+    operation = comparison(operator, column);
+    if (!array && operator < FirstGenbkiObjectId && column->vartype == TEXTOID) {
+        const char *name = get_opname(operator);
+
+        if (strcmp(name, "~~") == 0) {
+            operation = "like";
+        } else if (strcmp(name, "~~*") == 0 && pg_newlocale_from_collation(column->varcollid)->ctype_is_c) {
+            operation = "ilike";
+        }
+    }
+    if (operation == NULL) {
+        return NIL;
+    }
+    if (array) {
+        const bool any = castNode(ScalarArrayOpExpr, clause)->useOr;
+
+        if (strcmp(operation, any ? "eq" : "neq") != 0) {
+            return NIL;
+        }
+        operation = any ? "eq_any" : "neq_all";
+    } else if (IsA(clause, DistinctExpr)) {
+        if (strcmp(operation, "eq") != 0) {
+            return NIL;
+        }
+        operation = "distinct";
+    }
+    return leaf_plan(plan, column, operation, value);
+}
+
+bool pg_data_proxy_parameter_clause(RelOptInfo *relation, Oid table, RestrictInfo *restriction,
+                                    const List *capabilities)
+{
+    const OpExpr *clause;
+    const Var *column;
+    const Var *outer;
+    Oid operator;
+    const char *operation;
+
+    if (!IsA(restriction->clause, OpExpr) || !join_clause_is_movable_to(restriction, relation)) {
+        return false;
+    }
+    clause = castNode(OpExpr, restriction->clause);
+    if (list_length(clause->args) != 2 || !IsA(linitial(clause->args), Var) || !IsA(lsecond(clause->args), Var) ||
+        !byte_collation(clause->inputcollid)) {
+        return false;
+    }
+    column = pg_data_proxy_scan_column(linitial(clause->args), relation, table, capabilities);
+    outer = lsecond(clause->args);
+    operator = clause->opno;
+    if (column == NULL) {
+        column = pg_data_proxy_scan_column(lsecond(clause->args), relation, table, capabilities);
+        outer = linitial(clause->args);
+        operator = get_commutator(operator);
+    }
+    if (column == NULL || !OidIsValid(operator) || outer->varno == (int)relation->relid || outer->varlevelsup != 0 ||
+        outer->varattno <= 0 || !bms_is_empty(outer->varnullingrels) ||
+        !compatible_value(column->vartype, outer->vartype)) {
+        return false;
+    }
+    operation = comparison(operator, column);
+    return operation != NULL && strcmp(operation, "eq") == 0;
+}
+
+/** PostgreSQL boolean tests do not share SQL three-valued comparison semantics. */
+static const char *boolean_operation(BoolTestType test)
+{
+    switch (test) {
+    case IS_TRUE:
+        return "is_true";
+    case IS_FALSE:
+        return "is_false";
+    case IS_UNKNOWN:
+        return "is_unknown";
+    case IS_NOT_TRUE:
+    case IS_NOT_FALSE:
+    case IS_NOT_UNKNOWN:
+        return NULL;
+    }
+    return NULL;
+}
+
+/** Normalize built-in binary, scalar-array and unary clauses to the protocol alphabet. */
+static List *plan_leaf(Node *clause, ProxyPredicatePlan *plan)
+{
+    const Var *column = NULL;
+    const char *operation = NULL;
+
+    if (IsA(clause, OpExpr) || IsA(clause, DistinctExpr) || IsA(clause, ScalarArrayOpExpr)) {
+        return plan_binary(clause, plan);
+    }
+    if (IsA(clause, NullTest)) {
+        const NullTest *test = castNode(NullTest, clause);
+
+        column = test->argisrow
+                     ? NULL
+                     : pg_data_proxy_scan_column((Node *)test->arg, plan->relation, plan->table, plan->capabilities);
+        operation = test->nulltesttype == IS_NULL ? "is_null" : "is_not_null";
+    } else if (IsA(clause, BooleanTest)) {
+        const BooleanTest *test = castNode(BooleanTest, clause);
+
+        column = pg_data_proxy_scan_column((Node *)test->arg, plan->relation, plan->table, plan->capabilities);
+        operation = boolean_operation(test->booltesttype);
+    }
+    if (column == NULL) {
+        return NIL;
+    }
+    return leaf_plan(plan, column, operation, (Expr *)makeNullConst(column->vartype, -1, InvalidOid));
+}
+
+/** An incomplete OR or NOT must stay entirely local, including every bound value it would have evaluated. */
+static List *plan_tree(Node *clause, ProxyPredicatePlan *plan, int depth)
+{
+    enum { MAX_PREDICATE_DEPTH = 32 };
+    const int mark = list_length(plan->values);
+    const BoolExpr *expression;
+    List *children = NIL;
+
+    check_stack_depth();
+    if (depth > MAX_PREDICATE_DEPTH) {
+        return NIL;
+    }
+    if (!IsA(clause, BoolExpr)) {
+        return plan_leaf(clause, plan);
+    }
+    expression = castNode(BoolExpr, clause);
+    foreach_ptr(Node, argument, expression->args)
+    {
+        List *child = plan_tree(argument, plan, depth + 1);
+
+        if (child == NIL) {
+            plan->values = list_truncate(plan->values, mark);
+            return NIL;
+        }
+        children = lappend(children, child);
+    }
+    return list_make2(makeInteger((int)expression->boolop), children);
+}
+
+/** A constant fetch count includes OFFSET and refuses overflow, negative bounds and parameterized cuts. */
+List *pg_data_proxy_constant_limit(const Query *query)
+{
+    const Const *count;
+    int64 offset = 0;
+    int64 fetch;
+
+    if (query->limitCount == NULL || !IsA(query->limitCount, Const) || query->limitOption != LIMIT_OPTION_COUNT) {
+        return NIL;
+    }
+    count = castNode(Const, query->limitCount);
+    if (count->consttype != INT8OID || count->constisnull || DatumGetInt64(count->constvalue) < 0) {
+        return NIL;
+    }
+    if (query->limitOffset != NULL) {
+        const Const *skip;
+
+        if (!IsA(query->limitOffset, Const)) {
+            return NIL;
+        }
+        skip = castNode(Const, query->limitOffset);
+        if (skip->consttype != INT8OID || skip->constisnull || DatumGetInt64(skip->constvalue) < 0) {
+            return NIL;
+        }
+        offset = DatumGetInt64(skip->constvalue);
+    }
+    if (pg_add_s64_overflow(DatumGetInt64(count->constvalue), offset, &fetch)) {
+        return NIL;
+    }
+    return list_make1(makeString(psprintf(INT64_FORMAT, fetch)));
+}
+
+/** A cut is safe only for a single plain relation, with every filter exact and no operations above the cut. */
+static List *fetch_limit(const PlannerInfo *root, const List *order, bool exact)
+{
+    const Query *query = root->parse;
+
+    if (!exact || (query->sortClause != NIL && order == NIL) || bms_membership(root->all_baserels) != BMS_SINGLETON ||
+        query->hasAggs || query->hasWindowFuncs || query->hasTargetSRFs || query->distinctClause != NIL ||
+        query->groupClause != NIL || query->setOperations != NULL || query->rowMarks != NIL) {
+        return NIL;
+    }
+    return pg_data_proxy_constant_limit(query);
+}
+
+static const char *unique_key(Oid relation)
+{
+    const char *key = pg_data_proxy_table_option(relation, "unique_key");
+
+    if (key != NULL && get_attnum(relation, key) <= 0) {
+        pg_data_proxy_invalid_parameter("unique_key must name a column of the foreign table");
+    }
+    return key;
+}
+
+List *pg_data_proxy_order_key(const char *key, const char *type, bool descending, bool nulls_first)
+{
+    return list_make4(makeString(pstrdup(key)), makeString(pstrdup(type)), makeInteger(descending),
+                      makeInteger(nulls_first));
+}
+
+/** Do not claim pathkeys: PostgreSQL always sorts. Only an exact complete total order permits a backend cut. */
+static List *plan_order(const PlannerInfo *root, const ProxyPredicatePlan *plan)
+{
+    List *result = NIL;
+    const char *unique = unique_key(plan->table);
+    bool total = false;
+
+    foreach_node(SortGroupClause, sort, root->parse->sortClause)
+    {
+        Node *expression = get_sortgroupclause_expr(sort, root->parse->targetList);
+        const Var *column = pg_data_proxy_scan_column(expression, plan->relation, plan->table, plan->capabilities);
+        const char *name;
+        const char *operation;
+
+        if (column == NULL ||
+            !pg_data_proxy_capable(plan->capabilities, "order", pg_data_proxy_column_type(column), "C")) {
+            return NIL;
+        }
+        operation = comparison(sort->sortop, column);
+        if (operation == NULL || (strcmp(operation, "lt") != 0 && strcmp(operation, "gt") != 0)) {
+            return NIL;
+        }
+        name = get_attname(plan->table, column->varattno, false);
+        total |= unique != NULL && strcmp(unique, name) == 0;
+        result = lappend(result, pg_data_proxy_order_key(name, pg_data_proxy_column_type(column),
+                                                         strcmp(operation, "gt") == 0, sort->nulls_first));
+    }
+    return total ? result : NIL;
+}
+
+/** Keep all qualifications in PostgreSQL even when their exact form also reaches each backend. */
+List *pg_data_proxy_plan(const PlannerInfo *root, RelOptInfo *relation, Oid table, List *clauses,
+                         const Bitmapset *outer, const List *capabilities, List **values)
+{
+    ProxyPredicatePlan plan = {.relation = relation, .table = table, .capabilities = capabilities, .outer = outer};
+    List *predicates = NIL;
+    List *order;
+    List *limit;
+    bool exact = true;
+
+    foreach_node(RestrictInfo, restriction, clauses)
+    {
+        List *leaf = NIL;
+
+        if (!restriction->pseudoconstant && restriction_is_securely_promotable(restriction, relation)) {
+            leaf = plan_tree((Node *)restriction->clause, &plan, 0);
+        }
+        if (leaf != NIL) {
+            predicates = lappend(predicates, leaf);
+        } else {
+            exact = false;
+        }
+    }
+    order = plan_order(root, &plan);
+    limit = pg_data_proxy_capable(plan.capabilities, "limit", NULL, NULL) ? fetch_limit(root, order, exact) : NIL;
+    *values = plan.values;
+    return list_make3(predicates, order, limit);
+}
+
+/** Reject unsupported numeric carriers rather than rounding an exact predicate. */
+static void check_numeric_bound(Datum value, const char *printed)
+{
+    enum { BOUND_DIGITS = 18 };
+    int digits = 0;
+
+    for (const char *cursor = printed; *cursor != '\0'; cursor++) {
+        digits += *cursor >= '0' && *cursor <= '9';
+    }
+    if (numeric_is_nan(DatumGetNumeric(value)) || numeric_is_inf(DatumGetNumeric(value)) || digits > BOUND_DIGITS) {
+        ereport(ERROR,
+                (errcode(ERRCODE_FEATURE_NOT_SUPPORTED), errmsg("numeric bound exceeds the exact backend carrier")));
+    }
+}
+
+/** Serialize bound SQL expressions with PostgreSQL output functions. */
+static const char *pg_data_proxy_bound_text(Oid type, Datum value)
+{
+    Oid output;
+    bool varlena;
+    const char *printed;
+
+    getTypeOutputInfo(type, &output, &varlena);
+    printed = type == DATEOID || type == TIMESTAMPOID || type == TIMESTAMPTZOID
+                  ? JsonEncodeDateTime(NULL, value, type, &(int){0})
+                  : OidOutputFunctionCall(output, value);
+    if (type == NUMERICOID) {
+        check_numeric_bound(value, printed);
+    }
+    return printed;
+}
+
+/** Preserve array NULLs and empty arrays for PostgreSQL ANY/ALL three-valued semantics. */
+static void append_bound(JsonbParseState **json, const ExprState *expression, Datum value, bool isnull)
+{
+    const Oid type = exprType((Node *)expression->expr);
+    const Oid element = get_element_type(type);
+    ArrayIterator iterator;
+    Datum item;
+    bool null_item;
+
+    if (!OidIsValid(element) || isnull) {
+        pg_data_proxy_json_string(json, "value", isnull ? NULL : pg_data_proxy_bound_text(type, value));
+        return;
+    }
+    pg_data_proxy_json_key(json, "value");
+    pushJsonbValue(json, WJB_BEGIN_ARRAY, NULL);
+    iterator = array_create_iterator(DatumGetArrayTypeP(value), 0, NULL);
+    while (array_iterate(iterator, &item, &null_item)) {
+        pg_data_proxy_json_string(json, NULL, null_item ? NULL : pg_data_proxy_bound_text(element, item));
+    }
+    array_free_iterator(iterator);
+    pushJsonbValue(json, WJB_END_ARRAY, NULL);
+}
+
+/** Bind a complete tree using the same leaf order that the planner records. */
+static void append_predicate(JsonbParseState **json, const List *leaf, ForeignScanState *node, const List *expressions)
+{
+    check_stack_depth();
+    pushJsonbValue(json, WJB_BEGIN_OBJECT, NULL);
+    if (IsA(linitial(leaf), Integer)) {
+        static const char *const combines[] = {"and", "or", "not"};
+
+        pg_data_proxy_json_string(json, "op", combines[intVal(linitial(leaf))]);
+        pg_data_proxy_json_key(json, "args");
+        pushJsonbValue(json, WJB_BEGIN_ARRAY, NULL);
+        foreach_ptr(const List, child, (List *)lsecond(leaf))
+        {
+            append_predicate(json, child, node, expressions);
+        }
+        pushJsonbValue(json, WJB_END_ARRAY, NULL);
+    } else {
+        ExprState *expression = list_nth(expressions, intVal(lfourth(leaf)));
+        bool isnull;
+        const Datum value = ExecEvalExprSwitchContext(expression, node->ss.ps.ps_ExprContext, &isnull);
+
+        pg_data_proxy_json_string(json, "column", strVal(linitial(leaf)));
+        pg_data_proxy_json_string(json, "type", strVal(lsecond(leaf)));
+        pg_data_proxy_json_string(json, "op", strVal(lthird(leaf)));
+        append_bound(json, expression, value, isnull);
+    }
+    pushJsonbValue(json, WJB_END_OBJECT, NULL);
+}
+
+/** Ordering is a top-N instruction, not a promise of PostgreSQL pathkeys. */
+static void append_order(JsonbParseState **json, const List *order)
+{
+    pg_data_proxy_json_key(json, "order");
+    pushJsonbValue(json, WJB_BEGIN_ARRAY, NULL);
+    foreach_ptr(const List, key, order)
+    {
+        JsonbValue value = {.type = jbvBool};
+
+        pushJsonbValue(json, WJB_BEGIN_OBJECT, NULL);
+        pg_data_proxy_json_string(json, "column", strVal(linitial(key)));
+        pg_data_proxy_json_string(json, "type", strVal(lsecond(key)));
+        pg_data_proxy_json_key(json, "descending");
+        value.val.boolean = intVal(lthird(key)) != 0;
+        pushJsonbValue(json, WJB_VALUE, &value);
+        pg_data_proxy_json_key(json, "nulls_first");
+        value.val.boolean = intVal(lfourth(key)) != 0;
+        pushJsonbValue(json, WJB_VALUE, &value);
+        pushJsonbValue(json, WJB_END_OBJECT, NULL);
+    }
+    pushJsonbValue(json, WJB_END_ARRAY, NULL);
+}
+
+/** Evaluate values as the caller, before any privilege switch. */
+Jsonb *pg_data_proxy_bind(ForeignScanState *node)
+{
+    const ForeignScan *scan = castNode(ForeignScan, node->ss.ps.plan);
+    const List *metadata = scan->fdw_private;
+    const List *expressions = ExecInitExprList(scan->fdw_exprs, &node->ss.ps);
+    JsonbParseState *json = NULL;
+    Jsonb *result;
+
+    if (metadata == NIL) {
+        return NULL;
+    }
+    pushJsonbValue(&json, WJB_BEGIN_OBJECT, NULL);
+    if (list_nth(metadata, PROXY_PREDICATES) != NIL) {
+        pg_data_proxy_json_key(&json, "predicates");
+        pushJsonbValue(&json, WJB_BEGIN_OBJECT, NULL);
+        pg_data_proxy_json_key(&json, "exact");
+        pushJsonbValue(&json, WJB_BEGIN_ARRAY, NULL);
+        foreach_ptr(const List, leaf, (List *)list_nth(metadata, PROXY_PREDICATES))
+        {
+            append_predicate(&json, leaf, node, expressions);
+        }
+        pushJsonbValue(&json, WJB_END_ARRAY, NULL);
+        pushJsonbValue(&json, WJB_END_OBJECT, NULL);
+    }
+    if (list_nth(metadata, PROXY_ORDER) != NIL) {
+        append_order(&json, list_nth(metadata, PROXY_ORDER));
+    }
+    if (list_nth(metadata, PROXY_LIMIT) != NIL) {
+        pg_data_proxy_json_string(&json, "limit", strVal(linitial((List *)list_nth(metadata, PROXY_LIMIT))));
+    }
+    result = JsonbValueToJsonb(pushJsonbValue(&json, WJB_END_OBJECT, NULL));
+    if (list_length(metadata) > PROXY_AGG_SPEC) {
+        const Const *aggregate = castNode(Const, list_nth(metadata, PROXY_AGG_SPEC));
+
+        result = DatumGetJsonbP(DirectFunctionCall2(jsonb_concat, JsonbPGetDatum(result), aggregate->constvalue));
+    }
+    return result;
+}

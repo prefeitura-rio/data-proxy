@@ -4,8 +4,6 @@ import signal
 import sys
 from asyncio.subprocess import PIPE, STDOUT, Process
 
-import pytest
-
 from tests.constants import POSTGRES_URL
 
 STARTED = "Sync application started"
@@ -33,7 +31,6 @@ async def read_until(process: Process, text: str) -> list[str]:
             return lines
 
 
-@pytest.mark.postgres
 async def test_a_worker_that_gets_sigterm_stops_its_queues_and_exits_cleanly(
     dbos_database: str,
 ) -> None:

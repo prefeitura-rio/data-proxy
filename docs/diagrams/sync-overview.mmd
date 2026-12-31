@@ -1,0 +1,11 @@
+%% Sync overview
+flowchart TD
+  source[("Source tables")]
+  workers["Sync workers"]
+  temporary[("Temporary files")]
+  published[("Published copy")]
+  api["Data API"]
+  workers -->|"read changes"| source
+  workers -->|"stage rows"| temporary
+  workers -->|"publish updates"| published
+  api -->|"read allowed rows"| published

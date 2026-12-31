@@ -10,7 +10,7 @@ import duckdb
 import psycopg
 import pytest
 from psycopg.sql import SQL, Identifier
-from pydantic import JsonValue, SecretStr
+from pydantic import SecretStr
 
 from sync import extraction
 from sync.dbos import steps, workflows
@@ -19,18 +19,19 @@ from sync.models import (
     DumpTask,
     FullTable,
     LoadedConfig,
+    ProjectConfig,
     SchemaConfig,
-    SourceConfig,
     SyncConfig,
 )
 from sync.settings import settings
 from sync.sources import registry
+from sync.sources.connections import Connection
 from sync.views import stages
 from tests.constants import S3_ACCESS_KEY, S3_ENDPOINT, S3_SECRET_KEY
 from tests.fixtures.types import Postgres, RecordedOptions
+from tests.helpers.access import act_as_token, grant_everything
 from tests.helpers.core import one_worker_at_a_time, scalar
 from tests.helpers.dbos import workflow_body
-from tests.helpers.routing import act_as_token, grant_everything
 from tests.helpers.state import initialize_schemas
 
 
@@ -40,16 +41,17 @@ class RangeSource:
     """A source of 20 rows. A table named broken fails when DuckDB reads it, and not when it plans."""
 
     name: str = "range"
-    fallback: None = None
-    load: str = ""
-    extensions: tuple[str, ...] = ()
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> RangeSource:
+    def configure(self, name: str, connection: Connection) -> RangeSource:
         """Build a settings-free test source."""
         return RangeSource()
 
     def validate(self, table: str) -> None:
         """Accept every test table reference."""
+
+    def prepare(self, table: str) -> SQL:
+        """Require no external setup for the test source."""
+        return SQL("SELECT 1;")
 
     def scan(self, table: str) -> SQL:
         """Return the rows of the table as a DuckDB expression."""
@@ -133,9 +135,13 @@ class Pipeline:
         """Serve only the table of documents in the next runs."""
         schema = self.config.schemas[self.schema]
         documents = SyncConfig(
-            schemas={
-                self.schema: schema.model_copy(
-                    update={"tables": [FullTable(name=self.documents)]}
+            projects={
+                self.schema.split("__", 1)[0]: ProjectConfig(
+                    schemas={
+                        self.schema.split("__", 1)[1]: schema.model_copy(
+                            update={"tables": [FullTable(name=self.documents)]}
+                        )
+                    }
                 )
             }
         )
@@ -148,9 +154,17 @@ class Pipeline:
         """Take the table that fails out of the configuration of the next runs."""
         schema = self.config.schemas[self.schema]
         good = SyncConfig(
-            schemas={
-                self.schema: schema.model_copy(
-                    update={"tables": [t for t in schema.tables if t.name == self.good]}
+            projects={
+                self.schema.split("__", 1)[0]: ProjectConfig(
+                    schemas={
+                        self.schema.split("__", 1)[1]: schema.model_copy(
+                            update={
+                                "tables": [
+                                    t for t in schema.tables if t.name == self.good
+                                ]
+                            }
+                        )
+                    }
                 )
             }
         )
@@ -182,14 +196,19 @@ async def pipeline(
     request.getfixturevalue("duckdb_extensions")
     schema = postgres.namespace.schema
     monkeypatch.setattr(registry.sources, "sources", {"range": RangeSource()})
+    monkeypatch.setitem(settings.connections, "range", Connection(type="range"))
     config = SyncConfig(
-        schemas={
-            schema: SchemaConfig(
-                source=SourceConfig(type="range"),
-                tables=[
-                    FullTable(name=f"p.{schema}.people"),
-                    FullTable(name=f"p.{schema}.broken"),
-                ],
+        projects={
+            schema.split("__", 1)[0]: ProjectConfig(
+                schemas={
+                    schema.split("__", 1)[1]: SchemaConfig(
+                        connection="range",
+                        tables=[
+                            FullTable(name=f"p.{schema}.people"),
+                            FullTable(name=f"p.{schema}.broken"),
+                        ],
+                    )
+                }
             )
         }
     )
@@ -260,20 +279,18 @@ async def pipeline(
     finally:
         cleanup = await psycopg.AsyncConnection.connect(postgres.dsn, autocommit=True)
         try:
-            app = Identifier(settings.DBOS_APP_SCHEMA)
+            app = Identifier("data_proxy")
             for table in (pipeline.good, pipeline.broken, pipeline.documents):
                 await cleanup.execute(
                     SQL("DELETE FROM {}.state WHERE table_name = %s").format(app),
                     (table,),
                 )
             await cleanup.execute(
-                SQL("DELETE FROM {}.scope WHERE schema_name = %s").format(app),
+                "DELETE FROM syncs.scope WHERE schema_name = %s",
                 (schema,),
             )
             await cleanup.execute(
-                SQL("DELETE FROM {}.errors WHERE fields ->> 'table' LIKE %s").format(
-                    app
-                ),
+                "DELETE FROM syncs.error_log WHERE fields ->> 'table' LIKE %s",
                 (f"p.{schema}.%",),
             )
         finally:

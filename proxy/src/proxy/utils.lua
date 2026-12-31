@@ -1,38 +1,14 @@
 -- Helpers that need no knowledge of the module that uses them.
 
-local List = require("pl.List") --[[@as pl.ListClass]]
-local constants = require("proxy.constants")
 local crypto = require("resty.sha256")
 local regex = require("proxy.regex")
-local stringx = require("pl.stringx") --[[@as pl.stringx]]
-local tablex = require("pl.tablex") --[[@as Tablex]]
+local stringx = require("pl.stringx")
+local tablex = require("pl.tablex")
 local to_hex = require("resty.string").to_hex
 
 --- Helper functions.
 ---@class Utils
 local utils = {}
-
---- Percent-decode a text. A + character stays a + (it is not a space).
----
---- ```lua
---- utils.percent_decode("a%20b")  --> "a b"
---- utils.percent_decode("a+b")    --> "a+b"
---- utils.percent_decode("100%")   --> nil
---- ```
----@param value string Text with percent escapes, for example a part of a query string.
----@return string|nil decoded nil if a % is not followed by two hexadecimal digits.
-function utils.percent_decode(value)
-	for index = 1, #value do
-		if value:sub(index, index) == "%" then
-			local escape = value:sub(index + 1, index + constants.filter.percent_escape_digits)
-			if not escape:match(regex.percent_escape) then return nil end
-		end
-	end
-	local escaped = value:gsub("+", "%%2B")
-	local ok, result = pcall(ngx.unescape_uri, escaped)
-	if ok and type(result) == "string" then return result end
-	return nil
-end
 
 --- Percent-encode a path. The / characters stay unchanged.
 ---
@@ -87,7 +63,8 @@ end
 function utils.sha256_hex(text)
 	local digest = crypto:new()
 	digest:update(text)
-	return to_hex(digest:final() --[[@as string]])
+	local binary = assert(digest:final(), "Could not finalize SHA-256 digest")
+	return to_hex(binary)
 end
 
 --- Check if a body has no data. An empty text, an empty JSON array, or null has no data.
@@ -126,18 +103,5 @@ end
 ---@param max_body number Largest size in bytes. 0 means no limit.
 ---@return boolean
 function utils.exceeds_body_limit(body, max_body) return max_body > 0 and #body > max_body end
-
---- Split a query string into its parameters. Empty parts are dropped.
----
---- ```lua
---- utils.split_parameters("id=eq.1&&name=eq.Rio")  --> { "id=eq.1", "name=eq.Rio" }
---- ```
----@param args string The raw query string.
----@return pl.List<string> parameters
-function utils.split_parameters(args)
-	return List(stringx.split(args, constants.filter.query_parameter_separator)):filter(
-		function(parameter) return parameter ~= "" end
-	)
-end
 
 return utils

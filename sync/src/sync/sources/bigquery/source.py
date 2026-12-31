@@ -3,15 +3,16 @@
 import json
 import re
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from psycopg.sql import SQL, Composable, Literal
-from pydantic import BaseModel, ConfigDict, JsonValue
+from psycopg.sql import SQL, Composable, Identifier, Literal
+from pydantic import BaseModel, ConfigDict
 
-from sync.constants import BIGQUERY_TABLE_REFERENCE_PATTERN
+from sync.utils import sha256_hex
 
 from .clients import BigQuery
-from .fallback import BigQueryFallback
+from .models import BIGQUERY_TABLE_REFERENCE_PATTERN
 from .partitions import (
     parse_table_reference,
     physical_partitions,
@@ -19,8 +20,8 @@ from .partitions import (
 )
 
 if TYPE_CHECKING:
+    from sync.sources.connections import Connection
     from sync.sources.partitions import PartitionRequest, PhysicalPartition
-    from sync.sources.source import Fallback
 
 
 class BigQuerySourceSettings(BaseModel):
@@ -31,21 +32,24 @@ class BigQuerySourceSettings(BaseModel):
 
 @dataclass
 class BigQuerySource:
-    """Build BigQuery expressions and validate BigQuery table references."""
+    """Build BigQuery expressions and isolate clients by named connection."""
 
     name: str = "bigquery"
-    fallback: Fallback | None = field(default_factory=BigQueryFallback)
-    load: str = "LOAD bigquery"
-    extensions: tuple[str, ...] = ("bigquery",)
     settings: BigQuerySourceSettings = field(default_factory=BigQuerySourceSettings)
+    connection: str = ""
+    key_path: Path | None = None
     clients: dict[str, BigQuery] = field(default_factory=dict)
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> BigQuerySource:
-        """Return a fresh source with validated non-secret settings."""
+    def configure(self, name: str, connection: Connection) -> BigQuerySource:
+        """Configure one connection without changing the registered adapter."""
         return replace(
             self,
-            settings=BigQuerySourceSettings.model_validate(
-                {} if settings is None else settings
+            settings=BigQuerySourceSettings.model_validate(connection.settings),
+            connection=name,
+            key_path=(
+                None
+                if connection.credentials_directory is None
+                else connection.credentials_directory / "key.json"
             ),
             clients={},
         )
@@ -55,10 +59,42 @@ class BigQuerySource:
         if re.fullmatch(BIGQUERY_TABLE_REFERENCE_PATTERN, table) is None:
             raise ValueError(f"Invalid BigQuery table reference: {table}")
 
-    def scan(self, table: str) -> Composable:
-        """Return a SQL-safe DuckDB BigQuery scan expression."""
+    def catalog(self, table: str) -> str:
+        """Return a safe catalog identity for this connection and project."""
         self.validate(table)
-        return SQL("bigquery_scan({})").format(Literal(table))
+        reference = parse_table_reference(table)
+        return "source_" + sha256_hex(json.dumps([self.connection, reference.project]))
+
+    def prepare(self, table: str) -> Composable:
+        """Attach a read-only catalog with an explicit per-connection secret."""
+        catalog = Identifier(self.catalog(table))
+        reference = parse_table_reference(table)
+        statements: list[Composable] = [SQL("LOAD bigquery")]
+        secret = SQL("")
+        if self.key_path is not None:
+            statements.append(
+                SQL(
+                    "CREATE SECRET IF NOT EXISTS {} (TYPE bigquery, "
+                    "SERVICE_ACCOUNT_PATH {}, SCOPE {})"
+                ).format(
+                    catalog,
+                    Literal(str(self.key_path)),
+                    Literal("data-proxy://" + self.catalog(table)),
+                )
+            )
+            secret = SQL(", SECRET {}").format(catalog)
+        statements.append(
+            SQL("ATTACH IF NOT EXISTS {} AS {} (TYPE bigquery, READ_ONLY{})").format(
+                Literal("project=" + reference.project), catalog, secret
+            )
+        )
+        return SQL("; ").join(statements) + SQL(";")
+
+    def scan(self, table: str) -> Composable:
+        """Read through the explicitly authenticated catalog."""
+        catalog = self.catalog(table)
+        reference = parse_table_reference(table)
+        return Identifier(catalog, reference.dataset, reference.table)
 
     async def modified(self, table: str) -> str:
         """Return the BigQuery modification value for one source table."""
@@ -76,19 +112,17 @@ class BigQuerySource:
         )
 
     async def client_for(self, table: str) -> BigQuery:
-        """Return the cached client for the table project."""
+        """Return this connection's cached client for the table project."""
+        self.validate(table)
         reference = parse_table_reference(table)
-
         client = self.clients.get(reference.project)
         if client is None:
-            client = await BigQuery.create(reference.project)
+            client = await BigQuery.create(reference.project, self.key_path)
             self.clients[reference.project] = client
-
         return client
 
     async def close(self) -> None:
         """Close every cached project client."""
         for client in self.clients.values():
             await client.close()
-
         self.clients.clear()

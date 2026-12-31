@@ -4,12 +4,12 @@ import { CONFIG } from '#lib/server/postgrest.js';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals }) => {
-	const document = need(await api(locals.session).get('/rpc/config', v.unknown(), CONFIG));
+	const document = need(await api(locals.session).get('/rpc/current', v.unknown(), CONFIG));
 
 	return new Response(JSON.stringify(document, null, 2), {
 		headers: {
 			'Content-Type': 'application/json',
-			'Content-Disposition': 'attachment; filename="sync.json"'
+			'Content-Disposition': 'attachment; filename="data-proxy-config.json"'
 		}
 	});
 };

@@ -3,15 +3,19 @@ import { optional, text } from '#lib/forms.js';
 export const DEFAULT_PROJECT = 'default';
 
 /** The longest physical name of a schema: `<project>__<short name>`, with `default` as the project name. */
-export const MAX_NAME_BYTES = 56;
+const MAX_NAME_BYTES = 56;
 
 /** Project names that a URL or a PostgreSQL schema of the system uses. The pattern of a project name has no underscore, so `data_proxy`, `information_schema` and `pg_*` can't match it. */
-export const RESERVED_PROJECTS = [
+const RESERVED_PROJECTS = [
 	'access',
 	'config',
 	'console',
+	'api',
 	'rbac',
 	'dbos',
+	'schemas',
+	'syncs',
+	'postgrest',
 	'public',
 	'duckdb',
 	'rpc',
@@ -39,11 +43,20 @@ export const schemaProblem = (project: string, shortName: string) => {
 export const physicalName = (project: string, shortName: string) =>
 	`${project === '' ? DEFAULT_PROJECT : project}__${shortName}`;
 
+/** Reject obsolete schema input and require an explicit connection. */
+export const schemaConnectionProblem = (form: FormData) => {
+	if (form.has('source') || form.has('settings')) {
+		return 'Use connection, not source or settings.';
+	}
+
+	return text(form, 'connection') === '' ? 'Choose a connection.' : null;
+};
+
 /** The body of the request that adds a schema. The database builds the name from the project and the short name. */
 export const schemaPayload = (form: FormData) => ({
 	project: text(form, 'project') || DEFAULT_PROJECT,
 	short_name: text(form, 'short_name'),
-	source: text(form, 'source') || 'bigquery',
+	connection: text(form, 'connection'),
 	claim: optional(form, 'claim'),
 	encrypted: form.get('encrypted') === 'on'
 });

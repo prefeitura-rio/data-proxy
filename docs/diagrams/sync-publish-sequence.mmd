@@ -1,0 +1,17 @@
+%% One successful schema publication
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant publisher as Publisher
+  participant duckdb as DuckDB
+  participant storage as Object storage
+  participant pg as PostgreSQL
+  publisher->>duckdb: Attach catalog
+  duckdb->>pg: Read catalog metadata
+  Note over publisher,pg: Repeat the table steps for each eligible table
+  duckdb->>storage: Read scratch Parquet
+  duckdb->>duckdb: Prepare table layout
+  duckdb->>storage: Write data files
+  duckdb->>pg: Commit table changes
+  publisher->>pg: Record table progress
+  Note over publisher,pg: After all eligible tables
+  publisher->>duckdb: Maintain the catalog

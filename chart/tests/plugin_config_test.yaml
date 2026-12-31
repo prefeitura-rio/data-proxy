@@ -1,0 +1,121 @@
+suite: Named plugin configurations
+release:
+  name: data-proxy
+  namespace: default
+templates:
+  - cluster-cnpg.yaml
+  - configmap-plugins.yaml
+  - deployment-sync.yaml
+set:
+  redis.host: redis-writer
+tests:
+  - it: reads PostgreSQL limits from the DuckDB plugin configuration
+    template: cluster-cnpg.yaml
+    set:
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 2GB
+          threads: 2
+          sources: {}
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+            readerSecret: ''
+    asserts:
+      - equal:
+          path: spec.postgresql.parameters["duckdb.max_memory"]
+          value: 2GB
+      - equal:
+          path: spec.postgresql.parameters["duckdb.threads"]
+          value: "2"
+  - it: renders DuckDB worker settings in the runtime file
+    template: configmap-plugins.yaml
+    set:
+      sync.duckdb:
+        memoryLimit: 3GB
+        threads: 3
+    asserts:
+      - equal:
+          path: data["sync.json"]
+          value: '{"duckdb":{"memoryLimit":"3GB","sources":[],"tempDirectory":"/tmp/duckdb","tempVolume":{"enabled":false,"size":"50Gi","storageClassName":"","type":"ephemeral"},"threads":3}}'
+  - it: requires the PostgreSQL DuckDB plugin
+    template: deployment-sync.yaml
+    set:
+      dataProxy.plugins: []
+    asserts:
+      - failedTemplate:
+          errorMessage: dataProxy.plugins must include pg_data_proxy_duckdb
+  - it: rejects duplicate PostgreSQL plugin names
+    template: deployment-sync.yaml
+    set:
+      dataProxy.plugins: [{"name":"pg_data_proxy_duckdb","image":"ghcr.io/example/duckdb:test","config":{"maxMemory":"1GB","threads":4,"sources":{},"secrets":{"storage":{"size":"1Gi","storageClass":"","accessMode":"ReadWriteMany"}},"ducklake":{"catalogPath":"ducklake","targetFileSize":"512MB","snapshotExpiration":"7d","maxSnapshots":5,"maxCompactedFiles":10,"rewriteDeleteThreshold":0.95,"readerSecret":""}}},{"name":"pg_data_proxy_duckdb","image":"ghcr.io/example/duckdb:test","config":{"maxMemory":"1GB","threads":4,"sources":{},"secrets":{"storage":{"size":"1Gi","storageClass":"","accessMode":"ReadWriteMany"}},"ducklake":{"catalogPath":"ducklake","targetFileSize":"512MB","snapshotExpiration":"7d","maxSnapshots":5,"maxCompactedFiles":10,"rewriteDeleteThreshold":0.95,"readerSecret":""}}}]
+    asserts:
+      - failedTemplate:
+          errorMessage: dataProxy.plugins contains duplicate plugin pg_data_proxy_duckdb
+  - it: passes unknown PostgreSQL plugin configurations through unchanged
+    template: configmap-plugins.yaml
+    set:
+      dataProxy.plugins:
+      - name: pg_data_proxy_duckdb
+        image: ghcr.io/example/duckdb:test
+        config:
+          maxMemory: 1GB
+          secrets:
+            storage:
+              size: 1Gi
+              storageClass: ''
+              accessMode: ReadWriteMany
+          ducklake:
+            catalogPath: ducklake
+            targetFileSize: 512MB
+            snapshotExpiration: 7d
+            maxSnapshots: 5
+            maxCompactedFiles: 10
+            rewriteDeleteThreshold: 0.95
+      - name: other_backend
+        image: ghcr.io/example/other:test
+        config:
+          nested:
+            list: [1, "two"]
+            flag: true
+    asserts:
+      - equal:
+          path: data["data-proxy.json"]
+          value: '{"other_backend":{"nested":{"flag":true,"list":[1,"two"]}},"pg_data_proxy_duckdb":{"ducklake":{"catalogPath":"ducklake","maxCompactedFiles":10,"maxSnapshots":5,"rewriteDeleteThreshold":0.95,"snapshotExpiration":"7d","targetFileSize":"512MB"},"maxMemory":"1GB","secrets":{"storage":{"accessMode":"ReadWriteMany","size":"1Gi","storageClass":""}}}}'
+      - contains:
+          path: spec.postgresql.extensions
+          content:
+            name: other_backend
+            image:
+              reference: ghcr.io/example/other:test
+        template: cluster-cnpg.yaml
+      - matchRegex:
+          path: metadata.annotations["cnpg.io/podPatch"]
+          pattern: '"mountPath":"/plugins"'
+        template: cluster-cnpg.yaml
+      - matchRegex:
+          path: metadata.annotations["cnpg.io/podPatch"]
+          pattern: '"configMap":\{"name":"data-proxy-plugins"\}'
+        template: cluster-cnpg.yaml
+  - it: names the plugin ConfigMap after the release and mounts it in the sync workers
+    template: deployment-sync.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: plugins
+            configMap:
+              name: data-proxy-plugins
+      - exists:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "plugins")]

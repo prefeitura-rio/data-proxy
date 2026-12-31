@@ -43,7 +43,7 @@
 		<Field label="Subject contains" name="log_subject" defaultValue={params.get('log_subject') ?? ''} />
 	</FilterForm>
 	<Table
-		head={['Time', 'Action', 'Subject', 'Scope', 'Unit']}
+		head={['Time', 'Action', 'Subject', 'Scope', 'Grant']}
 		small
 		class="max-h-96 overflow-y-auto"
 		caption="Access log"
@@ -54,7 +54,7 @@
 			<tr
 				><td><Time value={row.changed_at} /></td><td>{row.action}</td><td>{row.subject}</td><td
 					>{row.scope === '' ? '*' : row.scope}</td
-				><td>{row.unit_type}:{grantLabel(row)}</td></tr
+				><td>{row.attribute}:{grantLabel(row)}</td></tr
 			>
 		{/each}
 	</Table>

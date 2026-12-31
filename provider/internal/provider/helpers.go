@@ -125,37 +125,26 @@ func sameJSON(left, right string) bool {
 	return reflect.DeepEqual(leftValue, rightValue)
 }
 
-// jsonKind is a validator that accepts a JSON object, or a JSON array if array is true.
-type jsonKind struct {
-	array bool
-}
-
-// jsonObject makes a validator that accepts a text with a JSON object.
-func jsonObject() validator.String {
-	return jsonKind{}
-}
+// jsonArrayValidator accepts a JSON array.
+type jsonArrayValidator struct{}
 
 // jsonArray makes a validator that accepts a text with a JSON array.
 func jsonArray() validator.String {
-	return jsonKind{array: true}
+	return jsonArrayValidator{}
 }
 
 // Description says what the validator accepts.
-func (jk jsonKind) Description(context.Context) string {
-	if jk.array {
-		return "the value must be a JSON array"
-	}
-
-	return "the value must be a JSON object with at least one key"
+func (ja jsonArrayValidator) Description(context.Context) string {
+	return "the value must be a JSON array"
 }
 
 // MarkdownDescription says what the validator accepts.
-func (jk jsonKind) MarkdownDescription(ctx context.Context) string {
-	return jk.Description(ctx)
+func (ja jsonArrayValidator) MarkdownDescription(ctx context.Context) string {
+	return ja.Description(ctx)
 }
 
 // ValidateString checks the text of a known value.
-func (jk jsonKind) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+func (ja jsonArrayValidator) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
@@ -164,22 +153,13 @@ func (jk jsonKind) ValidateString(ctx context.Context, req validator.StringReque
 
 	err := json.Unmarshal([]byte(req.ConfigValue.ValueString()), &value)
 	if err != nil {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid JSON", fmt.Sprintf("%s: %s.", jk.Description(ctx), err))
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid JSON", fmt.Sprintf("%s: %s.", ja.Description(ctx), err))
 
 		return
 	}
 
-	switch typed := value.(type) {
-	case []any:
-		if !jk.array {
-			resp.Diagnostics.AddAttributeError(req.Path, "Invalid JSON", jk.Description(ctx)+".")
-		}
-	case map[string]any:
-		if jk.array || len(typed) == 0 {
-			resp.Diagnostics.AddAttributeError(req.Path, "Invalid JSON", jk.Description(ctx)+".")
-		}
-	default:
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid JSON", jk.Description(ctx)+".")
+	if _, ok := value.([]any); !ok {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid JSON", ja.Description(ctx)+".")
 	}
 }
 

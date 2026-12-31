@@ -1,0 +1,4 @@
+\set ECHO none
+ok - foreign scans preserve scalar, pattern, array, NULL and top-N semantics
+ok - DuckDB aggregates through the upper scan and finalizes average in PostgreSQL
+pg_data_proxy backend composer passed

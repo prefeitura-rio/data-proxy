@@ -8,6 +8,7 @@
 let
   inherit (data.credentials) storage;
   dataDir = utils.stateFile "s3";
+  logDir = "${dataDir}/log";
   port = toString (data.port "s3" "main");
 in
 {
@@ -44,7 +45,7 @@ in
     description = "Empty the data folder of the object store.";
     exec = ''
       rm --recursive --force -- ${lib.escapeShellArg dataDir}
-      mkdir --parents -- ${lib.escapeShellArg dataDir}
+      mkdir --parents -- ${lib.escapeShellArg logDir}
     '';
     before = [ (utils.processTask "s3") ];
   };
@@ -53,6 +54,10 @@ in
     utils.mkProcess {
       command = [
         "weed"
+        "-logdir=${logDir}"
+        "-logtostderr=false"
+        "-alsologtostderr=false"
+        "-stderrthreshold=ERROR"
         "server"
         "-ip=127.0.0.1"
         "-dir=${dataDir}"

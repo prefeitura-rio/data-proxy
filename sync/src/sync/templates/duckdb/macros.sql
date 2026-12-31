@@ -1,16 +1,6 @@
-{#
-{
-  "kind": "macro",
-  "name": "duckdb.select_projection",
-  "description": "Render a DuckDB projection that converts nested and JSON columns to JSON.",
-  "inputs": {
-    "json_columns": "SQL-safe identifiers for nested or JSON columns."
-  },
-  "returns": "A SELECT projection expression."
-}
-#}
-{% macro select_projection(json_columns) -%}
-SELECT *{% if json_columns %} REPLACE ({% for column in json_columns %}to_json({{ column }}) AS {{ column }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}
+{# Convert nested columns to JSON and intervals to text before Parquet discards signed values or microseconds. #}
+{% macro select_projection(json_columns, interval_columns=[]) -%}
+SELECT *{% if json_columns or interval_columns %} REPLACE ({% for column in json_columns %}to_json({{ column }}) AS {{ column }}{% if not loop.last or interval_columns %}, {% endif %}{% endfor %}{% for column in interval_columns %}CAST({{ column }} AS VARCHAR) AS {{ column }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}
 {%- endmacro %}
 
 {#

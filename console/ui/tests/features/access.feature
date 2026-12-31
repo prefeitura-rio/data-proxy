@@ -4,25 +4,25 @@ Feature: Who manages the access policy
     Given I sign in as "web_admin"
     When I open the Access tab of the schema "default__test"
     And I add the policy "bdd-subject" for "cpf" "111"
-    Then I see the policy "bdd-subject" with unit id "111"
-    When I change the unit id of the policy "bdd-subject" to "222"
-    Then I see the policy "bdd-subject" with unit id "222"
+    Then I see the policy "bdd-subject" with value "111"
+    When I change the value of the policy "bdd-subject" to "222"
+    Then I see the policy "bdd-subject" with value "222"
     And the access log lists "bdd-subject" with the action "insert"
     And the access log lists "bdd-subject" with the action "update"
     When I remove the policy "bdd-subject"
     Then I see no policy "bdd-subject"
     And the access log lists "bdd-subject" with the action "delete"
 
-  Scenario: An admin adds several unit ids at once, with or without a space after the comma
+  Scenario: An admin adds several values at once, with or without a space after the comma
     Given I sign in as "web_admin"
     When I open the Access tab of the schema "default__test"
-    And I add the policy "bdd-many" for "region" with the unit ids "north,south, east"
+    And I add the policy "bdd-many" for "region" with the values "north,south, east"
     Then the toast says "Saved."
     And I see 3 policy rows for "bdd-many"
-    And I see the policy "bdd-many" with unit id "north"
-    And I see the policy "bdd-many" with unit id "south"
-    And I see the policy "bdd-many" with unit id "east"
-    When I add the policy "bdd-many" for "region" with the unit ids "north, west"
+    And I see the policy "bdd-many" with value "north"
+    And I see the policy "bdd-many" with value "south"
+    And I see the policy "bdd-many" with value "east"
+    When I add the policy "bdd-many" for "region" with the values "north, west"
     Then the toast says "Saved 1, skipped 1 that already exist."
     And I see 4 policy rows for "bdd-many"
     When I remove the policy "bdd-many"
@@ -34,14 +34,14 @@ Feature: Who manages the access policy
   Scenario: The form refuses a list that mixes the wildcard with ids
     Given I sign in as "web_admin"
     When I open the Access tab of the schema "default__test"
-    And I add the policy "bdd-mixed" for "region" with the unit ids "north, *"
-    Then the form says "Use * alone, not with other ids."
+    And I add the policy "bdd-mixed" for "region" with the values "north, *"
+    Then the form says "Use * alone, not with other values."
     And I see no policy "bdd-mixed"
 
   Scenario: Cancelling a delete keeps the policy
     Given I sign in as "web_admin"
     When I open the Access tab of the schema "default__test"
-    And I set "Subject or unit id contains" to "seed-subject-07" in the form "Search the policy" and submit it
+    And I set "Subject or value contains" to "seed-subject-07" in the form "Search the policy" and submit it
     And I start to remove the policy "seed-subject-07"
     And I cancel the dialog
     Then I see the policy "seed-subject-07"
@@ -53,12 +53,12 @@ Feature: Who manages the access policy
   Scenario: The policy list pages and searches
     Given I sign in as "web_admin"
     When I open the Access tab of the schema "default__test"
-    Then the list with the column "Unit type" has 50 rows
-    And the list with the column "Unit type" says "1 to 50 of"
-    When I go to the "Older" rows of the list with the column "Unit type"
-    Then the list with the column "Unit type" says "51 to"
-    When I set "Subject or unit id contains" to "seed-subject-07" in the form "Search the policy" and submit it
-    Then the list with the column "Unit type" has 1 rows
+    Then the list with the column "Attribute" has 50 rows
+    And the list with the column "Attribute" says "1 to 50 of"
+    When I go to the "Older" rows of the list with the column "Attribute"
+    Then the list with the column "Attribute" says "51 to"
+    When I set "Subject or value contains" to "seed-subject-07" in the form "Search the policy" and submit it
+    Then the list with the column "Attribute" has 1 rows
 
   Scenario: The access log filters by action
     Given I sign in as "web_admin"
@@ -95,7 +95,7 @@ Feature: Who manages the access policy
     Given I sign in as "web_admin"
     When I open the "Config" tab
     And I add the table "p.d.explain_scope" to the schema "default__test"
-    And I add a row rule for the table "p.d.explain_scope" on column "area" with unit type "area"
+    And I add a row rule for the table "p.d.explain_scope" on column "area" with attribute "area"
     And I open the Access tab of the scope "default.test.explain_scope"
     And I add the policy "bdd-table" for "area" "a1"
     And I open the "Config" tab
@@ -120,18 +120,18 @@ Feature: Who manages the access policy
     Then the scope list has "default"
     And the scope list has no "*"
     When I add the policy "bdd-everyone" for "cpf" "999"
-    Then I see the policy "bdd-everyone" with unit id "999"
+    Then I see the policy "bdd-everyone" with value "999"
     When I remove the policy "bdd-everyone"
     Then I see no policy "bdd-everyone"
 
-  Scenario: An admin manages a precise range grant
+  Scenario: An admin manages a precise interval grant
     Given I sign in as "web_admin"
     When I open the Access tab of the schema "default__test"
-    And I add the range policy "bdd-range" from "1" to "9876543210" with bounds "[)"
-    Then the policy "bdd-range" shows range "[1, 9876543210) (number)"
-    When I set "Subject or unit id contains" to "9876543210" in the form "Search the policy" and submit it
-    Then the policy "bdd-range" shows range "[1, 9876543210) (number)"
-    When I change the upper bound of the policy "bdd-range" to "500"
-    Then the policy "bdd-range" shows range "[1, 500) (number)"
-    When I remove the policy "bdd-range"
-    Then I see no policy "bdd-range"
+    And I add the interval policy "bdd-interval" from "1" to "9876543210" with bounds "[)"
+    Then the policy "bdd-interval" shows interval "[1, 9876543210) (number)"
+    When I set "Subject or value contains" to "9876543210" in the form "Search the policy" and submit it
+    Then the policy "bdd-interval" shows interval "[1, 9876543210) (number)"
+    When I change the upper bound of the policy "bdd-interval" to "500"
+    Then the policy "bdd-interval" shows interval "[1, 500) (number)"
+    When I remove the policy "bdd-interval"
+    Then I see no policy "bdd-interval"

@@ -27,3 +27,5 @@ streaming_hidden_by_complete = "off" # Inspect command exit status.
 contains_to_regex_op = "off"         # Preserve literal matching.
 add_help_to_error = "off"            # Generic failure helper.
 add_url_to_error = "off"             # Generic failure helper.
+division_to_format_duration = "off"  # External timeouts need precise numeric seconds.
+error_make_for_non_fatal = "off"     # Tool stderr can report successful work.

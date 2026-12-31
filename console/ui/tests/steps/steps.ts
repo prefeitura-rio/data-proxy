@@ -266,6 +266,11 @@ When(
 		await hydrated(page);
 		const form = page.getByRole('form', { name });
 		const control = form.getByLabel(label);
+		const field = await control.getAttribute('name');
+
+		if (!field) {
+			throw new Error('The filter control has no name.');
+		}
 
 		if ((await control.evaluate((element) => element.tagName)) === 'SELECT') {
 			await control.selectOption(value);
@@ -274,7 +279,7 @@ When(
 		}
 
 		await Promise.all([
-			page.waitForURL((url) => url.search !== ''),
+			page.waitForURL((url) => (url.searchParams.get(field) ?? '') === value),
 			form.getByRole('button', { name: /Filter|Search/ }).click()
 		]);
 	}
@@ -285,13 +290,9 @@ const controls = (page: Page) => page.getByRole('form', { name: 'Control the run
 const runIdOf = (address: string) => /\/sync\/runs\/([^/?#]+)/.exec(address)?.[1] ?? '';
 
 When('I open the first run of the list', async ({ page, world }) => {
-	const href = (await listOf(page, 'Started by').rows.first().getByRole('link').getAttribute('href')) ?? '';
-
-	world.runId = runIdOf(href);
-	const linkOfThatRun = page.locator(`a[href="${href}"]`);
-
-	await linkOfThatRun.click();
-	await page.waitForURL(new RegExp(`${BASE}/sync/runs/${world.runId}(\\?project=[a-z0-9]+)?$`));
+	await listOf(page, 'Started by').rows.first().getByRole('link').click();
+	await page.waitForURL((url) => runIdOf(url.pathname) !== '');
+	world.runId = runIdOf(page.url());
 });
 
 When('I cancel the run', async ({ page }) => {
@@ -446,6 +447,7 @@ When('I add the schema {name}', async ({ page, world }, name: string) => {
 		.getByPlaceholder('short name', { exact: true })
 		.first()
 		.fill(name.replace(/^default__/, ''));
+	await page.locator('form[action="?/createSchema"] select[name=connection]').selectOption('test');
 	await page.getByRole('button', { name: 'Add schema' }).click();
 	await expect(listOf(page, 'Encrypted').rows.getByRole('cell', { name, exact: true })).toBeVisible();
 });
@@ -480,6 +482,7 @@ When('I add the schema {name} to the project {string}', async ({ page, world }, 
 	world.schemas.push(physicalName(project, schema));
 	await expect(page.locator('form[action="?/createSchema"] input[name=project]')).toHaveValue(project);
 	await page.getByPlaceholder('short name', { exact: true }).first().fill(schema);
+	await page.locator('form[action="?/createSchema"] select[name=connection]').selectOption('test');
 	await page.getByRole('button', { name: 'Add schema' }).click();
 });
 
@@ -615,24 +618,24 @@ async function saveRules(page: Page) {
 }
 
 When(
-	'I add a row rule for the table {name} on column {string} with unit type {string}',
+	'I add a row rule for the table {name} on column {string} with attribute {string}',
 	async ({ page }, table: string, column: string, unit: string) => {
 		await openRules(page, table);
 		await page.locator('dialog[open]').getByRole('button', { name: 'Add a condition', exact: true }).click();
 		await page.locator('dialog[open] [data-list=any] input[name=column]').last().fill(column);
-		await page.locator('dialog[open] [data-list=any] input[name=unit_type]').last().fill(unit);
+		await page.locator('dialog[open] [data-list=any] input[name=attribute]').last().fill(unit);
 		await saveRules(page);
 	}
 );
 
-When('I change the unit type of the rule on {name} to {string}', async ({ page }, table: string, unit: string) => {
+When('I change the attribute of the rule on {name} to {string}', async ({ page }, table: string, unit: string) => {
 	await openRules(page, table);
-	await page.locator('dialog[open] [data-list=any] input[name=unit_type]').first().fill(unit);
+	await page.locator('dialog[open] [data-list=any] input[name=attribute]').first().fill(unit);
 	await saveRules(page);
 });
 
-Then('I see a row rule on {name} with unit type {string}', async ({ page }, table: string, unit: string) => {
-	await expect(rulesOf(page, table)).toContainText(`matches one of their ${unit} units`);
+Then('I see a row rule on {name} with attribute {string}', async ({ page }, table: string, unit: string) => {
+	await expect(rulesOf(page, table)).toContainText(`matches one of their ${unit} values`);
 });
 
 When('I delete the row rule of {name}', async ({ page }, table: string) => {
@@ -649,7 +652,7 @@ Then('I see no row rule on {name}', async ({ page }, table: string) => {
 	await expect(rulesOf(page, table)).toContainText('No rule');
 });
 
-/** Fill the focused condition: the field that has the focus is the column, and Tab moves to the unit type. */
+/** Fill the focused condition: the field that has the focus is the column, and Tab moves to the attribute. */
 async function typeCondition(page: Page, column: string, unit: string) {
 	await page.keyboard.type(column);
 	await page.keyboard.press('Tab');
@@ -757,11 +760,29 @@ When('I delete the schema {name} by typing its name', async ({ page }, schema: s
 When('I export the configuration', async ({ page, world }) => {
 	const download = page.waitForEvent('download');
 	await page.getByRole('link', { name: 'Export' }).click();
-	world.exported = await (await download).path();
+	const file = await download;
+	expect(file.suggestedFilename()).toBe('data-proxy-config.json');
+	world.exported = await file.path();
 });
 
 Then('the exported file lists the schema {string}', async ({ world }, schema: string) => {
-	expect(await readFile(world.exported, 'utf8')).toContain(`"${schema}"`);
+	const Document = v.object({
+		projects: v.record(
+			v.string(),
+			v.object({ schemas: v.record(v.string(), v.looseObject({ connection: v.string() })) })
+		)
+	});
+	const text = await readFile(world.exported, 'utf8');
+	const document = v.parse(Document, JSON.parse(text));
+
+	expect(text).toContain(`"${schema}"`);
+	for (const project of Object.values(document.projects)) {
+		for (const entry of Object.values(project.schemas)) {
+			expect(entry.connection).toBe('test');
+			expect(entry).not.toHaveProperty('source');
+			expect(entry).not.toHaveProperty('settings');
+		}
+	}
 });
 
 When('I preview the import of the exported file', async ({ page, world }) => {
@@ -776,7 +797,10 @@ When('I apply the previewed import', async ({ page }) => {
 When('I set the cache TTL of every table in the exported file to {int}', async ({ world }, ttl: number) => {
 	const Tables = v.array(v.looseObject({ name: v.string() }));
 	const Document = v.looseObject({
-		projects: v.record(v.string(), v.looseObject({ schemas: v.record(v.string(), v.looseObject({ tables: Tables })) }))
+		projects: v.record(
+			v.string(),
+			v.looseObject({ schemas: v.record(v.string(), v.looseObject({ connection: v.string(), tables: Tables })) })
+		)
 	});
 	const document = v.parse(Document, JSON.parse(await readFile(world.exported, 'utf8')));
 	const changed = {
@@ -840,18 +864,18 @@ Then('the history lists no row of the schema {string}', async ({ page }, schema:
 When('I add the policy {string} for {string} {string}', async ({ page }, subject: string, unit: string, id: string) => {
 	const form = page.locator('form[action^="?/add"]');
 	await form.locator('input[name=subject]').fill(subject);
-	await form.locator('input[name=unit_type]').fill(unit);
-	await form.locator('[name=unit_id]').fill(id);
+	await form.locator('input[name=attribute]').fill(unit);
+	await form.locator('[name=value]').fill(id);
 	await saved(page, () => form.getByRole('button', { name: 'Add' }).click());
 });
 
 When(
-	'I add the policy {string} for {string} with the unit ids {string}',
+	'I add the policy {string} for {string} with the values {string}',
 	async ({ page }, subject: string, unit: string, ids: string) => {
 		const form = page.locator('form[action^="?/add"]');
 		await form.locator('input[name=subject]').fill(subject);
-		await form.locator('input[name=unit_type]').fill(unit);
-		await form.locator('[name=unit_id]').fill(ids);
+		await form.locator('input[name=attribute]').fill(unit);
+		await form.locator('[name=value]').fill(ids);
 		await form.getByRole('button', { name: 'Add' }).click();
 	}
 );
@@ -869,15 +893,15 @@ Then('I see {int} policy rows for {string}', async ({ page }, count: number, sub
 });
 
 const policy = (page: Page, subject: string) =>
-	listOf(page, 'Unit id').rows.filter({ has: page.getByRole('cell', { name: subject, exact: true }) });
+	listOf(page, 'Value').rows.filter({ has: page.getByRole('cell', { name: subject, exact: true }) });
 
-Then('I see the policy {string} with unit id {string}', async ({ page }, subject: string, id: string) => {
+Then('I see the policy {string} with value {string}', async ({ page }, subject: string, id: string) => {
 	await expect(policy(page, subject).getByRole('cell', { name: id, exact: true })).toBeVisible();
 });
 
-When('I change the unit id of the policy {string} to {string}', async ({ page }, subject: string, id: string) => {
+When('I change the value of the policy {string} to {string}', async ({ page }, subject: string, id: string) => {
 	await policy(page, subject).getByRole('button', { name: 'Edit' }).click();
-	await page.locator('dialog[open] input[name=unit_id]').fill(id);
+	await page.locator('dialog[open] input[name=value]').fill(id);
 	await saved(page, () => page.locator('dialog[open]').getByRole('button', { name: 'Save' }).click());
 });
 
@@ -912,12 +936,12 @@ When('I confirm the deletion', async ({ page }) => {
 });
 
 When(
-	'I add the range policy {string} from {string} to {string} with bounds {string}',
+	'I add the interval policy {string} from {string} to {string} with bounds {string}',
 	async ({ page }, subject: string, lower: string, upper: string, bounds: string) => {
 		const form = page.locator('form[action^="?/add"]');
 		await form.getByLabel('Subject', { exact: true }).fill(subject);
-		await form.getByLabel('Unit type', { exact: true }).fill('account');
-		await form.getByRole('combobox', { name: 'Grant', exact: true }).selectOption('range');
+		await form.getByLabel('Attribute', { exact: true }).fill('account');
+		await form.getByRole('combobox', { name: 'Grant', exact: true }).selectOption('interval');
 		await form.getByLabel('Lower bound', { exact: true }).fill(lower);
 		await form.getByLabel('Upper bound', { exact: true }).fill(upper);
 		await form.getByRole('combobox', { name: 'Bounds', exact: true }).selectOption(bounds);
@@ -925,7 +949,7 @@ When(
 	}
 );
 
-Then('the policy {string} shows range {string}', async ({ page }, subject: string, range: string) => {
+Then('the policy {string} shows interval {string}', async ({ page }, subject: string, range: string) => {
 	await expect(policy(page, subject).getByRole('cell', { name: range, exact: true })).toBeVisible();
 });
 

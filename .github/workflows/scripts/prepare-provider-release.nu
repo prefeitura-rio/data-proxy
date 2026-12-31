@@ -1,7 +1,8 @@
 #!/usr/bin/env nu
 
-use lib.nu [checked fail]
-use validate-provider-release.nu [provider-version validate-version]
+# Calculate the next provider version, write the changelog commit and tag, and push both to main.
+
+use lib.nu [checked fail provider-version write-outputs]
 
 try {
     let source = $env.GITHUB_SHA
@@ -21,7 +22,7 @@ try {
     let requested = $env.PROVIDER_RELEASE_TAG?
 
     let outputs = if ($requested | is-not-empty) {
-        validate-version $requested
+        if (provider-version $requested | is-empty) or not ($requested | str starts-with v) { fail 'Recovery requires a stable vX.Y.Z provider tag' }
 
         let ref = $'refs/tags/($requested)'
 
@@ -33,40 +34,15 @@ try {
 
         {skip: 'false', tag: $requested}
     } else {
-        let tags = checked 'Read provider tags' git tag | lines
+        let bump = cog bump --package v --auto --dry-run | complete
 
-        let current = $tags
-        | each {|tag| provider-version $tag }
-        | compact
-        | sort --reverse
-        | get --optional 0
+        if $bump.exit_code != 0 and not ($bump.stderr | str contains 'No conventional commit found to bump current version') { fail $bump.stderr }
 
-        let baseline = if ($current | is-empty) { null } else if $'v($current)' in $tags { $'v($current)' } else { $'terraform-v($current)' }
-
-        if $baseline != null {
-            checked 'Require provider baseline in main history' git merge-base --is-ancestor $baseline HEAD | ignore
-        }
-
-        if $baseline != null and ($baseline | str starts-with terraform-) {
-            checked 'Set local provider version baseline' git tag $'v($current)' $'($baseline)^{commit}' | ignore
-        }
-
-        let range = if $baseline == null { 'HEAD' } else { $'($baseline)..HEAD' }
-
-        let changes = checked 'Read provider history' git log --no-merges --format=%h $range -- provider | str trim
-
-        let tag = if ($changes | is-empty) { null } else {
-            checked 'Calculate provider version' cog bump --package v --auto --dry-run
-            | lines
-            | where (provider-version $it | is-not-empty)
-            | get --optional 0
-        }
+        let tag = $bump.stdout | lines | where ($it | str starts-with v) | get --optional 0
 
         if $tag == null {
             {skip: 'true', tag: ''}
         } else {
-            validate-version $tag
-
             checked 'Configure release identity' git config user.name 'github-actions[bot]' | ignore
 
             checked 'Configure release email' git config user.email 'github-actions[bot]@users.noreply.github.com' | ignore
@@ -88,13 +64,7 @@ try {
         }
     }
 
-    let destination = $env.CI_OUTPUT_FILE? | default ($env.GITHUB_OUTPUT?)
-
-    $outputs
-    | items {|name, value| $'($name)=($value)' }
-    | append ''
-    | str join (char nl)
-    | if ($destination | is-empty) { print } else { save --append $destination }
+    $outputs | write-outputs
 } catch {|err|
     fail $'Prepare automatic provider release: ($err.msg)'
 }

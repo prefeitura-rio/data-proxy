@@ -9,7 +9,6 @@ from tests.constants import S3_ACCESS_KEY, S3_SECRET_KEY
 from tests.fixtures.types import Storage
 
 
-@pytest.mark.s3
 async def test_clearing_an_s3_prefix_removes_the_objects_under_it(
     storage: Storage, monkeypatch: pytest.MonkeyPatch
 ) -> None:

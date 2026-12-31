@@ -153,7 +153,7 @@ spec:
   {{- include "data-proxy.jwtRules" . | nindent 2 }}
 {{- end }}
 {{- end }}
-{{- if and .Values.ingress.enabled .Values.notebooks.enabled }}
+{{- if and .Values.ingress.enabled .Values.console.enabled }}
 ---
 apiVersion: networking.istio.io/v1beta1
 kind: VirtualService
@@ -166,7 +166,7 @@ spec:
   gateways:
     - {{ .Values.ingress.gateway }}
   hosts:
-    - {{ required "notebooks.host is required when the notebooks are enabled" .Values.notebooks.host | quote }}
+    - {{ required "console.notebooks.host is required when the console is enabled" .Values.console.notebooks.host | quote }}
   http:
     - route:
         - destination:

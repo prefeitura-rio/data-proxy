@@ -18,9 +18,9 @@ Feature: Scenarios that add, change and delete a schema of their own
     And I add the table "p.d.life" to the schema "default__other_life"
     And I edit the table "p.d.life" with cache TTL "120"
     Then the table "p.d.life" shows cache TTL "120"
-    When I add a row rule for the table "p.d.life" on column "id" with unit type "cpf"
-    And I change the unit type of the rule on "p.d.life" to "cnpj"
-    Then I see a row rule on "p.d.life" with unit type "cnpj"
+    When I add a row rule for the table "p.d.life" on column "id" with attribute "cpf"
+    And I change the attribute of the rule on "p.d.life" to "cnpj"
+    Then I see a row rule on "p.d.life" with attribute "cnpj"
     When I delete the row rule of "p.d.life"
     Then I see no row rule on "p.d.life"
     When I delete the table "p.d.life"
@@ -46,13 +46,13 @@ Feature: Scenarios that add, change and delete a schema of their own
     And I try to add the table "p.d.dup" to the schema "default__other_dup"
     Then I see the alert "The row clashes"
 
-  Scenario: The partitioned strategy keeps n and fallback
+  Scenario: The partitioned strategy keeps its partition window
     Given I sign in as "web_root"
     When I open the "Config" tab
     And I add the schema "default__other_part"
     And I add the table "p.d.part" to the schema "default__other_part"
-    And I edit the table "p.d.part" to be partitioned with n "4" and fallback
-    Then the table "p.d.part" shows "partitioned, n=4, fallback"
+    And I edit the table "p.d.part" to be partitioned with n "4"
+    Then the table "p.d.part" shows "partitioned, n=4"
 
   Scenario: A full table refuses n
     Given I sign in as "web_root"
@@ -86,7 +86,7 @@ Feature: Scenarios that add, change and delete a schema of their own
     And I add the schema "default__other_claim"
     And I edit the schema "default__other_claim" with claim "cpf"
     And I add the table "p.d.claim" to the schema "default__other_claim"
-    And I add a row rule for the table "p.d.claim" on column "id" with unit type "cpf"
+    And I add a row rule for the table "p.d.claim" on column "id" with attribute "cpf"
     And I try to clear the claim of the schema "default__other_claim"
     Then I see an alert
     And the dialog stays open with an alert
@@ -108,7 +108,7 @@ Feature: Scenarios that add, change and delete a schema of their own
     And I add the schema "default__other_refresh"
     And I edit the schema "default__other_refresh" with claim "cpf"
     And I add the table "p.d.refresh" to the schema "default__other_refresh"
-    And I add a row rule for the table "p.d.refresh" on column "id" with unit type "cpf"
+    And I add a row rule for the table "p.d.refresh" on column "id" with attribute "cpf"
     And I open the row rules of "p.d.refresh"
     And I delete the first condition in the editor
     And the page refreshes its data while the editor is open
@@ -125,12 +125,12 @@ Feature: Scenarios that add, change and delete a schema of their own
     And I edit the schema "default__other_groups" with claim "cpf"
     And I add the table "p.d.groups" to the schema "default__other_groups"
     And I build the row rules of "p.d.groups" with the keyboard: region_id of region and unit_id of unit, or area of area
-    Then the editor says "A user sees a row when its area matches one of their area units, or when its region_id matches one of their region units and its unit_id matches one of their unit units."
+    Then the editor says "A user sees a row when its area matches one of their area values, or when its region_id matches one of their region values and its unit_id matches one of their unit values."
     When I save the row rules
     And I reload the page
     And I open the row rules of "p.d.groups"
     Then I see "Group 1: all of these must match" with the columns "region_id" and "unit_id"
-    And the editor says "A user sees a row when its area matches one of their area units, or when its region_id matches one of their region units and its unit_id matches one of their unit units."
+    And the editor says "A user sees a row when its area matches one of their area values, or when its region_id matches one of their region values and its unit_id matches one of their unit values."
     When I close the editor
     And I delete the table "p.d.groups"
     And I delete the schema "default__other_groups" by typing its name

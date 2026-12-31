@@ -1,0 +1,20 @@
+%% Scheduled sync and maintenance
+%%{init: {"sequence": {"actorMargin": 15, "width": 100, "wrap": true}}}%%
+sequenceDiagram
+  participant worker as Worker
+  participant dbos as DBOS
+  participant pg as PostgreSQL
+  participant run as run_sync
+  participant maintenance as maintain_schema
+  worker->>dbos: Queue schedule reconciliation
+  worker->>pg: Read configured schemas
+  worker->>dbos: Reconcile stored schedules
+  dbos->>pg: Enqueue run_sync when due
+  run->>pg: Take queued run
+  run->>run: Sync the scheduled schema
+  dbos->>pg: Enqueue 30-minute maintenance
+  worker->>pg: Take run_maintenance<br/>and read configuration
+  worker->>pg: Enqueue schema maintenance
+  maintenance->>pg: Take schema partition workflow
+  maintenance->>pg: Check configuration and catalog
+  maintenance->>maintenance: Maintain the catalog

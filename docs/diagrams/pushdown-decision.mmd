@@ -1,19 +1,13 @@
-%% Pushdown decision
+%% What PostgreSQL pushes to a backend
 flowchart TD
-  request["GET request"] --> read{"Does the proxy read<br/>every parameter?"}
-  read -->|"no"| postgrest["PostgREST answers<br/>the original request"]
-  read -->|"yes"| agg{"Does the select have<br/>aggregates?"}
-  agg -->|"no"| table
-  agg -->|"yes"| supported{"Group, functions and order<br/>are supported?"}
-  supported -->|"no"| postgrest
-  supported -->|"yes"| agg_call["Call agg(table)<br/>DuckDB groups the rows"]
-  agg_call --> empty{"Answer null, error<br/>or a fallback source?"}
-  empty -->|"yes"| postgrest
-  empty -->|"no"| answer["Send the answer<br/>and cache it"]
-  subgraph table["Read the table view"]
-    where["where: filter the rows"]
-    columns["columns: read fewer columns"]
-    limit["limit and order: stop early<br/>only for a plain read and<br/>simple order columns"]
-  end
-  table --> answer
-  postgrest --> answer
+  q["Query on a foreign table"] --> cap{"Backend declares<br/>the capability?"}
+  cap -- no --> local["PostgreSQL runs it locally"]
+  cap -- yes --> pred["Send exact predicates<br/>(PostgreSQL still rechecks them)"]
+  pred --> top{"Top-N: complete order,<br/>unique_key, exact filters,<br/>no local join or window?"}
+  top -- yes --> cut["Backend cuts at limit + offset"]
+  top -- no --> all["Backend returns all matching rows"]
+  pred --> agg{"Aggregate: one backend,<br/>exact filters, bare group keys?"}
+  agg -- yes --> push["Backend aggregates"]
+  agg -- no --> local
+  cut --> sort["PostgreSQL always sorts<br/>and applies the final limit"]
+  all --> sort

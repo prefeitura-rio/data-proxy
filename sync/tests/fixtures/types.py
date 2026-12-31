@@ -2,17 +2,16 @@ import subprocess
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from os import environ
-from typing import ClassVar, Self, TypedDict, final
+from typing import ClassVar, Self, final
 from unittest.mock import AsyncMock
 
 from dbos import error as dbos_error
-from google.cloud.bigquery import Row
 from minio import Minio
 from psycopg import AsyncConnection
 from psycopg.sql import SQL, Identifier
-from pydantic import JsonValue
 
 from sync.postgres import Postgres as Pg
+from sync.sources.connections import Connection
 from sync.sources.partitions import PhysicalPartition
 from tests.constants import POSTGRES_HOST, POSTGRES_PORT
 
@@ -56,36 +55,23 @@ class PostgresTestNamespace:
         return Identifier(self.schema, name)
 
 
-@dataclass(frozen=True, slots=True)
-class BigQueryQueryResult:
-    """Concrete query job result for the BigQuery fixture."""
-
-    rows: list[dict[str, str | int | None]]
-
-    def result(self) -> list[Row]:
-        """Return fixture rows as the BigQuery query job does, as driver rows."""
-        return [
-            Row(tuple(row.values()), {name: index for index, name in enumerate(row)})
-            for row in self.rows
-        ]
-
-
 @final
 @dataclass(frozen=True, slots=True)
 class NoFallbackSource:
     """Source test double without PostgreSQL fallback support."""
 
     name: str = "no-fallback"
-    fallback: None = None
-    load: str = ""
-    extensions: tuple[str, ...] = ()
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> NoFallbackSource:
+    def configure(self, name: str, connection: Connection) -> NoFallbackSource:
         """Build a settings-free test source."""
         return NoFallbackSource()
 
     def validate(self, table: str) -> None:
         """Accept every test source reference."""
+
+    def prepare(self, table: str) -> SQL:
+        """Require no external setup for the test source."""
+        return SQL("SELECT 1;")
 
     def scan(self, table: str) -> SQL:
         """Return a safe test scan expression."""
@@ -105,16 +91,17 @@ class FullOnlySource:
     """Source test double without physical partition support."""
 
     name: str = "full-only"
-    fallback: None = None
-    load: str = ""
-    extensions: tuple[str, ...] = ()
 
-    def with_settings(self, settings: dict[str, JsonValue] | None) -> FullOnlySource:
+    def configure(self, name: str, connection: Connection) -> FullOnlySource:
         """Build a settings-free test source."""
         return FullOnlySource()
 
     def validate(self, table: str) -> None:
         """Accept every test table reference."""
+
+    def prepare(self, table: str) -> SQL:
+        """Require no external setup for the test source."""
+        return SQL("SELECT 1;")
 
     def scan(self, table: str) -> SQL:
         """Return a safe test scan expression."""
@@ -169,13 +156,6 @@ class Psql:
         output = result.stdout + result.stderr
         assert result.returncode == 0, output
         return output
-
-
-class FilterCase(TypedDict):
-    """One case of the shared fixture that the Lua parser specs and the filter tests read."""
-
-    name: str
-    expected: dict[str, JsonValue] | None
 
 
 @dataclass(frozen=True, slots=True)

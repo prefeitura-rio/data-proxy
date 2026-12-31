@@ -22,9 +22,9 @@ import {
 	type Groups
 } from './rules';
 
-const rule = (column: string, unit_type: string) => ({ column, unit_type });
+const rule = (column: string, attribute: string) => ({ column, attribute });
 const group = (...rules: ReturnType<typeof rule>[]) => ({ conditions: rules });
-const lone = (column: string, unit_type: string) => group(rule(column, unit_type));
+const lone = (column: string, attribute: string) => group(rule(column, attribute));
 
 describe('toEditor', () => {
 	it.each([
@@ -122,27 +122,27 @@ describe('describe', () => {
 		[
 			'one rule',
 			{ any: [rule('area', 'area')], cards: [] },
-			'A user sees a row when its area matches one of their area units.'
+			'A user sees a row when its area matches one of their area values.'
 		],
 		[
 			'two alternatives',
 			{ any: [rule('a', 'x'), rule('b', 'y')], cards: [] },
-			'A user sees a row when its a matches one of their x units, or when its b matches one of their y units.'
+			'A user sees a row when its a matches one of their x values, or when its b matches one of their y values.'
 		],
 		[
 			'one card',
 			{ any: [], cards: [[rule('a', 'x'), rule('b', 'y')]] },
-			'A user sees a row when its a matches one of their x units and its b matches one of their y units.'
+			'A user sees a row when its a matches one of their x values and its b matches one of their y values.'
 		],
 		[
 			'a card and an alternative',
 			{ any: [rule('c', 'z')], cards: [[rule('a', 'x'), rule('b', 'y')]] },
-			'A user sees a row when its c matches one of their z units, or when its a matches one of their x units and its b matches one of their y units.'
+			'A user sees a row when its c matches one of their z values, or when its a matches one of their x values and its b matches one of their y values.'
 		],
 		[
 			'three conditions in a card',
 			{ any: [], cards: [[rule('a', 'x'), rule('b', 'y'), rule('c', 'z')]] },
-			'A user sees a row when its a matches one of their x units, its b matches one of their y units and its c matches one of their z units.'
+			'A user sees a row when its a matches one of their x values, its b matches one of their y values and its c matches one of their z values.'
 		]
 	])('writes the sentence for %s', (_name, editor, expected) => {
 		expect(sentence(editor)).toBe(expected);
@@ -151,14 +151,14 @@ describe('describe', () => {
 
 describe('warnings', () => {
 	const mixes = (n: number, types: string) =>
-		`${GROUP} ${n} mixes the unit types ${types}. A user needs a grant of each type, or sees no row from it.`;
+		`${GROUP} ${n} mixes the attributes ${types}. A user needs a grant of each type, or sees no row from it.`;
 	const single = (n: number) => `${GROUP} ${n} has one condition, so it works like a condition on its own.`;
 	const twice = (n: number) => `${GROUP} ${n} holds the same condition twice.`;
 
 	it.each([
 		['no card', { any: [rule('a', 'x')], cards: [] }, []],
-		['a card with one unit type', { any: [], cards: [[rule('a', 'x'), rule('b', 'x')]] }, []],
-		['a card that mixes unit types', { any: [], cards: [[rule('a', 'x'), rule('b', 'y')]] }, [mixes(1, 'x and y')]],
+		['a card with one attribute', { any: [], cards: [[rule('a', 'x'), rule('b', 'x')]] }, []],
+		['a card that mixes attributes', { any: [], cards: [[rule('a', 'x'), rule('b', 'y')]] }, [mixes(1, 'x and y')]],
 		[
 			'the second card mixes three types',
 			{
@@ -195,7 +195,7 @@ describe('parseRules', () => {
 	};
 	const one = (column: string, unit: string, group: string): [string, string][] => [
 		['rule_column', column],
-		['rule_unit_type', unit],
+		['rule_attribute', unit],
 		['rule_group', group]
 	];
 
@@ -249,18 +249,18 @@ describe('parseRules', () => {
 	});
 
 	it.each([
-		['an empty column', form(...one('', 'x', '0')), 'Fill the column and the unit type of every condition.'],
-		['an empty unit type', form(...one('a', '', '0')), 'Fill the column and the unit type of every condition.'],
+		['an empty column', form(...one('', 'x', '0')), 'Fill the column and the attribute of every condition.'],
+		['an empty attribute', form(...one('a', '', '0')), 'Fill the column and the attribute of every condition.'],
 		['a group that is not a number', form(...one('a', 'x', 'one')), 'A condition has a wrong group.'],
 		['a negative group', form(...one('a', 'x', '-1')), 'A condition has a wrong group.'],
 		[
 			'the same rule twice',
 			form(...one('a', 'x', '0'), ...one('a', 'x', '1')),
-			'The rule a with the unit type x appears twice.'
+			'The rule a with the attribute x appears twice.'
 		],
 		[
 			'fields that do not line up',
-			form(['rule_column', 'a'], ['rule_unit_type', 'x']),
+			form(['rule_column', 'a'], ['rule_attribute', 'x']),
 			'The rules are incomplete. Reload the page and try again.'
 		]
 	])('refuses %s', (_name, data, message) => {
@@ -301,7 +301,7 @@ describe('the state of the editor', () => {
 		const groups = start();
 
 		const editor = asEditor(groups);
-		const plain = (rules: Rule[]) => rules.map(({ column, unit_type }) => ({ column, unit_type }));
+		const plain = (rules: Rule[]) => rules.map(({ column, attribute }) => ({ column, attribute }));
 
 		expect({ any: plain(editor.any), cards: editor.cards.map(plain) }).toEqual({
 			any: [rule('c', 'z')],
@@ -376,8 +376,8 @@ describe('the state of the editor', () => {
 });
 
 describe('explain', () => {
-	const grants = (...pairs: [string, string][]) => pairs.map(([unit_type, unit_id]) => ({ unit_type, unit_id }));
-	const found = (column: string, unit_type: string, values: string[]) => ({ column, unit_type, values });
+	const grants = (...pairs: [string, string][]) => pairs.map(([attribute, value]) => ({ attribute, value }));
+	const found = (column: string, attribute: string, values: string[]) => ({ column, attribute, values });
 
 	it.each([
 		[

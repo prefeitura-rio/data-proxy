@@ -1,40 +1,18 @@
 """Source view reconciliation pipeline."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
-
-from psycopg.rows import TupleRow
-
-from sync.executor import Executor
-from sync.schema import schema as app_schema
-from sync.types import PostgresParams
+from typing import TYPE_CHECKING
 
 from .stages import (
-    desired_functions,
     desired_views,
-    drop_removed_functions,
     drop_removed_views,
-    existing_functions,
-    existing_view_signatures,
-    existing_views,
+    published_tables,
     reconcile_schema,
 )
 
 if TYPE_CHECKING:
     from sync.models import SyncConfig
     from sync.postgres import Postgres
-
-ROUTING_TEMPLATES: Final = (
-    "quoting",
-    "snapshot",
-    "coverage",
-    "plan",
-    "response",
-    "filter",
-    "aggregate",
-    "ranges",
-    "generic",
-)
 
 
 @dataclass
@@ -45,8 +23,8 @@ class ReconciliationContext:
     config: SyncConfig
     schema_names: list[str]
     table_names: dict[str, set[str]] | None = None
+    failed_tables: set[str] | None = None
     existing_views: set[tuple[str, str]] = field(default_factory=set)
-    existing_functions: set[tuple[str, str]] = field(default_factory=set)
     existing_view_signatures: dict[tuple[str, str], str | None] = field(
         default_factory=dict
     )
@@ -56,38 +34,18 @@ class ReconciliationContext:
         """Compare desired views and functions against the database state."""
         selected = set(self.schema_names)
         desired = desired_views(self.config, selected)
-        desired_rpc = desired_functions(self.config, selected)
 
-        self.existing_views = await existing_views(self.pg_conn, self.schema_names)
-        self.existing_functions = await existing_functions(
-            self.pg_conn, self.schema_names, desired_rpc
-        )
-        self.existing_view_signatures = await existing_view_signatures(
+        self.existing_view_signatures = await published_tables(
             self.pg_conn, self.schema_names
         )
-        self.postgrest_reload_required = (
-            self.existing_views != desired or self.existing_functions != desired_rpc
-        )
+        self.existing_views = set(self.existing_view_signatures)
+        self.postgrest_reload_required = self.existing_views != desired
 
     async def cleanup(self) -> None:
         """Drop views and functions no longer in the sync config."""
         selected = set(self.schema_names)
         desired = desired_views(self.config, selected)
-        desired_rpc = desired_functions(self.config, selected)
         await drop_removed_views(self.pg_conn, self.existing_views - desired)
-        await drop_removed_functions(
-            self.pg_conn,
-            self.existing_functions - desired_rpc,
-        )
-
-    async def install_routing(self) -> None:
-        """Install the orchestration functions that route requests to sources."""
-        executor = Executor[PostgresParams, list[TupleRow]](conn=self.pg_conn)
-        for template in ROUTING_TEMPLATES:
-            await executor.execute(
-                f"postgres/views/routing/{template}",
-                mapping={"schema": app_schema()},
-            )
 
     async def reconcile(self) -> None:
         """Reconcile changed generated serving objects in planned schemas."""
@@ -103,8 +61,12 @@ class ReconciliationContext:
                 schema_name,
                 self.config,
                 self.existing_view_signatures,
-                self.existing_functions,
                 table_names,
+                **(
+                    {"failed_tables": self.failed_tables}
+                    if self.failed_tables is not None
+                    else {}
+                ),
             )
 
             self.postgrest_reload_required = self.postgrest_reload_required or changed
@@ -120,6 +82,7 @@ async def reconcile_views(
     config: SyncConfig,
     schema_names: list[str] | None = None,
     table_names: dict[str, set[str]] | None = None,
+    failed_tables: set[str] | None = None,
 ) -> bool:
     """Reconcile planned PostgreSQL schemas and report a reload requirement."""
     selected = sorted(config.schemas) if schema_names is None else schema_names
@@ -128,10 +91,10 @@ async def reconcile_views(
         config=config,
         schema_names=selected,
         table_names=table_names,
+        failed_tables=failed_tables,
     )
 
     await ctx.detect()
     await ctx.cleanup()
-    await ctx.install_routing()
     await ctx.reconcile()
     return await ctx.commit()

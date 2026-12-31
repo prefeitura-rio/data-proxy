@@ -64,7 +64,8 @@
 
 {{- /* Return the S3 variables of the main bucket. */ -}}
 {{- define "data-proxy.s3Env" -}}
-{{- include "data-proxy.s3CredentialsEnv" (dict
+{{ include "data-proxy.trustedCaEnv" . }}
+{{ include "data-proxy.s3CredentialsEnv" (dict
   "bucket" .Values.s3.bucket
   "endpoint" (include "data-proxy.s3Endpoint" .)
   "useSsl" .Values.s3.useSsl
@@ -78,9 +79,9 @@
   value: {{ .Values.s3.bootstrap.timeout | quote }}
 - name: S3_BOOTSTRAP_RETRY
   value: {{ .Values.s3.bootstrap.retry | quote }}
-{{- if .Values.gcp.existingSecret }}
+{{- if .Values.s3.bootstrap.credentials.existingSecret }}
 - name: GOOGLE_APPLICATION_CREDENTIALS
-  value: {{ .Values.gcp.mountPath | quote }}
+  value: /s3-bootstrap-credentials/key.json
 {{- end }}
 {{- end }}
 
@@ -103,14 +104,15 @@
 - name: {{ .name }}
   image: {{ .root.Values.jobs.image | quote }}
   {{- include "data-proxy.containerSecurity" (dict "root" .root "component" "jobs") | nindent 2 }}
-  command: [nu, /s3-bootstrap/ensure-s3-bucket.nu, --wait]
+  command: [nu, /s3-bootstrap/wait.nu, s3]
   env:
     {{- .env | nindent 4 }}
   volumeMounts:
     - name: s3-bootstrap
       mountPath: /s3-bootstrap
       readOnly: true
-    {{- include "data-proxy.gcpVolumeMount" .root | nindent 4 }}
+    {{- include "data-proxy.s3BootstrapCredentialsMount" .root | nindent 4 }}
+    {{- include "data-proxy.trustedCaMount" .root | nindent 4 }}
 {{- end }}
 
 {{- /* Return the init container that waits for the main bucket. */ -}}
@@ -134,6 +136,22 @@
 {{- include "data-proxy.s3WaitContainer" (dict
   "name" "wait-for-backup-s3"
   "root" .
-  "env" (print $credentials "\n" (include "data-proxy.s3BootstrapSettingsEnv" .))
+  "env" (print $credentials "\n" (include "data-proxy.s3BootstrapSettingsEnv" .) "\n" (include "data-proxy.trustedCaEnv" .))
 ) }}
+{{- end }}
+
+{{- define "data-proxy.s3BootstrapCredentialsVolume" -}}
+{{- with .Values.s3.bootstrap.credentials.existingSecret }}
+- name: s3-bootstrap-credentials
+  secret:
+    secretName: {{ . }}
+{{- end }}
+{{- end }}
+
+{{- define "data-proxy.s3BootstrapCredentialsMount" -}}
+{{- if .Values.s3.bootstrap.credentials.existingSecret }}
+- name: s3-bootstrap-credentials
+  mountPath: /s3-bootstrap-credentials
+  readOnly: true
+{{- end }}
 {{- end }}

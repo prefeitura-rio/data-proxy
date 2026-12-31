@@ -2,7 +2,7 @@
 
 local constants = require("proxy.constants")
 local log = require("proxy.log")
-local tablex = require("pl.tablex") --[[@as Tablex]]
+local tablex = require("pl.tablex")
 local utils = require("proxy.utils")
 
 --- Functions that read and write cached answers.

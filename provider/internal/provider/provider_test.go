@@ -750,7 +750,7 @@ func TestConfigure(t *testing.T) {
 				wantRequest := apiRequest{
 					method:        http.MethodGet,
 					uri:           "/rpc/permissions",
-					acceptProfile: "console",
+					acceptProfile: "config",
 					authorization: "Bearer jwt-123",
 				}
 				if request != wantRequest {
@@ -1065,6 +1065,7 @@ resource "data_proxy_schema" "this" {
   provider            = data-proxy
   project             = data_proxy_project.this.name
   short_name          = %q
+  connection_name     = "test"
   claim               = %q
   deletion_protection = false
 

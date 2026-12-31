@@ -1,0 +1,12 @@
+%% Which suite for which change
+flowchart TD
+  c["What did you change?"] --> a{"Lua in proxy/"}
+  c --> b{"Python in sync/"}
+  c --> d{"C in plugin/"}
+  c --> e{"Console UI"}
+  c --> f{"Chart or k3d"}
+  a --> a1["proxy profile: busted specs"]
+  b --> b1["sync profile: unit, then database, then integration"]
+  d --> d1["plugin profile: pg_regress, isolation, Hurl"]
+  e --> e1["console profile: vitest, lint, check"]
+  f --> f1["chart profile, then cluster k6 e2e"]

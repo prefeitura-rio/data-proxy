@@ -136,6 +136,26 @@ class TestRuns:
 
         assert [list(run.partition_ids) for run in found] == case.expected
 
+    def test_orders_normalized_selections_without_adapter_partition_ids(self) -> None:
+        """Use selection bounds rather than an adapter's ID spelling."""
+        earlier = partition(
+            "earlier",
+            TimeRangeSelection(column="day", lower="2026-01-01", upper="2026-01-02"),
+        )
+        later = partition(
+            "later",
+            TimeRangeSelection(column="day", lower="2026-01-02", upper="2026-01-03"),
+        )
+        remainder = partition(
+            "outside", RemainderSelection(column="id", start=0, end=10)
+        )
+        partitions = universe(later, remainder, earlier)
+        found = runs(partitions, set(partitions), None)
+        assert [run.partition_ids for run in found] == [
+            ("earlier", "later"),
+            ("outside",),
+        ]
+
     def test_merges_a_range_run_into_one_range(self) -> None:
         found = runs(
             universe(ranged(0, 1), ranged(1, 1), ranged(2, 1)), {"0", "10", "20"}, None

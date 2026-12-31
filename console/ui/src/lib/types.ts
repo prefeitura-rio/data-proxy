@@ -112,21 +112,27 @@ export const ProjectRow = v.object({
 	updated_by: v.string()
 });
 
-export const SchemaRow = v.object({
+export const ConnectionRow = v.object({
+	name: v.string(),
+	type: v.string()
+});
+
+export const SchemaRow = v.strictObject({
 	name: v.string(),
 	project: v.string(),
 	short_name: v.string(),
-	source: v.string(),
-	settings: fields,
+	connection: v.string(),
 	claim: nullableString,
 	encrypted: v.boolean(),
 	updated_at: v.string(),
 	updated_by: v.string()
 });
 
-export const SchemaName = v.pick(SchemaRow, ['name']);
 export const CatalogPath = v.object({ path: v.string() });
-export const CatalogEntry = v.object({ table_name: nullableString, path: nullableString });
+export const CatalogEntry = v.object({
+	table_name: nullableString,
+	path: nullableString
+});
 export const SchemaFlags = v.pick(SchemaRow, ['name', 'encrypted']);
 
 export const TableRow = v.object({
@@ -134,7 +140,14 @@ export const TableRow = v.object({
 	schema: v.string(),
 	strategy: v.picklist(['full', 'partitioned']),
 	n: v.nullable(v.number()),
-	fallback: v.boolean(),
+	backends: v.array(
+		v.object({
+			backend: v.string(),
+			source: v.optional(nullableString),
+			reference: v.optional(nullableString),
+			coverage: v.optional(v.literal('synced'))
+		})
+	),
 	cache_ttl: v.nullable(v.number()),
 	partitioning: v.nullable(v.array(v.unknown())),
 	sort: v.nullable(v.array(v.string())),
@@ -144,7 +157,7 @@ export const TableRow = v.object({
 
 export const TableName = v.pick(TableRow, ['name', 'schema']);
 
-const Condition = v.object({ column: v.string(), unit_type: v.string() });
+const Condition = v.object({ column: v.string(), attribute: v.string() });
 
 /** The rules of one table, as `config.rules()` gives them: each rule holds its conditions, in order, with no number. */
 export const RulesRow = v.object({
@@ -166,20 +179,20 @@ export const Synced = v.object({
 	partition_count: v.number()
 });
 
-export const GrantRange = v.object({
+export const GrantInterval = v.object({
 	type: v.picklist(['number', 'date', 'timestamp', 'timestamptz']),
 	lower: v.optional(v.string()),
 	upper: v.optional(v.string()),
 	bounds: v.optional(v.picklist(['[]', '[)', '(]', '()']), '[]')
 });
-export type GrantRange = v.InferOutput<typeof GrantRange>;
+export type GrantInterval = v.InferOutput<typeof GrantInterval>;
 
 export const PolicyRow = v.object({
 	subject: v.string(),
 	scope: v.string(),
-	unit_type: nullableString,
-	unit_id: nullableString,
-	range: v.optional(v.nullable(GrantRange), null)
+	attribute: nullableString,
+	value: nullableString,
+	interval: v.optional(v.nullable(GrantInterval), null)
 });
 
 export const AccessLogRow = v.object({
@@ -207,6 +220,7 @@ export type Schedule = v.InferOutput<typeof Schedule>;
 export type ErrorRow = v.InferOutput<typeof ErrorRow>;
 export type LogLine = v.InferOutput<typeof LogLine>;
 export type ProjectRow = v.InferOutput<typeof ProjectRow>;
+export type ConnectionRow = v.InferOutput<typeof ConnectionRow>;
 export type SchemaRow = v.InferOutput<typeof SchemaRow>;
 export type TableRow = v.InferOutput<typeof TableRow>;
 export type RulesRow = v.InferOutput<typeof RulesRow>;

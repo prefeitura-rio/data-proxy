@@ -68,6 +68,7 @@
 	can={data.can}
 />
 <SchemaSection
+	connections={data.connections}
 	boundProject={data.boundProject}
 	projects={data.projects}
 	schemas={data.schemas}

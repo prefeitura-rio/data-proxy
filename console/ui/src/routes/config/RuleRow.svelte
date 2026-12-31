@@ -20,8 +20,8 @@
 		<input class="input input-sm" name="column" bind:value={entry.column} placeholder="column" required />
 	</label>
 	<label class="flex flex-col gap-1 text-xs">
-		<span class="text-base-content/70">Unit type</span>
-		<input class="input input-sm" name="unit_type" bind:value={entry.unit_type} placeholder="unit type" required />
+		<span class="text-base-content/70">Attribute</span>
+		<input class="input input-sm" name="attribute" bind:value={entry.attribute} placeholder="attribute" required />
 	</label>
 	<div class="flex flex-wrap gap-1">
 		{@render actions()}

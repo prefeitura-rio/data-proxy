@@ -27,9 +27,10 @@ from .sources.partitions import (
     PhysicalPartition,
 )
 from .sources.source import PartitionedSource, Source
-from .state import read_table_signature, read_table_state
+from .state import emit_error, read_table_signature, read_table_state
 from .types import DatabaseRow, DescribeRow, DuckDBParams
 from .utils import json_digest
+from .views.mappings import is_nested_or_json
 
 if TYPE_CHECKING:
     from .duckdb import DuckDB
@@ -37,14 +38,12 @@ if TYPE_CHECKING:
 
 
 def configured_source(table: TableConfig, active: dict[str, Source]) -> Source:
-    """Return the cached configured source for one table schema."""
-    source = active.get(table.resolved_schema)
+    """Return the cached adapter for one named connection."""
+    source = active.get(table.resolved_connection)
 
     if source is None:
-        source = registry.sources.configure(
-            table.resolved_source, table.resolved_source_settings
-        )
-        active[table.resolved_schema] = source
+        source = registry.sources.configure(table.resolved_connection)
+        active[table.resolved_connection] = source
     return source
 
 
@@ -57,14 +56,20 @@ async def close_sources(active: dict[str, Source]) -> None:
 async def discover_json_columns(
     duckdb_conn: DuckDB, source: Source, table: str
 ) -> list[str]:
-    """Return column names whose DuckDB type contains STRUCT."""
+    """Return struct columns and nested interval columns for JSON extraction."""
+    await duckdb_conn.execute(source.prepare(table).as_string(None))
     rows = await Executor[DuckDBParams, list[DatabaseRow]](conn=duckdb_conn).query(
         "duckdb/describe_source",
-        {"source": source.scan(table)},
+        {"source_expression": source.scan(table)},
         expect=DescribeRow,
     )
 
-    return [row[0] for row in rows if "STRUCT" in row[1].upper()]
+    return [
+        row[0]
+        for row in rows
+        if "STRUCT" in row[1].upper()
+        or ("INTERVAL" in row[1].upper() and is_nested_or_json(row[1]))
+    ]
 
 
 async def expand_config(
@@ -116,7 +121,9 @@ def table_signature(table: TableConfig, claim: str | None, modified: str) -> str
     return f"{modified}:{config_hash}"
 
 
-async def detect_changes(pg_conn: Postgres, config: SyncConfig) -> dict[str, str]:
+async def detect_changes(
+    pg_conn: Postgres, config: SyncConfig, failed_tables: set[str] | None = None
+) -> dict[str, str]:
     """Return full table signatures changed since their successful sync."""
     changed: dict[str, str] = {}
     full_tables: list[FullTable] = []
@@ -133,7 +140,24 @@ async def detect_changes(pg_conn: Postgres, config: SyncConfig) -> dict[str, str
     try:
         for table in full_tables:
             source = configured_source(table, active)
-            modified = await source.modified(table.name)
+            try:
+                modified = await source.modified(table.name)
+            except Exception as error:
+                if failed_tables is not None:
+                    failed_tables.add(table.name)
+                await emit_error(
+                    pg_conn,
+                    "source_metadata_failed",
+                    table=table.name,
+                    schema=table.resolved_schema,
+                    error=str(error),
+                )
+                logger.exception(
+                    "Source metadata discovery failed: table=%s error=%s",
+                    table.name,
+                    error,
+                )
+                continue
             current = table_signature(
                 table, config.schemas[table.resolved_schema].claim, modified
             )
@@ -350,6 +374,7 @@ class PlanningContext:
     config: SyncConfig
     sync_id: str
     bucket: str
+    failed_tables: set[str] = field(default_factory=set)
     changed: dict[str, str] = field(default_factory=dict)
     tasks: list[DumpTask] = field(default_factory=list)
     signatures: dict[str, str] = field(default_factory=dict)
@@ -358,7 +383,9 @@ class PlanningContext:
 
     async def detect(self) -> None:
         """Detect changed full table signatures."""
-        self.changed = await detect_changes(self.pg_conn, self.config)
+        self.changed = await detect_changes(
+            self.pg_conn, self.config, self.failed_tables
+        )
         logger.info(
             "Full table change detection completed: changed_tables=%d",
             len(self.changed),
@@ -398,7 +425,7 @@ class PlanningContext:
         """Group full and partitioned table plans by resolved schema."""
         if len(self.signatures) == 0 and len(self.partitioned) == 0:
             logger.info("Sync plan completed: changes=none")
-            return SyncWork(plans=[], tasks=[])
+            return SyncWork(plans=[], tasks=[], failed_tables=self.failed_tables)
 
         logger.info(
             "Sync plan completed: full_tables=%d partitioned_tables=%d dump_tasks=%d",
@@ -412,6 +439,7 @@ class PlanningContext:
                 self.config, self.signatures, self.paths, self.partitioned
             ),
             tasks=self.tasks,
+            failed_tables=self.failed_tables,
         )
 
 

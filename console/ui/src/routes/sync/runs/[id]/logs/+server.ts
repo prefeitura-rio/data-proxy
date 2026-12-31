@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 import { error } from '@sveltejs/kit';
 import { api, need } from '#lib/server/api.js';
+import { SYNCS } from '#lib/server/postgrest.js';
 import { follow, frame, type Source } from '#lib/server/logstream.js';
 import { LogLine, Run } from '#lib/types.js';
 import type { RequestHandler } from './$types';
@@ -30,19 +31,20 @@ const endStream = (): void => undefined;
 export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 	const client = api(locals.session);
 	const id = encodeURIComponent(params.id);
-	const known = need(await client.get(`/rpc/sync?id=${id}`, v.array(Run)))[0];
+	const known = need(await client.get(`/rpc/run?id=${id}`, v.array(Run), SYNCS))[0];
 
 	if (!known) {
 		error(404, 'No such run');
 	}
 
 	const source: Source = {
-		status: async () => need(await client.get(`/rpc/sync?id=${id}`, v.array(Run)))[0]?.status ?? known.status,
+		status: async () => need(await client.get(`/rpc/run?id=${id}`, v.array(Run), SYNCS))[0]?.status ?? known.status,
 		lines: async (after) =>
 			need(
 				await client.get(
 					`/logs?run_id=eq.${id}${after ? `&logged_at=gte.${encodeURIComponent(after)}` : ''}&order=logged_at.asc&limit=1000`,
-					v.array(LogLine)
+					v.array(LogLine),
+					SYNCS
 				)
 			)
 	};
@@ -89,6 +91,10 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 	});
 
 	return new Response(body, {
-		headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' }
+		headers: {
+			'Content-Type': 'text/event-stream',
+			'Cache-Control': 'no-cache',
+			'X-Accel-Buffering': 'no'
+		}
 	});
 };

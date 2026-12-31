@@ -44,7 +44,7 @@ func (d *permissionsDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 		Description: "Reads the permissions of the token of the provider, from GET /rpc/permissions.",
 		Attributes: map[string]schema.Attribute{
 			"permissions": schema.SetAttribute{
-				Description: "The permissions of the token, the names of rbac.toml such as read_config and create_config.",
+				Description: "The permissions of the token, the names of rbac.json such as read_config and create_config.",
 				ElementType: types.StringType,
 				Computed:    true,
 			},

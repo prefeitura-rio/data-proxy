@@ -188,11 +188,9 @@ func TestJSONValidators(t *testing.T) {
 		value     types.String
 		wantError bool
 	}{
-		{name: "an object for an object", validator: provider.JsonObject(), value: types.StringValue(`{"a":1}`)},
-		{name: "an empty object", validator: provider.JsonObject(), value: types.StringValue(`{}`), wantError: true},
-		{name: "an array for an object", validator: provider.JsonObject(), value: types.StringValue(`[1]`), wantError: true},
-		{name: "a scalar for an object", validator: provider.JsonObject(), value: types.StringValue(`1`), wantError: true},
-		{name: "text that is not JSON", validator: provider.JsonObject(), value: types.StringValue(`{`), wantError: true},
+		{name: "an empty array", validator: provider.JsonArray(), value: types.StringValue(`[]`)},
+		{name: "a scalar for an array", validator: provider.JsonArray(), value: types.StringValue(`1`), wantError: true},
+		{name: "text that is not JSON", validator: provider.JsonArray(), value: types.StringValue(`{`), wantError: true},
 		{name: "an array for an array", validator: provider.JsonArray(), value: types.StringValue(`[{"a":1}]`)},
 		{
 			name:      "an object for an array",
@@ -200,7 +198,7 @@ func TestJSONValidators(t *testing.T) {
 			value:     types.StringValue(`{"a":1}`),
 			wantError: true,
 		},
-		{name: "a null value", validator: provider.JsonObject(), value: types.StringNull()},
+		{name: "a null value", validator: provider.JsonArray(), value: types.StringNull()},
 		{name: "an unknown value", validator: provider.JsonArray(), value: types.StringUnknown()},
 	}
 
@@ -212,7 +210,7 @@ func TestJSONValidators(t *testing.T) {
 
 			testCase.validator.ValidateString(
 				context.Background(),
-				validator.StringRequest{Path: path.Root("settings"), ConfigValue: testCase.value},
+				validator.StringRequest{Path: path.Root("partitioning"), ConfigValue: testCase.value},
 				&resp,
 			)
 
@@ -222,8 +220,8 @@ func TestJSONValidators(t *testing.T) {
 		})
 	}
 
-	if got := provider.JsonObject().MarkdownDescription(context.Background()); !strings.Contains(got, "JSON object") {
-		t.Errorf("description = %q, want it to name a JSON object", got)
+	if got := provider.JsonArray().MarkdownDescription(context.Background()); !strings.Contains(got, "JSON array") {
+		t.Errorf("description = %q, want it to name a JSON array", got)
 	}
 }
 

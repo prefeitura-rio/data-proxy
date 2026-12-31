@@ -58,7 +58,6 @@ spec:
                   optional: true
             - name: POSTGREST_URL
               value: {{ printf "http://%s-postgrest:3000" (include "data-proxy.fullname" .) | quote }}
-            {{- if .Values.notebooks.enabled }}
             - name: NOTEBOOK_ORIGIN
               value: {{ include "data-proxy.notebooksOrigin" . | quote }}
             - name: SIGNER_PASSWORD
@@ -69,7 +68,7 @@ spec:
             - name: CATALOG_URL
               value: {{ printf "postgresql://%s:$(SIGNER_PASSWORD)@%s-rw:5432/ducklake" .Values.auth.signerRole (include "data-proxy.fullname" .) | quote }}
             - name: S3_ENDPOINT
-              value: {{ required "console.storage.endpoint is required when the notebooks are enabled" $storage.endpoint | quote }}
+              value: {{ required "console.storage.endpoint is required when the console is enabled" $storage.endpoint | quote }}
             - name: S3_REGION
               value: {{ $storage.region | quote }}
             - name: S3_BUCKET
@@ -98,7 +97,6 @@ spec:
             {{- with $storage.iamEndpoint }}
             - name: S3_IAM_ENDPOINT
               value: {{ . | quote }}
-            {{- end }}
             {{- end }}
             {{- end }}
           readinessProbe:

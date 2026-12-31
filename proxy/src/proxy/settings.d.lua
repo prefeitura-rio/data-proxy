@@ -1,10 +1,7 @@
 ---@meta
 
 --- A shared dictionary, such as ngx.shared.proxy_settings.
----@class SettingsStore
----@field get fun(self: SettingsStore, key: string): any
----@field set fun(self: SettingsStore, key: string, value: any): boolean
----@field incr fun(self: SettingsStore, key: string, delta: number, init: number): number
+---@alias SettingsStore ngx.shared.DICT
 
 --- The state that one worker keeps between two requests.
 ---@class SettingsCache

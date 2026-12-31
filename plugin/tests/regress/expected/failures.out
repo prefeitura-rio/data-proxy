@@ -1,0 +1,21 @@
+\set ECHO none
+expect SQLSTATE for a missing source table and a source table without the columns, three times each:
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ERROR:  XX000
+ok - a healthy scan returns every row after each failed scan
+ERROR:  DuckLake table has no published data_path
+CONTEXT:  backend duckdb, phase attach
+backend duckdb, phase open cursor
+ERROR:  (PGDuckDB/pgduckdb_raw_query_cpp) Parser Error: syntax error at or near "THIS"
+
+LINE 1: THIS IS NOT SQL
+        ^^^^
+CONTEXT:  SQL statement "SELECT duckdb.raw_query($1)"
+backend duckdb, phase load source
+backend duckdb, phase open cursor
+ERROR:  backend failure_disabled is unavailable
+pg_data_proxy failures passed

@@ -1,12 +1,3 @@
-{#
-{
-  "kind": "template",
-  "description": "Create one function that returns a constant.",
-  "inputs": {
-    "schema": "SQL-safe PostgreSQL schema identifier.",
-    "function": "SQL-safe function identifier."
-  }
-}
-#}
-CREATE FUNCTION {{ schema }}.{{ function }}() RETURNS integer
+{# Create one function that returns a constant. #}
+CREATE FUNCTION {{ schema }}.{{ function_name }}() RETURNS integer
 LANGUAGE sql AS 'SELECT 1'

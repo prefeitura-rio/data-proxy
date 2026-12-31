@@ -54,8 +54,8 @@ class TestPlanSchedules:
             pytest.param(
                 {"hr"},
                 {"sync", "sync-hr"},
-                SchedulePlan(create=[], delete=["sync"]),
-                id="the-old-global-schedule-goes",
+                SchedulePlan(create=[], delete=[]),
+                id="the-unprefixed-sync-schedule-stays",
             ),
             pytest.param(
                 {"hr"},
@@ -78,8 +78,8 @@ class TestPlanSchedules:
             pytest.param(
                 set[str](),
                 {"sync", "sync-hr"},
-                SchedulePlan(create=[], delete=["sync", "sync-hr"]),
-                id="no-schema-means-no-schedule",
+                SchedulePlan(create=[], delete=["sync-hr"]),
+                id="no-schema-removes-only-prefixed-schedules",
             ),
         ],
     )

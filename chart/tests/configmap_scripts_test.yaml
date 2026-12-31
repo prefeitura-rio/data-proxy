@@ -6,19 +6,28 @@ tests:
     set:
       jobs.maintenance.enabled: false
       jobs.backup.enabled: true
-      sync.config.schemas.test.tables: []
     asserts:
       - hasDocuments:
           count: 1
       - isKind:
           of: ConfigMap
 
+  - it: carries the list of backed up tables
+    set:
+      jobs.backup.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["backup.nuon"]
+          pattern: 'signer\.keys'
+      - matchRegex:
+          path: data["backup.nuon"]
+          pattern: 'access\.policies'
+
   - it: does not render when maintenance and backup are disabled
     set:
       jobs.maintenance.enabled: false
       jobs.backup.enabled: false
       sync.recovery.enabled: false
-      sync.config.schemas.test.tables: []
     asserts:
       - hasDocuments:
           count: 0

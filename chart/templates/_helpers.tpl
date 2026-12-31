@@ -37,24 +37,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
-{{- /* Return the volume of the Google credentials, when `gcp.existingSecret` is set. */ -}}
-{{- define "data-proxy.gcpVolume" -}}
-{{- if .Values.gcp.existingSecret }}
-- name: gcp
-  secret:
-    secretName: {{ .Values.gcp.existingSecret }}
-{{- end }}
-{{- end }}
-
-{{- /* Return the mount of the Google credentials volume, when `gcp.existingSecret` is set. */ -}}
-{{- define "data-proxy.gcpVolumeMount" -}}
-{{- if .Values.gcp.existingSecret }}
-- name: gcp
-  mountPath: {{ dir .Values.gcp.mountPath }}
-  readOnly: true
-{{- end }}
-{{- end }}
-
 {{- /* The pod settings. They are the same for every pod. */ -}}
 {{- define "data-proxy.podSecurity" -}}
 securityContext:
@@ -98,4 +80,30 @@ namespaceSelector:
 {{- define "data-proxy.allowFrom" -}}
 from:
   {{- concat .peers .root.Values.networkPolicy.extraPeers | toYaml | nindent 2 }}
+{{- end }}
+
+{{- define "data-proxy.trustedCaEnv" -}}
+{{- if .Values.trustedCa.existingSecret }}
+{{- range list "SSL_CERT_FILE" "REQUESTS_CA_BUNDLE" "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH" }}
+- name: {{ . }}
+  value: /etc/ssl/certs/ca-certificates.crt
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "data-proxy.trustedCaVolume" -}}
+{{- if .Values.trustedCa.existingSecret }}
+- name: trusted-ca
+  secret:
+    secretName: {{ .Values.trustedCa.existingSecret }}
+{{- end }}
+{{- end }}
+
+{{- define "data-proxy.trustedCaMount" -}}
+{{- if .Values.trustedCa.existingSecret }}
+- name: trusted-ca
+  mountPath: /etc/ssl/certs/ca-certificates.crt
+  subPath: ca-certificates.crt
+  readOnly: true
+{{- end }}
 {{- end }}

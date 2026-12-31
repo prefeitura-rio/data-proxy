@@ -15,7 +15,7 @@ type lookup[T any] struct {
 	suffix      string
 	description string
 	attributes  map[string]schema.Attribute
-	// permission is the permission of rbac.toml that the read needs, for the error text of a refused request.
+	// permission is the permission of rbac.json that the read needs, for the error text of a refused request.
 	permission string
 	read       func(ctx context.Context, apiClient *client.Client, model *T) error
 	validators []datasource.ConfigValidator

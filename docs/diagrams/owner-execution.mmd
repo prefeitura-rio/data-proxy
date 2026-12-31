@@ -1,0 +1,11 @@
+%% Privilege switch during a scan
+sequenceDiagram
+  participant R as Request role (caller)
+  participant S as Scan
+  participant O as Extension owner
+  R->>S: SELECT on a foreign table
+  S->>O: switch privileges, search_path = pg_catalog, pg_temp
+  O->>O: read policy tables, call the backend
+  O-->>S: rows or error
+  S->>R: restore caller privileges and GUC state
+  Note over S,R: The restore runs after success and after an error.

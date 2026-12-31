@@ -11,9 +11,9 @@ from sync.settings import settings
 from sync.templates import render_template
 from tests.constants import TEST_SQL_DIR
 from tests.fixtures.types import Postgres
+from tests.helpers.access import act_as_token
 from tests.helpers.console import add_projects, add_schemas
 from tests.helpers.core import scalar
-from tests.helpers.routing import act_as_token
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ async def add_schema(
     """Add a schema to the console by its name `<project>__<schema>`. A provisioned schema exists in the database."""
     project, _, short_name = name.partition("__")
     await pg.connection.execute(
-        "INSERT INTO config.schemas (project, short_name, claim) VALUES (%s, %s, %s)",
+        "INSERT INTO config.schemas (connection, project, short_name, claim) VALUES ('test', %s, %s, %s)",
         (project, short_name, claim),
     )
 
@@ -46,7 +46,7 @@ async def add_table(
     cache_ttl: int | None = None,
     rls: tuple[str, str] | None = None,
 ) -> None:
-    """Add a table of a schema, with a row rule when `rls` has a column and a unit type."""
+    """Add a table of a schema, with a row rule when `rls` has a column and a attribute."""
     await pg.connection.execute(
         "INSERT INTO config.tables (name, schema, cache_ttl) VALUES (%s, %s, %s)",
         (name, schema, cache_ttl),
@@ -54,7 +54,7 @@ async def add_table(
 
     if rls is not None:
         await pg.connection.execute(
-            "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES (%s, %s, %s)",
+            "INSERT INTO config.rls (table_name, column_name, attribute) VALUES (%s, %s, %s)",
             (name, *rls),
         )
 
@@ -97,7 +97,7 @@ async def use_database_role(pg: Postgres) -> None:
     await pg.connection.execute(
         SQL(
             "GRANT USAGE ON SCHEMA rbac TO {role}; "
-            "GRANT EXECUTE ON FUNCTION rbac.can(text), rbac.mine(text), rbac.mine(text, text) TO {role}; "
+            "GRANT EXECUTE ON FUNCTION rbac.can(text), rbac.reaches(text), rbac.reaches(text, text) TO {role}; "
             "SET LOCAL ROLE {role}"
         ).format(role=Identifier(settings.AUTH_USER_ROLE))
     )
@@ -152,7 +152,7 @@ async def start(
     await as_token(pg, "dp_admin", ["default__sales", "default__hr"])
     run = await scalar(
         pg,
-        "SELECT data_proxy.start_sync(%s, %s)",
+        "SELECT syncs.start_sync(%s, %s)",
         schemas,
         [] if tables is None else tables,
     )
@@ -169,13 +169,15 @@ async def seed(pg: Postgres) -> None:
         pg, "p.d.orders", "default__sales", cache_ttl=60, rls=("cpf", "cpf")
     )
     await pg.connection.execute(
-        "INSERT INTO config.rls (table_name, column_name, unit_type) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
+        "INSERT INTO config.rls (table_name, column_name, attribute) VALUES ('p.d.orders', 'cnpj', 'cnpj')"
     )
     await add_table(pg, "p.d.staff", "default__hr")
     await pg.connection.execute(
         """
-        INSERT INTO config.tables (name, schema, strategy, n, fallback, partitioning, sort)
-        VALUES ('p.d.events', 'default__sales', 'partitioned', 4, TRUE, '[{"column": "dt"}]', ARRAY['dt', 'id'])
+        INSERT INTO config.tables (name, schema, strategy, n, backends, partitioning, sort)
+        VALUES ('p.d.events', 'default__sales', 'partitioned', 4,
+          '[{"backend":"duckdb","source":"ducklake"},{"backend":"duckdb","source":"test"}]',
+          '[{"column": "dt"}]', ARRAY['dt', 'id'])
         """
     )
 
@@ -183,14 +185,14 @@ async def seed(pg: Postgres) -> None:
 async def add_policy_schema(
     pg: Postgres, name: str, grants: dict[str, list[tuple[str, str]]], claim: str
 ) -> None:
-    """Add a provisioned schema, and give each subject the grants in the table access.policy at the scope of the schema."""
+    """Add a provisioned schema, and give each subject the grants in the table access.policies at the scope of the schema."""
     await add_schema(pg, name, claim=claim)
     scope = name.replace("__", ".", 1)
     for subject, units in grants.items():
-        for unit_type, unit_id in units:
+        for attribute, value in units:
             await pg.connection.execute(
-                "INSERT INTO access.policy (subject, scope, unit_type, unit_id) VALUES (%s, %s, %s, %s)",
-                (subject, scope, unit_type, unit_id),
+                "INSERT INTO access.policies (subject, scope, attribute, value) VALUES (%s, %s, %s, %s)",
+                (subject, scope, attribute, value),
             )
 
 
@@ -203,7 +205,7 @@ async def claim_seed(console_api: Postgres) -> None:
         ("sales", "orders"),
         ("sales", "crm"),
         ("hr", "staff"),
-        ("default", "legacy"),
+        ("default", "sample"),
     )
 
 

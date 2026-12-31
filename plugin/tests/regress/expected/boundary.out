@@ -1,0 +1,7 @@
+\set ECHO none
+ok - scan, count, whole-row, group and subquery paths agree for permitted subjects and reject foreign scopes
+ok - dp_policy gets 42501 on counts, groups, subqueries and private access
+ok - a publication inside one transaction changes neither the count, the page, the groups nor the whole-row count
+ok - the next transaction reads the published row
+ok - current reads include the next publication on every path
+pg_data_proxy trusted boundary passed

@@ -1,0 +1,17 @@
+{
+  "pg_data_proxy_duckdb": {
+    "maxMemory": "1GB",
+    "threads": 2,
+    "secrets": {},
+    "ducklake": {
+      "catalogPath": "ducklake",
+      "targetFileSize": "512MB",
+      "snapshotExpiration": "7d",
+      "maxSnapshots": 5,
+      "maxCompactedFiles": 10,
+      "rewriteDeleteThreshold": 0.95
+    },
+    "sources": {"test": {"type": "bigquery", "settings": {}}}
+  },
+  "unrelated": {"anything": true}
+}

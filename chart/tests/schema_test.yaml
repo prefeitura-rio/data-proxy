@@ -1,0 +1,39 @@
+suite: Plugin values validation
+templates:
+  - configmap-plugins.yaml
+set:
+  redis.host: redis-writer
+tests:
+  - it: rejects the old top-level plugin key
+    set:
+      plugins: []
+    asserts:
+      - failedTemplate:
+          errorPattern: .*
+  - it: rejects the old top-level notebook configuration
+    set:
+      notebooks:
+        enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: .*
+  - it: rejects unknown DuckDB worker configuration keys
+    set:
+      sync.duckdb:
+        memoryLimit: 1GB
+        threads: 2
+        tempDirectory: /tmp/duckdb
+        tempVolume:
+          enabled: false
+          type: ephemeral
+          size: 50Gi
+        misspelled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: .*
+  - it: rejects the removed sync plugin list
+    set:
+      sync.plugins: []
+    asserts:
+      - failedTemplate:
+          errorPattern: .*

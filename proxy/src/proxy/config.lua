@@ -2,7 +2,7 @@
 
 local constants = require("proxy.constants")
 local schemas = require("proxy.schemas.main")
-local tablex = require("pl.tablex") --[[@as Tablex]]
+local tablex = require("pl.tablex")
 
 --- The function that reads the config.
 ---@class ConfigModule

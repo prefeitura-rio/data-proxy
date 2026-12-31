@@ -1,6 +1,6 @@
 -- Scope claims belong to one project. The project * belongs to a role that reaches every project. Standard JWT claims remain allowed.
 
-local types = (require("tableshape") --[[@as tableshape]]).types
+local types = require("tableshape").types
 
 local schema = types.one_of({ "*" }) + types.pattern("^[a-z][a-z0-9_]*$") + types.pattern("^[a-z][a-z0-9_]*:%*$")
 

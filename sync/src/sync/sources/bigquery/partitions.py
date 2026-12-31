@@ -11,14 +11,16 @@ from pydantic import BaseModel, ConfigDict
 from whenever import Instant, PlainDateTime
 
 from sync.executor import Executor
-from sync.sources.partitions import (
+from sync.sources.bigquery.models import (
     PartitionKindConfig,
-    PhysicalPartition,
     RangeConfig,
-    RangeSelection,
-    RemainderSelection,
     TimeConfig,
     TimeGranularity,
+)
+from sync.sources.partitions import (
+    PhysicalPartition,
+    RangeSelection,
+    RemainderSelection,
     TimeRangeSelection,
 )
 from sync.utils import sha256_hex
@@ -194,7 +196,7 @@ async def partition_rows(
     """Return validated physical partition metadata rows."""
     rows = await Executor[QueryJobConfig, Sequence[Row]](conn=bq_conn).query(
         "bigquery/partitions",
-        {"project": project, "dataset": dataset},
+        {"bigquery_project": project, "bigquery_dataset": dataset},
         params=QueryJobConfig(
             query_parameters=[ScalarQueryParameter("table_name", "STRING", table_name)]
         ),

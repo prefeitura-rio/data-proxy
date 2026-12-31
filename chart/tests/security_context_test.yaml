@@ -19,8 +19,7 @@ set:
   console.oidc.issuer: https://idp.example.test/realms/dev
   console.oidc.clientSecret: client-secret
   console.storage.endpoint: https://storage.example.test
-  notebooks.enabled: true
-  notebooks.host: notebooks.example.test
+  console.notebooks.host: notebooks.example.test
   swaggerUi.enabled: true
   postgrest.jwtSecret: shared-secret
   proxy.image: ghcr.io/example/proxy:test

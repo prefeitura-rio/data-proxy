@@ -15,7 +15,7 @@ def test_every_connection_spills_to_a_folder_of_its_own() -> None:
 
     assert len(folders) == 50
     assert all(
-        folder.parent == Path(settings.DUCKDB_TEMP_DIRECTORY) for folder in folders
+        folder.parent == Path(settings.duckdb.temp_directory) for folder in folders
     )
 
 
@@ -24,7 +24,7 @@ def test_limits_set_the_memory_the_threads_and_the_spill_folder_of_the_settings(
 ) -> None:
     """A connection takes 80% of the memory by default, so the tasks of one pod together fill the pod."""
     reference = duckdb.connect(":memory:")
-    reference.execute(f"SET memory_limit = '{settings.DUCKDB_MEMORY_LIMIT}'")
+    reference.execute(f"SET memory_limit = '{settings.duckdb.memory_limit}'")
     expected_memory = reference.execute("SELECT current_setting('memory_limit')")
     memory = expected_memory.fetchone()
     reference.close()
@@ -45,7 +45,7 @@ def test_limits_set_the_memory_the_threads_and_the_spill_folder_of_the_settings(
     assert rows == [
         (
             memory[0] if memory is not None and len(memory) > 0 else None,
-            settings.DUCKDB_THREADS,
+            settings.duckdb.threads,
             str(spill),
         )
     ]

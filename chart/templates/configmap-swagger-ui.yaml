@@ -43,11 +43,11 @@ metadata:
     app.kubernetes.io/component: swagger-ui
 data:
   schemas.js: |
-    {{- /* The sync workers write the live list. An upgrade keeps it, and values seed only the first install. */}}
+    {{- /* Sync workers publish the database schema list. An upgrade keeps the live list. */}}
     {{- $live := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-swagger-ui-schemas" (include "data-proxy.fullname" .)) }}
     {{- if and $live $live.data (index $live.data "schemas.js") }}
     {{ index $live.data "schemas.js" | trim }}
     {{- else }}
-    window.dataProxySchemas = {{ keys (.Values.sync.config.schemas | default dict) | sortAlpha | toJson }};
+    window.dataProxySchemas = [];
     {{- end }}
 {{- end }}

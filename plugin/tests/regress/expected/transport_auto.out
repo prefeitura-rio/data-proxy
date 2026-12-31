@@ -1,0 +1,3 @@
+\set ECHO none
+ERROR:  22003
+pg_data_proxy automatic transport passed

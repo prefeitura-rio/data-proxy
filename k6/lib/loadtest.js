@@ -2,15 +2,18 @@
 import http from "k6/http";
 import { sleep } from "k6";
 import {
-    HEAVY_LIMIT_MIN,
-    LOAD_TABLES,
-    LOAD_TOKEN_REFRESH_SECONDS,
-    PARTITION_COLUMN,
-    POSTGREST_URL,
-    SETUP_ATTEMPTS,
-    SETUP_RETRY_SECONDS,
+  CONSOLE_ADMIN_CLIENT_ID,
+  CONSOLE_VIEWER_CLIENT_ID,
+  FULL_SOURCE,
+  HEAVY_LIMIT_MIN,
+  LOAD_TABLES,
+  LOAD_TOKEN_REFRESH_SECONDS,
+  POSTGREST_URL,
+  SCHEMA,
+  SETUP_ATTEMPTS,
+  SETUP_RETRY_SECONDS,
 } from "./env.js";
-import { readHeader, isRecord, filterRecords, safeJson } from "./http.js";
+import { isRecord, filterRecords, safeJson } from "./http.js";
 import { requestToken } from "./auth.js";
 import { waitUntil } from "./wait.js";
 
@@ -19,12 +22,12 @@ import { waitUntil } from "./wait.js";
  * @param {string[]} allowed
  * @returns {(body: unknown) => boolean}
  */
-export function authorizedRows(field, allowed) {
-    return /** @param {unknown} body @returns {boolean} */ (body) => {
-        if (!Array.isArray(body) || body.length === 0) return false;
+function authorizedRows(field, allowed) {
+  return /** @param {unknown} body @returns {boolean} */ (body) => {
+    if (!Array.isArray(body) || body.length === 0) return false;
 
-        return body.every((row) => isRecord(row) && allowed.includes(String(row[field])));
-    };
+    return body.every((row) => isRecord(row) && allowed.includes(String(row[field])));
+  };
 }
 
 /**
@@ -32,47 +35,53 @@ export function authorizedRows(field, allowed) {
  * @param {string[]} allowed
  * @returns {(body: unknown) => boolean}
  */
-export function groupedCounts(field, allowed) {
-    return /** @param {unknown} body @returns {boolean} */ (body) => {
-        if (!Array.isArray(body) || body.length === 0) return false;
+function groupedCounts(field, allowed) {
+  return /** @param {unknown} body @returns {boolean} */ (body) => {
+    if (!Array.isArray(body) || body.length === 0) return false;
 
-        return body.every(
-            (row) =>
-                isRecord(row) && allowed.includes(String(row[field])) && typeof row.count === "number" && row.count > 0,
-        );
-    };
+    return body.every(
+      (row) =>
+        isRecord(row) &&
+        allowed.includes(String(row[field])) &&
+        typeof row.count === "number" &&
+        row.count > 0,
+    );
+  };
 }
 
 /**
  * @param {string} field
  * @returns {(body: unknown) => boolean}
  */
-export function sortedDescending(field) {
-    return /** @param {unknown} body @returns {boolean} */ (body) => {
-        const values = filterRecords(body).map((row) => String(row[field]));
+function sortedDescending(field) {
+  return /** @param {unknown} body @returns {boolean} */ (body) => {
+    const values = filterRecords(body).map((row) => String(row[field]));
 
-        return values.every((value, index) => index === 0 || values[index - 1] >= value);
-    };
+    return values.every((value, index) => index === 0 || (values[index - 1] ?? "") >= value);
+  };
 }
 
 /**
  * @param {string} status
  * @returns {(body: unknown) => boolean}
  */
-export function hasStatus(status) {
-    return /** @param {unknown} body @returns {boolean} */ (body) => {
-        if (!Array.isArray(body) || body.length === 0) return false;
+function hasStatus(status) {
+  return /** @param {unknown} body @returns {boolean} */ (body) => {
+    if (!Array.isArray(body) || body.length === 0) return false;
 
-        return body.every((row) => isRecord(row) && isRecord(row.metadata) && row.metadata.status === status);
-    };
+    return body.every(
+      (row) => isRecord(row) && isRecord(row.metadata) && row.metadata.status === status,
+    );
+  };
 }
 
 /**
  * @param {...((body: unknown) => boolean)} checks
  * @returns {(body: unknown) => boolean}
  */
-export function combineChecks(...checks) {
-    return /** @param {unknown} body @returns {boolean} */ (body) => checks.every((item) => item(body));
+function combineChecks(...checks) {
+  return /** @param {unknown} body @returns {boolean} */ (body) =>
+    checks.every((item) => item(body));
 }
 
 /**
@@ -81,9 +90,9 @@ export function combineChecks(...checks) {
  * @returns {TokenData}
  */
 export function tokenWithExpiry(clientId) {
-    const { token, lifetime } = requestToken(clientId);
+  const { token, lifetime } = requestToken(clientId);
 
-    return { token, expiresAt: Date.now() + lifetime * 1000 };
+  return { token, expiresAt: Date.now() + lifetime * 1000 };
 }
 
 /**
@@ -92,15 +101,15 @@ export function tokenWithExpiry(clientId) {
  * @returns {boolean}
  */
 function isTransient(response) {
-    if (response.status === 0) return true;
+  if (response.status === 0) return true;
 
-    try {
-        JSON.parse(String(response.body));
+  try {
+    JSON.parse(String(response.body));
 
-        return false;
-    } catch {
-        return true;
-    }
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -110,14 +119,14 @@ function isTransient(response) {
  * @returns {K6Response}
  */
 export function setupGet(url, params) {
-    let response = http.get(url, params);
+  let response = http.get(url, params);
 
-    for (let attempt = 1; attempt < SETUP_ATTEMPTS && isTransient(response); attempt++) {
-        sleep(SETUP_RETRY_SECONDS);
-        response = http.get(url, params);
-    }
+  for (let attempt = 1; attempt < SETUP_ATTEMPTS && isTransient(response); attempt++) {
+    sleep(SETUP_RETRY_SECONDS);
+    response = http.get(url, params);
+  }
 
-    return response;
+  return response;
 }
 
 /**
@@ -125,138 +134,53 @@ export function setupGet(url, params) {
  * @param {string} token
  */
 export function waitForLocalTables(token) {
-    let missing = LOAD_TABLES;
+  let missing = LOAD_TABLES;
 
-    const populated = waitUntil(
-        1200,
-        () => {
-            missing = LOAD_TABLES.filter((table) => {
-                const response = setupGet(`${POSTGREST_URL}/${table}?limit=1`, {
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                        "Accept-Profile": "default__test",
-                    },
-                    tags: { name: `load_setup:${table}` },
-                });
+  const populated = waitUntil(
+    1200,
+    () => {
+      missing = LOAD_TABLES.filter((table) => {
+        const response = setupGet(`${POSTGREST_URL}/${table}?limit=1`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Accept-Profile": "default__test",
+          },
+          tags: { name: `load_setup:${table}` },
+        });
 
-                const body = safeJson(response);
+        const body = safeJson(response);
 
-                return response.status !== 200 || !Array.isArray(body) || body.length === 0;
-            });
+        return response.status !== 200 || !Array.isArray(body) || body.length === 0;
+      });
 
-            return missing.length === 0;
-        },
-        "the sync to restore the load tables",
-    );
+      return missing.length === 0;
+    },
+    "the sync to restore the load tables",
+  );
 
-    if (!populated) throw new Error(`Local tables were not populated before load: ${missing.join(", ")}`);
+  if (!populated)
+    throw new Error(`Local tables were not populated before load: ${missing.join(", ")}`);
 }
 
 /**
- * Returns the two days immediately before the oldest DuckLake partition, read from a pinned snapshot.
- * @param {string} token
- * @returns {string[]}
- */
-export function fallbackDates(token) {
-    const headers = { Authorization: `Bearer ${token}`, "Accept-Profile": "default__test" };
-
-    const snapshot = setupGet(`${POSTGREST_URL}/rpc/snapshot`, {
-        headers,
-        tags: { name: "load_setup:snapshot" },
-    });
-
-    if (snapshot.status !== 200) {
-        throw new Error(`Could not read the latest DuckLake snapshot: ${snapshot.body}`);
-    }
-
-    const response = setupGet(
-        `${POSTGREST_URL}/partitioned_table?select=${PARTITION_COLUMN}&order=${PARTITION_COLUMN}.asc&limit=1`,
-        {
-            headers: { ...headers, "X-DuckLake-Snapshot": String(safeJson(snapshot) ?? "") },
-            tags: { name: "load_setup:fallback_dates" },
-        },
-    );
-
-    const body = safeJson(response);
-    const rows = filterRecords(body);
-    const partition = String(rows[0]?.[PARTITION_COLUMN] || "");
-
-    if (response.status !== 200 || !/^\d{4}-\d{2}-\d{2}$/.test(partition)) {
-        throw new Error(`Could not discover the oldest DuckLake partition: ${response.body}`);
-    }
-
-    const date = new Date(`${partition}T00:00:00Z`);
-
-    /** @type {string[]} */
-    const dates = [];
-
-    for (let days = 1; days <= 2; days++) {
-        const older = new Date(date.getTime());
-        older.setUTCDate(older.getUTCDate() - days);
-        dates.push(older.toISOString().slice(0, 10));
-    }
-
-    return dates;
-}
-
-/**
- * Returns the first ids that the test user can read from big_table.
+ * Returns the first ids that the test user can read from load_table.
  * @param {string} token
  * @returns {string[]}
  */
 export function visibleIds(token) {
-    const response = setupGet(`${POSTGREST_URL}/big_table?select=id&limit=1000`, {
-        headers: { Authorization: `Bearer ${token}`, "Accept-Profile": "default__test" },
-        tags: { name: "load_setup:ids" },
-    });
+  const response = setupGet(`${POSTGREST_URL}/load_table?select=id&limit=1000`, {
+    headers: { Authorization: `Bearer ${token}`, "Accept-Profile": "default__test" },
+    tags: { name: "load_setup:ids" },
+  });
 
-    const body = safeJson(response);
-    const ids = filterRecords(body).map((row) => String(row.id));
+  const body = safeJson(response);
+  const ids = filterRecords(body).map((row) => String(row.id));
 
-    if (response.status !== 200 || ids.length === 0) {
-        throw new Error(`Could not read any big_table id: ${response.body}`);
-    }
+  if (response.status !== 200 || ids.length === 0) {
+    throw new Error(`Could not read any load_table id: ${response.body}`);
+  }
 
-    return ids;
-}
-
-/**
- * Returns the latest snapshot and the older snapshots that big_table can still be read at.
- * @param {string} token
- * @returns {string[]}
- */
-export function readableSnapshots(token) {
-    const headers = { Authorization: `Bearer ${token}`, "Accept-Profile": "default__test" };
-
-    const latest = setupGet(`${POSTGREST_URL}/rpc/snapshot`, {
-        headers,
-        tags: { name: "load_setup:snapshot" },
-    });
-
-    const parsed = safeJson(latest);
-    const current = Number(parsed);
-
-    if (latest.status !== 200 || parsed === null || !Number.isInteger(current)) {
-        throw new Error(`Could not read the latest DuckLake snapshot: ${latest.body}`);
-    }
-
-    // A cluster that is younger than an age has no such snapshot, and the probe of it would be a request that must fail.
-    return [0, 1, 5, 20, 50]
-        .map((age) => current - age)
-        .filter((snapshot) => snapshot >= 0)
-        .map(String)
-        .filter((snapshot) => {
-            const response = setupGet(`${POSTGREST_URL}/big_table?select=id&limit=1`, {
-                headers: { ...headers, "X-DuckLake-Snapshot": snapshot },
-                tags: { name: "load_setup:snapshot_probe" },
-                // Retention can remove older snapshots. A 404 is an expected discovery result.
-                responseCallback: http.expectedStatuses(200, 404),
-            });
-
-            const body = safeJson(response);
-
-            return response.status === 200 && Array.isArray(body) && body.length > 0;
-        });
+  return ids;
 }
 
 /** @type {Record<string, TokenData>} */
@@ -265,52 +189,28 @@ const vuTokens = {};
 /**
  * Returns a valid token for the given client, refreshing it before it expires.
  * @param {string} clientId
- * @param {TokenData} current
+ * @param {TokenData | undefined} current
  * @returns {TokenData}
  */
 export function ensureToken(clientId, current) {
-    const known = vuTokens[clientId] ?? current;
+  const known = vuTokens[clientId] ?? current;
 
-    if (Date.now() < known.expiresAt - LOAD_TOKEN_REFRESH_SECONDS * 1000) {
-        vuTokens[clientId] = known;
+  if (known !== undefined && Date.now() < known.expiresAt - LOAD_TOKEN_REFRESH_SECONDS * 1000) {
+    vuTokens[clientId] = known;
 
-        return known;
-    }
+    return known;
+  }
 
-    const next = tokenWithExpiry(clientId);
-    vuTokens[clientId] = next;
+  const next = tokenWithExpiry(clientId);
+  vuTokens[clientId] = next;
 
-    return next;
-}
-
-/**
- * Classifies the source header without treating a cache hit as a source.
- * @param {K6Response} response
- * @returns {"ducklake" | "fallback" | null}
- */
-export function sourceKind(response) {
-    const source = readHeader(response, "X-Source");
-    if (source === "ducklake") return "ducklake";
-    if (source.includes("ducklake+")) return "fallback";
-
-    return null;
-}
-
-/**
- * Classifies a response as a cache hit, or by the source that served it.
- * @param {K6Response} response
- * @returns {"cache" | "ducklake" | "fallback" | null}
- */
-export function responseSource(response) {
-    if (readHeader(response, "X-Cache") === "HIT") return "cache";
-
-    return sourceKind(response);
+  return next;
 }
 
 const DURATION_UNIT_SECONDS = new Map([
-    ["s", 1],
-    ["m", 60],
-    ["h", 3600],
+  ["s", 1],
+  ["m", 60],
+  ["h", 3600],
 ]);
 
 /**
@@ -318,12 +218,13 @@ const DURATION_UNIT_SECONDS = new Map([
  * @returns {number}
  */
 export function durationSeconds(value) {
-    const match = /^(\d+)(s|m|h)$/.exec(value);
-    if (!match) throw new Error(`Unsupported profile duration: ${value}`);
-    const scale = DURATION_UNIT_SECONDS.get(match[2]);
-    if (scale === undefined) throw new Error(`Unsupported profile duration unit: ${match[2]}`);
+  const match = /^(\d+)(s|m|h)$/.exec(value);
+  if (!match) throw new Error(`Unsupported profile duration: ${value}`);
+  const [, amount = "", unit = ""] = match;
+  const scale = DURATION_UNIT_SECONDS.get(unit);
+  if (scale === undefined) throw new Error(`Unsupported profile duration unit: ${unit}`);
 
-    return Number(match[1]) * scale;
+  return Number(amount) * scale;
 }
 
 /**
@@ -332,12 +233,140 @@ export function durationSeconds(value) {
  * @returns {T}
  */
 export function randomItem(items) {
-    return items[Math.floor(Math.random() * items.length)];
+  const item = items[Math.floor(Math.random() * items.length)];
+  if (item === undefined) throw new Error("Cannot pick from an empty list");
+
+  return item;
 }
 
 /**
  * @returns {number}
  */
 export function uniqueLimit() {
-    return HEAVY_LIMIT_MIN + Math.floor(Math.random() * HEAVY_LIMIT_MIN);
+  return HEAVY_LIMIT_MIN + Math.floor(Math.random() * HEAVY_LIMIT_MIN);
 }
+
+/** @type {Route[]} */
+export const ROUTES = [
+  {
+    profile: "default__test",
+    path: "/full_table?unit_id=eq.unit_1&limit=20",
+    name: "test_full_table_unit_1",
+    weight: 30,
+    clients: ["api"],
+    checkBody: authorizedRows("unit_id", ["unit_1"]),
+  },
+  {
+    profile: "default__test",
+    path: "/full_table?unit_id=eq.unit_2&limit=20",
+    name: "test_full_table_unit_2",
+    weight: 30,
+    clients: ["api_no_policy"],
+    checkBody: authorizedRows("unit_id", ["unit_2"]),
+  },
+  {
+    profile: "default__test",
+    path: "/multi_rls_table?region_id=eq.region_1&limit=20",
+    name: "test_multi_rls_table_region_1",
+    weight: 20,
+    clients: ["api"],
+    checkBody: authorizedRows("region_id", ["region_1"]),
+  },
+  {
+    profile: "default__test",
+    path: "/multi_rls_table?group_id=eq.group_1&limit=20",
+    name: "test_multi_rls_table_group_1",
+    weight: 15,
+    clients: ["api"],
+    checkBody: authorizedRows("group_id", ["group_1"]),
+  },
+  {
+    profile: "default__test",
+    path: "/multi_rls_table?select=region_id,group_id,count()",
+    name: "test_multi_rls_table_group_by",
+    heavy: true,
+    weight: 5,
+    clients: ["api"],
+    checkBody: groupedCounts("region_id", ["region_1", "region_2", "region_3"]),
+  },
+  {
+    profile: "default__test",
+    path: "/load_table?select=metadata->>status,count()",
+    name: "test_load_table_group_by_json",
+    heavy: true,
+    weight: 5,
+    clients: ["api"],
+    checkBody: groupedCounts("status", ["active", "inactive", "pending"]),
+  },
+  {
+    profile: "default__test",
+    path: "/load_table?select=id,name,unit_id,metadata&order=name.desc",
+    name: "test_load_table_scan_sorted",
+    heavy: true,
+    weight: 5,
+    clients: ["api"],
+    checkBody: combineChecks(authorizedRows("unit_id", ["unit_1"]), sortedDescending("name")),
+  },
+  {
+    profile: "default__test",
+    path: "/load_table?select=id,unit_id,metadata&metadata->>status=eq.active&order=id.desc",
+    name: "test_load_table_json_filter_sorted",
+    heavy: true,
+    weight: 5,
+    clients: ["api"],
+    checkBody: combineChecks(
+      authorizedRows("unit_id", ["unit_1"]),
+      hasStatus("active"),
+      sortedDescending("id"),
+    ),
+  },
+];
+
+const BOTH_CONSOLE_CLIENTS = [CONSOLE_VIEWER_CLIENT_ID, CONSOLE_ADMIN_CLIENT_ID];
+
+/**
+ * What the web app reads from the console schema of PostgREST: the tabs Sync, Config and Query. Reads only.
+ * @type {ConsoleRoute[]}
+ */
+export const CONSOLE_ROUTES = [
+  {
+    name: "overview",
+    path: "/overview",
+    clients: BOTH_CONSOLE_CLIENTS,
+    nonEmpty: true,
+    checkRows: (rows) => rows.some((row) => row.name === SCHEMA),
+  },
+  {
+    name: "runs",
+    path: "/rpc/run?order=created_at.desc&limit=20",
+    clients: BOTH_CONSOLE_CLIENTS,
+    nonEmpty: true,
+  },
+  { name: "tasks", path: "/tasks?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+  { name: "logs", path: "/logs?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },
+  { name: "errors", path: "/errors?limit=20", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: false },
+  { name: "health", path: "/health", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+  { name: "synced", path: "/synced?limit=50", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+  { name: "schedules", path: "/rpc/schedule", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+  { name: "queues", path: "/queues", clients: BOTH_CONSOLE_CLIENTS, nonEmpty: true },
+  {
+    name: "schemas",
+    path: "/schemas?select=name",
+    clients: BOTH_CONSOLE_CLIENTS,
+    nonEmpty: true,
+    checkRows: (rows) => rows.some((row) => row.name === SCHEMA),
+  },
+  {
+    name: "tables",
+    path: "/tables?select=name,schema&limit=50",
+    clients: BOTH_CONSOLE_CLIENTS,
+    nonEmpty: true,
+  },
+  {
+    name: "table_files",
+    path: `/rpc/files?schema=${SCHEMA}&table=${FULL_SOURCE}`,
+    clients: [CONSOLE_ADMIN_CLIENT_ID],
+    nonEmpty: true,
+    checkRows: (rows) => rows.every((row) => String(row.path).endsWith(".parquet")),
+  },
+];

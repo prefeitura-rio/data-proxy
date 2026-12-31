@@ -1,5 +1,8 @@
+#!/usr/bin/env nu
+
+# Prepare test databases with migrations, request roles, access rules and persistent DuckDB secrets.
+
 use lib.nu [
-    read-text
     dbos-migrate
     fail
     goose-up
@@ -13,8 +16,7 @@ const DUCKDB_SETTINGS = [
     duckdb.unsafe_allow_mixed_transactions
 ]
 
-# Prepare test databases with migrations, request roles, access rules and persistent DuckDB secrets.
-def main []: nothing -> nothing {
+try {
     let port = $env.TEST_POSTGRES_PORT
     let templates = $env.DEVENV_ROOT | path join sync tests templates postgres
 
@@ -34,24 +36,10 @@ def main []: nothing -> nothing {
 
     render-template ($templates | path join fixture.sql) | run-sql (test-url test_template $port)
 
-    let rules_text = read-text ($env.DEVENV_ROOT | path join chart files config rbac.toml)
-    let rules = try {
-        $rules_text | from toml
-    } catch {|err|
-        fail $'Cannot parse rbac.toml: ($err.msg)'
-    }
-
-    let rbac_sql = render-template ($env.DEVENV_ROOT | path join chart files templates postgres load_rbac.sql) {
-        rules: $rules
-        anonymous_role: '"anon"'
-        source_hash: ($rules_text | hash sha256)
-    }
-
     for database in [test_template test dbos_system] {
         let url = test-url $database $port
         dbos-migrate $url
         goose-up console $url
-        $rbac_sql | run-sql $url
         'DELETE FROM dbos.workflow_status;' | run-sql $url
     }
 
@@ -60,10 +48,10 @@ def main []: nothing -> nothing {
     }
 
     render-template ($templates | path join create_ducklake_catalog_secret.sql) {
-        host: localhost
-        port: $port
-        database: ducklake
-        user: test
-        password: test
+        catalog_host: localhost
+        catalog_port: $port
+        catalog_database: ducklake
+        catalog_user: test
+        catalog_password: test
     } | run-sql (test-url test $port)
-}
+} catch {|err| fail $'Prepare the test databases: ($err.msg)' }

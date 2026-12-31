@@ -8,27 +8,6 @@ templates:
 set:
   redis.host: redis-writer
 tests:
-  - it: gives the configure-db Job the signer login and its password
-    documentSelector:
-      path: metadata.name
-      value: data-proxy-configure-db-0
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: SIGNER_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: data-proxy-signer
-                key: password
-        template: jobs.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: AUTH_SIGNER_ROLE
-            value: console_signer
-        template: jobs.yaml
-
   - it: gives the provision Job the signer login that each reader role goes to
     documentSelector:
       path: metadata.labels["app.kubernetes.io/component"]

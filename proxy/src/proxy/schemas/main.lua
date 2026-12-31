@@ -1,8 +1,8 @@
 -- The registry of the schemas of the data that the proxy does not create and of its config.
 
 local Schema = require("proxy.schemas.schema")
-local dir = require("pl.dir") --[[@as pl.dir]]
-local path = require("pl.path") --[[@as pl.path]]
+local dir = require("pl.dir")
+local path = require("pl.path")
 local regex = require("proxy.regex")
 
 --- The registry of the schemas. A schema is a field of the registry, by name: schemas.cached_entry.

@@ -5,6 +5,7 @@ import {
 	inProject,
 	physicalName,
 	projectProblem,
+	schemaConnectionProblem,
 	schemaPayload,
 	schemaPattern,
 	schemaProblem
@@ -33,12 +34,20 @@ describe('physicalName', () => {
 
 describe('schemaPayload', () => {
 	it('sends the project and the short name, and not the physical name', () => {
-		const body = schemaPayload(form({ project: 'sales', short_name: ' orders ', claim: 'cpf', encrypted: 'on' }));
+		const body = schemaPayload(
+			form({
+				project: 'sales',
+				short_name: ' orders ',
+				connection: ' test ',
+				claim: 'cpf',
+				encrypted: 'on'
+			})
+		);
 
 		expect(body).toEqual({
 			project: 'sales',
 			short_name: 'orders',
-			source: 'bigquery',
+			connection: 'test',
 			claim: 'cpf',
 			encrypted: true
 		});
@@ -52,12 +61,28 @@ describe('schemaPayload', () => {
 		expect(schemaPayload(form(entries)).project).toBe(project);
 	});
 
-	it('keeps the source that the form names, and leaves a blank claim empty', () => {
-		const body = schemaPayload(form({ project: 'sales', short_name: 'x', source: 'other', claim: ' ' }));
+	it('keeps the connection that the form names, and leaves a blank claim empty', () => {
+		const body = schemaPayload(form({ project: 'sales', short_name: 'x', connection: 'warehouse', claim: ' ' }));
 
-		expect(body.source).toBe('other');
+		expect(body.connection).toBe('warehouse');
 		expect(body.claim).toBeNull();
 		expect(body.encrypted).toBe(false);
+	});
+
+	it('does not default a missing connection', () => {
+		expect(schemaPayload(form({ short_name: 'orders' })).connection).toBe('');
+	});
+});
+
+describe('schemaConnectionProblem', () => {
+	it.each([
+		['a named connection', { connection: 'test' }, null],
+		['no connection', {}, 'Choose a connection.'],
+		['a blank connection', { connection: ' ' }, 'Choose a connection.'],
+		['an obsolete source', { connection: 'test', source: 'bigquery' }, 'Use connection, not source or settings.'],
+		['obsolete settings', { connection: 'test', settings: '{}' }, 'Use connection, not source or settings.']
+	])('%s', (_name, entries, expected) => {
+		expect(schemaConnectionProblem(form(entries))).toBe(expected);
 	});
 });
 
@@ -92,6 +117,9 @@ describe('projectProblem', () => {
 	it.each([
 		['a reserved name', 'access', 'The project name access is reserved.'],
 		['the name of a console route', 'docs', 'The project name docs is reserved.'],
+		['the schema of the configuration tooling', 'schemas', 'The project name schemas is reserved.'],
+		['the schema of the PostgREST hooks', 'postgrest', 'The project name postgrest is reserved.'],
+		['the schema of the shared RPCs', 'api', 'The project name api is reserved.'],
 		['a free name', 'sales', null],
 		['a name that only starts like a reserved one', 'accessx', null]
 	])('%s', (_name, name, expected) => {

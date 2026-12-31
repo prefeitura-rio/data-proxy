@@ -23,9 +23,9 @@ describe('decodeIdentity', () => {
 	});
 
 	it('reads the project * of an operator', () => {
-		expect(decodeIdentity(token({ sub: 'ana', role: 'dp_operator', project: '*' }))).toEqual({
+		expect(decodeIdentity(token({ sub: 'ana', role: 'dp_platform', project: '*' }))).toEqual({
 			name: 'ana',
-			role: 'dp_operator',
+			role: 'dp_platform',
 			project: '*',
 			schemas: []
 		});

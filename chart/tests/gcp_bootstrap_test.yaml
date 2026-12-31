@@ -3,7 +3,7 @@ templates:
   - jobs.yaml
   - deployment-sync.yaml
 set:
-  gcp.existingSecret: gcp-credentials
+  s3.bootstrap.credentials.existingSecret: gcp-credentials
 tests:
   - it: gives the S3 bootstrap Job the key file, because the GCS remote of rclone reads it
     template: jobs.yaml
@@ -15,17 +15,17 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: GOOGLE_APPLICATION_CREDENTIALS
-            value: /gcp/key.json
+            value: /s3-bootstrap-credentials/key.json
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
-            name: gcp
-            mountPath: /gcp
+            name: s3-bootstrap-credentials
+            mountPath: /s3-bootstrap-credentials
             readOnly: true
       - contains:
           path: spec.template.spec.volumes
           content:
-            name: gcp
+            name: s3-bootstrap-credentials
             secret:
               secretName: gcp-credentials
 
@@ -36,34 +36,34 @@ tests:
           path: spec.template.spec.initContainers[0].env
           content:
             name: GOOGLE_APPLICATION_CREDENTIALS
-            value: /gcp/key.json
+            value: /s3-bootstrap-credentials/key.json
       - contains:
           path: spec.template.spec.initContainers[0].volumeMounts
           content:
-            name: gcp
-            mountPath: /gcp
+            name: s3-bootstrap-credentials
+            mountPath: /s3-bootstrap-credentials
             readOnly: true
 
-  - it: gives the configure-db Job a volume for the key file that its wait-for-s3 init container mounts
+  - it: gives the provision Job a volume for the key file that its wait-for-s3 init container mounts
     template: jobs.yaml
     documentSelector:
-      path: metadata.name
-      value: data-proxy-configure-db-0
+      path: metadata.labels["app.kubernetes.io/component"]
+      value: provision
     asserts:
       - contains:
           path: spec.template.spec.volumes
           content:
-            name: gcp
+            name: s3-bootstrap-credentials
             secret:
               secretName: gcp-credentials
 
   - it: adds no key file without the secret
     set:
-      gcp.existingSecret: ""
+      s3.bootstrap.credentials.existingSecret: ""
     template: deployment-sync.yaml
     asserts:
       - notContains:
           path: spec.template.spec.initContainers[0].env
           content:
             name: GOOGLE_APPLICATION_CREDENTIALS
-            value: /gcp/key.json
+            value: /s3-bootstrap-credentials/key.json

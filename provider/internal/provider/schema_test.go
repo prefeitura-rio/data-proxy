@@ -15,8 +15,7 @@ import (
 )
 
 // schemaRowJSON is the row that the fake API answers for the schema orders of the project sales.
-const schemaRowJSON = `{"name":"sales_orders","project":"sales","short_name":"orders","source":"bigquery",` +
-	`"settings":{"b":1,"a":2},` +
+const schemaRowJSON = `{"name":"sales_orders","project":"sales","short_name":"orders","connection":"test",` +
 	`"claim":"preferred_username","encrypted":false,"updated_at":"2026-01-01T00:00:00Z","updated_by":"terraform"}`
 
 // healthReadyStep() is the answer of the health view for a schema that exists.
@@ -60,8 +59,7 @@ func schemaPlan(createTimeout string) provider.SchemaModel {
 		Project:            types.StringValue("sales"),
 		ShortName:          types.StringValue("orders"),
 		Name:               types.StringUnknown(),
-		Source:             types.StringValue("bigquery"),
-		Settings:           types.StringValue(`{"a": 2, "b": 1}`),
+		Connection:         types.StringValue("test"),
 		Claim:              types.StringValue("preferred_username"),
 		Encrypted:          types.BoolValue(false),
 		DeletionProtection: types.BoolValue(true),
@@ -76,14 +74,41 @@ func schemaPlan(createTimeout string) provider.SchemaModel {
 func schemaState(protected bool, deleteTimeout string) provider.SchemaModel {
 	model := schemaPlan("")
 	provider.ApplySchemaRow(&model, client.Schema{
-		Name: "sales_orders", Project: "sales", ShortName: "orders", Source: "bigquery",
-		Settings: []byte(`{"a":2,"b":1}`), Claim: new("preferred_username"), UpdatedAt: "old", UpdatedBy: "old",
+		Name: "sales_orders", Project: "sales", ShortName: "orders", Connection: "test",
+		Claim: new("preferred_username"), UpdatedAt: "old", UpdatedBy: "old",
 	})
-	model.Settings = types.StringValue(`{"a": 2, "b": 1}`)
 	model.DeletionProtection = types.BoolValue(protected)
 	model.Timeouts = makeTimeouts("", deleteTimeout)
 
 	return model
+}
+
+func TestSchemaConnectionContract(t *testing.T) {
+	t.Parallel()
+
+	s := resourceSchema(t, provider.SchemaResourceWithNoRetry())
+	connection, exists := s.Attributes["connection_name"]
+	if !exists {
+		t.Fatal("the schema must declare a connection_name attribute")
+	}
+
+	if !connection.IsRequired() || connection.IsOptional() || connection.IsComputed() {
+		t.Errorf("connection = %+v, want a required attribute without a default", connection)
+	}
+
+	data := dataSourceSchema(t, provider.NewSchemaDataSource())
+	if connection, exists := data.Attributes["connection_name"]; !exists || !connection.IsComputed() {
+		t.Error("the schema data source must expose the connection")
+	}
+
+	for _, obsolete := range []string{"source", "settings", "connection"} {
+		if _, exists := s.Attributes[obsolete]; exists {
+			t.Errorf("the schema must reject obsolete %s input", obsolete)
+		}
+		if _, exists := data.Attributes[obsolete]; exists {
+			t.Errorf("the schema data source must not expose %s", obsolete)
+		}
+	}
 }
 
 func TestSchemaCreate(t *testing.T) {
@@ -95,7 +120,7 @@ func TestSchemaCreate(t *testing.T) {
 		profile:  "config",
 		status:   201,
 		response: "[" + schemaRowJSON + "]",
-		body: `{"project":"sales","short_name":"orders","source":"bigquery","settings":{"a":2,"b":1},` +
+		body: `{"project":"sales","short_name":"orders","connection":"test",` +
 			`"claim":"preferred_username","encrypted":false}`,
 	}
 
@@ -163,8 +188,8 @@ func TestSchemaCreate(t *testing.T) {
 				t.Errorf("name = %q, id = %q, want the physical name", state.Name.ValueString(), state.ID.ValueString())
 			}
 
-			if state.Settings.ValueString() != `{"a": 2, "b": 1}` {
-				t.Errorf("settings = %q, want the layout of the configuration", state.Settings.ValueString())
+			if state.Connection.ValueString() != "test" {
+				t.Errorf("connection = %q, want test", state.Connection.ValueString())
 			}
 		})
 	}
@@ -197,7 +222,9 @@ func TestSchemaRead(t *testing.T) {
 
 			testSchema := newTestSchema(t, testCase.steps)
 			s := resourceSchema(t, testSchema)
-			state := makeState(t, s, schemaState(true, ""))
+			model := schemaState(true, "")
+			model.Connection = types.StringValue("stale")
+			state := makeState(t, s, model)
 			resp := resource.ReadResponse{State: state}
 
 			testSchema.Read(context.Background(), resource.ReadRequest{State: state}, &resp)
@@ -218,8 +245,8 @@ func TestSchemaRead(t *testing.T) {
 
 				resp.State.Get(context.Background(), &read)
 
-				if read.UpdatedAt.ValueString() != "2026-01-01T00:00:00Z" || read.Settings.ValueString() != `{"a": 2, "b": 1}` {
-					t.Errorf("state = %+v, want the refreshed row with the layout of the provider.Settings kept", read)
+				if read.UpdatedAt.ValueString() != "2026-01-01T00:00:00Z" || read.Connection.ValueString() != "test" {
+					t.Errorf("state = %+v, want the refreshed row with its connection", read)
 				}
 			}
 		})
@@ -239,8 +266,9 @@ func TestSchemaUpdate(t *testing.T) {
 		{
 			name: "the server accepts the write",
 			step: step{
-				method: "PATCH", uri: "/schemas?name=eq.sales_orders", profile: "config", response: "[" + schemaRowJSON + "]",
-				body: `{"source":"bigquery","settings":{"a":2,"b":1},"claim":"preferred_username","encrypted":false}`,
+				method: "PATCH", uri: "/schemas?name=eq.sales_orders", profile: "config",
+				response: "[" + strings.ReplaceAll(schemaRowJSON, `"connection":"test"`, `"connection":"warehouse"`) + "]",
+				body:     `{"connection":"warehouse","claim":"preferred_username","encrypted":false}`,
 			},
 		},
 		{
@@ -261,6 +289,7 @@ func TestSchemaUpdate(t *testing.T) {
 			res := newTestSchema(t, []step{testCase.step})
 			s := resourceSchema(t, res)
 			plan := schemaState(true, "")
+			plan.Connection = types.StringValue("warehouse")
 			resp := resource.UpdateResponse{State: makeState(t, s, plan)}
 
 			res.Update(context.Background(), resource.UpdateRequest{Plan: makePlan(t, s, plan), State: makeState(t, s, plan)}, &resp)
@@ -270,6 +299,12 @@ func TestSchemaUpdate(t *testing.T) {
 			if testCase.wantSummary == "" {
 				if len(got) != 0 {
 					t.Fatalf("diagnostics = %+v, want none", got)
+				}
+
+				var state provider.SchemaModel
+				resp.State.Get(context.Background(), &state)
+				if state.Connection.ValueString() != "warehouse" {
+					t.Errorf("connection = %q, want warehouse", state.Connection.ValueString())
 				}
 
 				return
@@ -386,7 +421,7 @@ func TestAccSchemaResource(t *testing.T) {
 				Check: acc.ComposeAggregateTestCheckFunc(
 					acc.TestCheckResourceAttr("data_proxy_schema.this", "name", physical),
 					acc.TestCheckResourceAttr("data_proxy_schema.this", "id", physical),
-					acc.TestCheckResourceAttr("data_proxy_schema.this", "source", "bigquery"),
+					acc.TestCheckResourceAttr("data_proxy_schema.this", "connection_name", "test"),
 					acc.TestCheckResourceAttr("data_proxy_schema.this", "claim", "preferred_username"),
 				),
 			},
@@ -422,6 +457,7 @@ func TestAccSchemaResourceInTheDefaultProject(t *testing.T) {
 resource "data_proxy_schema" "this" {
   provider            = data-proxy
   short_name          = %q
+  connection_name     = "test"
   deletion_protection = false
 
   timeouts {
@@ -437,51 +473,4 @@ resource "data_proxy_schema" "this" {
 			},
 		},
 	})
-}
-
-// TestSchemaUpgradeStateNamesTheSchemaByItsProject checks that the upgrade of the state from version 0 gives each
-// schema
-// the physical name with two underscores, also in the project default.
-func TestSchemaUpgradeStateNamesTheSchemaByItsProject(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		project string
-		short   string
-		want    string
-	}{
-		{name: "a schema of another project", project: "sales", short: "orders", want: "sales__orders"},
-		{name: "a schema of the project default", project: "default", short: "hr", want: "default__hr"},
-	}
-
-	for _, testCase := range tests {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-
-			testSchema := as[*provider.SchemaResource](t, provider.NewSchemaResource())
-			upgrader := testSchema.UpgradeState(context.Background())[0]
-			old := schemaState(true, "")
-			old.Project = types.StringValue(testCase.project)
-			old.ShortName = types.StringValue(testCase.short)
-			old.ID = types.StringValue(testCase.short)
-			old.Name = types.StringValue(testCase.short)
-			prior := makeState(t, *upgrader.PriorSchema, old)
-			resp := resource.UpgradeStateResponse{State: nullState(resourceSchema(t, testSchema))}
-
-			upgrader.StateUpgrader(context.Background(), resource.UpgradeStateRequest{State: &prior}, &resp)
-
-			if resp.Diagnostics.HasError() {
-				t.Fatalf("upgrade: %v", resp.Diagnostics)
-			}
-
-			var got provider.SchemaModel
-
-			resp.State.Get(context.Background(), &got)
-
-			if got.ID.ValueString() != testCase.want || got.Name.ValueString() != testCase.want {
-				t.Errorf("id and name = %q and %q, want %q", got.ID.ValueString(), got.Name.ValueString(), testCase.want)
-			}
-		})
-	}
 }

@@ -28,4 +28,4 @@ runs:
 
     - name: Install devenv
       shell: bash
-      run: nix profile add nixpkgs#devenv
+      run: nix profile add github:cachix/devenv/v2.4.0#devenv

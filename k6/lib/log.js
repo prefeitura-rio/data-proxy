@@ -13,9 +13,9 @@ let lastRequest;
  * @returns {string}
  */
 const quote = (value) => {
-    const text = String(value);
+  const text = String(value);
 
-    return /^[\w.:/@+-]+$/.test(text) ? text : JSON.stringify(text);
+  return /^[\w.:/@+-]+$/.test(text) ? text : JSON.stringify(text);
 };
 
 /**
@@ -23,7 +23,7 @@ const quote = (value) => {
  * @param {string} name
  */
 export function setScenario(name) {
-    current = { scenario: name };
+  current = { scenario: name };
 }
 
 /**
@@ -33,13 +33,16 @@ export function setScenario(name) {
  * @returns {string}
  */
 function render(event, fields) {
-    /** @type {Fields} */
-    const all = { ...current, event, ...fields };
+  /** @type {Fields} */
+  const all = { ...current, event, ...fields };
 
-    return Object.entries(all)
-        .filter(/** @returns {entry is [string, string | number | boolean]} */ (entry) => entry[1] !== undefined)
-        .map(([key, value]) => `${key}=${quote(value)}`)
-        .join(" ");
+  return Object.entries(all)
+    .filter(
+      /** @returns {entry is [string, string | number | boolean]} */ (entry) =>
+        entry[1] !== undefined,
+    )
+    .map(([key, value]) => `${key}=${quote(value)}`)
+    .join(" ");
 }
 
 /**
@@ -48,7 +51,7 @@ function render(event, fields) {
  * @param {Fields} [fields={}]
  */
 export function info(event, fields = {}) {
-    console.log(render(event, fields));
+  console.log(render(event, fields));
 }
 
 /**
@@ -57,7 +60,7 @@ export function info(event, fields = {}) {
  * @param {Fields} [fields={}]
  */
 export function warn(event, fields = {}) {
-    console.warn(render(event, fields));
+  console.warn(render(event, fields));
 }
 
 /**
@@ -66,13 +69,13 @@ export function warn(event, fields = {}) {
  * @returns {K6Response}
  */
 export function rememberRequest(response) {
-    lastRequest = {
-        last_request: `${response.request.method} ${response.request.url.replace(/^https?:\/\/[^/]+/, "")}`,
-        last_status: response.status,
-        last_body: String(response.body ?? "").slice(0, BODY_LIMIT),
-    };
+  lastRequest = {
+    last_request: `${response.request.method} ${response.request.url.replace(/^https?:\/\/[^/]+/, "")}`,
+    last_status: response.status,
+    last_body: String(response.body ?? "").slice(0, BODY_LIMIT),
+  };
 
-    return response;
+  return response;
 }
 
 /**
@@ -80,7 +83,7 @@ export function rememberRequest(response) {
  * @returns {Fields}
  */
 export function lastRequestFields() {
-    return lastRequest ?? {};
+  return lastRequest ?? {};
 }
 
 /**
@@ -92,21 +95,21 @@ export function lastRequestFields() {
  * @returns {T}
  */
 export function inStep(scenario, step, run) {
-    const previous = current;
-    const started = Date.now();
-    current = { scenario, step };
-    lastRequest = undefined;
-    info("step_started");
+  const previous = current;
+  const started = Date.now();
+  current = { scenario, step };
+  lastRequest = undefined;
+  info("step_started");
 
-    try {
-        return run();
-    } catch (error) {
-        warn("step_failed", { error: String(error).slice(0, BODY_LIMIT * 2) });
-        throw error;
-    } finally {
-        info("step_done", { seconds: Math.round((Date.now() - started) / 1000) });
-        current = previous;
-    }
+  try {
+    return run();
+  } catch (error) {
+    warn("step_failed", { error: String(error).slice(0, BODY_LIMIT * 2) });
+    throw error;
+  } finally {
+    info("step_done", { seconds: Math.round((Date.now() - started) / 1000) });
+    current = previous;
+  }
 }
 
 /**
@@ -116,13 +119,13 @@ export function inStep(scenario, step, run) {
  * @returns {() => void}
  */
 export function heartbeat(event, fields) {
-    const started = Date.now();
-    let next = started + HEARTBEAT_SECONDS * 1000;
+  const started = Date.now();
+  let next = started + HEARTBEAT_SECONDS * 1000;
 
-    return () => {
-        const now = Date.now();
-        if (now < next) return;
-        next = now + HEARTBEAT_SECONDS * 1000;
-        info(event, { ...fields, elapsed: Math.round((now - started) / 1000) });
-    };
+  return () => {
+    const now = Date.now();
+    if (now < next) return;
+    next = now + HEARTBEAT_SECONDS * 1000;
+    info(event, { ...fields, elapsed: Math.round((now - started) / 1000) });
+  };
 }

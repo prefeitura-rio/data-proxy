@@ -109,7 +109,7 @@ func TestRequests(t *testing.T) {
 
 				return c.Get(
 					ctx,
-					client.ConsoleProfile,
+					client.ConfigProfile,
 					"projects",
 					[]client.Filter{client.Eq("name", "a b&c"), client.IsNull("deleted_at")},
 					&rows,
@@ -117,7 +117,7 @@ func TestRequests(t *testing.T) {
 			},
 			method:  http.MethodGet,
 			uri:     "/api/projects?name=eq.a%20b%26c&deleted_at=is.null",
-			headers: map[string]string{"Accept-Profile": "console"},
+			headers: map[string]string{"Accept-Profile": "config"},
 			absent:  []string{"Content-Profile", "Prefer", "Content-Type"},
 		},
 		{
@@ -133,12 +133,12 @@ func TestRequests(t *testing.T) {
 		{
 			name: "insert writes with Content-Profile and return=representation",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Insert(ctx, client.ConsoleProfile, "projects", row{ID: 1, Name: "a"}, nil)
+				return c.Insert(ctx, client.ConfigProfile, "projects", row{ID: 1, Name: "a"}, nil)
 			},
 			method:      http.MethodPost,
 			uri:         "/api/projects",
 			body:        `{"id":1,"name":"a"}`,
-			headers:     map[string]string{"Content-Profile": "console", "Prefer": "return=representation"},
+			headers:     map[string]string{"Content-Profile": "config", "Prefer": "return=representation"},
 			absent:      []string{"Accept-Profile"},
 			contentType: "application/json",
 		},
@@ -166,7 +166,7 @@ func TestRequests(t *testing.T) {
 			call: func(ctx context.Context, c *client.Client) error {
 				return c.Delete(
 					ctx,
-					client.ConsoleProfile,
+					client.ConfigProfile,
 					"projects",
 					[]client.Filter{client.Eq("id", "7"), client.IsNull("parent_id")},
 					nil,
@@ -174,41 +174,41 @@ func TestRequests(t *testing.T) {
 			},
 			method:  http.MethodDelete,
 			uri:     "/api/projects?id=eq.7&parent_id=is.null",
-			headers: map[string]string{"Content-Profile": "console", "Prefer": "return=representation"},
+			headers: map[string]string{"Content-Profile": "config", "Prefer": "return=representation"},
 			absent:  []string{"Accept-Profile", "Content-Type"},
 		},
 		{
 			name: "rpc posts the arguments with Content-Profile",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.RPC(ctx, client.ConsoleProfile, "grant_role", map[string]string{"role": "viewer"}, nil)
+				return c.RPC(ctx, client.ConfigProfile, "grant_role", map[string]string{"role": "viewer"}, nil)
 			},
 			method:      http.MethodPost,
 			uri:         "/api/rpc/grant_role",
 			body:        `{"role":"viewer"}`,
-			headers:     map[string]string{"Content-Profile": "console"},
+			headers:     map[string]string{"Content-Profile": "config"},
 			absent:      []string{"Accept-Profile", "Prefer"},
 			contentType: "application/json",
 		},
 		{
 			name: "rpc without arguments posts an empty object",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.RPC(ctx, client.ConsoleProfile, "config", nil, nil)
+				return c.RPC(ctx, client.ConfigProfile, "config", nil, nil)
 			},
 			method:      http.MethodPost,
 			uri:         "/api/rpc/config",
 			body:        `{}`,
-			headers:     map[string]string{"Content-Profile": "console"},
+			headers:     map[string]string{"Content-Profile": "config"},
 			absent:      []string{"Accept-Profile", "Prefer"},
 			contentType: "application/json",
 		},
 		{
 			name: "get rpc reads with Accept-Profile and no body",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.GetRPC(ctx, client.ConsoleProfile, "permissions", nil)
+				return c.GetRPC(ctx, client.ConfigProfile, "permissions", nil)
 			},
 			method:  http.MethodGet,
 			uri:     "/api/rpc/permissions",
-			headers: map[string]string{"Accept-Profile": "console"},
+			headers: map[string]string{"Accept-Profile": "config"},
 			absent:  []string{"Content-Profile", "Prefer", "Content-Type"},
 		},
 		{
@@ -220,17 +220,17 @@ func TestRequests(t *testing.T) {
 			},
 			method:  http.MethodGet,
 			uri:     "/api/rpc/permissions",
-			headers: map[string]string{"Accept-Profile": "console"},
+			headers: map[string]string{"Accept-Profile": "config"},
 			absent:  []string{"Content-Profile", "Prefer", "Content-Type"},
 		},
 		{
 			name: "table name is escaped in the path",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Get(ctx, client.ConsoleProfile, "a/b", nil, nil)
+				return c.Get(ctx, client.ConfigProfile, "a/b", nil, nil)
 			},
 			method:  http.MethodGet,
 			uri:     "/api/a%2Fb",
-			headers: map[string]string{"Accept-Profile": "console"},
+			headers: map[string]string{"Accept-Profile": "config"},
 		},
 	}
 
@@ -313,7 +313,7 @@ func TestDecodesTheResponse(t *testing.T) {
 
 			var rows []row
 
-			err := c.Insert(context.Background(), client.ConsoleProfile, "projects", row{Name: "a"}, &rows)
+			err := c.Insert(context.Background(), client.ConfigProfile, "projects", row{Name: "a"}, &rows)
 			if err != nil {
 				t.Fatalf("Insert: %v", err)
 			}
@@ -348,7 +348,7 @@ func TestAcceptsAnEmptyResponse(t *testing.T) {
 
 			err := c.Delete(
 				context.Background(),
-				client.ConsoleProfile,
+				client.ConfigProfile,
 				"projects",
 				[]client.Filter{client.Eq("id", "1")},
 				&rows,
@@ -457,7 +457,7 @@ func TestGetOne(t *testing.T) {
 
 			var got row
 
-			err := c.GetOne(context.Background(), client.ConsoleProfile, "projects", []client.Filter{client.Eq("id", "3")}, &got)
+			err := c.GetOne(context.Background(), client.ConfigProfile, "projects", []client.Filter{client.Eq("id", "3")}, &got)
 
 			if testCase.wantErr == "" {
 				if err != nil {
@@ -498,14 +498,14 @@ func TestRefusesBeforeTheRequest(t *testing.T) {
 		{
 			name: "patch without a filter",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Patch(ctx, client.ConsoleProfile, "projects", nil, map[string]int{}, nil)
+				return c.Patch(ctx, client.ConfigProfile, "projects", nil, map[string]int{}, nil)
 			},
 			wantErr: "patch projects: give at least one filter",
 		},
 		{
 			name: "delete without a filter",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Delete(ctx, client.ConsoleProfile, "projects", nil, nil)
+				return c.Delete(ctx, client.ConfigProfile, "projects", nil, nil)
 			},
 			wantErr: "delete from projects: give at least one filter",
 		},
@@ -519,35 +519,35 @@ func TestRefusesBeforeTheRequest(t *testing.T) {
 		{
 			name: "empty table",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Get(ctx, client.ConsoleProfile, "", nil, nil)
+				return c.Get(ctx, client.ConfigProfile, "", nil, nil)
 			},
 			wantErr: "the table name is empty",
 		},
 		{
 			name: "empty function",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.RPC(ctx, client.ConsoleProfile, "", nil, nil)
+				return c.RPC(ctx, client.ConfigProfile, "", nil, nil)
 			},
 			wantErr: "the function name is empty",
 		},
 		{
 			name: "empty function of a get rpc",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.GetRPC(ctx, client.ConsoleProfile, "", nil)
+				return c.GetRPC(ctx, client.ConfigProfile, "", nil)
 			},
 			wantErr: "the function name is empty",
 		},
 		{
 			name: "filter without a column",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Get(ctx, client.ConsoleProfile, "projects", []client.Filter{client.Eq("", "1")}, nil)
+				return c.Get(ctx, client.ConfigProfile, "projects", []client.Filter{client.Eq("", "1")}, nil)
 			},
 			wantErr: "filter 0 of projects has an empty column",
 		},
 		{
 			name: "delete filtered on a reserved parameter",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Delete(ctx, client.ConsoleProfile, "projects", []client.Filter{client.Eq("columns", "x")}, nil)
+				return c.Delete(ctx, client.ConfigProfile, "projects", []client.Filter{client.Eq("columns", "x")}, nil)
 			},
 			wantErr: `filter 0 of projects: PostgREST reads "columns" as a parameter, not as a column`,
 		},
@@ -556,7 +556,7 @@ func TestRefusesBeforeTheRequest(t *testing.T) {
 			call: func(ctx context.Context, c *client.Client) error {
 				return c.Patch(
 					ctx,
-					client.ConsoleProfile,
+					client.ConfigProfile,
 					"projects",
 					[]client.Filter{client.Eq("id", "1"), client.IsNull("or")},
 					map[string]int{},
@@ -568,7 +568,7 @@ func TestRefusesBeforeTheRequest(t *testing.T) {
 		{
 			name: "get filtered on a reserved parameter",
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Get(ctx, client.ConsoleProfile, "projects", []client.Filter{client.Eq("select", "*")}, nil)
+				return c.Get(ctx, client.ConfigProfile, "projects", []client.Filter{client.Eq("select", "*")}, nil)
 			},
 			wantErr: `filter 0 of projects: PostgREST reads "select" as a parameter, not as a column`,
 		},
@@ -576,7 +576,7 @@ func TestRefusesBeforeTheRequest(t *testing.T) {
 			name:   "token error",
 			tokens: staticToken{err: errTokenEndpointDown},
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Get(ctx, client.ConsoleProfile, "projects", nil, nil)
+				return c.Get(ctx, client.ConfigProfile, "projects", nil, nil)
 			},
 			wantErr: "get the token: token endpoint down",
 		},
@@ -584,7 +584,7 @@ func TestRefusesBeforeTheRequest(t *testing.T) {
 			name:   "empty token",
 			tokens: staticToken{},
 			call: func(ctx context.Context, c *client.Client) error {
-				return c.Get(ctx, client.ConsoleProfile, "projects", nil, nil)
+				return c.Get(ctx, client.ConfigProfile, "projects", nil, nil)
 			},
 			wantErr: "the token source returned an empty token",
 		},
@@ -830,7 +830,7 @@ func TestErrorResponses(t *testing.T) {
 
 			c, _ := newServer(t, testCase.status, testCase.response)
 
-			err := c.Get(context.Background(), client.ConsoleProfile, "projects", nil, nil)
+			err := c.Get(context.Background(), client.ConfigProfile, "projects", nil, nil)
 
 			var got *client.Error
 			if !errors.As(err, &got) {
@@ -885,7 +885,7 @@ func TestRetryReadsTheReplicaAgain(t *testing.T) {
 	backoff := client.Backoff{Initial: time.Millisecond, Max: 2 * time.Millisecond, Timeout: 5 * time.Second}
 
 	err = client.RetryNoRow(context.Background(), backoff, func(ctx context.Context) error {
-		return apiClient.GetOne(ctx, client.ConsoleProfile, "projects", []client.Filter{client.Eq("id", "9")}, &got)
+		return apiClient.GetOne(ctx, client.ConfigProfile, "projects", []client.Filter{client.Eq("id", "9")}, &got)
 	})
 	if err != nil {
 		t.Fatalf("RetryNoRow: %v", err)
@@ -942,7 +942,7 @@ func TestGetFailsOnATruncatedAnswer(t *testing.T) {
 
 			var rows []row
 
-			err = apiClient.Get(context.Background(), client.ConsoleProfile, "projects", nil, &rows)
+			err = apiClient.Get(context.Background(), client.ConfigProfile, "projects", nil, &rows)
 
 			if !testCase.wantErr {
 				if err != nil {
@@ -998,7 +998,7 @@ func TestGetLimitsTheSizeOfTheAnswer(t *testing.T) {
 
 			var rows []row
 
-			err = apiClient.Get(context.Background(), client.ConsoleProfile, "projects", nil, &rows)
+			err = apiClient.Get(context.Background(), client.ConfigProfile, "projects", nil, &rows)
 
 			if !testCase.wantErr {
 				if err != nil || len(rows) != 1 {

@@ -27,26 +27,9 @@ Document = dict[str, JsonValue]
 
 
 async def export(pg: Postgres) -> Document:
-    """Return the configuration that the console exports."""
-    document = await scalar(pg, "SELECT config.config()")
+    """Return the project-grouped configuration document."""
+    document = await scalar(pg, "SELECT config.current()")
     assert isinstance(document, dict)
-    projects = document["projects"]
-    assert isinstance(projects, dict)
-    schemas: Document = {}
-    for project, body in projects.items():
-        assert isinstance(body, dict)
-        members = body["schemas"]
-        assert isinstance(members, dict)
-        for name, schema in members.items():
-            schemas[f"{project}__{name}"] = schema
-    return {"schemas": schemas}
-
-
-async def export_config(pg: Postgres) -> Document:
-    """Return the configuration that the console exports by project."""
-    document = await scalar(pg, "SELECT config.config()")
-    assert isinstance(document, dict)
-
     return document
 
 
@@ -54,7 +37,7 @@ async def preview(pg: Postgres, document: Document) -> list[tuple[str, str, str,
     """Return what an import of the document would do, as (object, schema, key, action)."""
     result = await scalar(
         pg,
-        "SELECT config.config(document => %s, preview => true)",
+        "SELECT config.current(document => %s, preview => true)",
         json.dumps(document),
     )
     assert isinstance(result, dict)
@@ -70,8 +53,8 @@ async def preview(pg: Postgres, document: Document) -> list[tuple[str, str, str,
 
 
 RULES: list[JsonValue] = [
-    {"conditions": [{"column": "cpf", "unit_type": "cpf"}]},
-    {"conditions": [{"column": "cnpj", "unit_type": "cnpj"}]},
+    {"conditions": [{"column": "cpf", "attribute": "cpf"}]},
+    {"conditions": [{"column": "cnpj", "attribute": "cnpj"}]},
 ]
 
 
@@ -79,7 +62,10 @@ EVENTS: Document = {
     "name": "p.d.events",
     "strategy": "partitioned",
     "n": 4,
-    "fallback": True,
+    "backends": [
+        {"backend": "duckdb", "source": "ducklake"},
+        {"backend": "duckdb", "source": "test"},
+    ],
     "ducklake": {"partitioning": [{"column": "dt"}], "sort": ["dt", "id"]},
 }
 
@@ -88,7 +74,7 @@ def hr_schema(claim: str = "cpf") -> Document:
     """Build the export of the schema hr."""
     return {
         "claim": claim,
-        "source": {"type": "bigquery"},
+        "connection": "test",
         "tables": [{"name": "p.d.staff", "strategy": "full"}],
     }
 
@@ -102,7 +88,7 @@ def sales_schema(ttl: int = 60, rules: list[JsonValue] | None = None) -> Documen
         "rls": RULES if rules is None else rules,
     }
 
-    return {"claim": "cpf", "source": {"type": "bigquery"}, "tables": [EVENTS, orders]}
+    return {"claim": "cpf", "connection": "test", "tables": [EVENTS, orders]}
 
 
 def exported(
@@ -114,12 +100,12 @@ def exported(
 ) -> Document:
     """Build the document that the console exports for the seed rows, with the given changes."""
     schemas: Document = {
-        "default__hr": hr_schema(hr_claim),
-        "default__sales": sales_schema(ttl, rules),
+        "hr": hr_schema(hr_claim),
+        "sales": sales_schema(ttl, rules),
         **({} if more is None else more),
     }
 
-    return {"schemas": schemas}
+    return {"projects": {"default": {"schemas": schemas}}}
 
 
 async def role_setting(pg: Postgres, role: str) -> str | None:
@@ -143,7 +129,7 @@ def member(project: str, short_name: str) -> Document:
     """Build the export of one schema of a project, with one table that carries the names of both."""
     table: Document = {"name": f"p.d.{project}_{short_name}", "strategy": "full"}
 
-    return {"claim": "cpf", "source": {"type": "bigquery"}, "tables": [table]}
+    return {"claim": "cpf", "connection": "test", "tables": [table]}
 
 
 def projects_document(*schemas: tuple[str, str]) -> Document:
@@ -151,6 +137,7 @@ def projects_document(*schemas: tuple[str, str]) -> Document:
     projects: dict[str, dict[str, JsonValue]] = {}
     for project, short_name in schemas:
         projects.setdefault(project, {})[short_name] = {
+            "connection": "test",
             "claim": "cpf",
             "tables": member(project, short_name)["tables"],
         }
@@ -161,7 +148,7 @@ def projects_document(*schemas: tuple[str, str]) -> Document:
 
 
 ADD_PROJECT = "INSERT INTO config.projects (name) VALUES (%s)"
-ADD_SCHEMA = "INSERT INTO config.schemas (project, short_name) VALUES (%s, %s)"
+ADD_SCHEMA = "INSERT INTO config.schemas (connection, project, short_name) VALUES ('test', %s, %s)"
 
 
 async def add_projects(pg: Postgres, *projects: str) -> None:
@@ -200,9 +187,9 @@ async def load_claims(
 
 
 async def names_of_scopes(pg: Postgres, prefix: str) -> list[str]:
-    """Return the scopes of access.policy that start with the prefix."""
+    """Return the scopes of access.policies that start with the prefix."""
     cursor = await pg.connection.execute(
-        b"SELECT scope::text FROM access.policy WHERE scope::text LIKE %s ORDER BY 1",
+        b"SELECT scope::text FROM access.policies WHERE scope::text LIKE %s ORDER BY 1",
         (f"{prefix}%",),
     )
 

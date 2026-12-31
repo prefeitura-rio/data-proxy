@@ -1,0 +1,9 @@
+%% Backend registration and dispatch
+flowchart LR
+  ext["Extension owner<br/>backends.register(...)"] --> reg[("data_proxy.backends<br/>name, handler,<br/>capabilities, enabled")]
+  table["Foreign table option<br/>backends 'duckdb:ducklake,crm'"] --> core
+  reg --> core["Core dispatch<br/>(registry.c, stream.c)"]
+  core -->|"routine handler,<br/>ABI v1"| h1["pg_data_proxy_duckdb<br/>open, fetch, close"]
+  core -->|"authorized request,<br/>SQL cursor"| h2["backends.crm(jsonb)<br/>SETOF record"]
+  h1 --> rows["Batches of native rows<br/>checked against the plan"]
+  h2 --> rows
