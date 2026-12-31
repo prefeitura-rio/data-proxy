@@ -162,8 +162,7 @@ It checks schema reach before catalog lookup. The foreign scan performs authorit
 PostgreSQL checks namespace and table privileges. A denied schema raises `42501` before lookup.
 The wrapper returns JSONB through PostgreSQL's `to_jsonb`. Grant callers EXECUTE on both the wrapper and its aggregate.
 
-Filters contain AND-combined objects with exactly `column`, `op` and `value`.
-The [function reference](../rpc.md#shared-serving-rpcs) describes their operators and JSON types.
+The [function reference](../rpc.md#shared-serving-rpcs) defines filter fields, operators and JSON types.
 
 ## Declare capabilities
 
@@ -190,7 +189,7 @@ The core groups same-backend sources before dispatch and preserves disjoint incl
 It forwards owner-published `table.settings` unchanged in each request.
 
 The DuckDB scan reads no core metadata table.
-DuckLake attachment requires a nonempty path in the request, never a fallback lookup.
+DuckLake attachment requires a nonempty path in the request.
 Shared SQL RPCs read core metadata through their declared platform dependency.
 
 Policy always applies below predicates, aggregation and pagination.
@@ -208,9 +207,7 @@ The DuckDB adapter alone uses private sum/count carriers before PostgreSQL numer
 
 `api.approx_count_distinct` requires every selected backend to declare the `approx_count_distinct` aggregate.
 The aggregate transition function raises `0A000` (`feature_not_supported`) when execution requires a local aggregate.
-The DuckDB extension owns this SQL function and validates its precision option.
-The planner prepares the aggregate request. The SQL wrapper converts native rows to JSONB.
-The extension uses `datasketches` with the requested precision.
+See [Custom extension functions](#custom-extension-functions) for wrapper execution and authorization.
 
 An empty policy produces no backend call. Ungrouped empty aggregates retain PostgreSQL zero/NULL semantics.
 

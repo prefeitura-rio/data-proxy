@@ -194,10 +194,14 @@ The table maps each result of a request to its meaning.
 | Result                           | Meaning                                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `200` with rows                  | Token, schema, role, grants, and RLS checks passed.                                                        |
-| `200 []`                         | The request is valid, but the schema claim or row policy exposes no rows.                                  |
+| `200 []`                         | Filters or row policy expose no rows. A delete also returns this when its row-level security policy hides every target.                                  |
 | `401`                            | The JSON Web Token (JWT) fails validation, exceeds its expiry time or has a format that PostgREST rejects. |
 | `403` with `RBAC: access denied` | The request has no token. Istio refuses it before the proxy.                                               |
-| `403`                            | PostgreSQL/PostgREST permission or role configuration is not valid.                                        |
-| `404`                            | The schema profile, the table, or the snapshot is unknown or unpublished.                                  |
+| `403`                            | Permission, token scope or database role configuration rejects the request.                                        |
+| `400`                            | A claim, function argument or action has an invalid value. |
+| `404`                            | The schema profile, table, snapshot, sync run or schedule is absent or outside the caller's scope.                                  |
+| `409` | A sync run has the wrong status for the action, or the schema needs provisioning. |
+| `503` | The proxy reaches `PROXY_MAX_INFLIGHT` while requests wait for PostgREST. |
+| `502`, `503`, `504` | An upstream request fails. The proxy retries GET and HEAD twice, then returns the last response. |
 
 With `ingress.auth.enabled`, the Istio policy of the proxy needs a valid token for each request. It allows only `GET` and `HEAD` on `/health` without a token, and on each path that ends in `/` when the Swagger UI is on. Any other request without the `Authorization` header gets `403` with the body `RBAC: access denied`, and not `401`. It never reaches the proxy.

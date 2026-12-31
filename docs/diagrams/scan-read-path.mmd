@@ -1,19 +1,31 @@
 %% Read path of one foreign table scan
 sequenceDiagram
   autonumber
-  participant PG as PostgreSQL planner
+  participant PG as PostgreSQL planner and executor
+  participant Plan as fdw.c / plan.c / upper.c
   participant Scan as scan.c
-  participant Acc as data_proxy.access()
-  participant Core as backend.c
+  participant Stream as stream.c
+  participant Acc as data_proxy.requests() / access()
+  participant Registry as registry.c
   participant BE as Backend handler
-  PG->>Scan: plan scan (no claims, no policy, no rows)
-  Scan->>Acc: first row request, run as extension owner
-  Acc-->>Scan: row policy and disjoint source selections
-  Note over Scan,Acc: A NULL policy ends the scan here. No backend runs.
-  Scan->>Core: group selections by backend
-  Core->>Core: check each registry entry (enabled, protocol)
-  Core->>BE: one request per backend (jsonb)
-  BE-->>Core: rows
-  Core-->>Scan: fill tuplestore
-  Note over Scan: Rows leave only after every backend succeeds.
-  Scan-->>PG: rows (PostgreSQL rechecks, sorts, limits)
+  PG->>Plan: plan without claims, policy or rows
+  Plan-->>PG: foreign scan plan
+  PG->>Scan: first row request
+  Scan->>Stream: begin stream as extension owner
+  Stream->>Acc: resolve policy and group source selections
+  Acc-->>Stream: one authorized request per backend
+  Note over Stream,Acc: A NULL policy produces no backend request.
+  Stream->>Registry: validate all selected registry entries
+  Registry-->>Stream: enabled handlers and compatible capabilities
+  loop Each backend in source order
+    Stream->>Registry: validate handler contract at dispatch
+    Stream->>BE: open authorized request
+    loop Fetch batches
+      Stream->>BE: fetch rows
+      BE-->>Stream: native row batch
+      Stream-->>Scan: next row
+      Scan-->>PG: row for local rechecks and operations
+    end
+    Stream->>BE: close
+  end
+  Note over Scan,BE: Cursor clients can receive rows before a later error aborts the query.

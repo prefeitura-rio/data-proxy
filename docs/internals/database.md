@@ -27,7 +27,7 @@ A schema is an API that PostgREST serves, a rule that the APIs share, or private
 | --- | --- |
 | `config` | The configuration tables, the deployment registry `connections`, the `audit` log, `catalog`, and the `current` and `rules` RPCs. |
 | `syncs` | The sync views, the `run` and `schedule` RPCs, and the tables `scope` and `error_log`. |
-| `api` | The views `health` and `synced`, and the `files` RPC. |
+| `api` | The views `health` and `synced`, plus `files`, `current_snapshot`, `changes` and `approx_count_distinct`. |
 | `access` | The grants table `policies` and its change log `audit`. |
 | One schema for each source schema | Foreign tables for synced tables. Shared RPCs live in `api`. |
 
@@ -115,7 +115,7 @@ DBOS sync workers write the catalogs as the `ops` role, through the primary. Str
 
 The catalog contains DuckLake metadata, not PostgreSQL application rows. DuckLake table configuration uses `SET PARTITIONED BY` and `SET SORTED BY` for partition and RLS-related columns.
 
-[Database roles and grants](database.md#database-roles-and-grants) describes the roles, the security and the pushdown of the predicates and the S3 access.
+[Database roles and grants](#database-roles-and-grants) describes the roles, the security and the pushdown of the predicates and the S3 access.
 
 ## DuckLake read path
 
@@ -151,7 +151,7 @@ DuckLake has six pieces. Each piece lives in one place, and one layer writes it.
 | DuckDB secrets | Shared volume `<release>-duckdb`, `/duckdb/secrets` | The `provision` Job | Every PostgreSQL instance |
 | Signer keys | Table `signer.keys` in `ducklake` | The console | The console, to sign file links |
 
-See [Data model](database.md#data-model) for the tables.
+See [Data model](#data-model) for the tables.
 
 ## Configuration document functions
 
@@ -171,7 +171,7 @@ Goose creates what changes only with the code:
 - the `data_proxy` schema: the state tables, the reload functions, the pre-request function and the maintenance procedures
 - the `rbac` functions and `config` tables
 - the `syncs` views and functions for runs and schedules
-- the `api` objects `health`, `synced` and `files`
+- the `api` views `health` and `synced`, plus the DuckDB extension functions and aggregate
 - the grants to the request roles
 - in the catalog database, the table of the sealed keys and the privileges of the catalog reader
 
@@ -197,9 +197,9 @@ PostgREST serves a schema that an editor adds within seconds. The job removes ob
 
 ## Data model
 
-This page shows the tables that Data Proxy owns. Each diagram has every column of its tables. A line joins a column to the column that it references. The crow's foot marks the table that has the reference.
+Each diagram shows every column of the Data Proxy tables in its group. A line joins a column to the column that it references. The crow's foot marks the table that has the reference.
 
-A line is a foreign key or an additional relationship from the `application` section of `docs/.tbls.yaml`. The diagrams show no views and no functions. See [Database Schema](database.md) for those.
+A line is a foreign key or an additional relationship from the `application` section of `docs/.tbls.yaml`. The diagrams show no views and no functions.
 
 `devenv --profile console tasks run docs:diagrams`[^devenv] writes the database diagrams to `docs/diagrams/` from the running local console databases. This page includes those files through mdBook[^mdbook], without a second copy of their source. The generator leaves this page unchanged. Run it after a schema change. See [Development](development.md).
 
@@ -258,11 +258,9 @@ The console reads these keys to sign file links. See [Notebook file access](cons
 
 DBOS owns the workflow tables. Data Proxy starts workflows through `dbos.enqueue_workflow()` and controls them through the DBOS SDK. The owned `syncs.scope` table links workflow identifiers to the schemas and tables of a sync run. See [Control a run and a schedule](../console.md#runs-and-schedules).
 
-DuckLake owns its catalog metadata. Data Proxy reads selected metadata for file access, sorting and partitioning, but the diagrams omit that internal schema. See [DuckLake storage](database.md#ducklake-storage).
+DuckLake owns its catalog metadata. Data Proxy reads selected metadata for file access, sorting and partitioning, but the diagrams omit that internal schema. See [DuckLake storage](#ducklake-storage).
 
 ## Database roles and grants
-
-This page describes the PostgreSQL roles, the security of the functions, the pushdown of the predicates and the S3 access. [Database Schema](database.md) describes the schemas.
 
 ### Roles
 
@@ -302,17 +300,11 @@ See [Named connections](../k8s.md#named-connections) for values and the separate
 
 ### Request authorization
 
-Migration 64 loads the file into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.reaches('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file does not list raises an error, so a typo in the code fails loudly.
+The rules migration loads `migrations/rbac.json` into the `rbac` schema. The pre-request function copies the claims into session settings and calls `rbac.load()`, which sets the permissions of the role for the request. `rbac.can('<permission>')` answers whether the role has a permission, and `rbac.reaches('<schema>')` answers whether a schema is in the `schemas` claim. Both read settings, so they work inside `SECURITY DEFINER` functions too. A name that the file does not list raises an error, so a typo in the code fails loudly.
 
-CloudNativePG (CNPG) manages the roles `ops` (the owner and a superuser), `duckdb` (the read-only catalog login), `rbac`. The bootstrap migration creates `anon`, `dp_api` and the `serving` and signer logins, because CNPG resets the memberships of a managed role. Migration 64 creates the other `dp_*` roles as `ops`:
-
-| Role                     | Purpose                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------ |
-| `anon`                   | Role of a request to PostgREST without a token, with no application table access. From outside the cluster, a request without a token gets `403 RBAC: access denied` from Istio and never reaches this role. The [configuration call](proxy.md#table-settings) of the proxy uses it. |
-| `dp_api`, `dp_policy`, `dp_console`, `dp_admin`, `dp_platform` | One role for each role of `rbac.json`. A token switches to the role of its `role` claim, and the rules decide what that role may do. Schema reach and row-level security policies limit management rows. |
-| `serving`                | The login of the serving layer: PostgREST, the PgDog pool and the recovery Deployment (`auth.servingRole`). It is `NOINHERIT` and can switch to `anon` and to every `dp_*` role. |
-
-[Roles](#roles) describes each role and why `ops` is a superuser.
+CloudNativePG (CNPG) manages `ops`, `duckdb` and `rbac`. Bootstrap and console migrations create request roles and serving logins.
+See [Roles](#roles) for ownership and privileges. The proxy uses `anon` for its [configuration call](proxy.md#table-settings).
+Istio rejects unauthenticated external data requests before they reach this role.
 
 The `migrate-db` Job installs `pg_data_proxy`, which creates the `data_proxy` schema. `data_proxy` is not in `PGRST_DB_SCHEMAS`, so these objects are not exposed as RPC endpoints. `postgrest.pre_request()` copies JWT claims into transaction-local PostgreSQL settings. `USAGE` on `data_proxy` does not grant application table access.
 

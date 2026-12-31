@@ -111,9 +111,7 @@ Podman remains necessary for the k3d[^k3d] development cluster and image publish
 
 The plugin HTTP suites use a restricted authenticator and run their read contracts twice with prepared statements both disabled and enabled.
 Additional configurations check disabled features, OpenAPI privileges, transaction preferences, schema reloads, role timeouts and connection-pool exhaustion.
-Each component uses its own native reference data.
 
-The DuckDB component keeps its production request hook.
 The private fixture controller owns asynchronous DDL and timeout changes. It does not share the exhausted serving connection.
 
 Hurl owns the response assertions and bounds state-observation polls. Nushell only creates fixtures, starts processes and invokes tools.
@@ -124,7 +122,7 @@ See the [HTTP configuration table](plugin.md#http-configurations-and-lifecycle-c
 The suite runs with `pytest-xdist` on up to four workers. Each worker clones its own database from `test_template`. Tests that need committed sessions use isolated application or catalog clones. A setup that every worker runs takes a file lock (`one_worker_at_a_time` in `sync/tests/helpers/core.py`). A new test uses only its own schema, so it runs on any worker.
 
 - **Unit tests** mirror Python owners under `sync/tests/unit/`. For example, `dbos/test_workflows.py` owns workflow decisions and `views/test_mappings.py` owns view mappings. They connect to no service.
-- **Database tests** live under `sync/tests/database/`. They exercise owned SQL behavior with PostgreSQL or DuckDB. Subdirectories follow SQL owners, including `routing`, `postgres`, `duckdb` and `views`. Configuration and access behavior have named owner modules. RBAC property tests use 300 examples by default (`RBAC_EXAMPLES` changes the count).
+- **Database tests** live under `sync/tests/database/`. They exercise owned SQL behavior with PostgreSQL or DuckDB. Subdirectories follow SQL owners, including `postgres`, `duckdb` and `views`. Configuration, access and interval validation have named owner modules. RBAC property tests use 300 examples by default (`RBAC_EXAMPLES` changes the count).
 - **Integration tests** live under `sync/tests/integration/`. They exercise the BigQuery connector, cross-component pipeline, catalog, storage, worker shutdown and PostgreSQL/DuckDB aggregate compatibility.
 
 `test_bigquery.py` uses the real Google client against `nix/services/bigquery/default.nix` over local TLS. Each case owns and removes its dataset. The fixture configures the local endpoint and bounds SDK retries. It does not fabricate API responses or require Google credentials.
@@ -138,6 +136,17 @@ Prefer observable results, permissions, state changes and cleanup guarantees ove
 The fixture `console_api` uses the application schema that native test setup prepares. `proxy/tests/fixtures/config.json` remains a shared configuration contract between database tests and proxy specs. This is an intentional golden document, not an incidental implementation snapshot.
 
 Database tests verify SQL permissions and scope. The e2e suite additionally verifies HTTP profile exposure and signed-token behavior.
+
+## Identity provider fixtures
+
+The `k3d`[^k3d] test realm configures its `idp` client with:
+
+- the client roles `dp_api` and `dp_console`
+- a _User Client Role_ mapper for `role`
+- a _User Attribute_ mapper with several values for `schemas`
+- the users `idp_viewer` and `idp_console` that authenticate with a password
+
+The service-account test clients carry a fixed `role` claim.
 
 ## Browser and proxy tests
 
@@ -197,7 +206,7 @@ Teardown removes its configuration. The e2e fixtures do not register it.
 
 Heavy and selective reads target the million-row table through PostgREST directly, without the proxy cache.
 Other reads retain the gateway path and cache measurements. The report separates these groups.
-Both latency gates remain active unless the command specifies `--report-only`. Fallback traffic does not form part of this profile.
+Both latency gates remain active unless the command specifies `--report-only`.
 
 The short profile ramps for one minute, maintains its target for eight minutes and reduces the load for one minute.
 The generator shares the local host with the application. These measurements do not establish production capacity.

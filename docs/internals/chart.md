@@ -156,7 +156,6 @@ A new setup has no configured schemas or tables. Add them through the API, Terra
 
 Provisioning first reconciles the complete connection map through `config.provision_connections` and `backends.duckdb__provision_connections` in one transaction.
 Only the owner can provision connections. A referenced connection cannot disappear or change its adapter type.
-See [named connection constraints](migrations.md#named-connection-constraints) for database conversion requirements.
 
 Adding or removing a schema also requests provisioning. Removal deletes its stored copy, not its source data. See [Configuration](../console.md#remove-a-table-or-a-schema).
 

@@ -34,15 +34,13 @@ See [Expected results](security.md#request-results).
 
 ## 6. A planned count is not an exact total
 
-Foreign scans default to a public estimate of 1000 rows. A planned count can differ from the number of rows that the caller can read.
-
-Use `count=exact` when a client needs an exact total. See [Counts](using.md#counts).
+A planned count can differ from the number of rows that the caller can read. See [Counts](using.md#counts) for modes and estimates.
 
 ## 7. A unique key is a declaration
 
 Setting `config.tables.unique_key` asserts that the column is unique and never NULL. The declaration does not check source rows, and backend limit pushdown relies on it.
 
-See [Predicates and ordering](internals/sync.md#table-fields).
+See [Table fields](internals/sync.md#table-fields).
 
 ## 8. A running sync keeps its configuration snapshot
 

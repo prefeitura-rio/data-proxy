@@ -60,6 +60,9 @@ See [plugin values](internals/chart.md#plugin-values) for the configuration fiel
 Schemas select a required connection name, such as `"connection": "test"`, through the console or configuration API.
 The read-only `config.connections` registry exposes names and adapter types, not settings or credentials.
 Connections and schemas have independent names. Neither a schema name nor an adapter type supplies a default connection.
+
+Only the owner reconciles connections through `config.provision_connections`. Provisioning rejects removal or adapter-type changes while a schema references the connection.
+Configuration imports require `connection` at the schema root.
 See [Configure through the API](security.md#configure-through-the-api) for a schema example.
 
 ## Storage bootstrap identity
@@ -121,8 +124,6 @@ A fresh database has no schemas or tables. Add them through the console, API or 
 
 A failed migration or provisioning job blocks new workers. Existing workers from an earlier release can continue until you stop them.
 See [startup details](internals/chart.md#database-initialization-and-readiness) when installation does not complete.
-
-See [Named connection constraints](internals/migrations.md#named-connection-constraints). The migration never infers connection names.
 
 ## Rollback
 

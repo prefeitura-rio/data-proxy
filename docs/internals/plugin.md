@@ -5,6 +5,15 @@
 The core serves read-only foreign tables through owner-controlled backends. It contains no DuckDB execution code.
 The separate `pg_data_proxy_duckdb` extension consumes the public library ABI.
 
+## Plugin internals
+
+```mermaid
+{{#include ../diagrams/plugin-internals.mmd}}
+```
+
+The core invokes backend routines through the public ABI. Backend libraries include no core internal header.
+SQL handlers use the cursor adapter in `stream.c`.
+
 ## Read path
 
 A foreign table requires the `backends` option. It lists entries in source priority order.
@@ -34,8 +43,7 @@ The publisher rejects native tables and foreign tables of another FDW. A failed 
 6. SQL and library handlers return batches in source order. A later backend error aborts the query, but cursor clients can receive earlier rows.
 
 Backend entries with `coverage: "synced"` use published synced coverage. Other entries receive the remaining selection.
-`data_proxy.access` merges adjacent and overlapping synced ranges on supported column types before the backend call.
-Reversed bounds raise an error. See [Synced ranges](pushdown.md#synced-ranges).
+See [Synced ranges](pushdown.md#synced-ranges) for selection merging and boundary validation.
 Table reads use current rows.
 
 Historical table reads have no request interface.
@@ -88,11 +96,7 @@ Calibrate from a warm release-build scan and a native sequential scan on the sam
 Divide the proxy scan latency by the native scan's execution time per planner cost unit.
 Use repeated warm runs. The default is 4300 cost units, not 4300 milliseconds.
 
-Local release measurements gave 10.3–10.5 ms per scan and a calibrated startup estimate of 4250–4285 cost units.
-The default rounds this estimate upward. Use public options for a different deployment.
-
 Each returned row also adds 0.14 public cost units beyond PostgreSQL CPU costs.
-A warm one-million-row release scan took 358 ms. After startup and native CPU costs, its transfer estimate rounds upward to 0.14.
 This models result transfer and conversion without reading private counts during planning.
 
 ## Executor contract
@@ -256,7 +260,6 @@ Run service-backed suites sequentially. Never direct these commands at an applic
 
 The DuckDB backend applies allocator settings and base extension loads before each scan.
 This also initializes a fresh instance after `CALL duckdb.recycle_ddb()`.
-A saved-plan prototype and an instance-marker cache failed their release-build performance gates, so the backend uses neither.
 Source loaders still execute on every scan. Attachment validation and the conditional `datasketches` check also remain per scan.
 
 DuckLake attachment aliases include the schema and a digest of the data path.
@@ -326,6 +329,7 @@ The PostgREST suite tests only PostgREST compatibility. It has one setup, one da
 | `paging.hurl` | `limit`, `offset`, ranges, the response cap and counts |
 | `response.hurl` | HEAD, CSV, preferences, profiles, plan, OpenAPI and the transaction preference |
 | `relations.hurl` | Embeds, computed fields and aggregates |
+| `functions.hurl` | Approximate distinct counts, structured filters and schema authorization |
 | `security.hurl` | Roles, tokens, SQL authorization errors and row policy |
 
 A `config-<variant>.hurl` file belongs to one server setting, and `--variant` selects it. `setup.sql` contains every fixture. `sign.sql` signs the test tokens.
@@ -425,7 +429,6 @@ Functional cases and mutation requests never use a global retry. No fixed delay 
 Polling requests add variable wire traffic, so lifecycle request totals are not fixed coverage counts.
 
 PostgreSQL signs the additional future-claim, unknown-role, ungranted-role, disabled-subject and audience-array JWT fixtures.
-Positive write semantics, pg-safeupdate, alternate test frameworks and production control endpoints remain outside this stack.
 
 ## CI and release
 

@@ -1,5 +1,6 @@
 %% Code map
 flowchart LR
   proxy["<b>proxy/</b><br/>The request path"] ~~~ sync["<b>sync/</b><br/>Source to DuckLake"] ~~~ console["<b>console/</b><br/>The console and<br/>the notebook site"]
-  chart["<b>chart/</b><br/>The chart, the job scripts<br/>and the SQL templates"] ~~~ k6["<b>k6/</b><br/>Load and end-to-end tests"] ~~~ nix["<b>nix/ and */devenv.nix</b><br/>Profiles, processes<br/>and tasks"]
+  chart["<b>chart/</b><br/>The chart and<br/>the job scripts"] ~~~ k6["<b>k6/</b><br/>Load and end-to-end tests"] ~~~ nix["<b>nix/ and */devenv.nix</b><br/>Profiles, processes<br/>and tasks"]
   scripts["<b>scripts/</b><br/>Commands for<br/>developers and CI"] ~~~ k3d["<b>k3d/</b><br/>The local cluster"] ~~~ docs["<b>docs/</b><br/>This wiki"] ~~~ terraform["<b>provider/</b><br/>The Terraform<br/>provider of Data Proxy"]
+  plugin["<b>plugin/</b><br/>The PostgreSQL core<br/>and backend extensions"] ~~~ migrations["<b>migrations/</b><br/>Database objects<br/>and authorization"]

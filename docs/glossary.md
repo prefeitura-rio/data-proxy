@@ -14,7 +14,7 @@ This page defines the terms that the other pages use. Each term has one meaning 
 | Change-feed cursor | A position that a client uses to request later data changes.                                                                                         |
 | Claim              | A field in the JSON Web Token. The `role` claim names the role, and the `schemas` claim lists the schemas that the user may use.                     |
 | Connection         | A deployment-defined name for an adapter type, its settings and optional credentials. Several connections can use one adapter with separate identities. |
-| Fallback           | An additional read backend in source priority order. Its coverage excludes data that an earlier backend supplies.                                    |
+| Backend list       | Ordered read backends. Each entry receives coverage that earlier entries do not supply.                                    |
 | Job                | A Kubernetes Job. The chart runs jobs such as `provision`, and the sync worker creates one from a suspended CronJob on demand.                       |
 | Permission         | One allowed action, such as `read_sync`. A role has permissions.                                                                                     |
 | Physical name | The PostgreSQL schema name, `<project>__<short name>`, including in project `default`. The API path uses `/<project>/<schema>`. |

@@ -15,7 +15,7 @@ The code map groups the runtime components, local tooling and deployment files b
 | Directory | Language | Start reading at | Page |
 | --- | --- | --- | --- |
 | `proxy/src/proxy/` | Lua | `main.lua`, then `handler.lua` and `cache.lua` | [Proxy](proxy.md) |
-| `plugin/src/` | C | `fdw.c`, then `scan.c` and `backend.c` | [Plugins](plugin.md) |
+| `plugin/src/` | C | `fdw.c`, then `scan.c`, `registry.c` and `stream.c` | [Plugins](plugin.md) |
 | `plugin/extensions/duckdb/` | C | `src/duckdb.c` | [Backend registry](backends.md) |
 | `sync/src/sync/` | Python | `dbos/workflows.py`, then `dbos/steps.py` | [Sync](sync.md) |
 | `migrations/` | SQL | Newest file, and `rbac.json` | [Migrations](migrations.md) |

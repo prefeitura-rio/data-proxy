@@ -1,6 +1,6 @@
 # Images and build tooling
 
-**Read this when** you change a container image, a devenv profile or the docs build.
+**Read this when** you change a container image or a devenv profile.
 
 | Job | Code |
 | --- | --- |
@@ -73,6 +73,7 @@ The update task does not refresh the notebook export `outputHash`, the notebook 
 Refresh those hashes with their owning package or version changes. Run the affected component checks and image builds after any refresh.
 
 ## devenv implementation
+
 `nix/default.nix` uses `import-tree`[^import-tree] to discover profile modules in `nix/profiles/`. Keep package functions and library helpers outside that directory.
 
 The root `devenv.yaml` imports `proxy/`, `sync/`, `console/`, `chart/`, `docs/`, `provider/` and `plugin/`. Each folder has a `devenv.nix` with the profiles of its component. Run a profile with `devenv --profile <name> <command>`, where the command is `shell`, `up`, `test` or `tasks run <task>`.
@@ -119,34 +120,6 @@ A source check can skip unchanged inputs through local devenv task state. CI doe
 | `tools`                                | `tools:lint` checks workflows, Nushell scripts, container files and recent commit syntax.                                                                                                                                                                                                                            |
 | `base`                                 | The shared environment in `nix/profiles/base.nix`.                                                                                                                                                                                                                                                                   |
 | `python`                               | Python 3.14 and uv in `nix/profiles/python.nix`. Extends `base`. The `sync`, `plugin`, `db`, `console` and `provider` profiles extend it.                                                                                                                                                                            |
-
-## Documentation assets
-
-The Mermaid scripts come from the `mdbook-mermaid` package. A task installs them in `.book/assets/`, so the preview loads nothing from the internet. devenv prints the address. The port is 18200, or the next free port when 18200 is busy.
-
-The HCL grammar comes from the `highlightjs-terraform` flake input in `devenv.yaml`. `devenv.lock` pins its revision. Run `devenv update highlightjs-terraform` to select the newest upstream commit. `HCL_HIGHLIGHT_JS` names the script in the Nix store. The build copies it to `.book/assets/hcl-highlight.js`, so the browser loads no highlighting assets from external sites. Release builds preserve this asset across the source checkout together with the shared book configuration.
-
-The sidebar starts with nested sections collapsed. Use the arrow beside a chapter to expand or collapse its section. The settings are in `[output.html.fold]` in `book.toml`.
-
-## Documentation publication
-
-The site has one folder for each chart release, such as `v3.0.1`, and the folder `latest`. A chart release replaces only its own versioned folder. The bundle contains HTML, Markdown, `SUMMARY.md` and `llms.txt`. Both publication targets preserve the other folders.
-
-The root entry page redirects to `latest/` and provides a direct link. Its source is `.github/pages/index.html`. Publication reads that file from the workflow commit, including when the documentation bundle comes from an older release tag.
-
-Select a documentation version through its URL, such as `/latest/` or `/v3.0.1/`, relative to the site root. Tagged documentation uses Markdown from the tag and the workflow commit's shared book configuration.
-
-The native path filters in `docs.yaml` select documentation source and build inputs. A matching push to `main` publishes `latest`, including a push that also changes product code. Pull requests validate docs without publishing. Product CI calls `docs.yaml` only when it creates a Helm release tag, to publish that versioned folder.
-
-The validation job builds and checks the bundle once, then uploads it as an artifact. The publishing job copies existing `gh-pages` content and replaces only the target folder with that exact artifact. It refreshes the root entry page, then publishes the complete tree with one Pages action. It runs no Nix, build or test commands.
-
-Configure GitHub Pages to deploy from the `gh-pages` branch and its root folder `/`. The publisher uses `RELEASE_DEPLOY_KEY` because pushes with `GITHUB_TOKEN` do not trigger branch-based Pages builds. Store the key in the GitHub `release` environment. The publishing job selects that environment directly, including when product CI calls the reusable workflow. The branch contains `.nojekyll` so Pages serves the bundle without Jekyll processing.
-
-A newer `latest` run cancels an older run for the same ref. Versioned runs use tag-specific groups without in-progress cancellation. All publishing jobs share the `docs-publish` concurrency group to serialize branch writes.
-
-To republish `latest`, run `docs.yaml` by hand on `main` with an empty `release_tag`. Set `release_tag` to an existing Helm tag, such as `helm-v3.0.2`, to replace that versioned folder. The same publication refreshes the root entry page without deleting other versions. Start a new run after a workflow correction because old runs retain their original workflow definition.
-
-Documentation publication does not promote the chart to production. Production promotion remains a separate operation that requires approval.
 
 [^cachix]: <https://www.cachix.org/>
 [^cocogitto]: <https://docs.cocogitto.io/>

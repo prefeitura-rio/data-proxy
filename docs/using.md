@@ -88,9 +88,7 @@ Nested interval values use JSON, which preserves negative components and nested 
 DuckLake cannot directly change an existing `INTERVAL` column to `VARCHAR`.
 Sync names the table and column in an error and requires table recreation before any schema alteration.
 
-Synced selections on `date`, `timestamp`, `timestamptz`, integer and numeric columns merge before the backend call.
-PostgreSQL combines adjacent and overlapping ranges, removes empty ranges and rejects reversed bounds.
-Other column types keep their original ranges. Remainder selections stay unchanged.
+See [Synced ranges](internals/pushdown.md#synced-ranges) for selection merging and boundary validation.
 
 ## Aggregates and totals
 
@@ -171,7 +169,6 @@ Preview lists the proposed changes without saving them. See the [RPC reference](
 ## Response source and cache
 
 Read responses include `X-Cache: HIT` or `X-Cache: MISS`.
-Table reads do not synthesize source or snapshot response headers.
 
 The proxy compresses a JSON answer with gzip when the request has `Accept-Encoding: gzip`. Browsers and the usual HTTP libraries send this header and decode the answer without a setting. A client that does not send it, such as `curl` without `--compressed`, gets the plain body. A partial answer with the status `206` is not compressed.
 

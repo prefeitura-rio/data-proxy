@@ -7,7 +7,7 @@
 | Token and cache check   | `proxy/src/proxy/handler.lua`, `proxy/src/proxy/request.lua`    |
 | Role and scope checks   | `migrations/rbac.json`, `migrations/console/00005_rbac.sql`     |
 | Pre-request hook        | `migrations/console/00004_pre_request.sql`                      |
-| Row policy at read time | `plugin/src/stream.c`, `plugin/extensions/duckdb/src/policy.c` |
+| Row policy at read time | `migrations/console/00057_backend_read_path.sql`, `plugin/extensions/duckdb/src/policy.c` |
 
 > **Watch out**
 >
@@ -114,7 +114,7 @@ A schema `claim` uses letters, digits and underscores, with no digit first, so i
 
 The default is to deny. A table with no `rls` rules has no unit column to match, so it returns no row to a token that lists the schema. Only two cases read it: a token with `*` or `<schema>:*`, and a subject with the grant `*` and `*`. To give a user the rows, grant `*` and `*`, or add `rls` rules to the table and grant its units.
 
-The same visibility rule applies to the scan reader, aggregate reader and change feed.
+The same visibility rule applies to table reads, aggregates and change-feed rows.
 
 An access policy row exists only while the grant is active. Revoking access deletes the row. A missing schema claim or access policy grant returns no visible source rows, not an authentication error.
 Status and totals follow the [native count mode](pushdown.md#counts). Ungrouped aggregates retain their native empty-input row.
@@ -136,9 +136,24 @@ The token reads and writes `access.policies` for the scopes that its claim reach
 
 A condition can match an exact-value grant or a compatible typed numeric or temporal interval grant. See [interval grants](../intervals.md) for boundary rules and cache isolation.
 
-## Requests
+Use the policy-management token and the profile `access`. Send the request to the address of PostgREST, because the data proxy refuses the profile `access`:
 
-This page shows how the system authorizes a read request, and what each result of a request means.
+```bash
+curl --request POST \
+  --header "Authorization: Bearer ${POLICY_WRITER_TOKEN}" \
+  --header "Content-Type: application/json" \
+  --header "Accept-Profile: access" \
+  --header "Content-Profile: access" \
+  --header "Prefer: resolution=merge-duplicates" \
+  --data '[
+    {"scope": "default.test", "subject": "test_user_1", "attribute": "region", "value": "region_1"}
+  ]' \
+  "${POSTGREST_URL}/policies"
+```
+
+The access policy subject must equal the configured identity claim in the end-user JSON Web Token (JWT).
+
+## Requests
 
 ### Read requests
 
@@ -149,8 +164,6 @@ curl \
   --header "Authorization: Bearer ${USER_TOKEN}" \
   "${BASE_URL}/default/test/participants?limit=20"
 ```
-
-Rows from the source follow the same authentication and row-level security (RLS) rules as DuckLake rows. [Request path](../architecture.md#request-path) shows the serving components.
 
 See [Proxy](proxy.md) for the routing and cache rules. The proxy never serves the schemas `config`, `syncs`, `api` and `access`.
 
@@ -180,41 +193,13 @@ The database enforces these boundaries, not the console:
 
 A token with `start_sync` calls `POST /rpc/run` with `action: "start"` and with the optional arrays `schemas` and `tables`. Empty arrays mean every schema of the token. The function enqueues `run_sync` in the `sync` queue, and a worker takes it from there.
 
-## Identity provider fixtures
-
-The `k3d`[^k3d] test realm configures its `idp` client with:
-
-- the client roles `dp_api` and `dp_console`
-- a _User Client Role_ mapper for `role`
-- a _User Attribute_ mapper with several values for `schemas`
-- the users `idp_viewer` and `idp_console` that authenticate with a password
-
-The `idp` scenario of the end-to-end suite reads their tokens and uses them on the data API and on the console. The other test clients carry a fixed `role` claim.
-
-Use that token and the profile `access`. Send the request to the address of PostgREST, because the data proxy refuses the profile `access`:
-
-```bash
-curl --request POST \
-  --header "Authorization: Bearer ${POLICY_WRITER_TOKEN}" \
-  --header "Content-Type: application/json" \
-  --header "Accept-Profile: access" \
-  --header "Content-Profile: access" \
-  --header "Prefer: resolution=merge-duplicates" \
-  --data '[
-    {"scope": "default.test", "subject": "test_user_1", "attribute": "region", "value": "region_1"}
-  ]' \
-  "${POSTGREST_URL}/policies"
-```
-
-The access policy subject must equal the configured identity claim in the end-user JSON Web Token (JWT).
-
 ## Grant revocation
 
 The database removes the row from `access.policies` and writes its previous state to `access.audit` with `action = 'delete'`. Every change of an access policy row makes the cached answers outdated, whether it passed the proxy or not. See [Revoke access](../tokens.md#revoke-access) for the user steps.
 
 ## Interval rendering
 
-Routing emits canonical temporal literals for DuckDB and uses UTC for timezone-aware values.
+`plugin/extensions/duckdb/src/interval.c` renders canonical temporal literals for DuckDB and uses UTC for timezone-aware values.
 
 ## Internal helper RPCs
 
@@ -227,8 +212,6 @@ Routing emits canonical temporal literals for DuckDB and uses UTC for timezone-a
 | `syncs`          | GET    | `/rpc/schedule_schema`   | `schedule_name`             | The schema name from `sync-<schema>`, or null for an invalid schedule name. |
 
 `access.reaches` checks token scope, not row grants. `schedule_schema` extracts a name without checking whether that schema exists or belongs to the caller.
-
-[^k3d]: <https://k3d.io/>
 
 ## Related pages
 

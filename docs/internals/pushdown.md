@@ -30,10 +30,6 @@ The DuckDB adapter selects transport from the actual cursor descriptor, not the 
 It prepares text projections only for columns without a supported native conversion, before fetching any rows.
 PostgreSQL performs checked integer casts and applies scalar type modifiers.
 
-Numeric sources truncate toward zero before an integer cast. Overflow raises SQLSTATE `22003`. PostgreSQL also rejects non-finite values.
-Arrays require matching element types and no type modifier.
-Native nanosecond timestamps truncate toward the Unix epoch before PostgreSQL applies timestamp precision.
-
 ## What pushes down
 
 PostgreSQL pushes work only when the backend can do it exactly. Everything else stays in PostgreSQL.
@@ -118,10 +114,10 @@ Foreign tables retain PostgreSQL column types. PostgreSQL completes aggregation,
 An authorized subject with no visible rows still shares the public planner estimate.
 With the default scan estimate, an empty result can return planned status `206` and a range ending in `/1000`.
 A below-cap estimated count returns the actual empty total instead. Planned totals are not evidence of authorized data.
-Denied ungrouped SQL aggregates retain native empty-input behavior: count zero and NULL sums. Permission failures remain authorization errors.
+Permission failures remain authorization errors.
 
 The DuckDB library backend requires `duckdb.force_execution` off. With it on, a query that selects that backend fails immediately with SQLSTATE `XX000` and the message `duckdb.force_execution is not supported on pg_data_proxy foreign tables`.
-The extension checks this setting during ABI inspection and at scan start. The core contains no DuckDB setting checks. The foreign table already pushes supported work to DuckDB, so leave this setting off.
+The extension checks this setting when the core calls its routine handler and at scan start. The core contains no DuckDB setting checks. The foreign table already pushes supported work to DuckDB, so leave this setting off.
 
 The scoped `snapshot` and `changes` routes call shared functions in `api`.
 The internal data-schema `files` helper does not become a public endpoint.

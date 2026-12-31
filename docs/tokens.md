@@ -50,7 +50,7 @@ The token needs one `role` claim from the [role list](roles.md).
 
 In Keycloak, do these steps:
 
-1. Create the roles `dp_api`, `dp_policy`, `dp_console` and `dp_admin` as client roles of one client.
+1. Create the roles `dp_api`, `dp_policy`, `dp_console`, `dp_admin` and `dp_platform` as client roles of one client.
 2. Give each user or service account one of them.
 3. Add a _User Client Role_ mapper to the client scope. The next table gives its settings.
 

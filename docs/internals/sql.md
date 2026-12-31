@@ -22,8 +22,9 @@ Sync templates compose source queries and DuckDB operations under `sync/src/sync
 | Layer | Written in | Runs | Responsibility |
 | --- | --- | --- | --- |
 | Template | Jinja | At each sync run | Supplies table identifiers and column lists. |
-| Static function | PL/pgSQL | At each request | Reads request state and prepares the DuckDB query. |
-| Dynamic SQL | `format()` and bound parameters | At each request | Executes the prepared operation with explicit identifier and value semantics. |
+| Access function | SQL and PL/pgSQL | At scan start | Resolves row policy and disjoint source selections. |
+| Backend composer | C | At scan start | Renders authorized requests as DuckDB SQL. |
+| Backend cursor | PostgreSQL SPI | During scan execution | Executes the query and returns batches through the backend routine. |
 
 The [serving layer](../architecture.md#serving-layer) describes the request path. [Sync publication](sync.md#publication) describes foreign-table publication.
 

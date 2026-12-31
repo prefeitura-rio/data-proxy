@@ -16,7 +16,6 @@ Outputs use illustrative data, not responses from your deployment. Row counts, e
 | Read table rows                            | [List rows](#list-rows)                                                              |
 | Choose columns and narrow the result       | [Select, filter, order and paginate](#select-filter-order-and-paginate)              |
 | Read a pagination total                    | [Read exact, planned and estimated totals](#read-exact-planned-and-estimated-totals) |
-| Count rows in one response                 | [Count returned rows](#count-returned-rows)                                          |
 | Count rows within each group               | [Group rows and count them](#group-rows-and-count-them)                              |
 | Estimate different values in a column      | [Count distinct values approximately](#count-distinct-values-approximately)          |
 | Discover tables and columns                | [Read the OpenAPI document](#read-the-openapi-document)                              |
@@ -249,23 +248,6 @@ Output:
 ```
 
 For example, `0-1/6` describes a page of two rows out of a total of six. Use `exact` when the client needs an exact total. See [Counts](using.md#counts).
-
-## Count returned rows
-
-Count the rows in this response, not the total rows that match the query:
-
-```bash
-curl --silent --show-error --fail \
-  --oauth2-bearer "$TOKEN" \
-  --url-query 'limit=2' \
-  "$BASE_URL/myproject/my_schema/participants" | jq length
-```
-
-Output:
-
-```json
-2
-```
 
 ## Group rows and count them
 

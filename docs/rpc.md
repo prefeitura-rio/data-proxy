@@ -45,15 +45,7 @@ A denied schema raises SQLSTATE `42501` before catalog lookup. Authenticated cal
 
 A backend without approximate-count support raises SQLSTATE `0A000` (`feature_not_supported`).
 
-```bash
-curl --silent --show-error --fail \
-  --oauth2-bearer "$TOKEN" \
-  --url-query 'schema=myproject__my_schema' \
-  --url-query 'table=orders' \
-  --url-query 'column=customer_id' \
-  --url-query 'filter=[{"column":"status","op":"eq","value":"paid"},{"column":"age","op":"gt","value":30}]' \
-  "$BASE_URL/myproject/my_schema/rpc/approx_count_distinct" | jq .
-```
+See [API examples](examples.md#count-distinct-values-approximately) for an approximate distinct-count request.
 
 The filter is a JSONB array. Every term contains exactly `column`, `op` and `value`. Terms combine with AND.
 Operators are `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `like`, `ilike`, `in` and `is`.
@@ -183,4 +175,4 @@ The `/runs` and `/schedules` views are read-only.
 
 Read table endpoints and use native aggregate selects for data queries. Use the [count modes](using.md#counts) for pagination totals.
 
-File listing uses the checked management endpoint in the table above. It requires `read_files`, which grants schema-scoped file access rather than row-filtered access.
+`read_files` grants schema-scoped file access rather than row-filtered access.
